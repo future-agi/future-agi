@@ -121,6 +121,11 @@ class Command(BaseCommand):
     # ── Entrypoint ────────────────────────────────────────────────────
 
     def handle(self, *args, **options):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("recreate_clickhouse_mv")
         from tracer.services.clickhouse import schema as ch_schema
         from tracer.services.clickhouse.client import get_clickhouse_client
 

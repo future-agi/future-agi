@@ -96,6 +96,11 @@ class Command(BaseCommand):
         self.stdout.write("\nRollback: CH25_SPAN_WRITE_MODE=dual_write resumes PG writes for new spans.")
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("ch25_remove_pg")
         # Dry run: just show gates + runbook.
         if not opts["execute"] and not opts["drop_pg_table"]:
             ok_doctor = self._gate_doctor(opts)
