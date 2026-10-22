@@ -33,6 +33,26 @@ Implemented contracts:
 * Collector synchronous delivery explicitly requests foreground Distributed
   forwarding, bounded quorum wait and complete HTTP response consumption.
   Cluster mode refuses fire-and-forget ``async_insert``.
+* Every Python write statement (outbox drain/snapshot/reconcile, curated and
+  trace dual-writes, the session-delete tombstone, the span/trace/curated/remap
+  backfills, the migration tool) goes through one helper, ``cluster_runtime.durable_insert`` (and its
+  raw/command forms), which sends ``async_insert=0``,
+  ``distributed_foreground_insert=1``, the configured ``insert_quorum``, a
+  bounded ``insert_quorum_timeout`` and block deduplication (including
+  dependent MVs) **per statement**. A caller asking for a weaker value fails
+  before anything is sent. Single-node calls are byte-for-byte unchanged.
+* The schema/CDC/catalog preflight validates the logins the application
+  actually uses (v2 and legacy application users, the CDC writer, both catalog
+  roles), not only the administrative ``remote_servers`` session: each must
+  exist on every node, the settings-profile configuration must be identical
+  on every node, and a real session as that login must report the write
+  and/or read profile below (writers also ``readonly=0``).
+* Maintenance in cluster mode targets ``<table>_local ON CLUSTER`` (OPTIMIZE,
+  DELETE/MATERIALIZE mutations with ``mutations_sync=2``) and reloads
+  dictionaries on every node. Commands with no reviewed cluster form refuse
+  ``CH_CLUSTER_ENABLED=true`` before connecting (see "Maintenance").
+* Replicated DDL carries no credential: dictionaries name a node-local named
+  collection; catalog logins are created from a salted SHA-256 digest.
 
 Required before production sign-off (not implied by Helm rendering):
 
@@ -86,6 +106,32 @@ source; they are not promoted to acknowledged canonical events by this feature.
 The collector dead-letter file/receiver buffer is not a new durable distributed
 queue. Preserve source retries and backups; loss of that pod's ephemeral disk is
 outside the acknowledged ClickHouse-write guarantee.
+
+Read consistency
+----------------
+
+Distributed reads pick one replica per shard. With ``insertQuorum: 1`` (or a
+lagging replica after maintenance) that replica can miss acknowledged rows.
+The profile therefore sets, and the preflight requires:
+
+* ``max_replica_delay_for_distributed_queries`` (``clickhouse.cluster.maxReplicaDelaySeconds``,
+  default 30; ``CH_CLUSTER_MAX_REPLICA_DELAY_S`` for the application): a
+  replica lagging at least this long is skipped. A stricter (lower) value is
+  accepted; 0 (no check) is refused.
+* ``fallback_to_stale_replicas_for_distributed_queries = 0``: when every
+  replica of a shard exceeds the ceiling the query **fails** instead of
+  silently serving older rows (ClickHouse's default is to fall back).
+* ``select_sequential_consistency = 0``, explicitly. ClickHouse honours it only
+  with ``insert_quorum_parallel=0``, which rejects concurrent quorum INSERTs
+  into a table; that would serialise ingestion. With quorum == replicas (the
+  2/2 reference) an acknowledged write is already on every replica, so it is
+  not needed; with quorum < replicas the delay ceiling is the bound.
+
+Trade-off: a lower ceiling gives fresher reads but more failed reads during a
+replication backlog (for example right after a replica returns); a higher one
+tolerates backlog but permits older reads. Staleness is bounded by the
+ceiling, not eliminated, and a replica's lag is measured by ClickHouse from
+its replication queue, not by the application.
 
 Routing and query correctness
 -----------------------------
@@ -159,18 +205,71 @@ Configure the following profile on all application and remote-cluster users::
   optimize_distributed_group_by_sharding_key = 0
   max_parallel_replicas = 1
   skip_unavailable_shards = 0
+  max_replica_delay_for_distributed_queries = 30
+  fallback_to_stale_replicas_for_distributed_queries = 0
+  select_sequential_consistency = 0
+
+The preflight checks this profile on the administrative session of every node
+**and** on a session as each application login (identical access
+configuration on every node is required, so one session's profile is every
+node's). External clusters must also define, in each node's server config, the
+dictionary credential collection (password from the environment or a secret
+file, never inline)::
+
+  <named_collections>
+    <futureagi_dictionary_source>
+      <user>default</user><password from_env="CLICKHOUSE_DEFAULT_PASSWORD"/>
+    </futureagi_dictionary_source>
+  </named_collections>
+
+``CH_CLUSTER_DICTIONARY_COLLECTION`` selects another name. The administrative
+login needs ``named_collection_control`` (users.xml) or ``GRANT NAMED
+COLLECTION, SHOW NAMED COLLECTIONS ON futureagi_dictionary_source`` so the
+preflight can see the collection on every node; bootstrap refuses to create
+dictionaries until it is visible everywhere.
 
 Bootstrap needs DDL/ON CLUSTER/CREATE USER/GRANT rights; run it in an exclusive
 maintenance window. External providers that do not expose these primitives or
 use a different cloud engine require a separate adapter and are not supported
 merely because they provide a ClickHouse endpoint.
 
+Maintenance
+-----------
+
+Distributed tables reject OPTIMIZE and mutations, and a statement sent to one
+coordinator changes only that node. In cluster mode:
+
+* ``ch25_backfill`` (``--optimize-every``) runs ``OPTIMIZE TABLE <db>.spans_local
+  ON CLUSTER ... FINAL DEDUPLICATE``; ``ch25_backfill_traces
+  --materialize-spans`` and ``ch25_doctor --fix`` mutate ``spans_local`` /
+  ``backfill_checkpoints_local`` ``ON CLUSTER`` with ``mutations_sync=2``;
+  dictionary reloads use ``SYSTEM RELOAD DICTIONARY ON CLUSTER``.
+* ``ch25_cutover``, ``ch25_remove_pg``, ``recreate_clickhouse_mv``,
+  ``backfill_eval_score``, ``provision_grouping_features --apply`` and the
+  vector-table commands refuse with an explicit "unsupported in cluster mode"
+  error before opening a connection; ``ch25_apply_schema`` already refuses.
+* ``tracer/tests/test_ch25_cluster_maintenance_guard.py`` inventories every
+  ClickHouse call site in management commands, the backfill and the migration
+  tool; a new or changed statement, or a new ClickHouse-touching command,
+  fails CI until it is classified. It also scans all other backend Python: a
+  bare client insert into a cluster table, or embedded INSERT/OPTIMIZE/ALTER/
+  TRUNCATE/DELETE/DROP SQL naming one, fails unless it is a reviewed exemption.
+* Out of scope: legacy (non-v2) analytics and vector tables are not part of
+  the sharded schema; their writers and mutations are unchanged, and the
+  commands that convert or rebuild them refuse cluster mode.
+
 Transport is **private HTTP/native**, matching the existing application clients.
 ``privateNetwork: true`` is an explicit operator acknowledgement, not encryption.
 Use a NetworkPolicy-capable CNI and an encrypting service mesh/sidecar where policy
 requires TLS; never expose these endpoints publicly. This change does not claim
 end-to-end TLS support for every Python/Go/native/CDC client or TLS-only managed
-public services. Passwords come from Kubernetes Secrets, not generated XML.
+public services. Passwords come from Kubernetes Secrets, not generated XML. ON CLUSTER DDL
+(including substituted query parameters) is stored in the Keeper DDL queue,
+so no replicated statement carries a password: dictionary sources name the
+node-local collection and catalog logins are created ``IDENTIFIED WITH
+sha256_hash BY '<digest>' SALT '<random>'``. A salted digest is still a password
+verifier for anyone who can read Keeper: keep catalog passwords high-entropy
+(the chart generates them) and Keeper private.
 Interserver replication is authenticated. Keeper is reachable only by data/Keeper
 pods in the release. Kubernetes Secret encryption at rest, backup encryption,
 least-privilege app roles and certificate/credential rotation are operator gates.
@@ -212,8 +311,10 @@ Migration, backfill, cutover and rollback
    watermark. This release provides a bounded downtime migration, not an online
    CDC migration between ClickHouse clusters. The PostgreSQL outbox remains
    captured while its drain is paused; never discard its pending rows.
-4. Copy latest dimension/remap/trace records first, preserving IDs, versions,
-   timestamps and tombstones. Warm the target dictionaries before copying spans.
+4. Copy with ``ch25_cluster_migrate`` (see "Migration tooling"), run from the
+   new release (its own ClickHouse settings are the target). It copies the
+   latest dimension/remap/trace records first, preserving IDs, versions,
+   timestamps and tombstones, and warms the target dictionaries before spans.
    Copy raw spans/eval data once through the **logical** destination tables so
    their local MVs populate rollups. Do **not** also copy the same rollups.
    For direct aggregate-state migration instead, use a separately reviewed plan
@@ -243,6 +344,58 @@ Migration, backfill, cutover and rollback
    data. Do not delete the old database/PVCs until the retention and rollback
    window are approved. Topology changes use the same staged process.
 
+Migration tooling
+-----------------
+
+``python manage.py ch25_cluster_migrate --source-host OLD --source-port 8123
+--source-user U --source-password-env VAR --source-database DB`` plus one mode:
+
+``--plan`` (default, read-only)
+  Lists each copied base table (engine mode, identity, windows, rows, chunks)
+  and every skipped table with its reason: MV targets (rollups and eval
+  aggregates are regenerated by the target's MVs from the copied rows, never
+  copied), backfill bookkeeping, and tables absent in the source. Source and
+  target insertable columns must match exactly; a native table without a
+  reviewed windowing spec fails the plan.
+``--backfill --checkpoint FILE``
+  Copies (project, time window) chunks split into ``ceil(rows / --batch-rows)``
+  (default 10,000) deterministic hash buckets of the identity. Each bucket is
+  one source SELECT streamed in Native format into one target INSERT (no
+  per-row conversion, no ``remote()`` grant needed); one bucket is held in
+  memory at a time, so lower the batch for wide span rows.
+  ReplacingMergeTree tables copy the newest version of each identity
+  *including tombstones*; aggregating base tables copy merged rows. Before a
+  bucket is written both sides are fingerprinted: equal means done without
+  writing; empty means one INSERT with a stable ``insert_deduplication_token``
+  and the cluster durability settings; partial presence is refused where a
+  replay could double-count (MV sources, aggregates, plain MergeTree). The
+  JSON-lines checkpoint is bound to the exact plan and fsynced per chunk, so a
+  killed run resumes. Requires an authorized operator process.
+``--reconcile``
+  Per table and window: identity count plus a wrapping sum of row hashes
+  (``cityHash64`` of each row's TSV form, UTC) on both sides; windows present
+  only in the target are mismatches. Exits non-zero on any mismatch.
+``--cutover-check --checkpoint FILE --watermark ISO``
+  Cluster targets only. Verifies no pending chunk, reconcile, no source or
+  target rows after the watermark (tables with a reviewed time column),
+  every configured client endpoint (v2,
+  legacy, CDC destination, collector, catalog host) points at the target, and
+  no Distributed background files, replication queue, readonly/expired
+  replicas, lost parts or unfinished ON CLUSTER DDL. It switches nothing.
+``--rollback-plan [--watermark ISO]``
+  Prints the exact reversible steps (pause writers, every endpoint back to the
+  source, the target-only rows after the watermark that must be copied back
+  with the same tool, keep both databases). Read-only.
+
+Every source statement is a single SELECT, checked client-side and sent with
+``readonly=2`` so the server refuses anything else; no mode drops, truncates,
+alters or optimizes either database. Windowing columns must be immutable per
+identity: the plan verifies that against the data and refuses otherwise
+(curated users/sessions are therefore windowed by project only). Equal
+fingerprints are strong evidence, not proof of byte equality; the hash-bucket
+batch size is an expected, not a hard, bound. The tool does not move data
+online: writers stay paused between the watermark and the endpoint switch.
+
 Useful operator queries (run from an administrative connection)::
 
   SELECT * FROM system.distributed_ddl_queue WHERE status != 'Finished';
@@ -262,11 +415,30 @@ Static/contract tests from the repository root::
 
   (cd fi-collector && go test ./pkg/chwriter ./pkg/observedcatalog ./cmd/fi-collector)
   (cd futureagi && pytest --reuse-db tracer/tests/test_ch25_cluster_schema.py \
+    tracer/tests/test_ch25_cluster_durability.py \
+    tracer/tests/test_ch25_cluster_maintenance_guard.py \
+    tracer/tests/test_ch25_cluster_migrate.py \
+    tracer/tests/test_ch25_cluster_destination_database.py \
     tracer/tests/test_ch25_apply_schema_replicated.py \
     tracer/services/clickhouse/tests/test_oss_outbox_cdc.py \
     tfc/tests/test_bootstrap_install.py)
+  # Real single-node ClickHouse (two throwaway databases): copy, reconcile,
+  # tombstones, MV-regenerated rollups, resume, refusal, statement grammar.
+  (cd futureagi && pytest tracer/tests/test_ch25_cluster_migrate_clickhouse.py)
   python deploy/helm/futureagi/hack/values_docs.py --check
   python deploy/helm/futureagi/hack/test_cluster.py
+  python deploy/clickhouse/cluster-acceptance/test_acceptance_proofs.py
+
+``hack/test_cluster.py`` also compares every single-node rendering
+(``examples/bundled.yaml``, ``examples/external.yaml``) with the chart at the
+merge-base with dev (``hack/single-node-baseline.json``): the only differences
+allowed are the listed env additions ``CH_CLUSTER_ENABLED``, ``CH_CLUSTER_NAME``,
+``CH_CLUSTER_KEEPER_PREFIX``, ``CH_CLUSTER_SHARDS``, ``CH_CLUSTER_REPLICAS``,
+``CH_CLUSTER_INSERT_QUORUM`` (backend pods) and ``FI_CH_DISTRIBUTED``,
+``FI_CH_INSERT_QUORUM`` (collector). Regenerate the digests only against a
+new merge-base: ``python deploy/helm/futureagi/hack/test_cluster.py
+--write-single-node-baseline <sha>``. Keeper readiness and startup use kubelet
+TCP probes, which need no binary inside the image.
 
 The local 3x2 fixture uses approximately 5.3 GiB of container memory limits, six
 loopback HTTP ports and unique Compose project/volume names. Do not start it on a
@@ -282,7 +454,15 @@ Use an environment with clickhouse-connect. The script does not delete volumes;
 faults only stop/restart named services in its generated project. Run each full
 acceptance against a fresh fixture; it intentionally fails if an earlier run's
 rows remain. It checks schema replay, local MV fanout, block retry dedup, cross-
-shard grouping, eval insertion, RMT replacement and replica-loss policy. It is
+shard grouping, per-session/per-user merged groups (sessions and users whose
+spans and rollup states sit on several shards, plus the user rollup's
+trace-count ``uniq``), dictionary loads on every node through the named
+collection, eval insertion, replacement and tombstones for **every**
+ReplacingMergeTree identity table (native and CDC), a scan of the raw Keeper
+DDL-queue entries for the server password (dictionaries must name the
+collection, logins must use the salted digest), the replica-loss policy and,
+after the stopped replica returns, convergence of the quorum=1 row and rollup
+states with its peer. It is
 **not** the whole-app E2E suite, a benchmark, a cloud certification or a backup
 restore test. Keep command output and image digests as qualification evidence.
 
@@ -369,3 +549,27 @@ claims describe the vendor's workload, not a transferable capacity target.
 * Opik: published production reference uses ClickHouse with one shard/two
   replicas and documents infrastructure sizing. Reference sizing is not an SLO
   for another schema. https://www.comet.com/docs/opik/self-host/scaling
+
+Migration and consistency comparison (public first-party documentation
+reviewed on 2026-10-22; absence from a page means "not documented there", not
+"unsupported"):
+
+* Langfuse ships separate clustered and unclustered migration sets; its v3-to-v4
+  guide's optional storage cleanup is an operator-run ``TRUNCATE TABLE ... ON
+  CLUSTER`` of the superseded tables.
+  https://langfuse.com/self-hosting/upgrade/upgrade-guides/upgrade-v3-to-v4
+* LangSmith's self-hosted disaster-recovery guide asks for the chart's
+  ``cluster`` value up front "so migrations create Replicated table engines
+  from the start" and states that a standalone instance cannot be converted to
+  clustered later. https://docs.langchain.com/langsmith/self-host-disaster-recovery
+* Opik 1.7.0 converted its ClickHouse table engines to replicated versions in
+  an automated migration. https://www.comet.com/docs/opik/self-host/changelog
+
+What this implementation adds, and what was actually exercised: a read-only
+planner, a resumable non-destructive copier that never copies MV-maintained
+rollups, a per-window count+hash reconciler, a cutover verifier and a printed
+rollback plan, exercised against a real ClickHouse 25.3 server between two
+single-node databases (not a 3x2 cluster), plus a bounded replica-staleness
+policy, per-statement write durability settings and a profile check of each
+application login.
+No throughput, migration-speed or availability comparison was measured.
