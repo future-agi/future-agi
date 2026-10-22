@@ -1,0 +1,562 @@
+"""ch25_cluster_migrate against a real ClickHouse: two throwaway databases.
+
+Source and target are single-node native layouts on the test server (the
+target cannot be a Replicated/Distributed cluster here: that topology is the
+hosted 3x2 job). This proves the copy/reconcile SQL, latest-version and
+tombstone semantics, MV-regenerated rollups, idempotence, resume and refusal.
+Skips only when the test ClickHouse is unreachable (see conftest).
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from conftest import (
+    _ch_test_http_port,
+    _ch_test_owned_database,
+    _open_ch_test_http_client,
+)
+from tracer.services.clickhouse import oss_native_bootstrap as native
+from tracer.services.clickhouse.v2 import cluster_migrate as migrate
+from tracer.services.clickhouse.v2.cluster_schema import ClusterTopology, native_plan
+
+pytestmark = pytest.mark.integration
+
+PREFIX = os.environ.get("FI_CH_TEST_DATABASE_PREFIX", "test_cluster_migrate_")
+P1, P2 = str(uuid.uuid4()), str(uuid.uuid4())
+SESSION = str(uuid.uuid4())
+DAY = datetime(2026, 9, 1, 3, tzinfo=UTC)
+SPAN_COLUMNS = [
+    "id",
+    "project_id",
+    "trace_id",
+    "trace_session_id",
+    "start_time",
+    "_version",
+    "is_deleted",
+    "created_at",
+    "updated_at",
+]
+
+
+def _credentials():
+    user = os.environ.get("CH25_USER") or os.environ.get("CH_USERNAME") or "default"
+    password = os.environ.get("CH25_PASSWORD") or os.environ.get("CH_PASSWORD") or ""
+    return user, password
+
+
+def _bootstrap(database):
+    client = _open_ch_test_http_client(database=database)
+    user, password = _credentials()
+    native.bootstrap_native(
+        client, database=database, ch_user=user, ch_password=password
+    )
+    return client
+
+
+def _seed(client, database):
+    traces = [
+        [str(uuid.uuid4()), project, DAY + timedelta(days=d)]
+        for project, d in ((P1, 0), (P1, 1), (P2, 0))
+    ]
+    client.insert(
+        f"{database}.traces", traces, column_names=["id", "project_id", "created_at"]
+    )
+    # A newer version of the first trace (same identity): only it is copied.
+    client.insert(
+        f"{database}.traces",
+        [[traces[0][0], P1, DAY, 9, "renamed"]],
+        column_names=["id", "project_id", "created_at", "_version", "name"],
+    )
+    users = [
+        [
+            P1,
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            f"user-{n}",
+            DAY,
+            DAY + timedelta(seconds=n),
+        ]
+        for n in range(3)
+    ]
+    client.insert(
+        f"{database}.end_users",
+        users,
+        column_names=[
+            "project_id",
+            "end_user_id",
+            "organization_id",
+            "user_id",
+            "first_seen",
+            "version",
+        ],
+    )
+    client.insert(
+        f"{database}.trace_sessions",
+        [[P1, SESSION, "s", DAY, DAY]],
+        column_names=[
+            "project_id",
+            "trace_session_id",
+            "external_session_id",
+            "first_seen",
+            "version",
+        ],
+    )
+    client.insert(
+        f"{database}.end_user_id_remap",
+        [[str(uuid.uuid4()), str(uuid.uuid4())] for _ in range(3)],
+        column_names=["old_id", "new_id"],
+    )
+    spans = []
+    for n, (project, day) in enumerate(((P1, 0), (P1, 0), (P1, 1), (P1, 1), (P2, 0))):
+        start = DAY + timedelta(days=day, minutes=n)
+        spans.append(
+            [f"span-{n}", project, traces[0][0], SESSION, start, 1, 0, start, start]
+        )
+    client.insert(f"{database}.spans", spans, column_names=SPAN_COLUMNS)
+    updated = list(spans[0])
+    updated[5] = 2
+    tombstone = list(spans[1])
+    tombstone[5] = 2
+    tombstone[6] = 1
+    client.insert(f"{database}.spans", [updated, tombstone], column_names=SPAN_COLUMNS)
+
+
+@pytest.fixture
+def databases():
+    with (
+        _ch_test_owned_database(PREFIX + "src_") as source_db,
+        _ch_test_owned_database(PREFIX + "dst_") as target_db,
+    ):
+        source = _bootstrap(source_db)
+        target = _bootstrap(target_db)
+        _seed(source, source_db)
+        try:
+            yield source, target, source_db, target_db
+        finally:
+            source.close()
+            target.close()
+
+
+def _plan(source, target, source_db, target_db, **kwargs):
+    steps = native_plan(ClusterTopology(target_db, "unused_cluster", "/unused"))
+    return migrate.build_plan(
+        migrate.ReadOnlySource(source),
+        target,
+        steps=steps,
+        source_database=source_db,
+        target_database=target_db,
+        window_hours=24,
+        batch_rows=kwargs.pop("batch_rows", 2),
+        **kwargs,
+    )
+
+
+def _rollup(client, database):
+    return client.query(
+        f"SELECT countMerge(span_count) FROM {database}.spans_per_session"
+    ).first_row[0]
+
+
+def _all_prints(client, plan, database):
+    return {
+        window.key: migrate.fingerprint(
+            client,
+            plan.tables[window.table],
+            database,
+            plan,
+            migrate.Window(window.table, window.project, window.start, window.rows, 1),
+        )
+        for window in plan.windows
+    }
+
+
+def test_copy_reconcile_and_rollups_regenerate_once(databases, tmp_path):
+    source, target, source_db, target_db = databases
+    reader = migrate.ReadOnlySource(source)
+    plan = _plan(source, target, source_db, target_db)
+    assert set(plan.tables) == {
+        "traces",
+        "end_users",
+        "trace_sessions",
+        "end_user_id_remap",
+        "trace_session_id_remap",
+        "spans",
+    }
+    assert {"spans_per_session", "spans_hourly_rollup", "trace_count_rollup"} <= set(
+        plan.excluded
+    )
+    assert plan.tables["spans"].mode == "latest" and plan.tables["spans"].mv_source
+    before = _all_prints(reader, plan, source_db)
+    source_rollup = _rollup(source, source_db)
+
+    checkpoint = migrate.Checkpoint(tmp_path / "ckpt.jsonl", plan.identity)
+    stats = migrate.backfill(reader, target, plan, checkpoint, log=lambda line: None)
+    assert stats["inserted_chunks"] >= len({w.table for w in plan.windows})
+    results = migrate.reconcile(reader, target, plan)
+    assert results and all(equal for *_, equal in results), results
+
+    # Latest versions only, tombstones preserved, rollups rebuilt by the MV.
+    latest = target.query(
+        f"SELECT id, _version, is_deleted FROM {target_db}.spans ORDER BY id"
+    ).result_rows
+    assert latest == [
+        ("span-0", 2, 0),
+        ("span-1", 2, 1),
+        ("span-2", 1, 0),
+        ("span-3", 1, 0),
+        ("span-4", 1, 0),
+    ]
+    assert (
+        target.query(
+            f"SELECT name FROM {target_db}.traces WHERE _version = 9"
+        ).first_row[0]
+        == "renamed"
+    )
+    assert source_rollup == 6  # every inserted live version event on the source
+    assert _rollup(target, target_db) == 4  # one per copied live identity
+
+    # Idempotent: the same checkpoint skips everything; a lost checkpoint
+    # finds every chunk already present and writes nothing.
+    again = migrate.backfill(
+        reader,
+        target,
+        plan,
+        migrate.Checkpoint(tmp_path / "ckpt.jsonl", plan.identity),
+        log=lambda line: None,
+    )
+    assert again["inserted_chunks"] == 0 and again["skipped_done"] == len(
+        list(plan.chunks())
+    )
+    fresh = migrate.backfill(
+        reader,
+        target,
+        plan,
+        migrate.Checkpoint(tmp_path / "lost.jsonl", plan.identity),
+        log=lambda line: None,
+    )
+    assert fresh["inserted_chunks"] == 0 and fresh["already_present"] >= 1
+    assert _rollup(target, target_db) == 4
+
+    # Non-destructive: every source statement was a SELECT and nothing changed.
+    assert all(
+        sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in reader.statements
+    )
+    assert _all_prints(migrate.ReadOnlySource(source), plan, source_db) == before
+    assert _rollup(source, source_db) == source_rollup
+
+
+def test_resume_after_a_failed_chunk_copies_each_row_once(
+    databases, tmp_path, monkeypatch
+):
+    source, target, source_db, target_db = databases
+    reader = migrate.ReadOnlySource(source)
+    plan = _plan(source, target, source_db, target_db)
+    real = migrate.durable_raw_insert
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(kwargs["settings"]["insert_deduplication_token"])
+        if len(calls) == 3:
+            raise ConnectionError("simulated failure before the block was sent")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(migrate, "durable_raw_insert", flaky)
+    path = tmp_path / "resume.jsonl"
+    with pytest.raises(ConnectionError):
+        migrate.backfill(
+            reader,
+            target,
+            plan,
+            migrate.Checkpoint(path, plan.identity),
+            log=lambda line: None,
+        )
+    done_before = len(migrate.Checkpoint(path, plan.identity).done)
+    first_run = list(calls)
+    retried = []
+
+    def recording(*args, **kwargs):
+        retried.append(kwargs["settings"]["insert_deduplication_token"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(migrate, "durable_raw_insert", recording)
+    stats = migrate.backfill(
+        reader,
+        target,
+        plan,
+        migrate.Checkpoint(path, plan.identity),
+        log=lambda line: None,
+    )
+    assert stats["skipped_done"] == done_before
+    assert all(equal for *_, equal in migrate.reconcile(reader, target, plan))
+    assert _rollup(target, target_db) == 4
+    # One distinct token per chunk; the resumed run re-sends the failed chunk
+    # with the same token and never re-sends a completed one.
+    assert len(set(first_run)) == len(first_run) == 3
+    assert retried[0] == first_run[2] and not set(retried) & set(first_run[:2])
+
+
+def test_partial_target_chunk_is_refused_and_reconcile_reports_it(databases, tmp_path):
+    source, target, source_db, target_db = databases
+    reader = migrate.ReadOnlySource(source)
+    plan = _plan(source, target, source_db, target_db, tables=["spans"], batch_rows=100)
+    # A target-only row inside an existing source window (rollup source table).
+    start = DAY + timedelta(minutes=30)
+    target.insert(
+        f"{target_db}.spans",
+        [["target-only", P1, "t", SESSION, start, 1, 0, start, start]],
+        column_names=SPAN_COLUMNS,
+    )
+    with pytest.raises(migrate.MigrationError, match="already holds part"):
+        migrate.backfill(
+            reader,
+            target,
+            plan,
+            migrate.Checkpoint(tmp_path / "p.jsonl", plan.identity),
+            log=lambda line: None,
+        )
+    assert any(not equal for *_, equal in migrate.reconcile(reader, target, plan))
+
+
+def test_source_readonly_is_enforced_by_the_server(databases):
+    source, _, source_db, _ = databases
+    with pytest.raises(Exception, match="(?i)readonly"):
+        source.command(
+            f"INSERT INTO {source_db}.end_user_id_remap (old_id, new_id) VALUES (generateUUIDv4(), generateUUIDv4())",
+            settings={"readonly": 2},
+        )
+    with pytest.raises(migrate.MigrationError):
+        migrate.ReadOnlySource(source).query(
+            f"ALTER TABLE {source_db}.spans DELETE WHERE 1"
+        )
+
+
+def test_cluster_statements_parse_on_the_pinned_server():
+    """Grammar of every generated ON CLUSTER / named-collection statement."""
+    from tracer.services.clickhouse.v2 import cluster_runtime as runtime
+    from tracer.services.clickhouse.v2.cluster_apply import executed_sql
+    from tracer.services.clickhouse.v2.cluster_cdc import salted_sha256_auth
+
+    env = {"CH_CLUSTER_ENABLED": "true", "CH_CLUSTER_NAME": "c1"}
+    topology = ClusterTopology("db1", "c1", "/x")
+    statements = [
+        runtime.optimize_statement("spans", database="db1", deduplicate=True, env=env),
+        runtime.mutation_statement(
+            "backfill_checkpoints",
+            "DELETE WHERE project_id = 'p'",
+            database="db1",
+            env=env,
+        ),
+        runtime.mutation_statement(
+            "spans", "MATERIALIZE COLUMN trace_name", database="db1", env=env
+        ),
+        runtime.reload_dictionary_statement("trace_dict", database="db1", env=env),
+        f"CREATE USER IF NOT EXISTS u {topology.on_cluster} {salted_sha256_auth('pw')}",
+    ]
+    statements += [
+        executed_sql(step, "futureagi_dictionary_source")
+        for step in native_plan(topology)
+        if step.engine == "Dictionary"
+    ]
+    client = _open_ch_test_http_client()
+    try:
+        for sql in statements:
+            formatted = client.query(
+                "SELECT formatQuery(%(q)s)", parameters={"q": sql}
+            ).first_row[0]
+            assert formatted, sql
+    finally:
+        client.close()
+
+
+def test_profile_setting_names_exist_on_the_pinned_server():
+    """Every setting the cluster writes/reads with is a real 25.3 setting."""
+    from tracer.services.clickhouse.v2 import cluster_runtime as runtime
+    from tracer.services.clickhouse.v2.cluster_schema import read_settings
+
+    env = {"CH_CLUSTER_ENABLED": "true", "CH_CLUSTER_NAME": "c1"}
+    names = (
+        set(runtime.durability_settings(env))
+        | set(read_settings(env))
+        | {"insert_deduplication_token"}
+    )
+    client = _open_ch_test_http_client()
+    try:
+        known = {
+            row[0]
+            for row in client.query(
+                "SELECT name FROM system.settings WHERE name IN %(n)s",
+                parameters={"n": tuple(names)},
+            ).result_rows
+        }
+        # The server accepts the exact values in a query.
+        client.query("SELECT 1", settings={**read_settings(env)})
+    finally:
+        client.close()
+    assert known == names
+
+
+def test_command_modes_end_to_end(databases, tmp_path, settings, monkeypatch):
+    import io
+
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    source, target, source_db, target_db = databases
+    user, password = _credentials()
+    settings.CLICKHOUSE_V2 = {**settings.CLICKHOUSE_V2, "CH25_DATABASE": target_db}
+    monkeypatch.delenv("CH_CLUSTER_ENABLED", raising=False)
+    monkeypatch.setenv("CH_MIGRATION_SOURCE_PASSWORD", password)
+    base = [
+        "--source-host",
+        os.environ.get("CH25_HOST", "127.0.0.1"),
+        "--source-port",
+        str(_ch_test_http_port(os.environ).port),
+        "--source-user",
+        user,
+        "--source-database",
+        source_db,
+        "--batch-rows",
+        "2",
+    ]
+
+    def run(*extra):
+        out = io.StringIO()
+        call_command("ch25_cluster_migrate", *base, *extra, stdout=out)
+        return out.getvalue()
+
+    plan = run()
+    assert "copy spans: mode=latest" in plan and "skip spans_per_session" in plan
+    assert "nothing was written" in plan
+    assert target.query(f"SELECT count() FROM {target_db}.spans").first_row[0] == 0
+    monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
+    with pytest.raises(CommandError, match="authorized operator"):
+        run("--backfill", "--checkpoint", str(tmp_path / "c.jsonl"))
+    monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "false")
+    assert "backfill complete" in run(
+        "--backfill", "--checkpoint", str(tmp_path / "c.jsonl")
+    )
+    assert "window(s) equal" in run("--reconcile")
+    rollback = run("--rollback-plan", "--watermark", "2030-01-01T00:00:00Z")
+    assert "No target rows after the watermark" in rollback
+    start = DAY + timedelta(minutes=45)
+    target.insert(
+        f"{target_db}.spans",
+        [["late", P1, "t", SESSION, start, 1, 0, start, start]],
+        column_names=SPAN_COLUMNS,
+    )
+    with pytest.raises(CommandError, match="differ"):
+        run("--reconcile")
+    with pytest.raises(CommandError, match="cluster target"):
+        run(
+            "--cutover-check",
+            "--checkpoint",
+            str(tmp_path / "c.jsonl"),
+            "--watermark",
+            "2030-01-01",
+        )
+
+
+def _acceptance():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "deploy/clickhouse/cluster-acceptance/acceptance.py"
+    )
+    spec = importlib.util.spec_from_file_location("cluster_acceptance_proofs", path)
+    acceptance = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(acceptance)
+    return acceptance
+
+
+def test_acceptance_replacement_statements_run_on_the_pinned_server(databases):
+    """The hosted RMT-replacement proof's generated SQL, on every real single-node
+    ReplacingMergeTree identity table (including the Nullable-key eval logger)."""
+    acceptance = _acceptance()
+    _, target, _, target_db = databases
+    tables = target.query(
+        "SELECT name, engine_full, sorting_key FROM system.tables WHERE database = %(db)s "
+        "AND engine = 'ReplacingMergeTree' ORDER BY name",
+        parameters={"db": target_db},
+    ).result_rows
+    proven = []
+    for table, engine_full, sorting_key in tables:
+        arguments = acceptance._engine_arguments(engine_full)
+        version = arguments[0]
+        deleted = arguments[1] if len(arguments) > 1 else None
+        columns = target.query(
+            "SELECT name, type FROM system.columns WHERE database = %(db)s AND table = %(t)s "
+            "AND default_kind NOT IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL')",
+            parameters={"db": target_db, "t": table},
+        ).result_rows
+        statements, identity = acceptance.replacement_statements(
+            table, columns, sorting_key, version, deleted, database=target_db
+        )
+        for sql in statements[:2]:
+            target.command(sql)
+        count, newest = target.query(
+            f"SELECT count(), toString(max({version})) FROM {target_db}.{table} FINAL WHERE {identity}"
+        ).first_row
+        expected = target.query(
+            f"SELECT toString(CAST(2 AS {dict(columns)[version]}))"
+        ).first_row[0]
+        assert (count, newest) == (1, expected), table
+        if deleted:
+            target.command(statements[2])
+            assert (
+                target.query(
+                    f"SELECT count() FROM {target_db}.{table} FINAL WHERE {identity}"
+                ).first_row[0]
+                == 0
+            ), table
+        proven.append(table)
+    # Every native identity table the single-node bootstrap creates is proven.
+    assert {
+        "traces",
+        "end_users",
+        "trace_sessions",
+        "end_user_id_remap",
+        "spans",
+        "tracer_eval_logger_v2",
+    } <= set(proven)
+    assert set(proven) <= set(acceptance.NATIVE_IDENTITY_TABLES), proven
+
+
+def test_salted_digest_login_authenticates_with_the_plain_password():
+    """The ON CLUSTER login clause (digest + salt, no plaintext) really
+    authenticates: ClickHouse checks sha256(password || salt)."""
+    import secrets
+
+    import clickhouse_connect
+
+    from tracer.services.clickhouse.v2.cluster_cdc import salted_sha256_auth
+
+    name = f"{PREFIX}login_{uuid.uuid4().hex[:12]}"
+    password = secrets.token_hex(16)
+    clause = salted_sha256_auth(password)
+    assert password not in clause
+    admin = _open_ch_test_http_client()
+    port = _ch_test_http_port(os.environ).port
+    host = os.environ.get("CH25_HOST", "127.0.0.1")
+    try:
+        admin.command(f"CREATE USER {name} {clause}")
+        session = clickhouse_connect.get_client(
+            host=host, port=port, username=name, password=password
+        )
+        try:
+            assert session.query("SELECT currentUser()").first_row[0] == name
+        finally:
+            session.close()
+        with pytest.raises(Exception, match="(?i)authentic|password"):
+            clickhouse_connect.get_client(
+                host=host, port=port, username=name, password=password + "x"
+            ).query("SELECT 1")
+    finally:
+        admin.command(f"DROP USER IF EXISTS {name}")
+        admin.close()

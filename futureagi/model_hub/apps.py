@@ -39,6 +39,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "ch25_apply_schema",
         "ch25_cluster_schema",
+        # --backfill writes into the (new) cluster database; other modes read.
+        "ch25_cluster_migrate",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
