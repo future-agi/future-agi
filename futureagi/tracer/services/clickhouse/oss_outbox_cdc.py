@@ -983,7 +983,13 @@ def _rearm(pg, tables) -> tuple[list[str], dict[str, str]]:
 
 
 def add_source_columns(
-    pg, ch, table: str, source: SourceTable, present: Iterable[str]
+    pg,
+    ch,
+    table: str,
+    source: SourceTable,
+    present: Iterable[str],
+    *,
+    database: str | None = None,
 ) -> list[str]:
     """ADD the PG columns a landing table lacks, as PeerDB does at runtime.
 
@@ -1000,7 +1006,7 @@ def add_source_columns(
         if cluster_enabled():
             from tracer.services.clickhouse.v2.cluster_cdc import add_column
 
-            add_column(ch, table, column, data_type)
+            add_column(ch, table, column, data_type, database=database)
         else:
             ch.command(
                 f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS `{column}` {data_type}"
@@ -1025,7 +1031,12 @@ def _add_drift(pg, ch, specs, target) -> tuple[list[str], dict[str, str]]:
     added = []
     for table in drifted:
         added += add_source_columns(
-            pg, ch, table, source.tables[table], specs[table].ch_columns
+            pg,
+            ch,
+            table,
+            source.tables[table],
+            specs[table].ch_columns,
+            database=getattr(ch, "database", None),
         )
     return added, {}
 

@@ -148,10 +148,13 @@ def apply_cdc(client, source, *, config, pg):
     steps = cdc_plan(source, topology, include_usage_schema=config.include_usage_schema)
     preflight(client, topology)
     verify(client, topology, steps, complete=False)
+    # The destination database is explicit: the administrative client's current
+    # database is unrelated to it (the bootstrap connects to ``default``).
     existing = {
         row[0]
         for row in client.query(
-            "SELECT name FROM system.tables WHERE database = currentDatabase() AND engine = 'Distributed'"
+            "SELECT name FROM system.tables WHERE database = %(database)s AND engine = 'Distributed'",
+            parameters={"database": topology.database},
         ).result_rows
     }
     added = []
@@ -169,7 +172,9 @@ def apply_cdc(client, source, *, config, pg):
                     settings={"skip_unavailable_shards": 0},
                 ).result_rows
             ]
-            added += add_source_columns(pg, client, name, table, present)
+            added += add_source_columns(
+                pg, client, name, table, present, database=topology.database
+            )
     verify_columns(client, topology, steps)
     apply_plan(
         client, topology, steps, user=config.ch_user, password=config.ch_password
@@ -187,9 +192,13 @@ def check_cdc(client, source, *, config):
     verify_columns(client, topology, steps)
 
 
-def add_column(client, table, column, data_type):
-    """Both ALTERs are additive/retryable; only the outbox owns source columns."""
-    topology = ClusterTopology.from_env()
+def add_column(client, table, column, data_type, *, database=None):
+    """Both ALTERs are additive/retryable; only the outbox owns source columns.
+
+    ``database`` is the destination the caller resolved (``apply_cdc`` passes its
+    own); only without one does the process environment decide.
+    """
+    topology = ClusterTopology.from_env(database)
     for name in (table + "_local", table):
         client.command(
             f"ALTER TABLE {topology.database}.{name} {topology.on_cluster} ADD COLUMN IF NOT EXISTS `{column}` {data_type}",
