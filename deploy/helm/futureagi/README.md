@@ -1197,6 +1197,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `clickhouse.cluster.keeperPathPrefix` | `"/futureagi/clickhouse"` | Keeper namespace, unique per installation. The database/shard/table are appended. |
 | `clickhouse.cluster.insertQuorum` | `2` | Successful writes require this many copies. 2 blocks writes with one of two replicas unavailable; 1 prioritizes availability, not two-copy durability. |
 | `clickhouse.cluster.privateNetwork` | `false` | Explicit acknowledgement that HTTP/native traffic needs a private network or an encrypting service mesh. Public endpoints are unsupported. |
+| `clickhouse.cluster.maxReplicaDelaySeconds` | `30` | Distributed reads skip a replica lagging this many seconds or more and fail (never fall back to a staler replica) when every replica of a shard lags. Lower is fresher but fails more reads during replication backlogs. |
 | `clickhouse.cluster.keeper.replicas` | `3` | Bundled Keeper voting members; production requires an odd majority (3 or 5). |
 | `clickhouse.cluster.keeper.persistence.size` | `"10Gi"` | Persistent volume per Keeper member; retained across pod restarts. |
 | `clickhouse.cluster.keeper.persistence.storageClass` | `""` | Keeper StorageClass. Empty uses global.storageClass or the cluster default. |

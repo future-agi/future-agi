@@ -194,6 +194,8 @@ a public URL, and every origin while it is only port-forwarded. */ -}}
 {{- end -}}
 {{- if and $cors (ne $cors "*") }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
 {{- if $csrf }}{{ $_ := set $plain "EXTRA_CSRF_ORIGINS" (join "," $csrf) }}{{ end -}}
+{{- /* Read-staleness ceiling, cluster mode only: the single-node env is unchanged. */ -}}
+{{- if $v.clickhouse.cluster.enabled }}{{ $_ := set $plain "CH_CLUSTER_MAX_REPLICA_DELAY_S" (toString (int $v.clickhouse.cluster.maxReplicaDelaySeconds)) }}{{ end -}}
 {{- /* Django's pooled connection (PGBOUNCER_*) and read replica. PG_HOST stays
 the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 {{- $pooler := $v.postgres.pooler | default dict -}}

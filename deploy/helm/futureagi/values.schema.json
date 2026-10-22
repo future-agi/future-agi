@@ -812,6 +812,12 @@
               "type": "boolean",
               "description": "Explicit acknowledgement that HTTP/native traffic needs a private network or an encrypting service mesh. Public endpoints are unsupported."
             },
+            "maxReplicaDelaySeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Distributed reads skip a replica lagging this many seconds or more and fail (never fall back to a staler replica) when every replica of a shard lags. Lower is fresher but fails more reads during replication backlogs."
+            },
             "keeper": {
               "type": "object",
               "additionalProperties": false,
