@@ -34,6 +34,7 @@ from typing import Any, Iterable
 import structlog
 
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
 # Reuse the span adapter's coercers so trace JSON is serialized identically
 # (and we don't reintroduce the double-encode bug fixed on the span path).
 from tracer.services.clickhouse.v2.adapter import (
@@ -158,7 +159,7 @@ def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
         rows = [_trace_to_row(t) for t in manager.filter(id__in=ids)]
         if not rows:
             return
-        _get_client().insert("traces", rows, column_names=list(_TRACE_COLUMNS))
+        durable_insert(_get_client(), "traces", rows, column_names=list(_TRACE_COLUMNS))
     except Exception as e:  # noqa: BLE001 — best-effort by design
         log.warning("trace_dual_write_failed", err=str(e), n=len(ids))
         _reset_client()

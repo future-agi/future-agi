@@ -7,8 +7,13 @@ from unittest.mock import patch
 
 import pytest
 
-from tracer.services.clickhouse.v2.cluster_apply import apply_plan, preflight
+from tracer.services.clickhouse.v2.cluster_apply import (
+    apply_plan,
+    executed_sql,
+    preflight,
+)
 from tracer.services.clickhouse.v2.cluster_schema import (
+    DEFAULT_DICTIONARY_COLLECTION,
     ClusterSchemaError,
     ClusterTopology,
     compile_definitions,
@@ -148,6 +153,9 @@ class FakeCluster:
         self.fail = None
 
     def query(self, sql, parameters=None, settings=None):
+        if "system.named_collections" in sql:
+            # The node-local dictionary credential collection exists everywhere.
+            return SimpleNamespace(result_rows=[(f"node{n}",) for n in range(6)])
         if "system.tables" in sql:
             rows = [
                 (f"node{n}", name, engine, ddl)
@@ -165,7 +173,7 @@ class FakeCluster:
         if "CREATE TABLE IF NOT EXISTS test_cluster_v1.cluster_schema_versions" in sql:
             self.objects["cluster_schema_versions"] = ("ReplicatedMergeTree", sql)
         for step in self.steps:
-            if sql == step.sql:
+            if sql == executed_sql(step, DEFAULT_DICTIONARY_COLLECTION):
                 if step.engine:
                     self.objects[step.name] = (step.engine, sql)
                 if step.key == self.fail:
@@ -558,6 +566,12 @@ def test_catalog_roles_can_read_only_their_distributed_local_sources(
     monkeypatch.setattr(cluster_cdc.ClusterTopology, "from_env", lambda *args: topology)
     monkeypatch.setattr(cluster_cdc, "verify_columns", lambda *args: None)
     monkeypatch.setattr(cluster_cdc, "apply_plan", lambda *args: None)
+    validated = []
+    monkeypatch.setattr(
+        cluster_cdc,
+        "validate_principals",
+        lambda client, topo, principals, connect: validated.extend(principals),
+    )
     cluster_cdc.apply_observed_catalog(
         client,
         database=topology.database,
@@ -593,3 +607,9 @@ def test_catalog_roles_can_read_only_their_distributed_local_sources(
         "writer-secret" not in sql and "reader-secret" not in sql and "*" not in sql
         for sql in statements
     )
+    # Both catalog logins are validated on their own sessions after creation.
+    roles = {p.user: (p.writes, p.reads) for p in validated}
+    assert roles == {
+        "observed_catalog_writer": (True, True),
+        "observed_catalog_reader": (False, True),
+    }

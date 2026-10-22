@@ -22,8 +22,16 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         import clickhouse_connect
 
-        from tracer.services.clickhouse.v2.cluster_apply import apply_plan
+        from tracer.services.clickhouse.v2.cluster_apply import (
+            apply_plan,
+            executed_sql,
+            http_session_factory,
+        )
         from tracer.services.clickhouse.v2.cluster_cdc import verify_columns
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            application_principals,
+        )
+        from tracer.services.clickhouse.v2.cluster_schema import dictionary_collection
 
         cfg = get_v2_config()
         try:
@@ -32,8 +40,13 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         if not options["apply"]:
+            # The executed form: dictionaries name the node-local credential
+            # collection; the checksum covers the packaged step.
+            collection = dictionary_collection()
             for step in steps:
-                self.stdout.write(f"-- {step.key} {step.checksum}\n{step.sql};")
+                self.stdout.write(
+                    f"-- {step.key} {step.checksum}\n{executed_sql(step, collection)};"
+                )
             return
         from model_hub.apps import explicit_management_mutation_authorized
 
@@ -53,12 +66,18 @@ class Command(BaseCommand):
         )
         try:
             verify_columns(client, topology, steps, allow_missing_additions=True)
+            # Validate the logins the application actually writes/reads with,
+            # not only this administrative session.
             count = apply_plan(
-                client, topology, steps, user=cfg["user"], password=cfg["password"]
+                client,
+                topology,
+                steps,
+                principals=application_principals(),
+                connect=http_session_factory(cfg["host"], cfg["http_port"]),
             )
             verify_columns(client, topology, steps)
         except Exception as exc:
-            # Driver failures may contain dictionary credentials. Do not echo.
+            # Driver failures may echo connection details. Do not print them.
             raise CommandError(
                 f"cluster apply failed ({type(exc).__name__}); inspect DDL queue and retry the same plan"
             ) from None

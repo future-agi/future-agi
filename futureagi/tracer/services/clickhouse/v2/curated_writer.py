@@ -60,6 +60,7 @@ from typing import Any
 import structlog
 
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
 
 # Reuse trace_writer's gate verbatim — same migration, same switch. Keeping a
 # single definition means the curated dual-write turns on/off with the traces one.
@@ -319,11 +320,16 @@ def mirror_curated_dimensions_to_clickhouse(
         client = _get_client()
         if eu_list:
             rows = [_curated_end_user_to_row(eu) for eu in eu_list]
-            client.insert("end_users", rows, column_names=list(_END_USER_COLUMNS))
+            durable_insert(
+                client, "end_users", rows, column_names=list(_END_USER_COLUMNS)
+            )
         if s_list:
             rows = [_curated_session_to_row(s) for s in s_list]
-            client.insert(
-                "trace_sessions", rows, column_names=list(_TRACE_SESSION_COLUMNS)
+            durable_insert(
+                client,
+                "trace_sessions",
+                rows,
+                column_names=list(_TRACE_SESSION_COLUMNS),
             )
     except Exception as e:  # noqa: BLE001 — best-effort by design
         log.warning(

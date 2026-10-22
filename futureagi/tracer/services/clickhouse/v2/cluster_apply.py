@@ -7,20 +7,87 @@ The operator owns an exclusive schema window (stop ingestion during bootstrap).
 
 from __future__ import annotations
 
-from .apply_schema_rewriter import with_dictionary_credentials
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+
+from .cluster_runtime import CLUSTER_DDL_SETTINGS
 from .cluster_schema import (
     ClusterSchemaError,
     ClusterTopology,
     SchemaStep,
+    dictionary_collection,
     engine_signature,
+    read_settings,
+    with_dictionary_collection,
 )
 
-DDL_SETTINGS = {
-    "distributed_ddl_task_timeout": 120,
-    "distributed_ddl_output_mode": "throw",
-    "skip_unavailable_shards": 0,
-}
+DDL_SETTINGS = dict(CLUSTER_DDL_SETTINGS)
 _LEDGER = "cluster_schema_versions"
+# Upper-bounded (not exact) profile values: a stricter staleness bound is safe.
+_CEILINGS = frozenset({"max_replica_delay_for_distributed_queries"})
+
+
+@dataclass(frozen=True)
+class Principal:
+    """A ClickHouse login an application component actually uses.
+
+    ``writes``: must carry the synchronous quorum write profile and be able to
+    write. ``reads``: must carry the global read / bounded-staleness profile.
+    """
+
+    role: str
+    user: str
+    password: str = field(default="", repr=False, compare=False)
+    writes: bool = False
+    reads: bool = True
+
+
+def http_session_factory(host, port, *, timeout=30):
+    """Open a session as a principal on the configured endpoint (HTTP)."""
+
+    def connect(principal: Principal):
+        import clickhouse_connect
+
+        return clickhouse_connect.get_client(
+            host=host,
+            port=int(port),
+            username=principal.user,
+            password=principal.password,
+            send_receive_timeout=timeout,
+        )
+
+    return connect
+
+
+def write_profile(topology: ClusterTopology) -> dict[str, str]:
+    return {
+        "async_insert": "0",
+        "distributed_foreground_insert": "1",
+        "insert_quorum": str(topology.insert_quorum),
+        "insert_deduplicate": "1",
+        "deduplicate_blocks_in_dependent_materialized_views": "1",
+    }
+
+
+def read_profile(env=None) -> dict[str, str]:
+    return {name: str(value) for name, value in read_settings(env).items()}
+
+
+def _profile_problems(values: dict, required: dict) -> list[str]:
+    problems = []
+    for name, expected in required.items():
+        actual = values.get(name)
+        if name in _CEILINGS:
+            ok = (
+                actual is not None
+                and actual.isdigit()
+                and 1 <= int(actual) <= int(expected)
+            )
+        else:
+            ok = actual == expected
+        if not ok:
+            problems.append(name)
+    return problems
 
 
 def _rows(client, sql, parameters=None):
@@ -29,8 +96,18 @@ def _rows(client, sql, parameters=None):
     ).result_rows
 
 
-def preflight(client, topology: ClusterTopology):
-    """Require every declared node, correct shard/replica macros and replication."""
+def preflight(
+    client,
+    topology: ClusterTopology,
+    *,
+    principals: Iterable[Principal] = (),
+    connect: Callable[[Principal], object] | None = None,
+):
+    """Require every declared node, correct shard/replica macros and replication.
+
+    ``principals`` are the logins the application actually uses; each one is
+    validated on its own session (see ``validate_principals``).
+    """
     rows = _rows(
         client,
         "SELECT shard_num, replica_num, internal_replication FROM system.clusters WHERE cluster = %(cluster)s",
@@ -83,30 +160,140 @@ def preflight(client, topology: ClusterTopology):
         raise ClusterSchemaError(
             "remote_servers shard ordinal must match each node's shard macro"
         )
-    required = {
-        "distributed_foreground_insert": "1",
-        "async_insert": "0",
-        "insert_quorum": str(topology.insert_quorum),
-        "distributed_product_mode": "global",
-        "prefer_global_in_and_join": "1",
-        "distributed_group_by_no_merge": "0",
-        "skip_unavailable_shards": "0",
-        "max_parallel_replicas": "1",
-        "optimize_skip_unused_shards": "0",
-        "optimize_distributed_group_by_sharding_key": "0",
-    }
+    required = {**write_profile(topology), **read_profile()}
     settings = _rows(
         client,
         f"SELECT hostName(), name, value FROM clusterAllReplicas('{topology.cluster}', system.settings) WHERE name IN %(names)s",
         {"names": tuple(required)},
     )
-    if len(settings) != len(hosts) * len(required) or any(
-        str(value) != required[name] for _, name, value in settings
+    by_host = {}
+    for host, name, value in settings:
+        by_host.setdefault(host, {})[name] = str(value)
+    if (
+        len(settings) != len(hosts) * len(required)
+        or set(by_host) != set(hosts)
+        or any(_profile_problems(values, required) for values in by_host.values())
     ):
         raise ClusterSchemaError(
             "all cluster users require the documented synchronous write and global-read profile"
         )
+    validate_principals(client, topology, principals, connect, hosts=set(hosts))
     return len(hosts)
+
+
+def validate_principals(client, topology, principals, connect, *, hosts=None):
+    """Validate each application login on its own session, fail closed.
+
+    The administrative ``clusterAllReplicas`` check above observes the remote
+    ``remote_servers`` user, not the logins that writers/readers authenticate
+    as. For each principal: it must exist on every node; the access/profile
+    configuration must be identical on every node (so one session's effective
+    profile is the profile on every node); and an actual session as that
+    principal must report the required write and/or read profile. Writers must
+    also be able to write (``readonly=0``). Credentials are never logged.
+    """
+    merged: dict[str, Principal] = {}
+    for principal in principals:
+        if not principal.user:
+            raise ClusterSchemaError(
+                f"{principal.role}: ClickHouse user is not configured"
+            )
+        prior = merged.get(principal.user)
+        if prior is not None and prior.password != principal.password:
+            raise ClusterSchemaError(
+                f"{principal.role}: one ClickHouse user is configured with two credentials"
+            )
+        merged[principal.user] = Principal(
+            role=principal.role if prior is None else f"{prior.role}+{principal.role}",
+            user=principal.user,
+            password=principal.password,
+            writes=principal.writes or (prior is not None and prior.writes),
+            reads=principal.reads or (prior is not None and prior.reads),
+        )
+    if not merged:
+        return []
+    if connect is None:
+        raise ClusterSchemaError("principal validation requires a session factory")
+    expected_hosts = topology.shards * topology.replicas
+    users = _rows(
+        client,
+        f"SELECT hostName(), name FROM clusterAllReplicas('{topology.cluster}', system.users) WHERE name IN %(names)s",
+        {"names": tuple(sorted(merged))},
+    )
+    present = {}
+    for host, name in users:
+        present.setdefault(name, set()).add(host)
+    observed = set().union(*present.values()) if present else set()
+    for name, principal in merged.items():
+        if len(present.get(name, ())) != expected_hosts:
+            raise ClusterSchemaError(
+                f"{principal.role}: principal is not defined on every cluster node"
+            )
+    if hosts is not None and observed != set(hosts):
+        raise ClusterSchemaError(
+            "principal nodes differ from the cluster macro inventory"
+        )
+    elements = _rows(
+        client,
+        "SELECT hostName(), profile_name, user_name, role_name, setting_name, value, "
+        "min, max, writability, inherit_profile FROM "
+        f"clusterAllReplicas('{topology.cluster}', system.settings_profile_elements)",
+    )
+    access = {host: [] for host in observed}
+    for host, *element in elements:
+        access.setdefault(host, []).append(repr(tuple(element)))
+    if (
+        len({tuple(sorted(rows)) for rows in access.values()}) > 1
+        or set(access) != observed
+    ):
+        raise ClusterSchemaError(
+            "settings profiles differ between cluster nodes; one node's profile is not the cluster's"
+        )
+    write, read = write_profile(topology), read_profile()
+    required_names = tuple(sorted({*write, *read, "readonly"}))
+    checked = []
+    for principal in merged.values():
+        session = connect(principal)
+        try:
+            values = {
+                name: str(value)
+                for name, value in session.query(
+                    "SELECT name, value FROM system.settings WHERE name IN %(names)s",
+                    parameters={"names": required_names},
+                ).result_rows
+            }
+        finally:
+            close = getattr(session, "close", None)
+            if close is not None:
+                close()
+        problems = []
+        if principal.writes:
+            problems += _profile_problems(values, write)
+            if values.get("readonly") != "0":
+                problems.append("readonly")
+        if principal.reads:
+            problems += _profile_problems(values, read)
+        if problems:
+            raise ClusterSchemaError(
+                f"{principal.role}: principal profile violates the cluster contract "
+                f"({', '.join(sorted(set(problems)))})"
+            )
+        checked.append(principal.role)
+    return checked
+
+
+def require_dictionary_collection(client, topology, collection):
+    """The dictionary credential source must exist on every node before DDL."""
+    rows = _rows(
+        client,
+        f"SELECT hostName() FROM clusterAllReplicas('{topology.cluster}', system.named_collections) WHERE name = %(name)s",
+        {"name": collection},
+    )
+    if len({row[0] for row in rows}) != topology.shards * topology.replicas:
+        raise ClusterSchemaError(
+            f"named collection {collection} must be defined in the server config of every node "
+            "(and visible to the administrative user) before dictionaries are created"
+        )
 
 
 def live_objects(client, topology):
@@ -152,10 +339,26 @@ def verify(client, topology, steps, *, complete=True):
             )
 
 
+def executed_sql(step: SchemaStep, collection: str) -> str:
+    """The statement actually sent for ``step`` (checksums cover ``step.sql``)."""
+    if step.engine == "Dictionary":
+        return with_dictionary_collection(step.sql, collection)
+    return step.sql
+
+
 def apply_plan(
-    client, topology, steps: list[SchemaStep], *, user="default", password=""
+    client,
+    topology,
+    steps: list[SchemaStep],
+    *,
+    principals: Iterable[Principal] = (),
+    connect: Callable[[Principal], object] | None = None,
+    collection: str | None = None,
 ):
-    preflight(client, topology)
+    """Apply ``steps`` once each. No credential is accepted or emitted here:
+    dictionaries authenticate through the node-local named collection."""
+    preflight(client, topology, principals=principals, connect=connect)
+    collection = collection or dictionary_collection()
     live = live_objects(client, topology)
     has_ledger = any(name == _LEDGER for _, name, _, _ in live)
     expected = {step.name for step in steps}
@@ -208,12 +411,12 @@ def apply_plan(
     for step in steps:
         if step.key in applied and applied[step.key] != step.checksum:
             raise ClusterSchemaError(f"immutable cluster migration changed: {step.key}")
+    pending = [step for step in steps if step.key not in applied]
+    if any(step.engine == "Dictionary" for step in pending):
+        require_dictionary_collection(client, topology, collection)
     count = 0
-    for step in steps:
-        if step.key in applied:
-            continue
-        sql = with_dictionary_credentials(step.sql, user, password)
-        client.command(sql, settings=DDL_SETTINGS)
+    for step in pending:
+        client.command(executed_sql(step, collection), settings=DDL_SETTINGS)
         verify(client, topology, [step])
         client.insert(
             f"{topology.database}.{_LEDGER}",

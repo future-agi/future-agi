@@ -8,7 +8,15 @@ from dataclasses import dataclass, replace
 
 from tracer.services.clickhouse import oss_cdc_bootstrap as core
 
-from .cluster_apply import DDL_SETTINGS, apply_plan, preflight, verify
+from .cluster_apply import (
+    DDL_SETTINGS,
+    Principal,
+    apply_plan,
+    http_session_factory,
+    preflight,
+    validate_principals,
+    verify,
+)
 from .cluster_schema import ClusterTopology, compile_definitions
 
 
@@ -141,12 +149,29 @@ def verify_columns(client, topology, steps, *, allow_missing_additions=False):
         )
 
 
+def _cdc_principal(config):
+    # The outbox drain writes (and reconcile reads) through this login.
+    return Principal("cdc-writer", config.ch_user, config.ch_password, writes=True)
+
+
+def _cdc_sessions(config):
+    # Resolved when a session is opened, not when the preflight is planned.
+    return lambda principal: http_session_factory(
+        config.destination.host, config.http_port
+    )(principal)
+
+
 def apply_cdc(client, source, *, config, pg):
     from tracer.services.clickhouse.oss_outbox_cdc import add_source_columns
 
     topology = ClusterTopology.from_env(config.destination.database)
     steps = cdc_plan(source, topology, include_usage_schema=config.include_usage_schema)
-    preflight(client, topology)
+    preflight(
+        client,
+        topology,
+        principals=[_cdc_principal(config)],
+        connect=_cdc_sessions(config),
+    )
     verify(client, topology, steps, complete=False)
     # The destination database is explicit: the administrative client's current
     # database is unrelated to it (the bootstrap connects to ``default``).
@@ -176,9 +201,9 @@ def apply_cdc(client, source, *, config, pg):
                 pg, client, name, table, present, database=topology.database
             )
     verify_columns(client, topology, steps)
-    apply_plan(
-        client, topology, steps, user=config.ch_user, password=config.ch_password
-    )
+    # Dictionaries authenticate through the node-local named collection: no
+    # credential is passed into (or emitted by) the replicated DDL.
+    apply_plan(client, topology, steps)
     verify_columns(client, topology, steps)
     created = tuple(name for name in source.tables if name not in existing)
     return created, added, ClusterCDCResult(tuple(core.DEPENDENT))
@@ -187,7 +212,12 @@ def apply_cdc(client, source, *, config, pg):
 def check_cdc(client, source, *, config):
     topology = ClusterTopology.from_env(config.destination.database)
     steps = cdc_plan(source, topology, include_usage_schema=config.include_usage_schema)
-    preflight(client, topology)
+    preflight(
+        client,
+        topology,
+        principals=[_cdc_principal(config)],
+        connect=_cdc_sessions(config),
+    )
     verify(client, topology, steps)
     verify_columns(client, topology, steps)
 
@@ -206,7 +236,31 @@ def add_column(client, table, column, data_type, *, database=None):
         )
 
 
-def apply_observed_catalog(client, *, database, writer_password, reader_password):
+def salted_sha256_auth(password, salt=None):
+    """``IDENTIFIED`` clause carrying only a salted SHA-256 digest.
+
+    ON CLUSTER DDL (including substituted query parameters) is stored in the
+    Keeper DDL queue. Sending ``sha256_hash`` with a random salt means the
+    plaintext password never enters replicated DDL; ClickHouse verifies
+    ``sha256(password || salt)``.
+    """
+    import secrets
+
+    salt = salt or secrets.token_hex(16)
+    if not salt.isalnum():
+        raise ValueError("salt must be alphanumeric")
+    digest = hashlib.sha256((password + salt).encode()).hexdigest()
+    return f"IDENTIFIED WITH sha256_hash BY '{digest}' SALT '{salt}' HOST ANY"
+
+
+def apply_observed_catalog(
+    client, *, database, writer_password, reader_password, connect=None
+):
+    """Provision the observed-attribute catalog and its two logins.
+
+    ``connect`` opens a session as a catalog principal; after provisioning each
+    one is validated against its required profile on its own session.
+    """
     from pathlib import Path
 
     from .apply_schema_rewriter import split_statements
@@ -223,15 +277,15 @@ def apply_observed_catalog(client, *, database, writer_password, reader_password
         ("observed_catalog_writer", writer_password, ""),
         ("observed_catalog_reader", reader_password, " SETTINGS readonly=2"),
     ):
-        auth = "IDENTIFIED WITH sha256_password BY {password:String} HOST ANY"
+        if not password:
+            raise core.BootstrapError(f"{user}: a non-empty password is required")
+        auth = salted_sha256_auth(password)
         client.command(
             f"CREATE USER IF NOT EXISTS {user} {topology.on_cluster} {auth}",
-            parameters={"password": password},
             settings=DDL_SETTINGS,
         )
         client.command(
             f"ALTER USER {user} {topology.on_cluster} {auth}{readonly}",
-            parameters={"password": password},
             settings=DDL_SETTINGS,
         )
         privileges = "SELECT" if readonly else "SELECT, INSERT"
@@ -253,3 +307,17 @@ def apply_observed_catalog(client, *, database, writer_password, reader_password
                     f"GRANT {topology.on_cluster} SELECT ON {metadata} TO {user}",
                     settings=DDL_SETTINGS,
                 )
+    validate_principals(
+        client,
+        topology,
+        [
+            Principal(
+                "catalog-writer",
+                "observed_catalog_writer",
+                writer_password,
+                writes=True,
+            ),
+            Principal("catalog-reader", "observed_catalog_reader", reader_password),
+        ],
+        connect,
+    )

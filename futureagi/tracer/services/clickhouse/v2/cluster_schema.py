@@ -14,7 +14,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .apply_schema_rewriter import rewrite_for_replicated, split_statements
+from .apply_schema_rewriter import (
+    _clickhouse_sources,
+    _source_pairs,
+    rewrite_for_replicated,
+    split_statements,
+)
+from .cluster_runtime import cluster_enabled as _runtime_cluster_enabled
+from .cluster_runtime import read_consistency_settings
 from .schema_topology import SchemaTopology
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
@@ -63,6 +70,30 @@ QUERY_SETTINGS = {
     "max_parallel_replicas": 1,
     "skip_unavailable_shards": 0,
 }
+
+#: Config-defined named collection that holds the dictionary source credentials
+#: on every node (``from_env`` password). Replicated DDL never carries them.
+DEFAULT_DICTIONARY_COLLECTION = "futureagi_dictionary_source"
+# Connection keys a cluster dictionary DDL must not carry: credentials/endpoint
+# come only from the node-local named collection.
+_SOURCE_CONNECTION_KEYS = frozenset(
+    {"user", "username", "password", "host", "hostname", "port", "secure", "name"}
+)
+
+
+def read_settings(env=None):
+    """Global read semantics plus the replica-staleness bound (Distributed reads)."""
+    return {**QUERY_SETTINGS, **read_consistency_settings(env)}
+
+
+def dictionary_collection(env=None):
+    env = os.environ if env is None else env
+    name = env.get("CH_CLUSTER_DICTIONARY_COLLECTION", DEFAULT_DICTIONARY_COLLECTION)
+    if not _IDENTIFIER.fullmatch(name):
+        raise ClusterSchemaError(
+            "dictionary named collection must be a plain identifier"
+        )
+    return name
 
 
 class ClusterSchemaError(ValueError):
@@ -127,8 +158,31 @@ class ClusterTopology:
 
 
 def cluster_enabled(env=None):
-    env = os.environ if env is None else env
-    return env.get("CH_CLUSTER_ENABLED", "false").lower() in {"1", "true", "yes"}
+    return _runtime_cluster_enabled(env)
+
+
+def with_dictionary_collection(sql, collection):
+    """Bind every ``SOURCE(CLICKHOUSE(...))`` to a node-local named collection.
+
+    Executed (not checksummed) form of a packaged dictionary step. The text that
+    enters the Keeper DDL queue names the collection; the user/password live in
+    each node's server config. A source that already carries connection keys is
+    refused rather than forwarded through ON CLUSTER.
+    """
+    if not _IDENTIFIER.fullmatch(collection or ""):
+        raise ClusterSchemaError(
+            "dictionary named collection must be a plain identifier"
+        )
+    sources = _clickhouse_sources(sql)
+    for start, _end, arguments in reversed(sources):
+        keys = {pair[0] for pair in _source_pairs(arguments)}
+        if keys & _SOURCE_CONNECTION_KEYS:
+            raise ClusterSchemaError(
+                "cluster dictionary DDL must not carry connection credentials; "
+                "they belong to the node-local named collection"
+            )
+        sql = sql[:start] + f"NAME {collection} " + sql[start:]
+    return sql
 
 
 @dataclass(frozen=True)

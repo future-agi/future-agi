@@ -84,6 +84,7 @@ from tracer.services.clickhouse.oss_cdc_source import (
     SourceTable,
     inspect_source,
 )
+from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
 from tracer.services.clickhouse.v2.cluster_schema import cluster_enabled
 
 if TYPE_CHECKING:
@@ -769,12 +770,18 @@ def _copy(pg, ch, spec: TableSpec, sql: str, params, version: int, *, historical
                 found.add(last)
             count += len(rows)
             if size >= FLUSH_BYTES:
-                ch.insert(
-                    spec.name, block, column_names=names, column_type_names=type_names
+                durable_insert(
+                    ch,
+                    spec.name,
+                    block,
+                    column_names=names,
+                    column_type_names=type_names,
                 )
                 block, size = [], 0
     if block:
-        ch.insert(spec.name, block, column_names=names, column_type_names=type_names)
+        durable_insert(
+            ch, spec.name, block, column_names=names, column_type_names=type_names
+        )
     return count, found, last
 
 
@@ -809,7 +816,8 @@ def apply_keys(
         )
         gone = [k for k in chunk if k not in found]
         if gone:
-            ch.insert(
+            durable_insert(
+                ch,
                 spec.name,
                 [[k, 1, version, *((EPOCH,) if historical else ())] for k in gone],
                 column_names=names,

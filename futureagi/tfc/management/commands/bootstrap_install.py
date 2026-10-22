@@ -305,11 +305,16 @@ def property_catalog(log: Callable[[str], None], env=None) -> None:
     from tracer.services.clickhouse.v2.cluster_schema import cluster_enabled
 
     if cluster_enabled(env):
+        from tracer.services.clickhouse.v2.cluster_apply import http_session_factory
         from tracer.services.clickhouse.v2.cluster_cdc import apply_observed_catalog
 
         try:
             apply_observed_catalog(
-                admin, database=target, writer_password=writer, reader_password=reader
+                admin,
+                database=target,
+                writer_password=writer,
+                reader_password=reader,
+                connect=http_session_factory(connect["host"], connect["port"]),
             )
         finally:
             admin.close()
