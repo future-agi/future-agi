@@ -146,6 +146,23 @@ def databases():
             target.close()
 
 
+@pytest.fixture
+def target_database():
+    """One bootstrapped database, no source and no seed.
+
+    The replacement proof needs only the target's identity tables. Bootstrapping
+    and seeding an unused source costs the shared single-node server more than
+    its memory ceiling leaves free (each seeded spans INSERT drives 7
+    projections, 27 skip indexes and 3 MVs).
+    """
+    with _ch_test_owned_database(PREFIX + "dst_") as target_db:
+        target = _bootstrap(target_db)
+        try:
+            yield target, target_db
+        finally:
+            target.close()
+
+
 def _plan(source, target, source_db, target_db, **kwargs):
     steps = native_plan(ClusterTopology(target_db, "unused_cluster", "/unused"))
     return migrate.build_plan(
@@ -496,12 +513,12 @@ def _create_eval_logger(client):
     client.command(create.rstrip(";"))
 
 
-def test_acceptance_replacement_statements_run_on_the_pinned_server(databases):
+def test_acceptance_replacement_statements_run_on_the_pinned_server(target_database):
     """The hosted RMT-replacement proof's generated SQL, on every real single-node
     ReplacingMergeTree identity table (including the nullable-key-enabled eval
     logger, created from the cluster baseline)."""
     acceptance = _acceptance()
-    _, target, _, target_db = databases
+    target, target_db = target_database
     _create_eval_logger(target)
     tables = target.query(
         "SELECT name, engine_full, sorting_key FROM system.tables WHERE database = %(db)s "
