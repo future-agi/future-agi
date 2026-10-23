@@ -285,6 +285,8 @@ def run(directory, allow_faults, application=False):
             NATIVE_IDENTITY_TABLES | set(application_evidence.get("cdc_tables", ())),
         )
     )
+    applied = plan + upgrades
+    evidence.update(prove_health_baseline(admin, topology, applied))
     (directory / "evidence.json").write_text(json.dumps(evidence, indent=2))
     if not allow_faults:
         print(
@@ -296,6 +298,8 @@ def run(directory, allow_faults, application=False):
         subprocess.run(compose + ["stop", "ch11"], check=True)
         stopped.append("ch11")
         survivor = clients[1]
+        # Runtime detection, timed from the stop: node and replica loss.
+        evidence.update(prove_health_detects_replica_loss(survivor, topology, (1, 1)))
         scope = {"project": project}
         assert (
             survivor.query(
@@ -377,6 +381,7 @@ def run(directory, allow_faults, application=False):
         )
         assert found == 90
         evidence.update(prove_recovery_convergence(clients, fault_row[0], project))
+        evidence.update(prove_health_after_recovery(clients[0], topology, applied))
         evidence.update(
             replica_loss=True,
             strict_quorum_refused_unsafe_ack=True,
@@ -672,6 +677,98 @@ def prove_rmt_replacement(admin, required=NATIVE_IDENTITY_TABLES):
     assert not missing, f"identity tables without a replacement proof: {missing}"
     print(f"PASS ReplacingMergeTree replacement on {len(proven)} identity tables")
     return {"rmt_replacement_all_identity_tables": True, "rmt_replacement_tables": proven}
+
+
+# The hosted runner's own disk is not a cluster property: its free-space
+# warnings are recorded, never waived when critical.
+ENVIRONMENT_CONDITIONS = frozenset({"disk_free"})
+
+
+def health_report(client, topology, steps=None, sample_seconds=1.0):
+    from tracer.services.clickhouse.v2.cluster_health import check_health
+
+    return check_health(client, topology, steps=steps, sample_seconds=sample_seconds)
+
+
+def health_problems(report):
+    """Why ``report`` is not healthy (empty list = healthy, every condition checked)."""
+    problems = [
+        f"{c} not checked" for c, state in report.conditions.items() if state == "not_checked"
+    ]
+    problems += [
+        f"{f.severity} {f.condition}: {f.subject}: {f.detail}"
+        for f in report.findings
+        if f.severity == "critical" or f.condition not in ENVIRONMENT_CONDITIONS
+    ]
+    return problems
+
+
+def wait_for_health(probe, accept, deadline_s, interval_s=2.0, clock=time.monotonic, sleep=time.sleep):
+    """Poll ``probe()`` until ``accept(report)`` is empty; (report, seconds) or raise."""
+    start = clock()
+    while True:
+        report = probe()
+        problems = accept(report)
+        if not problems:
+            return report, round(clock() - start, 3)
+        if clock() - start >= deadline_s:
+            raise AssertionError(f"health not reached in {deadline_s} s: {problems}")
+        sleep(interval_s)
+
+
+def prove_health_baseline(client, topology, steps, deadline_s=120, **wait):
+    """ch25_cluster_health's library reports every condition ok on the fresh cluster."""
+    report, seconds = wait_for_health(
+        lambda: health_report(client, topology, steps), health_problems, deadline_s, **wait
+    )
+    print(f"PASS cluster health baseline: all {len(report.conditions)} conditions checked, healthy after {seconds} s")
+    return {"cluster_health_baseline": True, "health_baseline_seconds": seconds}
+
+
+def prove_health_detects_replica_loss(survivor, topology, stopped, deadline_s=60, **wait):
+    """With ``stopped`` = (shard, replica) down, health reports it within ``deadline_s``."""
+    shard, replica = stopped
+
+    def detected(report):
+        names = {(f.condition, f.severity, f.subject.split(" (")[0]) for f in report.findings}
+        missing = []
+        if ("node_unreachable", "critical", f"shard {shard} replica {replica}") not in names:
+            missing.append("node_unreachable")
+        if not any(
+            c == "replica_inactive" and s == "critical" and subject.startswith(f"shard {shard} ")
+            for c, s, subject in names
+        ):
+            missing.append("replica_inactive")
+        return missing
+
+    # No counter sampling: every fan-out query already pays the stopped
+    # node's connection timeout, and detection needs only the two findings.
+    report, seconds = wait_for_health(
+        lambda: health_report(survivor, topology, sample_seconds=0), detected, deadline_s, **wait
+    )
+    conditions = sorted({f.condition for f in report.findings if f.severity == "critical"})
+    print(f"PASS cluster health detected the stopped replica in {seconds} s: {conditions}")
+    return {
+        "health_detected_replica_loss": True,
+        "health_detection_seconds": seconds,
+        "health_detection_conditions": conditions,
+    }
+
+
+def prove_health_after_recovery(client, topology, steps, deadline_s=180, **wait):
+    """After the replica returns, every condition is checked and healthy again."""
+    report, seconds = wait_for_health(
+        lambda: health_report(client, topology, steps), health_problems, deadline_s, **wait
+    )
+    print(f"PASS cluster health after recovery: healthy after {seconds} s")
+    return {
+        "cluster_health_after_recovery": True,
+        "health_recovery_seconds": seconds,
+        "health_conditions": dict(report.conditions),
+        "health_environment_findings": [
+            f"{f.severity} {f.condition}: {f.subject}: {f.detail}" for f in report.findings
+        ],
+    }
 
 
 def prove_recovery_convergence(clients, quorum_one_id, project):

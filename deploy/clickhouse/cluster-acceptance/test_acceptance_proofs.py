@@ -276,11 +276,218 @@ class ProofHelperTests(unittest.TestCase):
             "replica_loss",
             "strict_quorum_refused_unsafe_ack",
             "explicit_availability_mode",
+            # runtime health (ch25_cluster_health library)
+            "cluster_health_baseline",
+            "health_detected_replica_loss",
+            "cluster_health_after_recovery",
         ):
             self.assertIn(f"'{flag}'", workflow, flag)
         # Every native identity table and every CDC mirror must be proven.
         self.assertIn("NATIVE_IDENTITY_TABLES", workflow)
         self.assertIn("evidence['cdc_tables']", workflow)
+        self.assertIn("evidence['health_detection_seconds'] <= 60", workflow)
+
+
+# ---------------------------------------------------------------------------
+# Runtime health proofs against a fake 3x2 that answers the REAL health SQL.
+# Needs the backend import root (the hosted job runs this file with the
+# backend venv); the health library itself is imported, not mocked.
+# ---------------------------------------------------------------------------
+
+sys.path.insert(0, str(HERE.parents[2] / "futureagi"))
+
+
+class FakeHealthCluster:
+    """A 3x2 'acceptance' cluster answering the exact health statements.
+
+    ``down`` holds stopped (shard, replica) slots: they never answer
+    clusterAllReplicas and their shard peers report one inactive replica.
+    ``readonly_polls`` keeps one replica read-only for that many polls.
+    """
+
+    def __init__(self, down=(), readonly_polls=0, disk_free_pct=50):
+        from tracer.services.clickhouse.v2 import cluster_health
+
+        self.health = cluster_health
+        self.statements = {sql: name for name, sql in cluster_health._sql("acceptance").items()}
+        self.down, self.readonly_polls, self.disk = set(down), readonly_polls, disk_free_pct
+        self.settings = []
+        self.polls = 0
+
+    def hosts(self):
+        return [
+            (f"ch{s}{r}", s, r)
+            for s in (1, 2, 3)
+            for r in (1, 2)
+            if (s, r) not in self.down
+        ]
+
+    def query(self, sql, parameters=None, settings=None):
+        self.settings.append(settings)
+        if "cluster_schema_versions" in sql:
+            return _Result([["identity", "v1/spans_local", "sum"]])
+        section = self.statements.get(sql)
+        if section is None:
+            raise AssertionError(f"unexpected health statement: {sql}")
+        if section == "expected":
+            self.polls += 1
+            return _Result([[s, r, f"ch{s}{r}", 0] for s in (1, 2, 3) for r in (1, 2)])
+        up = self.hosts()
+        rows = {
+            "answered": [[h, s, r, "25.3.14.14", "UTC", 60] for h, s, r in up],
+            "parts": [[h, "spans_local", 3, 2, 30, 4096] for h, _, _ in up],
+            "merge_tree_settings": [
+                [h, name, value]
+                for h, _, _ in up
+                for name, value in (("parts_to_delay_insert", "1000"), ("parts_to_throw_insert", "3000"))
+            ],
+            "replicas": [
+                [
+                    h,
+                    "spans_local",
+                    int(self.polls <= self.readonly_polls and (s, r) == (2, 1)),
+                    0,
+                    0,
+                    0,
+                    0,
+                    2,
+                    2 - sum((s, peer) in self.down for peer in (1, 2)),
+                    0,
+                ]
+                for h, s, r in up
+            ],
+            "keeper": [[h, "default", 0] for h, _, _ in up],
+            "keeper_read": [[4]],
+            "events": [],
+            "metrics": [[h, 0] for h, _, _ in up],
+            "distribution": [],
+            "ddl": [],
+            "disks": [[h, "default", self.disk, 100] for h, _, _ in up],
+            "routing": [
+                [
+                    "spans",
+                    (
+                        "Distributed('acceptance', 'acceptance_v1', 'spans_local', "
+                        "cityHash64(project_id, trace_id))"
+                    ),
+                ]
+            ],
+        }
+        return _Result(rows[section])
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class HealthProofTests(unittest.TestCase):
+    def setUp(self):
+        from unittest import mock
+
+        from tracer.services.clickhouse.v2 import cluster_apply, cluster_health
+
+        self.topology = type(
+            "Topology",
+            (),
+            {
+                "database": "acceptance_v1",
+                "cluster": "acceptance",
+                "shards": 3,
+                "replicas": 2,
+                "identity": "identity",
+            },
+        )()
+        step = type("Step", (), {"key": "v1/spans_local", "checksum": "sum"})()
+        self.steps = [step]
+        # The live engine verifier is proven elsewhere; here it passes.
+        patches = [
+            mock.patch.object(cluster_apply, "verify", lambda *a, **k: None),
+            # No 1 s counter sampling in unit tests (real check_health otherwise).
+            mock.patch.object(
+                acceptance,
+                "health_report",
+                lambda client, topology, steps=None, sample_seconds=0: cluster_health.check_health(
+                    client, topology, steps=steps, sample_seconds=0
+                ),
+            ),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.clock = _Clock()
+        self.wait = {"clock": self.clock, "sleep": self.clock.sleep, "interval_s": 2}
+
+    def test_baseline_and_recovery_require_every_condition_healthy(self):
+        cluster = FakeHealthCluster()
+        self.assertEqual(
+            acceptance.prove_health_baseline(cluster, self.topology, self.steps, **self.wait),
+            {"cluster_health_baseline": True, "health_baseline_seconds": 0.0},
+        )
+        evidence = acceptance.prove_health_after_recovery(
+            cluster, self.topology, self.steps, **self.wait
+        )
+        self.assertTrue(evidence["cluster_health_after_recovery"])
+        self.assertEqual(set(evidence["health_conditions"].values()), {"ok"})
+        # Read-only statements only, unreachable nodes skipped (not fatal).
+        self.assertTrue(all(s["readonly"] == 2 for s in cluster.settings))
+
+    def test_recovery_waits_for_a_transient_readonly_replica(self):
+        cluster = FakeHealthCluster(readonly_polls=3)
+        evidence = acceptance.prove_health_after_recovery(
+            cluster, self.topology, self.steps, **self.wait
+        )
+        self.assertEqual(evidence["health_recovery_seconds"], 6.0)  # three 2 s polls
+
+    def test_recovery_fails_while_a_problem_persists(self):
+        for cluster in (
+            FakeHealthCluster(readonly_polls=10**6),  # replica never leaves read-only
+            FakeHealthCluster(down={(1, 1)}),  # replica never returns
+            FakeHealthCluster(disk_free_pct=5),  # critical disk is never waived
+        ):
+            with self.assertRaises(AssertionError):
+                acceptance.prove_health_after_recovery(
+                    cluster, self.topology, self.steps, deadline_s=10, **self.wait
+                )
+
+    def test_an_unchecked_condition_is_not_healthy(self):
+        with self.assertRaisesRegex(AssertionError, "schema_drift not checked"):
+            acceptance.prove_health_after_recovery(
+                FakeHealthCluster(), self.topology, None, deadline_s=0, **self.wait
+            )
+
+    def test_runner_disk_warnings_are_recorded_not_waived_silently(self):
+        evidence = acceptance.prove_health_after_recovery(
+            FakeHealthCluster(disk_free_pct=15), self.topology, self.steps, **self.wait
+        )
+        self.assertEqual(evidence["health_conditions"]["disk_free"], "warning")
+        self.assertEqual(len(evidence["health_environment_findings"]), 6)
+
+    def test_replica_loss_is_detected_and_timed(self):
+        cluster = FakeHealthCluster(down={(1, 1)})
+        evidence = acceptance.prove_health_detects_replica_loss(
+            cluster, self.topology, (1, 1), **self.wait
+        )
+        self.assertTrue(evidence["health_detected_replica_loss"])
+        self.assertEqual(evidence["health_detection_seconds"], 0.0)
+        self.assertIn("node_unreachable", evidence["health_detection_conditions"])
+        self.assertIn("replica_inactive", evidence["health_detection_conditions"])
+
+    def test_detection_does_not_pass_on_a_healthy_or_wrong_shard(self):
+        for cluster, stopped in (
+            (FakeHealthCluster(), (1, 1)),  # nothing is down
+            (FakeHealthCluster(down={(2, 1)}), (1, 1)),  # another node is down
+        ):
+            with self.assertRaises(AssertionError):
+                acceptance.prove_health_detects_replica_loss(
+                    cluster, self.topology, stopped, deadline_s=6, **self.wait
+                )
 
 
 if __name__ == "__main__":
