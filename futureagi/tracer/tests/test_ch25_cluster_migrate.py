@@ -390,3 +390,89 @@ def test_server_supplied_fragments_that_cannot_be_inlined_are_refused(
             client, client, "src", "dst", "end_user_id_remap", mv_sources=set()
         )
     assert all("system." in sql for sql in sent)
+
+
+def _cluster_source(local_engine_full, routes_to="'src', 'end_user_id_remap_local'"):
+    """A cluster source: the logical table is Distributed over its *_local table."""
+    columns = [("old_id", "UUID"), ("new_id", "UUID"), ("version", "DateTime64(6)")]
+    sent = []
+
+    def query(sql, parameters=None, settings=None):
+        sent.append((sql, dict(parameters or {}), dict(settings or {})))
+        if "FROM system.tables" in sql and parameters["t"] == "end_user_id_remap":
+            return SimpleNamespace(
+                result_rows=[
+                    (
+                        "Distributed",
+                        f"Distributed('old', {routes_to}, cityHash64(old_id))",
+                        "",
+                    )
+                ]
+            )
+        if "FROM system.tables" in sql:
+            return SimpleNamespace(
+                result_rows=[
+                    (
+                        local_engine_full.split("(")[0],
+                        local_engine_full,
+                        "old_id",
+                    )
+                ]
+            )
+        if "FROM system.columns" in sql:
+            return SimpleNamespace(result_rows=columns)
+        raise AssertionError(f"unexpected statement: {sql}")
+
+    return SimpleNamespace(query=query), sent
+
+
+def test_a_cluster_source_is_inspected_through_its_physical_table():
+    """Resharding: the old cluster's logical tables are the source."""
+    client, sent = _cluster_source(
+        "ReplicatedReplacingMergeTree('/old/src/{shard}/end_user_id_remap_local', "
+        "'{replica}', version) ORDER BY old_id"
+    )
+    source = migrate.ReadOnlySource(client)
+    spec = migrate.inspect_table(
+        source, client, "src", "dst", "end_user_id_remap", mv_sources=set()
+    )
+    assert (spec.mode, spec.version, spec.sorting_key) == (
+        "latest",
+        "version",
+        "old_id",
+    )
+    assert spec.name == "end_user_id_remap"  # rows are read through the logical table
+    tables = [p["t"] for sql, p, _ in sent if "FROM system.tables" in sql]
+    assert tables == ["end_user_id_remap", "end_user_id_remap_local"]
+    # Every source statement fails closed on an unavailable shard.
+    for _sql, _, settings in sent:
+        if settings:
+            assert settings["skip_unavailable_shards"] == 0
+            assert settings["readonly"] == 2
+
+
+@pytest.mark.parametrize(
+    "routes_to,error",
+    [
+        ("'other_db', 'end_user_id_remap_local'", "routes to other_db"),
+        ("'src', 'traces_local'", "routes to src.traces_local"),
+    ],
+)
+def test_a_distributed_source_routing_elsewhere_is_refused(routes_to, error):
+    client, _ = _cluster_source(
+        "ReplacingMergeTree(version) ORDER BY old_id", routes_to=routes_to
+    )
+    with pytest.raises(migrate.MigrationError, match=error):
+        migrate.inspect_table(
+            client, client, "src", "dst", "end_user_id_remap", mv_sources=set()
+        )
+
+
+def test_a_distributed_source_without_its_physical_table_is_refused():
+    client, _ = _cluster_source(
+        "Distributed('old', 'src', 'x', rand())"  # *_local is not a storage table
+    )
+    with pytest.raises(migrate.MigrationError, match="physical source table"):
+        migrate.inspect_table(
+            client, client, "src", "dst", "end_user_id_remap", mv_sources=set()
+        )

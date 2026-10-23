@@ -759,3 +759,76 @@ def test_cutover_health_counts_a_real_pending_distributed_file():
     assert files == 1  # not vacuous: the server really holds one file
     assert pending == ["1 pending Distributed background file(s)"]
     assert discarded == []
+
+
+def test_a_cluster_source_is_copied_through_its_distributed_table(tmp_path):
+    """Resharding path: the source is a cluster database's logical Distributed
+    table over a ReplicatedReplacingMergeTree *_local (the pinned server's
+    one-node ``default`` cluster); the target is a fresh database. The newest
+    version of every identity is copied once and reconciles."""
+    remap = "(old_id UUID, new_id UUID, version DateTime64(6, 'UTC'))"
+    olds = [str(uuid.uuid4()) for _ in range(3)]
+    with (
+        _ch_test_owned_database(PREFIX + "csrc_") as source_db,
+        _ch_test_owned_database(PREFIX + "cdst_") as target_db,
+    ):
+        client = _open_ch_test_http_client()
+        try:
+            client.command(
+                f"CREATE TABLE {source_db}.end_user_id_remap_local {remap} ENGINE = "
+                "ReplicatedReplacingMergeTree("
+                f"'/test_urgent_cluster_beyond/{source_db}/end_user_id_remap_local', "
+                "'r1', version) ORDER BY old_id"
+            )
+            client.command(
+                f"CREATE TABLE {source_db}.end_user_id_remap AS "
+                f"{source_db}.end_user_id_remap_local ENGINE = Distributed("
+                f"'default', '{source_db}', 'end_user_id_remap_local', cityHash64(old_id))"
+            )
+            client.command(
+                f"CREATE TABLE {target_db}.end_user_id_remap {remap} "
+                "ENGINE = ReplacingMergeTree(version) ORDER BY old_id"
+            )
+            rows = [[old, str(uuid.uuid4()), DAY] for old in olds]
+            newer = [olds[0], str(uuid.uuid4()), DAY + timedelta(hours=1)]
+            client.insert(
+                f"{source_db}.end_user_id_remap_local",
+                [*rows, newer],
+                column_names=["old_id", "new_id", "version"],
+            )
+            reader = migrate.ReadOnlySource(client)
+            plan = migrate.build_plan(
+                reader,
+                client,
+                steps=native_plan(
+                    ClusterTopology(target_db, "unused_cluster", "/unused")
+                ),
+                source_database=source_db,
+                target_database=target_db,
+                tables=["end_user_id_remap"],
+            )
+            spec = plan.tables["end_user_id_remap"]
+            checkpoint = migrate.Checkpoint(tmp_path / "c.jsonl", plan.identity)
+            stats = migrate.backfill(
+                reader, client, plan, checkpoint, log=lambda _: None
+            )
+            results = migrate.reconcile(reader, client, plan)
+            copied = client.query(
+                f"SELECT toString(old_id), toString(new_id) FROM {target_db}.end_user_id_remap "
+                "ORDER BY toString(old_id)"
+            ).result_rows
+        finally:
+            client.close()
+    # The engine/version/key came from the physical *_local table ...
+    assert (spec.mode, spec.version, spec.sorting_key) == (
+        "latest",
+        "version",
+        "old_id",
+    )
+    assert stats["inserted_chunks"] >= 1
+    assert results and all(equal for *_, equal in results), results
+    expected = sorted([(newer[0], newer[1]), *[(r[0], r[1]) for r in rows[1:]]])
+    assert copied == expected  # one row per identity: the newest version
+    # ... while every data statement read the logical (all-shard) table.
+    data = [s for s in reader.statements if "system." not in s]
+    assert data and all(f"{source_db}.`end_user_id_remap`" in s for s in data)

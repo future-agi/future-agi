@@ -1,8 +1,10 @@
 """Bounded, non-destructive migration of native v2 tables into a new database.
 
 ``ch25_cluster_migrate`` drives this module. The source is an existing
-(single-node) database; the target is the new cluster database provisioned by
-``ch25_cluster_schema``. Design, in order of the guarantees it gives:
+single-node database, or an existing cluster database read through its logical
+Distributed tables (a topology change: resharding into a new database); the
+target is the new cluster database provisioned by ``ch25_cluster_schema``.
+Design, in order of the guarantees it gives:
 
 * Non-destructive. Every source statement is a SELECT, checked client-side and
   sent with ``readonly=2`` so the server refuses anything else. Nothing here
@@ -46,7 +48,13 @@ from pathlib import Path
 from .cluster_runtime import ClusterModeError, durable_raw_insert
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
-_SOURCE_SETTINGS = {"readonly": 2, "session_timezone": "UTC"}
+# skip_unavailable_shards=0: a cluster source with a shard down must fail the
+# statement, never copy or reconcile a partial (silently smaller) answer.
+_SOURCE_SETTINGS = {
+    "readonly": 2,
+    "session_timezone": "UTC",
+    "skip_unavailable_shards": 0,
+}
 _READ_SETTINGS = {"session_timezone": "UTC"}
 
 #: Reviewed per-table windowing: (project column, time column). Both must be
@@ -286,6 +294,34 @@ def _columns(client, database, table):
     ]
 
 
+def _distributed_source(source, source_db, name, engine_full):
+    """A cluster source (resharding): engine, engine_full, sorting key of the
+    physical table its logical Distributed table routes to.
+
+    Rows are still read through the logical table (every shard, one replica
+    each). Immutable routing keeps every version of an identity on one shard,
+    so ``LIMIT 1 BY`` and ``FINAL`` stay exact per identity.
+    """
+    arguments = [a.strip("'`") for a in engine_arguments(engine_full)]
+    if len(arguments) < 4:
+        raise MigrationError(
+            f"{name}: a Distributed source must declare a sharding key"
+        )
+    if arguments[1] != source_db or arguments[2] != f"{name}_local":
+        raise MigrationError(
+            f"{name}: Distributed source routes to {arguments[1]}.{arguments[2]}, "
+            f"not {source_db}.{name}_local"
+        )
+    rows = source.query(
+        "SELECT engine, engine_full, sorting_key FROM system.tables "
+        "WHERE database = %(db)s AND name = %(t)s",
+        parameters={"db": source_db, "t": f"{name}_local"},
+    ).result_rows
+    if not rows or rows[0][0] == "Distributed":
+        raise MigrationError(f"{name}: physical source table {name}_local is missing")
+    return rows[0]
+
+
 def inspect_table(
     source, target, source_db, target_db, name, *, mv_sources
 ) -> TableSpec:
@@ -297,6 +333,10 @@ def inspect_table(
     if not rows:
         raise MigrationError(f"{name}: missing in the source database")
     engine, engine_full, sorting_key = rows[0]
+    if engine == "Distributed":
+        engine, engine_full, sorting_key = _distributed_source(
+            source, source_db, name, engine_full
+        )
     if not sorting_key:
         raise MigrationError(f"{name}: source table has no sorting key")
     # The sorting key and column names come from the server and are inlined

@@ -106,6 +106,7 @@ INVENTORY = {
         "ReadOnlySource.query: self._client.query(sql)": SOURCE,
         "ReadOnlySource.raw_query: self._client.raw_query(sql)": SOURCE,
         "_columns: client.query": READ,
+        "_distributed_source: source.query": SOURCE,
         "inspect_table: source.query": SOURCE,
         "build_plan: source.query": SOURCE,
         "fingerprint: client.query": READ,
