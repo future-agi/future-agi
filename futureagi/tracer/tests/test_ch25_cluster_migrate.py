@@ -329,3 +329,45 @@ def test_bucketed_window_sql_survives_client_side_parameter_binding():
     assert parameters and "modulo(cityHash64(" in sql
     bound = finalize_query(sql, parameters)
     assert "= 1" in bound and "'p'" in bound
+
+
+@pytest.mark.parametrize(
+    "sorting_key,column",
+    [
+        # A modulo key is reported by the server as ``a % 4``; inlined into a
+        # bound statement it would raise inside the client's %-formatting.
+        ("old_id % 4", "new_id"),
+        ("old_id", "weird%name"),
+        ("old_id", "back`tick"),
+    ],
+)
+def test_server_supplied_fragments_that_cannot_be_inlined_are_refused(
+    sorting_key, column
+):
+    # end_user_id_remap has no window columns: without the guard the spec is
+    # returned and the first bound copy/fingerprint statement would break.
+    columns = [("old_id", "UUID"), (column, "UUID"), ("_version", "UInt64")]
+    sent = []
+
+    def query(sql, parameters=None, settings=None):
+        sent.append(sql)
+        if "FROM system.tables" in sql:
+            return SimpleNamespace(
+                result_rows=[
+                    (
+                        "ReplacingMergeTree",
+                        f"ReplacingMergeTree(_version) ORDER BY ({sorting_key})",
+                        sorting_key,
+                    )
+                ]
+            )
+        if "FROM system.columns" in sql:
+            return SimpleNamespace(result_rows=columns)
+        raise AssertionError(f"no data statement may be built: {sql}")
+
+    client = SimpleNamespace(query=query)
+    with pytest.raises(migrate.MigrationError, match="inlined|plain identifiers"):
+        migrate.inspect_table(
+            client, client, "src", "dst", "end_user_id_remap", mv_sources=set()
+        )
+    assert all("system." in sql for sql in sent)

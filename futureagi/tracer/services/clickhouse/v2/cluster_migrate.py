@@ -299,7 +299,20 @@ def inspect_table(
     engine, engine_full, sorting_key = rows[0]
     if not sorting_key:
         raise MigrationError(f"{name}: source table has no sorting key")
+    # The sorting key and column names come from the server and are inlined
+    # into parameterized statements, which the HTTP client binds with Python
+    # %-formatting: a modulo key (``a % 4``) would raise at bind time, a
+    # backtick would escape the column quoting. Refuse both before any SQL.
+    if "%" in sorting_key or ";" in sorting_key:
+        raise MigrationError(
+            f"{name}: sorting key {sorting_key!r} cannot be inlined into a bound statement"
+        )
     source_columns = _columns(source, source_db, name)
+    unsafe = sorted(c for c, _ in source_columns if not _IDENTIFIER.fullmatch(c))
+    if unsafe:
+        raise MigrationError(
+            f"{name}: column name(s) {', '.join(map(repr, unsafe))} are not plain identifiers"
+        )
     target_columns = _columns(target, target_db, name)
     if source_columns != target_columns:
         missing = sorted(set(source_columns) ^ set(target_columns))
