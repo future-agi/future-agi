@@ -59,12 +59,16 @@ def _bootstrap(database):
 
 
 def _seed(client, database):
+    # Explicit versions: the column default is now64-in-nanoseconds, so a
+    # defaulted original would be *newer* than the version-9 rename below.
     traces = [
-        [str(uuid.uuid4()), project, DAY + timedelta(days=d)]
+        [str(uuid.uuid4()), project, DAY + timedelta(days=d), 1]
         for project, d in ((P1, 0), (P1, 1), (P2, 0))
     ]
     client.insert(
-        f"{database}.traces", traces, column_names=["id", "project_id", "created_at"]
+        f"{database}.traces",
+        traces,
+        column_names=["id", "project_id", "created_at", "_version"],
     )
     # A newer version of the first trace (same identity): only it is copied.
     client.insert(
@@ -211,12 +215,11 @@ def test_copy_reconcile_and_rollups_regenerate_once(databases, tmp_path):
         ("span-3", 1, 0),
         ("span-4", 1, 0),
     ]
-    assert (
-        target.query(
-            f"SELECT name FROM {target_db}.traces WHERE _version = 9"
-        ).first_row[0]
-        == "renamed"
-    )
+    # Exactly one physical row per trace identity: the newest (renamed) one.
+    assert target.query(
+        f"SELECT count(), uniqExact(id), countIf(_version = 9), anyIf(name, _version = 9) "
+        f"FROM {target_db}.traces"
+    ).first_row == (3, 3, 1, "renamed")
     assert source_rollup == 6  # every inserted live version event on the source
     assert _rollup(target, target_db) == 4  # one per copied live identity
 
@@ -308,7 +311,7 @@ def test_partial_target_chunk_is_refused_and_reconcile_reports_it(databases, tmp
     start = DAY + timedelta(minutes=30)
     target.insert(
         f"{target_db}.spans",
-        [["target-only", P1, "t", SESSION, start, 1, 0, start, start]],
+        [["target-only", P1, str(uuid.uuid4()), SESSION, start, 1, 0, start, start]],
         column_names=SPAN_COLUMNS,
     )
     with pytest.raises(migrate.MigrationError, match="already holds part"):
@@ -446,7 +449,7 @@ def test_command_modes_end_to_end(databases, tmp_path, settings, monkeypatch):
     start = DAY + timedelta(minutes=45)
     target.insert(
         f"{target_db}.spans",
-        [["late", P1, "t", SESSION, start, 1, 0, start, start]],
+        [["late", P1, str(uuid.uuid4()), SESSION, start, 1, 0, start, start]],
         column_names=SPAN_COLUMNS,
     )
     with pytest.raises(CommandError, match="differ"):
@@ -560,3 +563,34 @@ def test_salted_digest_login_authenticates_with_the_plain_password():
     finally:
         admin.command(f"DROP USER IF EXISTS {name}")
         admin.close()
+
+
+def test_cutover_health_queries_run_on_the_pinned_server():
+    """--cutover-check's clusterAllReplicas / DDL-queue SQL on the real server's
+    single-node ``default`` cluster: a caught-up replicated table is healthy."""
+    with _ch_test_owned_database(PREFIX + "health_") as database:
+        client = _open_ch_test_http_client(database=database)
+        try:
+            client.command(
+                f"CREATE TABLE {database}.t (id UInt64) ENGINE = "
+                f"ReplicatedMergeTree('/test_urgent_cluster_health/{database}/t', 'r1') "
+                "ORDER BY id"
+            )
+            client.insert(f"{database}.t", [[1], [2]], column_names=["id"])
+            client.command(f"SYSTEM SYNC REPLICA {database}.t")
+            # Not vacuous: the replica check really sees this database's table.
+            (replicas,) = client.query(
+                "SELECT count() FROM clusterAllReplicas('default', system.replicas) "
+                "WHERE database = %(db)s",
+                parameters={"db": database},
+            ).first_row
+            problems = migrate.cluster_health(
+                client, ClusterTopology(database, "default", "/unused")
+            )
+        finally:
+            client.close()
+    assert replicas == 1
+    # The DDL queue is shared by everything on this server; the replica and
+    # Distributed-queue checks are scoped to this database and must be clean.
+    scoped = [p for p in problems if p.startswith("t on ") or "Distributed" in p]
+    assert scoped == [], problems
