@@ -45,7 +45,9 @@ def test_apply_cdc_adds_columns_in_the_destination_not_the_environment_database(
     for name in ("preflight", "verify", "verify_columns", "apply_plan"):
         monkeypatch.setattr(cluster_cdc, name, lambda *a, **k: None)
     reset = []
-    monkeypatch.setattr(outbox, "_reset_snapshots", lambda pg, tables: reset.append(tables))
+    monkeypatch.setattr(
+        outbox, "_reset_snapshots", lambda pg, tables: reset.append(tables)
+    )
     source = SimpleNamespace(
         tables={
             "tracer_eval_logger": SimpleNamespace(
@@ -62,7 +64,9 @@ def test_apply_cdc_adds_columns_in_the_destination_not_the_environment_database(
     )
     client = RecordingClient(database="default")  # the bootstrap connects to default
 
-    created, added, _ = cluster_cdc.apply_cdc(client, source, config=config, pg=object())
+    created, added, _ = cluster_cdc.apply_cdc(
+        client, source, config=config, pg=object()
+    )
 
     assert added == ["tracer_eval_logger.new_field"]
     assert reset, "the table must be re-snapshotted before the first ALTER"
@@ -73,13 +77,17 @@ def test_apply_cdc_adds_columns_in_the_destination_not_the_environment_database(
     assert not any(ENVIRONMENT in sql for sql in client.commands)
     # The pre-existing alias lookup must also use the destination, not the
     # administrative client's current database ("default").
-    lookup = next(item for item in client.queries if "engine = 'Distributed'" in item[0])
+    lookup = next(
+        item for item in client.queries if "engine = 'Distributed'" in item[0]
+    )
     assert lookup[1] == {"database": DESTINATION}
     assert "currentDatabase()" not in lookup[0]
     assert created == ()
 
 
-def test_apply_cdc_treats_a_table_in_another_database_as_absent(monkeypatch, cluster_env):
+def test_apply_cdc_treats_a_table_in_another_database_as_absent(
+    monkeypatch, cluster_env
+):
     """No Distributed alias in the destination: nothing may be altered there."""
     monkeypatch.setattr(cluster_cdc, "cdc_plan", lambda *a, **k: [])
     for name in ("preflight", "verify", "verify_columns", "apply_plan"):
@@ -99,7 +107,9 @@ def test_apply_cdc_treats_a_table_in_another_database_as_absent(monkeypatch, clu
         ch_password="unused",
     )
     client = RecordingClient(existing=())
-    created, added, _ = cluster_cdc.apply_cdc(client, source, config=config, pg=object())
+    created, added, _ = cluster_cdc.apply_cdc(
+        client, source, config=config, pg=object()
+    )
     assert client.commands == [] and added == []
     assert created == ("tracer_eval_logger",)
 
@@ -128,7 +138,7 @@ def test_runtime_drift_uses_the_drain_clients_database(monkeypatch, cluster_env)
     assert added == ["tracer_eval_logger.late_field"] and errors == {}
     assert len(client.commands) == 2
     assert all(
-        f"ALTER TABLE drain_database_c5.tracer_eval_logger" in sql
+        "ALTER TABLE drain_database_c5.tracer_eval_logger" in sql
         for sql in client.commands
     )
     assert not any(ENVIRONMENT in sql for sql in client.commands)
