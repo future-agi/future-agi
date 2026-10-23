@@ -270,7 +270,9 @@ def test_rollback_plan_is_read_only_and_names_target_only_writes(monkeypatch):
     )
     text = "\n".join(lines)
     assert "CH25 -> host=ch-old database=old_db" in text
-    assert "spans: 7 row(s)" in text and "--since 2026-10-01 00:00:00" in text
+    assert "'spans': 7" in text and "NOT a check for target-only writes" in text
+    assert "Do not switch" in text and "UNKNOWN / unsafe" in text
+    assert "--since" not in text and "no data needs to move back" not in text
     assert "executed no write, DROP, TRUNCATE or ALTER" in text
 
 

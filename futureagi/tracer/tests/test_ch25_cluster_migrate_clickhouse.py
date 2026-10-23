@@ -462,7 +462,8 @@ def test_command_modes_end_to_end(databases, tmp_path, settings, monkeypatch):
     )
     assert "window(s) equal" in run("--reconcile")
     rollback = run("--rollback-plan", "--watermark", "2030-01-01T00:00:00Z")
-    assert "No target rows after the watermark" in rollback
+    assert "UNKNOWN / unsafe" in rollback and "Do not switch" in rollback
+    assert "no data needs to move back" not in rollback
     start = DAY + timedelta(minutes=45)
     target.insert(
         f"{target_db}.spans",

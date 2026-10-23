@@ -188,6 +188,9 @@ class MigrationPlan:
     def identity(self) -> str:
         payload = json.dumps(
             {
+                # Old checkpoints sized buckets from physical versions. Never
+                # adopt those chunk keys under logical-row partitioning.
+                "partitioning": "logical-v2",
                 "source": self.source_database,
                 "target": self.target_database,
                 "window_hours": self.window_hours,
@@ -478,19 +481,23 @@ def fingerprint(client, spec, database, plan, window=None, bucket=None):
 
 
 def discover(source, plan: MigrationPlan, database=None):
-    """Windows (with physical row counts) present in ``database`` (the source)."""
+    """Windows over the exact logical rows copied, not transient physical versions.
+
+    With writers paused, ordinary RMT/aggregate merges must not resize hash
+    buckets between a completed chunk and restart. Use the same latest/FINAL
+    selection as fingerprint/copy (including tombstones).
+    """
     database = database or plan.source_database
     windows = []
     for name, spec in plan.tables.items():
-        clauses, parameters = _filters(spec, plan)
+        selection, parameters = _selection(spec, database, plan)
         group = []
         if spec.project_column:
             group.append(f"toString(`{spec.project_column}`)")
         if spec.time_column:
             group.append(_window_expr(spec, plan.window_hours))
         select = ", ".join(group + ["count()"])
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT {select} FROM {database}.`{name}`{where}"
+        sql = f"SELECT {select} FROM ({selection})"
         if group:
             sql += f" GROUP BY {', '.join(group)} ORDER BY {', '.join(group)}"
         for row in source.query(sql, parameters=parameters).result_rows:
@@ -551,6 +558,13 @@ def build_plan(
         _utc(until),
         excluded=excluded,
     )
+    if not source.query(
+        "SELECT name FROM system.databases WHERE name = %(db)s",
+        parameters={"db": source_database},
+    ).result_rows:
+        raise MigrationError(
+            "source database does not exist or is not visible to the source login"
+        )
     present = {
         row[0]
         for row in source.query(
@@ -558,9 +572,18 @@ def build_plan(
             parameters={"db": source_database},
         ).result_rows
     }
+    # A full migration requires the supported native baseline. Only optional
+    # catalogs/eval stores may be absent on older installs. Explicit --table
+    # selections must all exist: absence is never an empty table.
+    required = set(copy) if tables else set(_ORDER) | {"spans"}
+    missing = required - present
+    if missing:
+        raise MigrationError(
+            "required source table(s) missing: " + ", ".join(sorted(missing))
+        )
     for name in copy:
         if name not in present:
-            # Older single-node layouts never had it: nothing to copy.
+            # Older single-node layouts never had these optional tables.
             plan.excluded[name] = "absent in the source database (nothing to copy)"
             continue
         plan.tables[name] = inspect_table(
@@ -833,35 +856,34 @@ def cutover_check(
 def rollback_plan(
     target, plan, *, watermark, endpoints: Iterable[str], source_endpoint
 ):
-    """Exact reversible steps; read-only (counts target rows after watermark)."""
+    """Read-only rollback guidance, never an authorization to reverse endpoints.
+
+    Event time is not write provenance: an old identity can acquire a newer
+    version/tombstone, and dimensions/remaps have no event-time window. Even a
+    quiet watermark query cannot prove the original source preserves those
+    changes. This tool has no complete change ledger, so rollback stays unknown.
+    """
     later = (
         outside_watermark(target, plan, plan.target_database, watermark)
         if watermark
-        else {}
+        else None
     )
     host, database = source_endpoint
-    lines = [
+    return [
+        "Rollback safety UNKNOWN / unsafe: target-only changes have not been reconciled.",
         "1. Pause every ClickHouse writer (collector, workers, outbox drain, maintenance).",
-        "2. Point every client back at the source, in one change:",
+        "2. Do not switch any endpoint or resume writers based on this report.",
+        f"   Event-time rows after watermark: {later if later is not None else 'not checked (no watermark)'}. This is NOT a check for target-only writes.",
+        "3. Establish preservation using a complete source/target identity and version comparison,",
+        "   including updates and tombstones to old traces/spans and all untimed dimensions/remaps.",
+        "   Reconcile target-only changes without event-time filters; do not blindly backfill into",
+        "   an overlapping MV source (it can double-count). A fresh recovery database may be needed.",
+        "4. Only after an independently verified preservation/reconciliation procedure may an",
+        "   operator authorize reversal. Candidate original endpoints (NOT approved for switching):",
         *[
             f"     {name} -> host={host} database={database}"
             for name in sorted(endpoints)
         ],
-    ]
-    if later:
-        lines += [
-            "3. Target-only writes exist after the watermark and are NOT in the source:",
-            *[f"     {name}: {count} row(s)" for name, count in sorted(later.items())],
-            "   Re-run ch25_cluster_migrate --backfill with source and target swapped and",
-            f"   --since {_utc(watermark)} into the original database before step 2, then --reconcile.",
-        ]
-    else:
-        lines.append(
-            "3. No target rows after the watermark: no data needs to move back."
-        )
-    lines += [
-        "4. Resume writers against the source; keep the target database and its volumes",
-        "   (nothing is dropped) until the retention/rollback window is approved.",
+        "Keep both databases and volumes until preservation and the rollback window are approved.",
         "This command executed no write, DROP, TRUNCATE or ALTER.",
     ]
-    return lines
