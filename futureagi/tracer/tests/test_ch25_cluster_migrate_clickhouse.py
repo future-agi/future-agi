@@ -478,11 +478,31 @@ def _acceptance():
     return acceptance
 
 
+def _create_eval_logger(client):
+    """The eval logger exactly as the cluster baseline declares it (single-node
+    form, before cluster compilation). The single-node native bootstrap does not
+    create it, but the hosted cluster does, so its replacement SQL needs a real
+    proof too."""
+    from pathlib import Path
+
+    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
+
+    baseline = Path(native.__file__).parent / "v2" / "cluster_schema" / "001_native.sql"
+    (create,) = [
+        sql
+        for sql in split_statements(baseline.read_text())
+        if sql.startswith("CREATE TABLE IF NOT EXISTS tracer_eval_logger_v2\n")
+    ]
+    client.command(create.rstrip(";"))
+
+
 def test_acceptance_replacement_statements_run_on_the_pinned_server(databases):
     """The hosted RMT-replacement proof's generated SQL, on every real single-node
-    ReplacingMergeTree identity table (including the Nullable-key eval logger)."""
+    ReplacingMergeTree identity table (including the nullable-key-enabled eval
+    logger, created from the cluster baseline)."""
     acceptance = _acceptance()
     _, target, _, target_db = databases
+    _create_eval_logger(target)
     tables = target.query(
         "SELECT name, engine_full, sorting_key FROM system.tables WHERE database = %(db)s "
         "AND engine = 'ReplacingMergeTree' ORDER BY name",
@@ -519,7 +539,16 @@ def test_acceptance_replacement_statements_run_on_the_pinned_server(databases):
                 == 0
             ), table
         proven.append(table)
-    # Every native identity table the single-node bootstrap creates is proven.
+    # Every native identity table present in the target is proven, and every
+    # proven table is one the hosted gate requires.
+    present = {
+        name
+        for (name,) in target.query(
+            "SELECT name FROM system.tables WHERE database = %(db)s",
+            parameters={"db": target_db},
+        ).result_rows
+    }
+    assert present & set(acceptance.NATIVE_IDENTITY_TABLES) <= set(proven), proven
     assert {
         "traces",
         "end_users",
@@ -594,3 +623,50 @@ def test_cutover_health_queries_run_on_the_pinned_server():
     # Distributed-queue checks are scoped to this database and must be clean.
     scoped = [p for p in problems if p.startswith("t on ") or "Distributed" in p]
     assert scoped == [], problems
+
+
+def test_cutover_health_counts_a_real_pending_distributed_file():
+    """A held Distributed background send is a real pending file in
+    system.distribution_queue: --cutover-check reports it by the server's own
+    file counters, and is clean again once the file is gone."""
+    with _ch_test_owned_database(PREFIX + "queue_") as database:
+        client = _open_ch_test_http_client(database=database)
+        topology = ClusterTopology(database, "default", "/unused")
+
+        def distributed_problems():
+            problems = migrate.cluster_health(client, topology)
+            return [p for p in problems if "Distributed" in p]
+
+        try:
+            client.command(
+                f"CREATE TABLE {database}.l (id UInt64) ENGINE = MergeTree ORDER BY id"
+            )
+            client.command(
+                f"CREATE TABLE {database}.d AS {database}.l "
+                f"ENGINE = Distributed('default', '{database}', 'l', id)"
+            )
+            clean = distributed_problems()
+            # Held sends keep the file whatever the cluster login can do.
+            client.command(f"SYSTEM STOP DISTRIBUTED SENDS {database}.d")
+            client.command(
+                f"INSERT INTO {database}.d (id) VALUES (1), (2)",
+                settings={
+                    "prefer_localhost_replica": 0,
+                    "distributed_foreground_insert": 0,
+                },
+            )
+            (files,) = client.query(
+                "SELECT sum(data_files) FROM system.distribution_queue "
+                "WHERE database = %(db)s",
+                parameters={"db": database},
+            ).first_row
+            pending = distributed_problems()
+            # TRUNCATE on a Distributed table discards its pending files.
+            client.command(f"TRUNCATE TABLE {database}.d")
+            discarded = distributed_problems()
+        finally:
+            client.close()
+    assert clean == []
+    assert files == 1  # not vacuous: the server really holds one file
+    assert pending == ["1 pending Distributed background file(s)"]
+    assert discarded == []
