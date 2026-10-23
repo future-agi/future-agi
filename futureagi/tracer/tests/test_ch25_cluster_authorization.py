@@ -128,6 +128,8 @@ def test_exact_scoped_grants_use_authenticated_session_and_no_insert():
         [1],
         [[]],
         "1",
+        {0: [1]},
+        [{0: 1}],
     ],
 )
 def test_malformed_or_negative_permission_responses_fail_closed(response):
