@@ -26,7 +26,9 @@ from .schema_topology import SchemaTopology
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
 _CREATE = re.compile(
-    r"^CREATE\s+(TABLE|MATERIALIZED VIEW|DICTIONARY|VIEW)\s+IF NOT EXISTS\s+"
+    r"^CREATE\s+(?P<replace>OR\s+REPLACE\s+)?"
+    r"(?P<kind>TABLE|MATERIALIZED VIEW|DICTIONARY|VIEW)\s+"
+    r"(?P<if_missing>IF\s+NOT\s+EXISTS\s+)?"
     r"(?:(?P<db>[A-Za-z_][A-Za-z_0-9]*)\.)?(?P<name>[A-Za-z_][A-Za-z_0-9]*)\b",
     re.IGNORECASE,
 )
@@ -309,11 +311,19 @@ def compile_definitions(
     for sql in definitions:
         sql = _clean(sql).replace("__database__", topology.database)
         match = _CREATE.match(sql)
-        if not match or (match["db"] and match["db"] != topology.database):
-            raise ClusterSchemaError(
-                "only additive CREATEs in the selected database are allowed"
+        if (
+            not match
+            or (match["db"] and match["db"] != topology.database)
+            or (match["replace"] and match["if_missing"])
+            or (
+                match["kind"].upper() != "VIEW"
+                and (match["replace"] or not match["if_missing"])
             )
-        parsed.append((match[1].upper(), match["name"], sql, match))
+        ):
+            raise ClusterSchemaError(
+                "only additive CREATEs or ordinary view replacements in the selected database are allowed"
+            )
+        parsed.append((match["kind"].upper(), match["name"], sql, match))
     names = [name for _, name, _, _ in parsed]
     if len(set(names)) != len(names):
         raise ClusterSchemaError("duplicate schema object")
@@ -323,7 +333,14 @@ def compile_definitions(
     local, aliases, dictionaries, views = [], [], [], []
     for kind, name, sql, match in parsed:
         qualified = f"{topology.database}.{name}"
-        header = f"CREATE {kind} IF NOT EXISTS {qualified}"
+        # Ordinary views may refresh their SELECT * projection after ADD COLUMN.
+        # Keep replacement semantics; plain CREATE is made retryable. Existing
+        # IF NOT EXISTS statements retain their exact historical checksums.
+        header = (
+            f"CREATE OR REPLACE VIEW {qualified}"
+            if match["replace"]
+            else f"CREATE {kind} IF NOT EXISTS {qualified}"
+        )
         sql = header + sql[match.end() :]
         if kind == "TABLE":
             physical = name + "_local"
@@ -403,6 +420,7 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
         if path.name[:3].isdigit() and int(path.name[:3]) > 27
     )
     steps, known_tables = [], set()
+    installed_keys = {}
     for path in paths:
         text = path.read_text()
         shard_keys = {}
@@ -425,6 +443,12 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
                 raise ClusterSchemaError(
                     "packaged shard keys must hash an explicit immutable column list"
                 )
+            if table in installed_keys and re.sub(r"\s+", "", expression) != re.sub(
+                r"\s+", "", installed_keys[table]
+            ):
+                raise ClusterSchemaError(
+                    f"{table}: an upgrade cannot change the installed shard key"
+                )
             shard_keys[table] = expression
         statements = split_statements(text)
         creates = [sql for sql in statements if not _clean(sql).startswith("ALTER ")]
@@ -433,13 +457,17 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
             creates,
             topology,
             version=path.stem,
-            shard_keys=shard_keys,
+            shard_keys={**installed_keys, **shard_keys},
             known_tables=known_tables,
         )
         declared = {step.name for step in created if step.engine == "Distributed"}
-        if set(shard_keys) - declared:
+        if set(shard_keys) - (declared | known_tables):
             raise ClusterSchemaError(
-                "shard-key declaration has no matching CREATE TABLE"
+                "shard-key declaration has no matching CREATE TABLE in the cumulative schema"
+            )
+        for name in declared:
+            installed_keys[name] = shard_keys.get(
+                name, installed_keys.get(name, SHARD_KEYS.get(name))
             )
         # Added columns must exist before views that reference them are analyzed.
         deferred_views = [

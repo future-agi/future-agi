@@ -480,6 +480,54 @@ def test_packaged_upgrade_cannot_register_random_routing(topology, tmp_path):
         native_plan(topology, baseline_dir=tmp_path / "none", schema_dir=tmp_path)
 
 
+@pytest.mark.parametrize("already_receipted", [False, True])
+def test_metrics_view_upgrade_repair_and_replay(
+    topology, monkeypatch, already_receipted
+):
+    from pathlib import Path
+
+    fixtures = Path(__file__).parent / "fixtures" / "cluster_metrics_43d15fe7"
+    steps = native_plan(topology, schema_dir=fixtures)
+    prior = [s for s in steps if not s.key.startswith("030_")]
+    repair = next(s for s in steps if s.key.startswith("030_"))
+    client = FakeCluster(topology, steps)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.cluster_apply.preflight", lambda *a, **k: 6
+    )
+    if already_receipted:
+        assert apply_plan(client, topology, prior) == len(prior)
+        receipts = list(client.receipts)
+        # Simulate the old runner having recorded 029 but not refreshed this
+        # replica's projection. The independent 030 receipt must repair it.
+        old_view = next(s for s in steps if s.name == "derived_metrics")
+        client.objects[old_view.name] = ("View", old_view.sql)
+    else:
+        receipts = []
+    real_command = client.command
+
+    def fail_repair(sql, **kwargs):
+        # 029 and 030 deliberately have identical replacement SQL. Inject at
+        # 030 only, after the complete prior receipt set exists.
+        if sql == repair.sql and {s.key for s in prior} <= {
+            r[1] for r in client.receipts
+        }:
+            real_command(sql, **kwargs)  # partial DDL can precede a timeout
+            raise RuntimeError("DDL timed out")
+        return real_command(sql, **kwargs)
+
+    monkeypatch.setattr(client, "command", fail_repair)
+    with pytest.raises(RuntimeError, match="DDL timed out"):
+        apply_plan(client, topology, steps)
+    assert repair.key not in {r[1] for r in client.receipts}
+    assert client.receipts[: len(receipts)] == receipts
+    monkeypatch.setattr(client, "command", real_command)
+    assert apply_plan(client, topology, steps) == 1
+    assert client.objects[repair.name] == ("View", repair.sql)
+    completed = list(client.receipts)
+    assert apply_plan(client, topology, steps) == 0
+    assert client.receipts == completed
+
+
 def test_regular_future_views_are_database_qualified_but_remain_distributed(topology):
     steps = compile_definitions(
         [
