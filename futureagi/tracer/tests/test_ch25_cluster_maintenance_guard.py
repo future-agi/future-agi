@@ -38,6 +38,7 @@ _EXTRA = (
     "tracer/services/clickhouse/v2/backfill.py",
     "tracer/services/clickhouse/v2/validate.py",
     "tracer/services/clickhouse/v2/cluster_migrate.py",
+    "tracer/services/clickhouse/v2/cluster_health.py",
 )
 
 # Classifications (what the statement does on a sharded cluster):
@@ -48,6 +49,7 @@ PG = "PostgreSQL, not ClickHouse"
 LOCAL = "process-local (not a database statement)"
 SINGLE_NODE = "single-node branch only: cluster mode returns before it"
 SOURCE = "migration source: SELECT only, readonly=2 enforced by the server"
+HEALTH = "health/diagnosis read: single SELECT, readonly=2 enforced by the server"
 
 INVENTORY = {
     "tracer/services/clickhouse/v2/backfill.py": {
@@ -118,6 +120,13 @@ INVENTORY = {
         "outside_watermark: client.query": READ,
         "cluster_health: client.query": READ,
     },
+    "tracer/services/clickhouse/v2/cluster_health.py": {
+        "ReadOnlyHealthClient.query: self._client.query": HEALTH,
+        "collect.rows: reader.query": HEALTH,
+        "_collect_schema: reader.query": HEALTH,
+        "diagnose_skew.query: reader.query": HEALTH,
+        "diagnose_skew: reader.query": HEALTH,
+    },
 }
 # Commands whose ClickHouse use is delegated or absent (no direct statements).
 NO_DIRECT_STATEMENTS = {
@@ -125,6 +134,7 @@ NO_DIRECT_STATEMENTS = {
     "model_hub/management/commands/backfill_score_tracer_project.py",  # read stream only
     "tracer/management/commands/ch25_backfill.py",  # runs backfill.py (inventoried)
     "tracer/management/commands/ch25_backfill_session_overlay.py",  # PostgreSQL only
+    "tracer/management/commands/ch25_cluster_health.py",  # cluster_health.py
     "tracer/management/commands/ch25_cluster_migrate.py",  # cluster_migrate.py
     "tracer/management/commands/ch25_cluster_schema.py",  # cluster_apply (versioned DDL)
     "tracer/management/commands/ch25_validate.py",  # runs validate.py (inventoried)
