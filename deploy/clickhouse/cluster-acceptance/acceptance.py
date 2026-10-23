@@ -428,6 +428,16 @@ def cross_shard_dataset(stamp, sessions=3, users=2, spans=60):
     return project, session_ids, user_ids, rows
 
 
+def merged_groups(rows):
+    """One row per group key: a repeated key means shards answered unmerged."""
+    groups = {}
+    for key, *values in rows:
+        if key in groups:
+            raise AssertionError(f"group {key} returned more than once (unmerged shard answers)")
+        groups[key] = values[0] if len(values) == 1 else tuple(values)
+    return groups
+
+
 def prove_cross_shard_groups(admin, clients, stamp):
     """Per-session/per-user groups merge across shards (no local concatenation)."""
     project, session_ids, user_ids, rows = cross_shard_dataset(stamp)
@@ -436,7 +446,7 @@ def prove_cross_shard_groups(admin, clients, stamp):
         for table in ("spans_local", "spans_per_session_local", "span_user_rollup_local"):
             _sync(client, table)
     scope = {"project": project}
-    per_session = dict(
+    per_session = merged_groups(
         admin.query(
             "SELECT toString(trace_session_id), count() FROM acceptance_v1.spans FINAL "
             "WHERE project_id = %(project)s GROUP BY trace_session_id",
@@ -444,7 +454,7 @@ def prove_cross_shard_groups(admin, clients, stamp):
         ).result_rows
     )
     assert per_session == {s: len(rows) // len(session_ids) for s in session_ids}, per_session
-    per_user = dict(
+    per_user = merged_groups(
         admin.query(
             "SELECT toString(end_user_id), count() FROM acceptance_v1.spans FINAL "
             "WHERE project_id = %(project)s GROUP BY end_user_id",
@@ -458,7 +468,7 @@ def prove_cross_shard_groups(admin, clients, stamp):
         parameters=scope,
     ).first_row[0]
     assert spread >= 2, "every session must have spans on more than one shard"
-    sessions = dict(
+    sessions = merged_groups(
         admin.query(
             "SELECT toString(trace_session_id), countMerge(span_count) FROM acceptance_v1.spans_per_session "
             "WHERE project_id = %(project)s GROUP BY trace_session_id",
@@ -466,14 +476,13 @@ def prove_cross_shard_groups(admin, clients, stamp):
         ).result_rows
     )
     assert sessions == per_session, sessions
-    users = {
-        user: (count, traces)
-        for user, count, traces in admin.query(
+    users = merged_groups(
+        admin.query(
             "SELECT toString(end_user_id), countMerge(span_count), uniqMerge(trace_count) "
             "FROM acceptance_v1.span_user_rollup WHERE project_id = %(project)s GROUP BY end_user_id",
             parameters=scope,
         ).result_rows
-    }
+    )
     expected = len(rows) // len(user_ids)
     assert users == {u: (expected, expected) for u in user_ids}, users
     # The rollup states really live on several shards: the merge is exercised.

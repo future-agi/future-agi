@@ -2,11 +2,106 @@
 
 import sys
 import unittest
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import acceptance  # noqa: E402
+
+
+class _Result:
+    def __init__(self, rows):
+        self.result_rows = rows
+
+    @property
+    def first_row(self):
+        return self.result_rows[0]
+
+
+class FakeShardedCluster:
+    """Three shards; answers the cross-shard proof queries from inserted rows.
+
+    Routing mirrors the schema (project, trace). ``merge=False`` returns one
+    partial row per shard and group, as a Distributed GROUP BY would without
+    the coordinator merge; ``rollup_factor`` multiplies rollup states.
+    """
+
+    def __init__(self, merge=True, rollup_factor=1):
+        self.merge, self.rollup_factor = merge, rollup_factor
+        self.rows, self.commands = [], []
+
+    def insert(self, table, rows, column_names):
+        assert table == "acceptance_v1.spans", table
+        self.rows += [dict(zip(column_names, row)) for row in rows]
+
+    def command(self, sql):
+        self.commands.append(sql)
+
+    @staticmethod
+    def _shard(row):
+        return uuid.UUID(row["trace_id"]).int % 3 + 1
+
+    def _groups(self, column, factor=1, traces=False):
+        per_shard = {}
+        for row in self.rows:
+            entry = per_shard.setdefault((row[column], self._shard(row)), [0, set()])
+            entry[0] += factor
+            entry[1].add(row["trace_id"])
+        if not self.merge:
+            return [
+                (key, n, len(t)) if traces else (key, n)
+                for (key, _), (n, t) in sorted(per_shard.items())
+            ]
+        totals = {}
+        for (key, _), (n, t) in per_shard.items():
+            entry = totals.setdefault(key, [0, set()])
+            entry[0] += n
+            entry[1] |= t
+        return [
+            (key, n, len(t)) if traces else (key, n) for key, (n, t) in totals.items()
+        ]
+
+    def min_shards_per_group(self, column="trace_session_id"):
+        shards = {}
+        for row in self.rows:
+            shards.setdefault(row[column], set()).add(self._shard(row))
+        return min(len(s) for s in shards.values())
+
+    def query(self, sql, parameters=None):
+        if "uniqExact(_shard_num)" in sql:
+            column = "end_user_id" if "span_user_rollup" in sql else "trace_session_id"
+            return _Result([(self.min_shards_per_group(column),)])
+        if "spans_per_session" in sql:
+            return _Result(self._groups("trace_session_id", self.rollup_factor))
+        if "span_user_rollup" in sql:
+            return _Result(self._groups("end_user_id", self.rollup_factor, traces=True))
+        if "GROUP BY trace_session_id" in sql:
+            return _Result(self._groups("trace_session_id"))
+        if "GROUP BY end_user_id" in sql:
+            return _Result(self._groups("end_user_id"))
+        raise AssertionError(f"unexpected proof query: {sql}")
+
+
+class Replica:
+    """One replica after recovery: copies of the quorum=1 row, rollup states."""
+
+    def __init__(self, copies, session_state, user_state):
+        self.copies, self.states = copies, (session_state, user_state)
+        self.log = []
+
+    def command(self, sql):
+        self.log.append(sql)
+
+    def query(self, sql, parameters=None):
+        self.log.append(sql)
+        if "spans_local WHERE id" in sql:
+            return _Result([(self.copies,)])
+        if "spans_per_session_local" in sql:
+            return _Result([(self.states[0],)])
+        if "span_user_rollup_local" in sql:
+            return _Result([(self.states[1],)])
+        raise AssertionError(f"unexpected proof query: {sql}")
 
 
 class ProofHelperTests(unittest.TestCase):
@@ -113,6 +208,51 @@ class ProofHelperTests(unittest.TestCase):
         self.assertEqual({row[4] for row in rows}, set(users))
         self.assertEqual(len(rows) % len(sessions), 0)
         self.assertEqual(len(rows) % len(users), 0)
+
+    def test_cross_shard_groups_pass_only_when_shards_are_merged(self):
+        merged = FakeShardedCluster()
+        evidence = acceptance.prove_cross_shard_groups(merged, [merged, merged], "stamp")
+        self.assertEqual(
+            evidence, {"session_user_merged_groups": True, "user_rollup_trace_uniq": True}
+        )
+        # Every replica is synced for the raw table and both rollups first.
+        synced = [sql for sql in merged.commands if sql.startswith("SYSTEM SYNC REPLICA")]
+        for table in ("spans_local", "spans_per_session_local", "span_user_rollup_local"):
+            self.assertEqual(sum(sql.endswith("." + table) for sql in synced), 2, table)
+        self.assertGreaterEqual(merged.min_shards_per_group(), 2)
+        # Shards answering a GROUP BY unmerged (local concatenation) must fail,
+        # even though every per-shard row is individually correct.
+        with self.assertRaises(AssertionError):
+            unmerged = FakeShardedCluster(merge=False)
+            acceptance.prove_cross_shard_groups(unmerged, [unmerged], "stamp")
+        # A rollup that double-counts (e.g. an MV fired once per replica).
+        with self.assertRaises(AssertionError):
+            doubled = FakeShardedCluster(rollup_factor=2)
+            acceptance.prove_cross_shard_groups(doubled, [doubled], "stamp")
+
+    def test_recovery_convergence_requires_the_row_and_equal_states_on_both_replicas(self):
+        good = [Replica(1, 7, 7), Replica(1, 7, 7)]
+        self.assertEqual(
+            acceptance.prove_recovery_convergence(good + [Replica(0, 0, 0)], "id", "p"),
+            {"post_recovery_convergence": True},
+        )
+        for replica in good:
+            # Synced before any read, for the raw table and both rollups.
+            self.assertEqual(
+                replica.log[:3],
+                [
+                    "SYSTEM SYNC REPLICA acceptance_v1.spans_local",
+                    "SYSTEM SYNC REPLICA acceptance_v1.spans_per_session_local",
+                    "SYSTEM SYNC REPLICA acceptance_v1.span_user_rollup_local",
+                ],
+            )
+        for broken in (
+            [Replica(1, 7, 7), Replica(0, 7, 7)],  # quorum=1 row never replicated
+            [Replica(1, 7, 7), Replica(1, 6, 7)],  # session rollup diverged
+            [Replica(1, 7, 7), Replica(1, 7, 8)],  # user rollup diverged
+        ):
+            with self.assertRaises(AssertionError):
+                acceptance.prove_recovery_convergence(broken, "id", "p")
 
     def test_every_new_proof_is_required_by_the_hosted_gate(self):
         workflow = (HERE.parents[2] / ".github/workflows/clickhouse-cluster-ci.yml").read_text()
