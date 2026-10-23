@@ -261,3 +261,45 @@ def test_a_held_distributed_file_and_skew_diagnosis_on_a_real_table():
     assert [f.subject.split(") ")[-1] for f in queued] == ["d"], held.findings
     assert held.conditions["distribution_queue"] in ("warning", "critical")
     assert not [f for f in cleared.findings if f.condition == "distribution_queue"]
+
+
+def test_single_tenant_routing_balance_of_the_shipped_keys():
+    """One project, 1,000,000 identities, the qualified 3 shards: the shipped
+    identity routing keys spread one tenant evenly (max/mean <= 1.10, the
+    shard_skew warning line); a tenant-only key puts it on one shard.
+
+    The shard is ``key % 3``: Distributed routes by the remainder of the
+    sharding expression over the total shard weight (equal weights here). The
+    server's own cityHash64 runs over the schema's real column types; no rows
+    are stored. All spans of a trace share the key, so span rows split like
+    their traces.
+    """
+    from tracer.services.clickhouse.v2.cluster_schema import SHARD_KEYS
+
+    project = "toUUID('00000000-0000-4000-8000-000000000001')"
+    identities = {
+        # table: typed identity column(s) besides project_id (001_native.sql)
+        "spans": "toString(generateUUIDv4(number)) AS trace_id",
+        "traces": "generateUUIDv4(number) AS id",
+        "end_users": "generateUUIDv4(number) AS end_user_id",
+        "trace_sessions": "generateUUIDv4(number) AS trace_session_id",
+        "span_user_rollup": "number AS unused",  # tenant-only key
+    }
+    client = _open_ch_test_http_client()
+    ratios = {}
+    try:
+        for table, column in identities.items():
+            ((ratio, shards),) = client.query(
+                f"SELECT max(n) * 3 / sum(n), count() FROM (SELECT "
+                f"{SHARD_KEYS[table]} % 3 AS shard, count() AS n FROM (SELECT "
+                f"{project} AS project_id, {column} FROM numbers(1000000)) "
+                "GROUP BY shard)"
+            ).result_rows
+            ratios[table] = (round(float(ratio), 4), int(shards))
+    finally:
+        client.close()
+    print(f"single-tenant max/mean over 3 shards, 1,000,000 identities: {ratios}")
+    for table in ("spans", "traces", "end_users", "trace_sessions"):
+        ratio, shards = ratios[table]
+        assert shards == 3 and ratio <= 1.10, (table, ratios[table])
+    assert ratios["span_user_rollup"] == (3.0, 1)  # by design: one tenant, one shard

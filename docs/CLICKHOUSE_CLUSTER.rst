@@ -423,14 +423,21 @@ What is tested, and where:
   failed section is critical, collection sends only ``readonly=2`` SELECTs, the
   command's exit status follows the worst finding, and every skew verdict.
 * The pinned ClickHouse 25.3.14.14 single node
-  (``tracer/tests/test_ch25_cluster_health_clickhouse.py``, 4 tests): every
+  (``tracer/tests/test_ch25_cluster_health_clickhouse.py``, 5 tests): every
   collection statement runs on the server's one-node ``default`` cluster; a
   replication backlog injected with ``SYSTEM STOP FETCHES`` on a second replica
   of one Keeper table is reported (queue, queue age, delay) and clears after
   ``SYSTEM SYNC REPLICA``; stopped merges are counted per partition and an
   INSERT rejected by a table-level part limit inside the sampling window is a
   critical finding; a held Distributed file is reported; the skew diagnosis
-  runs against a real Distributed table.
+  runs against a real Distributed table. It also evaluates the shipped routing
+  keys with the server's own ``cityHash64`` over one project's 1,000,000
+  synthetic identities on 3 shards (shard = key modulo the total shard
+  weight): max/mean was 1.0026 (spans), 1.0011 (traces), 1.0007 (curated
+  users) and 1.0012 (curated sessions) in one run, against the 1.10
+  ``shard_skew`` warning line; a tenant-only key (the rollups) put the whole
+  project on one shard (3.0), as designed. That is the routing function on
+  random identities, not stored data on a 3x2.
 * The hosted 3x2 acceptance (``deploy/clickhouse/cluster-acceptance``) asserts
   a healthy report on the fresh cluster, ``node_unreachable`` and
   ``replica_inactive`` for the stopped replica within 60 s of the stop, and a
