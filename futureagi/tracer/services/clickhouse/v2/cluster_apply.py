@@ -245,7 +245,7 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
         )
     elements = _rows(
         client,
-        "SELECT hostName(), profile_name, user_name, role_name, setting_name, value, "
+        "SELECT hostName(), profile_name, user_name, role_name, index, setting_name, value, "
         "min, max, writability, inherit_profile FROM "
         f"clusterAllReplicas('{topology.cluster}', system.settings_profile_elements)",
     )
@@ -259,6 +259,48 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
         raise ClusterSchemaError(
             "settings profiles differ between cluster nodes; one node's profile is not the cluster's"
         )
+    # Equal profile definitions alone do not imply equal effective settings.
+    # Include assignment selectors, default-role activation, the entire nested
+    # role graph and privileges. Compare names, not node-local random UUIDs.
+    # Credential material never leaves the server: only its digest is compared,
+    # and neither catalog values nor digests are included in errors/logs.
+    catalogs = {
+        "user defaults": (
+            "system.users",
+            "name, default_roles_all, arraySort(default_roles_list), arraySort(default_roles_except)",
+        ),
+        "authentication": (
+            "system.users",
+            "name, auth_type, hex(SHA256(toString(auth_params))), arraySort(host_ip), arraySort(host_names), arraySort(host_names_regexp), arraySort(host_names_like)",
+        ),
+        "role grants": (
+            "system.role_grants",
+            "user_name, role_name, granted_role_name, granted_role_is_default, with_admin_option",
+        ),
+        "profile assignments": (
+            "system.settings_profiles",
+            "name, apply_to_all, arraySort(apply_to_list), arraySort(apply_to_except)",
+        ),
+        "privilege grants": (
+            "system.grants",
+            "user_name, role_name, access_type, database, table, column, is_partial_revoke, grant_option",
+        ),
+    }
+    for label, (catalog, columns) in catalogs.items():
+        rows = _rows(
+            client,
+            f"SELECT hostName(), {columns} FROM clusterAllReplicas('{topology.cluster}', {catalog})",
+        )
+        by_host = {host: [] for host in observed}
+        for host, *values in rows:
+            by_host.setdefault(host, []).append(repr(tuple(values)))
+        if (
+            set(by_host) != observed
+            or len({tuple(sorted(values)) for values in by_host.values()}) != 1
+        ):
+            raise ClusterSchemaError(
+                f"{label} differ between cluster nodes; effective principals are not equivalent"
+            )
     write, read = write_profile(topology), read_profile()
     required_names = tuple(sorted({*write, *read, "readonly"}))
     checked = []
