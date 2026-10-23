@@ -57,6 +57,10 @@ Implemented contracts:
   ``CH_CLUSTER_ENABLED=true`` before connecting (see "Maintenance").
 * Replicated DDL carries no credential: dictionaries name a node-local named
   collection; catalog logins are created from a salted SHA-256 digest.
+* ``ch25_cluster_health``: a read-only runtime check of 18 conditions with
+  thresholds, JSON/human output and a non-zero exit on a breach, plus a
+  shard-skew diagnosis that prints the manual resharding procedure (see
+  "Operating a sharded cluster").
 
 Required before production sign-off (not implied by Helm rendering):
 
@@ -94,7 +98,10 @@ background distribution queue as if it were replicated data. It does not make a
 multi-shard batch transactional. A failed/timed-out response can mean partial
 commit across shards or materialized-view targets. Reconcile before replaying.
 Deterministic block retries can deduplicate only within the configured Keeper
-block-deduplication windows; different chunking, changed defaults, changed row
+block-deduplication windows (on 25.3.14.14 the build defaults, read from
+``system.merge_tree_settings`` with ``changed = 0``, are
+``replicated_deduplication_window = 1000`` blocks and
+``replicated_deduplication_window_seconds = 604800``, seven days); different chunking, changed defaults, changed row
 order or expired windows invalidate that protection. ReplacingMergeTree dedup
 is not an exactly-once guarantee for additive aggregate states.
 
@@ -280,6 +287,161 @@ Interserver replication is authenticated. Keeper is reachable only by data/Keepe
 pods in the release. Kubernetes Secret encryption at rest, backup encryption,
 least-privilege app roles and certificate/credential rotation are operator gates.
 
+Operating a sharded cluster
+---------------------------
+
+``python manage.py ch25_cluster_health`` is the runtime check. Run it from any
+backend pod of the release (it uses the process's own ClickHouse settings and
+``CH_CLUSTER_*`` topology) on a schedule and before and after every
+maintenance step. It only reads: every statement is one SELECT over
+``system`` tables (plus the schema receipt ledger), sent with ``readonly=2``;
+it repairs, reloads and reshards nothing::
+
+  python manage.py ch25_cluster_health                       # human report
+  python manage.py ch25_cluster_health --json                # for a scraper/alerting job
+  python manage.py ch25_cluster_health --fail-on critical    # tolerate warnings
+  python manage.py ch25_cluster_health --threshold skew_warn_pct=15 --threshold disk_free_warn_pct=25
+  python manage.py ch25_cluster_health --diagnose-skew spans --window-hours 24
+
+Exit status: 0 healthy (or only findings below ``--fail-on``), 1 a warning,
+2 a critical finding. Collection fans out with ``clusterAllReplicas`` and
+``skip_unavailable_shards=1``: a node that cannot answer is reported as
+``node_unreachable`` instead of aborting the report. Every node names its own
+(shard, replica) slot from its ``remote_servers``, so labels do not depend on
+DNS. A section whose query fails is a critical "check failed" finding, never
+a pass, and a condition the run skipped shows ``not_checked``. While a node is
+down each fan-out query waits for that node's connection attempts
+(``connect_timeout_with_failover_ms``, ``connections_with_failover_max_tries``;
+1000 ms and 3 tries by default on 25.3.14.14), so a report takes longer.
+
+What it watches, the default thresholds and the first response. Defaults are
+starting points, not tuned SLOs; override them with ``--threshold NAME=VALUE``.
+
+``topology`` (critical)
+  The initiator's ``remote_servers`` slots differ from ``CH_CLUSTER_SHARDS`` x
+  ``CH_CLUSTER_REPLICAS``, two nodes claim one slot, or a node's own
+  ``remote_servers`` places it in a slot the initiator does not define. Fix
+  the configuration; never change the shard count of an installed database.
+``node_unreachable`` (critical)
+  A slot did not answer. Reads keep working from the other replica of that
+  shard; with 2 replicas and ``insertQuorum: 2`` strict writes to that shard
+  fail until it returns (see "Durability and availability"). Restore the
+  node; switching to quorum 1 is an explicit single-copy risk decision.
+``version_skew`` / ``timezone_skew`` (critical)
+  Nodes report different ``version()`` / ``serverTimezone()``. Finish the
+  one-replica-at-a-time upgrade; give every node the same server timezone.
+``keeper_session`` (critical)
+  A node has no live (or an expired) Keeper session in
+  ``system.zookeeper_connection``, or the initiator cannot read
+  ``system.zookeeper``. Replicated tables turn read-only and ON CLUSTER DDL
+  stalls. Check the Keeper voters (three tolerate one loss) and the network
+  policy. This is a session check, not a Keeper quorum (``mntr``) check.
+``replica_inactive`` (critical; warning for extra registrations)
+  ``active_replicas`` is below the declared replica count: a replica is down
+  or never created the table. A warning when Keeper registers more replicas
+  than declared: a removed replica's metadata keeps the replication log from
+  being trimmed; once it is confirmed gone for good, an operator runs
+  ``SYSTEM DROP REPLICA '<name>' FROM TABLE <db>.<table>_local`` on a live
+  replica (the tool never does).
+``replica_readonly`` (critical)
+  ``is_readonly`` or ``is_session_expired`` in ``system.replicas``. Usually the
+  Keeper session; ``SYSTEM RESTART REPLICA <db>.<table>_local`` if it does not
+  recover with the session.
+``replication_queue``, ``replication_queue_age``, ``replica_delay`` (warning / critical)
+  Defaults: queue size 50 / 500 entries, oldest entry 300 / 1800 s,
+  ``absolute_delay`` 10 s / the read ceiling ``CH_CLUSTER_MAX_REPLICA_DELAY_S``
+  (default 30 s). A fetch/merge backlog. Inspect ``system.replication_queue``
+  (``last_exception``, ``num_tries``), disk and network. Distributed reads skip a
+  replica lagging beyond the ceiling; when both replicas of a shard exceed it,
+  reads of that shard fail by design (stale fallback is off).
+``lost_parts`` (critical above ``lost_parts_allowed``, default 0)
+  ``lost_part_count`` is cumulative and Keeper-persisted: parts were lost on
+  every replica. Find the affected range in the server logs, restore it from
+  the source or a backup, then reconcile (``ch25_cluster_migrate
+  --reconcile`` when a source exists). After the investigation set
+  ``--threshold lost_parts_allowed=<current count>`` so only a new loss breaches.
+``parts_per_partition`` (warn at 0.5, critical at 1.0 of ``parts_to_delay_insert``)
+  Active parts in one partition against each node's server-level
+  ``parts_to_delay_insert`` (1000 by default on 25.3.14.14; inserts are
+  rejected at ``parts_to_throw_insert``, 3000). A table-level override of these
+  settings is not read. Check ``system.merges``, the background pool and the
+  writers' batch size.
+``inserts_delayed`` (warning; critical for rejected)
+  The current ``DelayedInserts`` metric, and the ``DelayedInserts`` /
+  ``RejectedInserts`` counter deltas over ``--sample-seconds`` (default 5;
+  0 skips the sample and cumulative counters are not judged). A counter reset
+  by a restart is not a breach. Same response as ``parts_per_partition``.
+``distribution_queue`` (warn 1, critical 100 pending files; critical for broken or blocked files)
+  The application writes foreground Distributed inserts, so pending files mean
+  some writer used background sends. Broken files were never delivered:
+  re-insert their rows from the source. ``SYSTEM FLUSH DISTRIBUTED <db>.<table>``
+  sends pending files.
+``ddl_queue`` (warn 60 s, critical 600 s)
+  An unfinished ON CLUSTER task in ``system.distributed_ddl_queue``, by age and
+  per host status. Usually a node down; read ``exception_text``, recover the
+  node, then re-run the identical ``ch25_cluster_schema --apply`` (steps are
+  idempotent and receipts are written only after all-node verification).
+``disk_free`` (warn below 20 %, critical below 10 % free, local disks)
+  Expand the volume or move cold parts; never delete parts by hand.
+``shard_skew`` (warn 10 %, critical 25 % above the mean shard)
+  Judged for identity-keyed tables with at least ``skew_min_rows`` (100,000)
+  rows; skew is ``max / mean - 1`` over all shards. Shard sizes are read from
+  active parts (a replica that lags does not hide a shard's rows: the larger
+  replica counts). Tables routed by tenant only
+  (``cityHash64(project_id)`` / ``workspace_id``: rollups, catalog) are
+  reported, not judged: one tenant always lands on one shard. Run
+  ``--diagnose-skew <table>`` (below).
+``schema_drift`` (critical; warning for steps without a receipt)
+  Live objects differ from the packaged plan (engine, Keeper path, routing
+  expression, completeness on every node), a receipt has another checksum or
+  topology identity, or the ledger is unreadable. Stop and investigate; never
+  force a checksum. A packaged step without a receipt is a pending upgrade:
+  apply it in a maintenance window. ``--no-schema`` skips this check.
+
+Skew diagnosis and resharding
+  ``--diagnose-skew TABLE`` reads the logical table (every shard; it fails on
+  an unavailable shard and forces merged GROUP BY), bounded to the last
+  ``--window-hours`` when the table has a reviewed time column. It prints rows
+  per shard, the heaviest routing-key values with their share and shard, the
+  per-shard spread of the largest tenants, and a verdict: ``hot_key`` (one
+  key value, such as one very large trace, explains the excess: it lands on
+  one shard under any shard count, so more shards do not help),
+  ``tenant_concentration`` (tenant-keyed table), ``diffuse`` (unexpected for a hash
+  key: look for writes into ``*_local`` tables) or ``routing_violation`` (a
+  key value has rows on more than one shard; exit 2). It then prints the
+  manual resharding procedure. Nothing reshards automatically: routing keys
+  and the shard count of an installed database are immutable. A new topology
+  is a new database provisioned with ``ch25_cluster_schema --apply`` and filled
+  with ``ch25_cluster_migrate``, whose source may be the old cluster database
+  (read through its Distributed tables, see "Migration tooling"). Writers stay
+  paused from the watermark to the endpoint switch.
+
+What is tested, and where:
+
+* Offline (``tracer/tests/test_ch25_cluster_health.py``, 78 tests): each
+  condition breaches alone from fake system-table rows at its thresholds, a
+  failed section is critical, collection sends only ``readonly=2`` SELECTs, the
+  command's exit status follows the worst finding, and every skew verdict.
+* The pinned ClickHouse 25.3.14.14 single node
+  (``tracer/tests/test_ch25_cluster_health_clickhouse.py``, 4 tests): every
+  collection statement runs on the server's one-node ``default`` cluster; a
+  replication backlog injected with ``SYSTEM STOP FETCHES`` on a second replica
+  of one Keeper table is reported (queue, queue age, delay) and clears after
+  ``SYSTEM SYNC REPLICA``; stopped merges are counted per partition and an
+  INSERT rejected by a table-level part limit inside the sampling window is a
+  critical finding; a held Distributed file is reported; the skew diagnosis
+  runs against a real Distributed table.
+* The hosted 3x2 acceptance (``deploy/clickhouse/cluster-acceptance``) asserts
+  a healthy report on the fresh cluster, ``node_unreachable`` and
+  ``replica_inactive`` for the stopped replica within 60 s of the stop, and a
+  healthy report (every condition checked) after the replica returns. That
+  job has **not yet run** on the commit that adds these proofs; until it does,
+  the 3x2 behaviour of this command is unproven.
+* Not built: a Prometheus endpoint or alert rules, Keeper quorum (``mntr``)
+  checks, and per-table part-limit overrides. Detection latency is asserted
+  only for a stopped replica; the other conditions have no fault-injected
+  latency on a 3x2.
+
 Migration, backfill, cutover and rollback
 ----------------------------------------
 
@@ -354,7 +516,16 @@ Migration tooling
 -----------------
 
 ``python manage.py ch25_cluster_migrate --source-host OLD --source-port 8123
---source-user U --source-password-env VAR --source-database DB`` plus one mode:
+--source-user U --source-password-env VAR --source-database DB`` plus one mode.
+The source is a single-node database or, for a topology change, an existing
+cluster database: its logical Distributed tables are read (every shard, one
+replica each) while engine, version and sorting key come from the physical
+``<table>_local`` they route to (a Distributed table routing anywhere else is
+refused). Source statements send ``skip_unavailable_shards=0``, so a source
+shard that is down fails the statement instead of yielding a partial copy or
+reconcile. Before copying from a cluster source, confirm it is quiet with
+``ch25_cluster_health`` run from the source release (``replication_queue`` and
+``replica_delay`` ok). Modes:
 
 ``--plan`` (default, read-only)
   Lists each copied base table (engine mode, identity, windows, rows, chunks)
@@ -432,13 +603,16 @@ Static/contract tests from the repository root::
     tracer/tests/test_ch25_cluster_durability.py \
     tracer/tests/test_ch25_cluster_maintenance_guard.py \
     tracer/tests/test_ch25_cluster_migrate.py \
+    tracer/tests/test_ch25_cluster_health.py \
     tracer/tests/test_ch25_cluster_destination_database.py \
     tracer/tests/test_ch25_apply_schema_replicated.py \
     tracer/services/clickhouse/tests/test_oss_outbox_cdc.py \
     tfc/tests/test_bootstrap_install.py)
-  # Real single-node ClickHouse (two throwaway databases): copy, reconcile,
-  # tombstones, MV-regenerated rollups, resume, refusal, statement grammar.
-  (cd futureagi && pytest tracer/tests/test_ch25_cluster_migrate_clickhouse.py)
+  # Real single-node ClickHouse (throwaway databases): copy, reconcile,
+  # tombstones, MV-regenerated rollups, resume, refusal, statement grammar,
+  # a cluster-shaped (Distributed) source; health SQL and injected faults.
+  (cd futureagi && pytest tracer/tests/test_ch25_cluster_migrate_clickhouse.py \
+    tracer/tests/test_ch25_cluster_health_clickhouse.py)
   python deploy/helm/futureagi/hack/values_docs.py --check
   python deploy/helm/futureagi/hack/test_cluster.py
   python deploy/clickhouse/cluster-acceptance/test_acceptance_proofs.py
@@ -476,7 +650,11 @@ ReplacingMergeTree identity table (native and CDC), a scan of the raw Keeper
 DDL-queue entries for the server password (dictionaries must name the
 collection, logins must use the salted digest), the replica-loss policy and,
 after the stopped replica returns, convergence of the quorum=1 row and rollup
-states with its peer. It is
+states with its peer. It also runs the ``ch25_cluster_health`` library three
+times: healthy on the fresh cluster, the stopped replica reported within 60 s
+(``node_unreachable`` and ``replica_inactive``) and healthy again after the
+replica returns; the hosted runner's own ``disk_free`` warning is recorded,
+not waived when critical. It is
 **not** the whole-app E2E suite, a benchmark, a cloud certification or a backup
 restore test. Keep command output and image digests as qualification evidence.
 
@@ -587,3 +765,21 @@ single-node databases (not a 3x2 cluster), plus a bounded replica-staleness
 policy, per-statement write durability settings and a profile check of each
 application login.
 No throughput, migration-speed or availability comparison was measured.
+
+Runtime operations comparison (first-party documentation reviewed on
+2026-10-22; vendor statements, not measured by us):
+
+* Langfuse's self-managed ClickHouse guide documents one shard ("does not
+  support a multi-shard cluster"); its replicas provide availability, not
+  horizontal scale, so it has no shard-skew concern to operate.
+  https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse
+* The Altinity ClickHouse operator documents a Prometheus exporter and a
+  Grafana dashboard. https://github.com/Altinity/clickhouse-operator/blob/master/docs/prometheus_setup.md
+* The official ClickHouse operator documents status conditions and in-place
+  shard addition without moving existing rows.
+  https://clickhouse.com/docs/products/kubernetes-operator/guides/scaling
+
+``ch25_cluster_health`` is a different mechanism: a gated check with
+thresholds and an exit status plus a skew diagnosis, not a metrics exporter;
+this repository ships no Prometheus endpoint or dashboard. No detection-latency
+or availability comparison with these tools was measured.
