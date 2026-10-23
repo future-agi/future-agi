@@ -611,6 +611,78 @@ def test_salted_digest_login_authenticates_with_the_plain_password():
         admin.close()
 
 
+def test_principal_validation_runs_on_the_pinned_server():
+    """Per-login preflight on the real server's one-node ``default`` cluster.
+
+    Each login is checked on its own session: one whose profile carries the
+    write and read contract passes; one whose profile weakens the quorum, one
+    that does not exist, and a declared read-only login that can write are each
+    refused before anything is applied.
+    """
+    import secrets
+    from types import SimpleNamespace
+
+    from tracer.services.clickhouse.v2.cluster_apply import (
+        Principal,
+        http_session_factory,
+        read_profile,
+        validate_principals,
+        write_profile,
+    )
+    from tracer.services.clickhouse.v2.cluster_cdc import salted_sha256_auth
+    from tracer.services.clickhouse.v2.cluster_schema import ClusterSchemaError
+
+    # validate_principals reads only these attributes; ClusterTopology itself
+    # refuses fewer than two replicas, which one server cannot provide.
+    topology = SimpleNamespace(cluster="default", shards=1, replicas=1, insert_quorum=2)
+    required = {**write_profile(topology), **read_profile()}
+
+    def assignments(values):
+        return ", ".join(
+            f"{name} = {value}" if value.isdigit() else f"{name} = '{value}'"
+            for name, value in values.items()
+        )
+
+    suffix = uuid.uuid4().hex[:12]
+    good_profile, weak_profile = f"{PREFIX}p_{suffix}", f"{PREFIX}pw_{suffix}"
+    good, weak = f"{PREFIX}writer_{suffix}", f"{PREFIX}weak_{suffix}"
+    password = secrets.token_hex(16)
+    admin = _open_ch_test_http_client()
+    connect = http_session_factory(
+        os.environ.get("CH25_HOST", "127.0.0.1"), _ch_test_http_port(os.environ).port
+    )
+
+    def validate(*principals):
+        return validate_principals(admin, topology, principals, connect)
+
+    try:
+        admin.command(
+            f"CREATE SETTINGS PROFILE {good_profile} SETTINGS {assignments(required)}"
+        )
+        admin.command(
+            f"CREATE SETTINGS PROFILE {weak_profile} SETTINGS "
+            f"{assignments({**required, 'insert_quorum': '1'})}"
+        )
+        for user, profile in ((good, good_profile), (weak, weak_profile)):
+            admin.command(
+                f"CREATE USER {user} {salted_sha256_auth(password)} "
+                f"SETTINGS PROFILE '{profile}'"
+            )
+        assert validate(Principal("writer", good, password, writes=True)) == ["writer"]
+        with pytest.raises(ClusterSchemaError, match=r"weak-writer.*insert_quorum"):
+            validate(Principal("weak-writer", weak, password, writes=True))
+        with pytest.raises(ClusterSchemaError, match="not defined on every"):
+            validate(Principal("missing", f"{PREFIX}absent_{suffix}", password))
+        with pytest.raises(ClusterSchemaError, match="declared read-only"):
+            validate(Principal("reader", good, password, readonly=True))
+    finally:
+        for user in (good, weak):
+            admin.command(f"DROP USER IF EXISTS {user}")
+        for profile in (good_profile, weak_profile):
+            admin.command(f"DROP SETTINGS PROFILE IF EXISTS {profile}")
+        admin.close()
+
+
 def test_cutover_health_queries_run_on_the_pinned_server():
     """--cutover-check's clusterAllReplicas / DDL-queue SQL on the real server's
     single-node ``default`` cluster: a caught-up replicated table is healthy."""
