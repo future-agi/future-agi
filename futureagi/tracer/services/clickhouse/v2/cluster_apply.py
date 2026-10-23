@@ -73,9 +73,9 @@ def _check_insert_authority(session, principal):
                 f"CHECK GRANT INSERT ON `{database}`.`{table}`"
             ).result_rows
             allowed = (
-                isinstance(rows, (list, tuple))
+                isinstance(rows, list | tuple)
                 and len(rows) == 1
-                and isinstance(rows[0], (list, tuple))
+                and isinstance(rows[0], list | tuple)
                 and len(rows[0]) == 1
                 and type(rows[0][0]) is int
                 and rows[0][0] == 1
