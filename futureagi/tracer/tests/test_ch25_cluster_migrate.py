@@ -144,12 +144,24 @@ def test_cluster_copy_carries_durability_settings_and_token(monkeypatch):
 
 
 class HealthTarget:
-    def __init__(self, queued=0, replicas=(), ddl=0):
-        self.queued, self.replicas, self.ddl = queued, list(replicas), ddl
+    """``queue``: system.distribution_queue rows as (data_files, broken_data_files)."""
+
+    def __init__(self, queue=(), replicas=(), ddl=0):
+        self.queue, self.replicas, self.ddl = list(queue), list(replicas), ddl
 
     def query(self, sql, parameters=None, settings=None):
         if "distribution_queue" in sql:
-            return SimpleNamespace(result_rows=[(self.queued,)])
+            # Answer what the statement aggregates: rows (queues) or files.
+            if "sum(data_files), sum(broken_data_files)" in sql:
+                row = (
+                    sum(files for files, _ in self.queue),
+                    sum(broken for _, broken in self.queue),
+                )
+            elif "count()" in sql:
+                row = (len(self.queue),)
+            else:
+                raise AssertionError(sql)
+            return SimpleNamespace(result_rows=[row])
         if "system.replicas" in sql:
             return SimpleNamespace(result_rows=self.replicas)
         if "distributed_ddl_queue" in sql:
@@ -160,7 +172,8 @@ class HealthTarget:
 @pytest.mark.parametrize(
     "target,problem",
     [
-        (HealthTarget(queued=2), "background"),
+        (HealthTarget(queue=[(2, 0)]), "2 pending Distributed background"),
+        (HealthTarget(queue=[(0, 0), (0, 3)]), "3 broken Distributed background"),
         (HealthTarget(replicas=[("h1", "spans_local", 1, 0, 0, 0)]), "readonly"),
         (
             HealthTarget(replicas=[("h1", "spans_local", 0, 0, 4, 0)]),
@@ -181,6 +194,12 @@ def test_cluster_health_passes_when_quiet(topology):
         )
         == []
     )
+
+
+def test_a_drained_distributed_queue_is_not_a_pending_file(topology):
+    """A directory queue row can outlive its files: only files block a cutover."""
+    drained = HealthTarget(queue=[(0, 0), (0, 0)], replicas=[("h", "t", 0, 0, 0, 0)])
+    assert migrate.cluster_health(drained, topology) == []
 
 
 def test_every_client_must_point_at_the_target():

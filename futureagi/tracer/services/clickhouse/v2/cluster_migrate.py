@@ -699,13 +699,19 @@ def cluster_health(client, topology):
     """Problems that make a cutover unsafe (empty list when healthy)."""
     c = topology.cluster
     problems = []
-    queued = client.query(
-        f"SELECT count() FROM clusterAllReplicas('{c}', system.distribution_queue) "
-        "WHERE database = %(db)s",
+    # A row is a Distributed directory queue, which can outlive its drained
+    # files: count the files themselves. Broken files were never delivered.
+    queued, broken = client.query(
+        "SELECT sum(data_files), sum(broken_data_files) FROM "
+        f"clusterAllReplicas('{c}', system.distribution_queue) WHERE database = %(db)s",
         parameters={"db": topology.database},
-    ).result_rows[0][0]
+    ).result_rows[0]
     if queued:
         problems.append(f"{queued} pending Distributed background file(s)")
+    if broken:
+        problems.append(
+            f"{broken} broken Distributed background file(s) were never delivered"
+        )
     rows = client.query(
         "SELECT hostName(), table, is_readonly, is_session_expired, queue_size, lost_part_count "
         f"FROM clusterAllReplicas('{c}', system.replicas) WHERE database = %(db)s",

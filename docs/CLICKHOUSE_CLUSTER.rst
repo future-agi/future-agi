@@ -389,8 +389,11 @@ Migration tooling
   target rows after the watermark (tables with a reviewed time column),
   every configured client endpoint (v2,
   legacy, CDC destination, collector, catalog host) points at the target, and
-  no Distributed background files, replication queue, readonly/expired
-  replicas, lost parts or unfinished ON CLUSTER DDL. It switches nothing.
+  no pending or broken Distributed background files (the ``data_files`` and
+  ``broken_data_files`` counters of ``system.distribution_queue`` on every
+  replica; a queue row whose files were all delivered is not a problem),
+  replication queue, readonly/expired replicas, lost parts or unfinished ON
+  CLUSTER DDL. It switches nothing.
 ``--rollback-plan [--watermark ISO]``
   Prints the exact reversible steps (pause writers, every endpoint back to the
   source, the target-only rows after the watermark that must be copied back
@@ -410,7 +413,9 @@ Useful operator queries (run from an administrative connection)::
   SELECT * FROM system.distributed_ddl_queue WHERE status != 'Finished';
   SELECT database, table, is_readonly, is_session_expired, queue_size,
          absolute_delay, lost_part_count FROM system.replicas;
-  SELECT * FROM system.distribution_queue;
+  SELECT database, table, data_files, broken_data_files, last_exception
+         FROM system.distribution_queue
+         WHERE data_files > 0 OR broken_data_files > 0;
   SELECT _shard_num, count() FROM spans FINAL GROUP BY _shard_num;
   SELECT identity, step, sha256 FROM cluster_schema_versions ORDER BY step;
 
