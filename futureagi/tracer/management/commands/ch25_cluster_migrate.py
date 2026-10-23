@@ -141,6 +141,7 @@ class Command(BaseCommand):
             source = migrate.ReadOnlySource(source_raw)
             if cluster_enabled() and mode in {"backfill", "cutover_check"}:
                 from tracer.services.clickhouse.v2.cluster_apply import (
+                    Principal,
                     http_session_factory,
                     preflight,
                 )
@@ -151,7 +152,21 @@ class Command(BaseCommand):
                 preflight(
                     target,
                     topology,
-                    principals=application_principals(),
+                    principals=[
+                        *application_principals(),
+                        Principal(
+                            "migration-writer",
+                            cfg["user"],
+                            cfg["password"] or "",
+                            writes=True,
+                            insert_destinations=tuple(
+                                (topology.database, name)
+                                for name in (
+                                    opts["table"] or migrate.base_tables(steps)[0]
+                                )
+                            ),
+                        ),
+                    ],
                     connect=http_session_factory(cfg["host"], cfg["http_port"]),
                 )
             plan = migrate.build_plan(

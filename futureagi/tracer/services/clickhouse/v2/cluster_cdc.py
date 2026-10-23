@@ -149,9 +149,18 @@ def verify_columns(client, topology, steps, *, allow_missing_additions=False):
         )
 
 
-def _cdc_principal(config):
-    # The outbox drain writes (and reconcile reads) through this login.
-    return Principal("cdc-writer", config.ch_user, config.ch_password, writes=True)
+def _cdc_principal(config, source):
+    # Outbox drain/snapshot/reconcile write only the discovered landing tables,
+    # not dependent MVs/dictionaries or their physical *_local counterparts.
+    return Principal(
+        "cdc-writer",
+        config.ch_user,
+        config.ch_password,
+        writes=True,
+        insert_destinations=tuple(
+            (config.destination.database, name) for name in sorted(source.tables)
+        ),
+    )
 
 
 def _cdc_sessions(config):
@@ -169,7 +178,7 @@ def apply_cdc(client, source, *, config, pg):
     preflight(
         client,
         topology,
-        principals=[_cdc_principal(config)],
+        principals=[_cdc_principal(config, source)],
         connect=_cdc_sessions(config),
     )
     verify(client, topology, steps, complete=False)
@@ -215,7 +224,7 @@ def check_cdc(client, source, *, config):
     preflight(
         client,
         topology,
-        principals=[_cdc_principal(config)],
+        principals=[_cdc_principal(config, source)],
         connect=_cdc_sessions(config),
     )
     verify(client, topology, steps)
@@ -316,6 +325,13 @@ def apply_observed_catalog(
                 "observed_catalog_writer",
                 writer_password,
                 writes=True,
+                insert_destinations=tuple(
+                    (database, table)
+                    for table in (
+                        "observed_attribute_keys",
+                        "observed_attribute_values",
+                    )
+                ),
             ),
             # Created with SETTINGS readonly=2 above: its session must prove it.
             Principal(

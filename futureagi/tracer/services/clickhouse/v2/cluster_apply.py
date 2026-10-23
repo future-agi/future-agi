@@ -7,6 +7,7 @@ The operator owns an exclusive schema window (stop ingestion during bootstrap).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -44,6 +45,48 @@ class Principal:
     writes: bool = False
     reads: bool = True
     readonly: bool = False
+    # Fully qualified logical destinations, not physical/MV tables or db.*.
+    # Explicit even before bootstrap: CHECK GRANT does not require objects to
+    # exist. A writer without a destination inventory is never certified.
+    insert_destinations: tuple[tuple[str, str], ...] = ()
+
+
+def _check_insert_authority(session, principal):
+    """Ask the authenticated server session, including its enabled roles.
+
+    ClickHouse 25.3 CHECK GRANT returns one UInt8 (0/1), including for names
+    that do not yet exist. This permits narrowly pre-granted bootstrap/upgrade
+    destinations without issuing an INSERT or granting database-wide rights.
+    """
+    if not principal.insert_destinations:
+        raise ClusterSchemaError(f"{principal.role}: writer has no INSERT destinations")
+    for database, table in principal.insert_destinations:
+        # All supported schema identifiers are plain; reject wildcards and SQL
+        # rather than letting a declaration turn a scoped check into db.*.
+        if any(
+            not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", name)
+            for name in (database, table)
+        ):
+            raise ClusterSchemaError(f"{principal.role}: invalid INSERT destination")
+        try:
+            rows = session.query(
+                f"CHECK GRANT INSERT ON `{database}`.`{table}`"
+            ).result_rows
+            allowed = (
+                len(rows) == 1
+                and len(rows[0]) == 1
+                and type(rows[0][0]) is int
+                and rows[0][0] == 1
+            )
+        except Exception:
+            # Driver failures can contain credentials/query text; never echo.
+            raise ClusterSchemaError(
+                f"{principal.role}: INSERT permission check failed for {database}.{table}"
+            ) from None
+        if not allowed:
+            raise ClusterSchemaError(
+                f"{principal.role}: INSERT permission not established for {database}.{table}"
+            )
 
 
 def http_session_factory(host, port, *, timeout=30):
@@ -194,8 +237,13 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
     configuration must be identical on every node (so one session's effective
     profile is the profile on every node); and an actual session as that
     principal must report the required write and/or read profile. Writers must
-    also be able to write (``readonly=0``). Credentials are never logged.
+    also report ``readonly=0`` AND prove effective INSERT authority for every
+    declared logical destination via CHECK GRANT on that same session. Neither
+    identical empty grants nor matching roles establish authority. Credentials
+    are never logged. This is a point-in-time check; later revocation still
+    causes application writes to fail.
     """
+    principals = tuple(principals)
     merged: dict[str, Principal] = {}
     for principal in principals:
         if not principal.user:
@@ -214,12 +262,22 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
             writes=principal.writes or (prior is not None and prior.writes),
             reads=principal.reads or (prior is not None and prior.reads),
             readonly=principal.readonly or (prior is not None and prior.readonly),
+            insert_destinations=tuple(
+                sorted(
+                    set(principal.insert_destinations)
+                    | (set(prior.insert_destinations) if prior is not None else set())
+                )
+            ),
         )
         if candidate.writes and candidate.readonly:
             raise ClusterSchemaError(
                 f"{candidate.role}: one ClickHouse user is declared both read-only and a writer"
             )
         merged[principal.user] = candidate
+    # Check each declaration, not only the union: another role sharing the
+    # login must not hide a writer whose destination inventory was omitted.
+    if any(p.writes and not p.insert_destinations for p in principals):
+        raise ClusterSchemaError("writer has no INSERT destinations")
     if not merged:
         return []
     if connect is None:
@@ -314,24 +372,26 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
                     parameters={"names": required_names},
                 ).result_rows
             }
+            problems = []
+            if principal.writes:
+                problems += _profile_problems(values, write)
+                if values.get("readonly") != "0":
+                    problems.append("readonly")
+            if principal.reads:
+                problems += _profile_problems(values, read)
+            if principal.readonly and values.get("readonly") in (None, "", "0"):
+                problems.append("readonly (declared read-only, session can write)")
+            if problems:
+                raise ClusterSchemaError(
+                    f"{principal.role}: principal profile violates the cluster contract "
+                    f"({', '.join(sorted(set(problems)))})"
+                )
+            if principal.writes:
+                _check_insert_authority(session, principal)
         finally:
             close = getattr(session, "close", None)
             if close is not None:
                 close()
-        problems = []
-        if principal.writes:
-            problems += _profile_problems(values, write)
-            if values.get("readonly") != "0":
-                problems.append("readonly")
-        if principal.reads:
-            problems += _profile_problems(values, read)
-        if principal.readonly and values.get("readonly") in (None, "", "0"):
-            problems.append("readonly (declared read-only, session can write)")
-        if problems:
-            raise ClusterSchemaError(
-                f"{principal.role}: principal profile violates the cluster contract "
-                f"({', '.join(sorted(set(problems)))})"
-            )
         checked.append(principal.role)
     return checked
 

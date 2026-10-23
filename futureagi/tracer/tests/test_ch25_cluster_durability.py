@@ -320,7 +320,12 @@ def _admin_rows(topology, *, admin_overrides=None, profile_rows=None, users=None
 
 def _session(values):
     def connect(principal):
-        return Recorder({"system.settings WHERE": [(k, v) for k, v in values.items()]})
+        return Recorder(
+            {
+                "system.settings WHERE": [(k, v) for k, v in values.items()],
+                "CHECK GRANT INSERT ON": [[1]],
+            }
+        )
 
     return connect
 
@@ -342,7 +347,15 @@ def test_preflight_accepts_compliant_principals(topology):
         preflight(
             admin,
             topology,
-            principals=[Principal("writer", "app", "pw", writes=True)],
+            principals=[
+                Principal(
+                    "writer",
+                    "app",
+                    "pw",
+                    writes=True,
+                    insert_destinations=((topology.database, "spans"),),
+                )
+            ],
             connect=_session(GOOD),
         )
         == 6
@@ -369,7 +382,15 @@ def test_principal_with_a_weaker_session_profile_is_refused(
         preflight(
             admin,
             topology,
-            principals=[Principal("writer", "app", "pw", writes=True)],
+            principals=[
+                Principal(
+                    "writer",
+                    "app",
+                    "pw",
+                    writes=True,
+                    insert_destinations=((topology.database, "spans"),),
+                )
+            ],
             connect=_session({**GOOD, **override}),
         )
 
@@ -449,7 +470,18 @@ def test_principal_password_never_reaches_a_statement(topology):
         return _session(GOOD)(principal)
 
     validate_principals(
-        admin, topology, [Principal("w", "app", SECRET, writes=True)], connect
+        admin,
+        topology,
+        [
+            Principal(
+                "w",
+                "app",
+                SECRET,
+                writes=True,
+                insert_destinations=((topology.database, "spans"),),
+            )
+        ],
+        connect,
     )
     assert sessions == [SECRET]
     assert SECRET not in repr(admin.calls)
@@ -476,7 +508,15 @@ def test_declared_read_only_login_is_validated_as_a_reader(topology):
         validate_principals(
             admin,
             topology,
-            [Principal("writer", "app", "pw", writes=True)],
+            [
+                Principal(
+                    "writer",
+                    "app",
+                    "pw",
+                    writes=True,
+                    insert_destinations=((topology.database, "spans"),),
+                )
+            ],
             _session(READER),
         )
 
@@ -499,7 +539,13 @@ def test_one_login_cannot_be_both_a_declared_reader_and_a_writer(topology):
             admin,
             topology,
             [
-                Principal("v2", "app", "pw", writes=True),
+                Principal(
+                    "v2",
+                    "app",
+                    "pw",
+                    writes=True,
+                    insert_destinations=((topology.database, "spans"),),
+                ),
                 Principal("legacy", "app", "pw", readonly=True),
             ],
             _session(GOOD),
@@ -533,7 +579,12 @@ def test_application_principals_follow_the_server_enforced_readonly_flags(
 
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.get_v2_config",
-        lambda: {"user": "app", "password": "pw", "server_enforced_readonly": v2_flag},
+        lambda: {
+            "user": "app",
+            "password": "pw",
+            "database": "native_db",
+            "server_enforced_readonly": v2_flag,
+        },
     )
     settings.CLICKHOUSE = {
         "CH_USERNAME": "legacy",
@@ -545,7 +596,81 @@ def test_application_principals_follow_the_server_enforced_readonly_flags(
         for p in cluster_commands.application_principals()
     }
     assert principals == expected
-    assert all(p.reads for p in cluster_commands.application_principals())
+    declared = cluster_commands.application_principals()
+    assert all(p.reads for p in declared)
+    for principal in declared:
+        assert bool(principal.insert_destinations) == principal.writes
+        assert all(
+            table != "*" and not table.endswith("_local")
+            for _, table in principal.insert_destinations
+        )
+    if not v2_flag:
+        assert ("native_db", "spans") in declared[0].insert_destinations
+        assert ("native_db", "traces") in declared[0].insert_destinations
+    if not cluster_commands._declared_readonly(legacy_flag):
+        assert ("default", "observation_spans") in declared[1].insert_destinations
+        assert all(db == "default" for db, _ in declared[1].insert_destinations)
+
+
+@pytest.mark.parametrize("mode", ["backfill", "cutover_check"])
+@pytest.mark.parametrize(
+    "selected", [[], ["derived_metric_inputs", "derived_metric_commits"]]
+)
+def test_migration_preflight_includes_exact_selected_copy_destinations(
+    monkeypatch, cluster_mode, topology, mode, selected
+):
+    from django.core.management.base import CommandError
+
+    from tracer.management.commands.ch25_cluster_migrate import Command
+    from tracer.services.clickhouse.v2 import (
+        cluster_apply,
+        cluster_commands,
+        cluster_migrate,
+    )
+
+    cfg = {
+        "host": "target",
+        "http_port": 8123,
+        "database": topology.database,
+        "user": "app",
+        "password": "unused",
+    }
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_v2_config", lambda: cfg)
+    monkeypatch.setattr("clickhouse_connect.get_client", lambda **kw: Recorder())
+    monkeypatch.setattr(
+        "model_hub.apps.explicit_management_mutation_authorized", lambda *a: True
+    )
+    monkeypatch.setattr(cluster_commands, "application_principals", lambda: [])
+    seen = []
+
+    def stop_before_copy(client, topology, *, principals, connect):
+        assert client.calls == []
+        seen.extend(principals)
+        raise ClusterSchemaError("INSERT permission not established")
+
+    monkeypatch.setattr(cluster_apply, "preflight", stop_before_copy)
+    command = Command()
+    parser = command.create_parser("manage.py", "ch25_cluster_migrate")
+    argv = [
+        "--source-host",
+        "source",
+        "--source-database",
+        "old",
+        "--" + mode.replace("_", "-"),
+        "--checkpoint",
+        "unused",
+        "--watermark",
+        "2026-10-01T00:00:00Z",
+    ]
+    for table in selected:
+        argv += ["--table", table]
+    with pytest.raises(CommandError, match="INSERT permission"):
+        command.handle(**vars(parser.parse_args(argv)))
+    expected = selected or cluster_migrate.base_tables(native_plan(topology))[0]
+    assert seen[0].role == "migration-writer"
+    assert seen[0].insert_destinations == tuple(
+        (topology.database, table) for table in expected
+    )
 
 
 # ------------------------------------------------------- C3 credential-free DDL
@@ -729,6 +854,11 @@ def test_catalog_principals_are_a_writer_and_a_proven_read_only_reader(
         "catalog-writer": ("observed_catalog_writer", True, True, False),
         "catalog-reader": ("observed_catalog_reader", False, True, True),
     }
+    assert seen[0].insert_destinations == (
+        (topology.database, "observed_attribute_keys"),
+        (topology.database, "observed_attribute_values"),
+    )
+    assert seen[1].insert_destinations == ()
 
 
 def test_catalog_principals_need_a_session_factory(monkeypatch, topology):

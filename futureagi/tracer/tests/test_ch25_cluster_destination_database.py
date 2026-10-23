@@ -114,6 +114,44 @@ def test_apply_cdc_treats_a_table_in_another_database_as_absent(
     assert created == ("tracer_eval_logger",)
 
 
+@pytest.mark.parametrize("operation", ["apply_cdc", "check_cdc"])
+def test_cdc_permission_inventory_precedes_bootstrap_and_upgrade(
+    monkeypatch, cluster_env, operation
+):
+    """Recording-only: refused authority must precede ANY destination changes."""
+    from tracer.services.clickhouse.v2.cluster_schema import ClusterSchemaError
+
+    source = SimpleNamespace(
+        tables={"tracer_eval_logger": object(), "trace_session": object()}
+    )
+    config = SimpleNamespace(
+        destination=SimpleNamespace(database=DESTINATION),
+        include_usage_schema=False,
+        ch_user="outbox",
+        ch_password="unused",
+    )
+    monkeypatch.setattr(cluster_cdc, "cdc_plan", lambda *a, **k: [])
+    seen = []
+
+    def preflight(client, topology, *, principals, connect):
+        seen.extend(principals)
+        assert client.commands == [] and client.queries == []
+        raise ClusterSchemaError("INSERT permission not established")
+
+    monkeypatch.setattr(cluster_cdc, "preflight", preflight)
+    client = RecordingClient()
+    kwargs = {"config": config}
+    if operation == "apply_cdc":
+        kwargs["pg"] = object()
+    with pytest.raises(ClusterSchemaError, match="INSERT permission"):
+        getattr(cluster_cdc, operation)(client, source, **kwargs)
+    assert seen[0].insert_destinations == (
+        (DESTINATION, "trace_session"),
+        (DESTINATION, "tracer_eval_logger"),
+    )
+    assert client.commands == [] and client.queries == []
+
+
 def test_runtime_drift_uses_the_drain_clients_database(monkeypatch, cluster_env):
     """The drain adds columns through ``_add_drift``: the client is bound to the
     destination, which must win over a different CH_DATABASE in the environment."""

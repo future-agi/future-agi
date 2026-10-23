@@ -612,13 +612,15 @@ def test_salted_digest_login_authenticates_with_the_plain_password():
         admin.close()
 
 
-def test_principal_validation_runs_on_the_pinned_server():
+@pytest.mark.parametrize("destinations_exist", [False, True])
+def test_principal_validation_runs_on_the_pinned_server(destinations_exist):
     """Per-login preflight on the real server's one-node ``default`` cluster.
 
     Each login is checked on its own session: one whose profile carries the
-    write and read contract passes; one whose profile weakens the quorum, one
-    that does not exist, and a declared read-only login that can write are each
-    refused before anything is applied.
+    write/read contract AND scoped INSERT grants passes. No-grant, wrong-table,
+    revoked and inactive-role cases fail. CHECK GRANT works before the database
+    or tables exist, so bootstrap/upgrade can require narrow pre-grants. No
+    application data is inserted as an authorization probe.
     """
     import secrets
     from types import SimpleNamespace
@@ -647,6 +649,13 @@ def test_principal_validation_runs_on_the_pinned_server():
     suffix = uuid.uuid4().hex[:12]
     good_profile, weak_profile = f"{PREFIX}p_{suffix}", f"{PREFIX}pw_{suffix}"
     good, weak = f"{PREFIX}writer_{suffix}", f"{PREFIX}weak_{suffix}"
+    from contextlib import ExitStack
+
+    owned = ExitStack()
+    database, role = f"{PREFIX}absent_{suffix}", f"{PREFIX}role_{suffix}"
+    if destinations_exist:
+        database = owned.enter_context(_ch_test_owned_database(PREFIX + "auth_"))
+    destinations = ((database, "spans"), (database, "traces"))
     password = secrets.token_hex(16)
     admin = _open_ch_test_http_client()
     connect = http_session_factory(
@@ -657,6 +666,11 @@ def test_principal_validation_runs_on_the_pinned_server():
         return validate_principals(admin, topology, principals, connect)
 
     try:
+        if destinations_exist:
+            for _, table in destinations:
+                admin.command(
+                    f"CREATE TABLE {database}.{table} (id UInt64) ENGINE=Memory"
+                )
         admin.command(
             f"CREATE SETTINGS PROFILE {good_profile} SETTINGS {assignments(required)}"
         )
@@ -669,9 +683,54 @@ def test_principal_validation_runs_on_the_pinned_server():
                 f"CREATE USER {user} {salted_sha256_auth(password)} "
                 f"SETTINGS PROFILE '{profile}'"
             )
-        assert validate(Principal("writer", good, password, writes=True)) == ["writer"]
+        writer = Principal(
+            "writer", good, password, writes=True, insert_destinations=destinations
+        )
+        # This was formerly a false positive: settings-only writer with no grant.
+        with pytest.raises(ClusterSchemaError, match="INSERT permission"):
+            validate(writer)
+        admin.command(f"GRANT INSERT ON {database}.wrong_table TO {good}")
+        with pytest.raises(ClusterSchemaError, match="INSERT permission"):
+            validate(writer)
+        admin.command(f"GRANT INSERT ON {database}.spans TO {good}")
+        with pytest.raises(ClusterSchemaError, match=f"{database}.traces"):
+            validate(writer)
+        admin.command(f"GRANT INSERT ON {database}.traces TO {good}")
+        assert validate(writer) == ["writer"]
+        admin.command(f"REVOKE INSERT ON {database}.spans FROM {good}")
+        with pytest.raises(ClusterSchemaError, match=f"{database}.spans"):
+            validate(writer)
+        # Effective role-derived authority, not an inference from role names.
+        admin.command(f"CREATE ROLE {role}")
+        admin.command(f"GRANT INSERT ON {database}.spans TO {role}")
+        admin.command(f"GRANT {role} TO {good}")
+        assert validate(writer) == ["writer"]
+        admin.command(f"ALTER USER {good} DEFAULT ROLE NONE")
+        with pytest.raises(ClusterSchemaError, match=f"{database}.spans"):
+            validate(writer)
+        admin.command(f"ALTER USER {good} DEFAULT ROLE ALL")
+        assert validate(writer) == ["writer"]
+        # Names do not exist: pre-granted first bootstrap and new upgrade tables
+        # are supported without deferring the authorization check until after DDL.
+        assert admin.query(
+            "SELECT count() FROM system.databases WHERE name=%(db)s",
+            parameters={"db": database},
+        ).first_row == (int(destinations_exist),)
+        if destinations_exist:
+            for _, table in destinations:
+                assert admin.query(
+                    f"SELECT count() FROM {database}.{table}"
+                ).first_row == (0,)
         with pytest.raises(ClusterSchemaError, match=r"weak-writer.*insert_quorum"):
-            validate(Principal("weak-writer", weak, password, writes=True))
+            validate(
+                Principal(
+                    "weak-writer",
+                    weak,
+                    password,
+                    writes=True,
+                    insert_destinations=destinations,
+                )
+            )
         with pytest.raises(ClusterSchemaError, match="not defined on every"):
             validate(Principal("missing", f"{PREFIX}absent_{suffix}", password))
         with pytest.raises(ClusterSchemaError, match="declared read-only"):
@@ -679,9 +738,11 @@ def test_principal_validation_runs_on_the_pinned_server():
     finally:
         for user in (good, weak):
             admin.command(f"DROP USER IF EXISTS {user}")
+        admin.command(f"DROP ROLE IF EXISTS {role}")
         for profile in (good_profile, weak_profile):
             admin.command(f"DROP SETTINGS PROFILE IF EXISTS {profile}")
         admin.close()
+        owned.close()
 
 
 def test_cutover_health_queries_run_on_the_pinned_server():

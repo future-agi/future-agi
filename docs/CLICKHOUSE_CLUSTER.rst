@@ -48,11 +48,38 @@ Implemented contracts:
   profile assignments, role grants/default roles, privilege grants and authentication
   configuration must match across nodes. Authentication parameters are compared
   by server-computed digest, never printed. A real session as that login must report the write
-  and/or read profile below (writers also ``readonly=0``). A login configured
+  and/or read profile below. Writers must report ``readonly=0`` **and** pass
+  ``CHECK GRANT INSERT ON <database>.<logical_table>`` on that same authenticated
+  session for every declared destination. The pinned 25.3 server evaluates
+  effective rights, including enabled roles and partial revokes; identical empty
+  grants or role definitions do not establish permission. Missing, malformed or
+  failed checks refuse the preflight. No data INSERT is used as a probe, and no
+  database-wide INSERT or unrelated administrative privilege is required.
+  A login configured
   as server-enforced read-only (``CH25_SERVER_ENFORCED_READONLY`` /
   ``CH_SERVER_ENFORCED_READONLY``) and the catalog reader are validated as
   readers: the read profile, plus proof that the session is read-only
   (``readonly`` != 0). One login declared both read-only and a writer is refused.
+  Shared writer logins require the union of their declared destinations; each
+  writer declaration must supply its inventory. The v2 application inventory
+  covers trace/curated writes, span tombstones and native backfill/remap outputs
+  in ``CH25_DATABASE``; the legacy inventory covers dual-write and analysis-log
+  destinations in the settings ``CLICKHOUSE`` database. Separately configured
+  vector/clustering clients are not these application principals. CDC uses the discovered source
+  landing-table names in its explicit destination database; the catalog writer
+  requires only its two logical attribute tables; migration adds its selected
+  copy targets. MV outputs, physical tables and the schema ledger are not
+  application INSERT destinations. Custom/private writers need their own
+  explicit inventory and are not certified by this public-source list.
+
+  Bootstrap and upgrades check authorization **before** applying DDL. ClickHouse
+  25.3 supports scoped grants and ``CHECK GRANT`` even before a database/table
+  exists: provision table-scoped grants for the planned destinations first,
+  then run bootstrap/upgrade. Do not skip absent destinations or grant ``db.*``
+  merely to get through preflight. The observed-catalog provisioning path checks
+  its two logins after its existing narrowly scoped grants. This is a
+  point-in-time authorization check, not immunity to subsequent revocation or
+  proof of separate-node delivery; hosted 3x2 qualification remains required.
 * Maintenance in cluster mode targets ``<table>_local ON CLUSTER`` (OPTIMIZE,
   DELETE/MATERIALIZE mutations with ``mutations_sync=2``) and reloads
   dictionaries on every node. Commands with no reviewed cluster form refuse

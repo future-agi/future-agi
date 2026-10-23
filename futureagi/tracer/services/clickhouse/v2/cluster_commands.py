@@ -76,6 +76,24 @@ def application_principals():
     legacy_readonly = _declared_readonly(
         legacy.get("CH_SERVER_ENFORCED_READONLY", False)
     )
+    # Explicit direct-write destinations. Do not substitute database.* or the
+    # entire schema (which also contains MV outputs, dictionaries and receipts).
+    # v2: trace/curated writers, tombstones and the native backfill/remap tools.
+    v2_tables = (
+        "traces",
+        "end_users",
+        "trace_sessions",
+        "spans",
+        "end_user_id_remap",
+        "trace_session_id_remap",
+        "backfill_checkpoints",
+        "spans_v2_dead_letter",
+    )
+    # Legacy ClickHouseClient: dual-write and error analysis. These use the
+    # settings CLICKHOUSE database, not necessarily CH25_DATABASE. Vector and
+    # clustering clients have separate configuration and are not this principal.
+    legacy_tables = ("observation_spans", "evaluation_events", "falcon_analysis_log")
+    legacy_database = legacy.get("CH_DATABASE", "default")
     return [
         Principal(
             "v2-application",
@@ -84,6 +102,9 @@ def application_principals():
             writes=not v2_readonly,
             reads=True,
             readonly=v2_readonly,
+            insert_destinations=()
+            if v2_readonly
+            else tuple((cfg["database"], table) for table in v2_tables),
         ),
         Principal(
             "legacy-application",
@@ -97,5 +118,8 @@ def application_principals():
             writes=not legacy_readonly,
             reads=True,
             readonly=legacy_readonly,
+            insert_destinations=()
+            if legacy_readonly
+            else tuple((legacy_database, table) for table in legacy_tables),
         ),
     ]
