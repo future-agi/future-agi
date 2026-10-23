@@ -421,6 +421,11 @@ def test_tenant_keyed_and_small_tables_are_reported_not_judged():
     assert tenant.conditions["shard_skew"] == "ok"
     assert tenant.skew[0]["key_class"] == "tenant"
     assert "by design" in tenant.skew[0]["note"]
+    keyless = health.evaluate(
+        _skewed([300_000, 0, 0], "Distributed('c1', 'db1', 'spans_local', 1)")
+    )
+    assert keyless.conditions["shard_skew"] == "ok"
+    assert keyless.skew[0]["note"] == "the routing key names no column: not judged"
     small = health.evaluate(_skewed([900, 50, 50]))
     assert small.conditions["shard_skew"] == "ok"
     assert "skew_min_rows" in small.skew[0]["note"]

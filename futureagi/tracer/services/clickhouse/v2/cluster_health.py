@@ -962,8 +962,10 @@ def _evaluate_skew(ctx, tables):
         results.append(result)
         if not set(range(1, shards + 1)) <= answering:
             result["note"] = "not evaluated: a shard did not answer"
-        elif kind != "identity":
+        elif kind == "tenant":
             result["note"] = "tenant-keyed: shard sizes follow tenant sizes by design"
+        elif kind != "identity":
+            result["note"] = "the routing key names no column: not judged"
         elif total < thresholds.skew_min_rows:
             result["note"] = f"below skew_min_rows ({thresholds.skew_min_rows})"
         else:
