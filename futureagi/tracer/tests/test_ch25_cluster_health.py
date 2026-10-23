@@ -56,7 +56,9 @@ def healthy_snapshot(**overrides):
         "replicas": [
             [h, "spans_local", 0, 0, 0, 0, 0, REPLICAS, REPLICAS, 0]
             for h, _, _ in HOSTS
-        ],
+        ]
+        # The schema receipt ledger: one replication group over all 6 nodes.
+        + [[h, "cluster_schema_versions", 0, 0, 0, 0, 0, 6, 6, 0] for h, _, _ in HOSTS],
         "keeper": [[h, "default", 0] for h, _, _ in HOSTS],
         "keeper_read": [[4]],
         "metrics": [[h, 0] for h, _, _ in HOSTS],
@@ -295,6 +297,28 @@ def test_an_inactive_replica_is_reported_once_per_shard_and_table():
     lost = [f for f in report.findings if f.condition == "node_unreachable"]
     assert [f.subject for f in lost] == ["shard 1 replica 1 (ch11)"]
     assert report.nodes[0]["reachable"] is False
+
+
+def test_the_global_receipt_ledger_expects_every_node():
+    """6 registered ledger replicas are healthy; 5 active is one cluster finding."""
+    snapshot = healthy_snapshot()
+    assert health.evaluate(snapshot).conditions["replica_inactive"] == "ok"
+    snapshot["answered"] = snapshot["answered"][1:]
+    snapshot["replicas"] = [r for r in snapshot["replicas"] if r[0] != "ch11"]
+    for row in snapshot["replicas"]:
+        if row[1] == "cluster_schema_versions":
+            row[8] = 5
+        elif row[0] == "ch12":
+            row[8] = 1
+    inactive = [
+        (f.severity, f.subject)
+        for f in health.evaluate(snapshot).findings
+        if f.condition == "replica_inactive"
+    ]
+    assert inactive == [
+        ("critical", "cluster c1 cluster_schema_versions"),
+        ("critical", "shard 1 spans_local"),
+    ]
 
 
 def test_lost_parts_baseline_reports_only_a_new_loss():

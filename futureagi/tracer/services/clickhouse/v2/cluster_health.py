@@ -667,29 +667,37 @@ def _evaluate_replicas(ctx):
     for condition in _REPLICA_CONDITIONS:
         out.check(condition)
     rows = ctx.rows("replicas", *_REPLICA_CONDITIONS)
-    declared = ctx.snapshot["replica_count"]
+    per_shard = ctx.snapshot["replica_count"]
     reported = set()
     for row in rows or []:
         host, table, readonly, expired, queue, age, delay, total, active, lost = row
         where = f"{ctx.label(host)} {table}"
-        shard = ctx.shard(host)
+        if table == _LEDGER:
+            # The receipt ledger is ONE replication group over every node
+            # ({shard}-{replica}), not one per shard.
+            group = f"cluster {ctx.snapshot['cluster']}"
+            declared = per_shard * ctx.snapshot["shard_count"]
+            effect = "ON CLUSTER schema steps cannot record receipts everywhere"
+        else:
+            group, declared = ctx.shard(host), per_shard
+            effect = "strict-quorum writes to this shard fail until it returns"
         # Fewer active replicas than the topology declares: a replica is down
         # (or never created the table). A stale extra registration is not.
-        if int(active) < declared and (shard, table, "inactive") not in reported:
-            reported.add((shard, table, "inactive"))
+        if int(active) < declared and (group, table, "inactive") not in reported:
+            reported.add((group, table, "inactive"))
             out.add(
                 "replica_inactive",
                 CRITICAL,
-                f"{shard} {table}",
+                f"{group} {table}",
                 f"{active} of {declared} declared replica(s) active in Keeper ({total} "
-                "registered); strict-quorum writes to this shard fail until it returns",
+                f"registered); {effect}",
             )
-        if int(total) > declared and (shard, table, "extra") not in reported:
-            reported.add((shard, table, "extra"))
+        if int(total) > declared and (group, table, "extra") not in reported:
+            reported.add((group, table, "extra"))
             out.add(
                 "replica_inactive",
                 WARNING,
-                f"{shard} {table}",
+                f"{group} {table}",
                 f"Keeper registers {total} replicas, the topology declares {declared}: "
                 "a removed replica's metadata keeps the replication log from being "
                 "trimmed",

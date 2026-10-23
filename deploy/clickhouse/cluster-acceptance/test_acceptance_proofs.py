@@ -355,6 +355,11 @@ class FakeHealthCluster:
                     0,
                 ]
                 for h, s, r in up
+            ]
+            # The schema receipt ledger: one replication group over all 6 nodes.
+            + [
+                [h, "cluster_schema_versions", 0, 0, 0, 0, 0, 6, 6 - len(self.down), 0]
+                for h, _, _ in up
             ],
             "keeper": [[h, "default", 0] for h, _, _ in up],
             "keeper_read": [[4]],
