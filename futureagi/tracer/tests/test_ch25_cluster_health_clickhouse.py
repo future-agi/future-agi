@@ -47,7 +47,13 @@ SCOPED = (
 def _topology(database):
     # The pinned server's ``default`` cluster: one shard, one replica.
     return SimpleNamespace(
-        database=database, cluster="default", shards=1, replicas=1, identity="test"
+        database=database,
+        cluster="default",
+        shards=1,
+        replicas=1,
+        identity="test",
+        keeper_prefix="/tests/health",
+        on_cluster="ON CLUSTER 'default'",
     )
 
 

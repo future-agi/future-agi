@@ -1147,9 +1147,14 @@ def diagnose_skew(
 
     Reads the logical (Distributed) table, bounded to the last ``window_hours``
     when the table has a reviewed time column (``0`` = whole table). Grouping by
-    the full routing key also counts keys present on more than one shard, which
-    the immutable routing contract forbids (``split_keys`` must be 0).
+    the full routing key also counts keys present on more than one shard.
+    This is forbidden only for directly routed tables: local-MV aggregate
+    targets inherit source placement and intentionally merge split states.
     """
+    from .cluster_migrate import mv_layout
+    from .cluster_schema import native_plan
+
+    mv_targets, _ = mv_layout(native_plan(topology))
     database = _identifier(topology.database, "database")
     table = _identifier(table, "table")
     if not 1 <= int(top) <= 1000 or int(window_hours) < 0:
@@ -1250,6 +1255,7 @@ def diagnose_skew(
         tenant_spread=tenant_spread,
         split_keys=int(split),
         thresholds=thresholds,
+        local_mv=table in mv_targets,
     )
 
 
@@ -1265,10 +1271,11 @@ def explain_skew(
     tenant_spread,
     split_keys,
     thresholds,
+    local_mv=False,
 ) -> SkewDiagnosis:
     """Pure: attribute the heaviest shard's excess over the mean to key values."""
     skew, heaviest, mean = shard_skew(rows_per_shard, shards)
-    kind = key_class(expression)
+    kind = "local_mv" if local_mv else key_class(expression)
     total = sum(rows_per_shard.values())
 
     def diagnosis(verdict):
@@ -1295,6 +1302,21 @@ def explain_skew(
         + ", ".join(f"{s}:{rows_per_shard.get(s, 0)}" for s in range(1, shards + 1))
         + f"; skew {skew:.1f}% (max/mean - 1)"
     ]
+    if local_mv:
+        explanation.append(
+            "Local materialized views write aggregate states on their source shard, not via "
+            "the target's Distributed routing key. Split keys are expected; merge aggregate "
+            "states across shards when reading. Counts here are stored states, not events."
+        )
+        if not total:
+            return diagnosis("empty")
+        if skew < thresholds.skew_warn_pct:
+            return diagnosis("balanced")
+        explanation.append(
+            "State placement is skewed. Inspect the source tables' placement and per-shard "
+            "aggregation/merge progress; tenant-key routing does not describe this write path."
+        )
+        return diagnosis("local_mv_skew")
     if split_keys:
         explanation.append(
             f"ROUTING VIOLATION: {split_keys} routing-key value(s) have rows on more than one "

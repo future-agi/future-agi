@@ -489,7 +489,13 @@ class FakeClient:
 
 
 TOPOLOGY = SimpleNamespace(
-    database="db1", cluster="c1", shards=SHARDS, replicas=REPLICAS, identity="topo"
+    database="db1",
+    cluster="c1",
+    shards=SHARDS,
+    replicas=REPLICAS,
+    identity="topo",
+    keeper_prefix="/tests/health",
+    on_cluster="ON CLUSTER 'c1'",
 )
 
 
