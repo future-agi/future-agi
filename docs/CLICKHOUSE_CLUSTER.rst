@@ -614,6 +614,20 @@ fingerprints are strong evidence, not proof of byte equality; the hash-bucket
 batch size is an expected, not a hard, bound. The tool does not move data
 online: writers stay paused between the watermark and the endpoint switch.
 
+When the derived-metric schemas are installed, ``derived_metric_inputs``,
+``derived_metric_results`` and ``derived_metric_commits`` are copied as base data.
+Inputs and results retain every row (including pending/unpublished attempts and
+repeated sorting keys); manifests retain the latest version of each publication
+identity and its original result ID. The ``derived_metrics`` ordinary view is
+created by schema provisioning, not copied. These three tables are windowed by
+project only: ``--project-id`` applies, but ``--since``/``--until`` do not trim
+retained attempts or manifests by their different event timestamps. Migrate all
+three together to preserve committed-only visibility; an explicit ``--table``
+subset is a partial migration, not a complete metric-history transfer. Target
+readers must remain off until the full copy and reconciliation finish. Source
+and target must have matching insertable columns, including the uncertainty
+columns from 029; a schema mismatch is refused rather than dropping fields.
+
 Useful operator queries (run from an administrative connection)::
 
   SELECT * FROM system.distributed_ddl_queue WHERE status != 'Finished';

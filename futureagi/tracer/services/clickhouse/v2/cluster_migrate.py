@@ -77,6 +77,15 @@ TABLE_SPECS: dict[str, tuple[str | None, str | None]] = {
     "property_catalog_activations": (None, None),
     "property_catalog_deliveries": (None, None),
     "property_catalog_source_streams": (None, None),
+    # Retained attempt inputs/results and their publication manifests are base
+    # data, not MV outputs. Copy whole project histories: day/window/as_of and
+    # committed_at describe different events (and committed_at can be updated),
+    # so time-filtering them independently could sever the publication join.
+    # Inspection preserves every MergeTree row and the latest version of each
+    # ReplacingMergeTree manifest, including its original result_id/version.
+    "derived_metric_inputs": ("project_id", None),
+    "derived_metric_results": ("project_id", None),
+    "derived_metric_commits": ("project_id", None),
 }
 #: Base tables that are deliberately not copied, with the reason.
 NOT_COPIED = {

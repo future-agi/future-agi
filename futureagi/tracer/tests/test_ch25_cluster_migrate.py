@@ -19,8 +19,10 @@ def topology():
     return ClusterTopology("test_cluster_v1", "test_cluster", "/tests/cluster")
 
 
-def test_only_base_tables_are_copied_and_rollups_are_regenerated(topology):
-    copy, excluded = migrate.base_tables(native_plan(topology))
+def test_only_base_tables_are_copied_and_rollups_are_regenerated(topology, tmp_path):
+    # Pin this assertion to the immutable baseline; the combined 028/029/030
+    # inventory is checked separately in test_ch25_cluster_metrics_migrate.py.
+    copy, excluded = migrate.base_tables(native_plan(topology, schema_dir=tmp_path))
     rollups = {
         "spans_per_session",
         "spans_hourly_rollup",
@@ -32,7 +34,22 @@ def test_only_base_tables_are_copied_and_rollups_are_regenerated(topology):
     assert rollups <= set(excluded) and not rollups & set(copy)
     assert "backfill_checkpoints" in excluded
     assert copy[:5] == list(migrate._ORDER)  # dimensions before spans
-    assert set(copy) == set(migrate.TABLE_SPECS)
+    assert set(copy) == {
+        "traces",
+        "end_users",
+        "trace_sessions",
+        "end_user_id_remap",
+        "trace_session_id_remap",
+        "tracer_eval_logger_v2",
+        "spans_v2_dead_letter",
+        "spans",
+        "property_definition_catalog",
+        "span_attribute_value_catalog",
+        "property_catalog_checkpoints",
+        "property_catalog_activations",
+        "property_catalog_deliveries",
+        "property_catalog_source_streams",
+    }
 
 
 def test_a_new_native_table_without_a_migration_spec_fails_closed(
