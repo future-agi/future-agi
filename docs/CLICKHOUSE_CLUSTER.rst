@@ -46,7 +46,11 @@ Implemented contracts:
   roles), not only the administrative ``remote_servers`` session: each must
   exist on every node, the settings-profile configuration must be identical
   on every node, and a real session as that login must report the write
-  and/or read profile below (writers also ``readonly=0``).
+  and/or read profile below (writers also ``readonly=0``). A login configured
+  as server-enforced read-only (``CH25_SERVER_ENFORCED_READONLY`` /
+  ``CH_SERVER_ENFORCED_READONLY``) and the catalog reader are validated as
+  readers: the read profile, plus proof that the session is read-only
+  (``readonly`` != 0). One login declared both read-only and a writer is refused.
 * Maintenance in cluster mode targets ``<table>_local ON CLUSTER`` (OPTIMIZE,
   DELETE/MATERIALIZE mutations with ``mutations_sync=2``) and reloads
   dictionaries on every node. Commands with no reviewed cluster form refuse
@@ -209,8 +213,10 @@ Configure the following profile on all application and remote-cluster users::
   fallback_to_stale_replicas_for_distributed_queries = 0
   select_sequential_consistency = 0
 
-The preflight checks this profile on the administrative session of every node
-**and** on a session as each application login (identical access
+A dedicated read-only login (``readonly`` locked to 1 or 2) needs only the
+read settings (``distributed_product_mode`` and below); the write settings apply to every
+login that writes. The preflight checks this profile on the administrative
+session of every node **and** on a session as each application login (identical access
 configuration on every node is required, so one session's profile is every
 node's). External clusters must also define, in each node's server config, the
 dictionary credential collection (password from the environment or a secret

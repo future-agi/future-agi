@@ -53,8 +53,18 @@ def refuse_command_in_cluster_mode(command: str, env=None) -> None:
         raise CommandError(str(exc)) from None
 
 
+def _declared_readonly(value) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes"}
+
+
 def application_principals():
-    """The logins the backend's Python writers and readers authenticate as."""
+    """The logins the backend's Python writers and readers authenticate as.
+
+    A login configured as server-enforced read-only (``CH25_`` / ``CH_SERVER_
+    ENFORCED_READONLY``: a locked reader profile that rejects per-query
+    settings) is a reader: it must carry the read profile on the server and
+    prove it is read-only. Every other application login writes and reads.
+    """
     from django.conf import settings
 
     from tracer.services.clickhouse.v2 import get_v2_config
@@ -62,13 +72,18 @@ def application_principals():
 
     cfg = get_v2_config()
     legacy = getattr(settings, "CLICKHOUSE", {}) or {}
+    v2_readonly = bool(cfg.get("server_enforced_readonly"))
+    legacy_readonly = _declared_readonly(
+        legacy.get("CH_SERVER_ENFORCED_READONLY", False)
+    )
     return [
         Principal(
             "v2-application",
             cfg["user"],
             cfg["password"] or "",
-            writes=True,
+            writes=not v2_readonly,
             reads=True,
+            readonly=v2_readonly,
         ),
         Principal(
             "legacy-application",
@@ -79,7 +94,8 @@ def application_principals():
                 else cfg["password"]
             )
             or "",
-            writes=True,
+            writes=not legacy_readonly,
             reads=True,
+            readonly=legacy_readonly,
         ),
     ]

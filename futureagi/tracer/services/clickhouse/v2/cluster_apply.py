@@ -33,6 +33,9 @@ class Principal:
 
     ``writes``: must carry the synchronous quorum write profile and be able to
     write. ``reads``: must carry the global read / bounded-staleness profile.
+    ``readonly``: the component declares the login read-only (a server-locked
+    reader profile); the session must prove it (``readonly`` != 0), and the
+    same login can then not also be declared a writer.
     """
 
     role: str
@@ -40,6 +43,7 @@ class Principal:
     password: str = field(default="", repr=False, compare=False)
     writes: bool = False
     reads: bool = True
+    readonly: bool = False
 
 
 def http_session_factory(host, port, *, timeout=30):
@@ -203,13 +207,19 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
             raise ClusterSchemaError(
                 f"{principal.role}: one ClickHouse user is configured with two credentials"
             )
-        merged[principal.user] = Principal(
+        candidate = Principal(
             role=principal.role if prior is None else f"{prior.role}+{principal.role}",
             user=principal.user,
             password=principal.password,
             writes=principal.writes or (prior is not None and prior.writes),
             reads=principal.reads or (prior is not None and prior.reads),
+            readonly=principal.readonly or (prior is not None and prior.readonly),
         )
+        if candidate.writes and candidate.readonly:
+            raise ClusterSchemaError(
+                f"{candidate.role}: one ClickHouse user is declared both read-only and a writer"
+            )
+        merged[principal.user] = candidate
     if not merged:
         return []
     if connect is None:
@@ -273,6 +283,8 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
                 problems.append("readonly")
         if principal.reads:
             problems += _profile_problems(values, read)
+        if principal.readonly and values.get("readonly") in (None, "", "0"):
+            problems.append("readonly (declared read-only, session can write)")
         if problems:
             raise ClusterSchemaError(
                 f"{principal.role}: principal profile violates the cluster contract "

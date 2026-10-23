@@ -317,7 +317,13 @@ def apply_observed_catalog(
                 writer_password,
                 writes=True,
             ),
-            Principal("catalog-reader", "observed_catalog_reader", reader_password),
+            # Created with SETTINGS readonly=2 above: its session must prove it.
+            Principal(
+                "catalog-reader",
+                "observed_catalog_reader",
+                reader_password,
+                readonly=True,
+            ),
         ],
         connect,
     )

@@ -456,6 +456,98 @@ def test_principal_password_never_reaches_a_statement(topology):
     assert SECRET not in repr(Principal("w", "app", SECRET))
 
 
+READER = {
+    **{k: str(v) for k, v in read_settings().items()},
+    # A server-locked reader profile: no write profile, readonly=1.
+    "readonly": "1",
+    "insert_quorum": "0",
+    "async_insert": "1",
+}
+
+
+def test_declared_read_only_login_is_validated_as_a_reader(topology):
+    """A locked readonly=1 reader carries the read profile, not the write one."""
+    admin = Recorder(_admin_rows(topology))
+    principal = Principal("reader", "app", "pw", readonly=True)
+    assert validate_principals(admin, topology, [principal], _session(READER)) == [
+        "reader"
+    ]
+    with pytest.raises(ClusterSchemaError, match="insert_quorum"):
+        validate_principals(
+            admin,
+            topology,
+            [Principal("writer", "app", "pw", writes=True)],
+            _session(READER),
+        )
+
+
+def test_declared_read_only_login_must_be_read_only_on_the_server(topology):
+    admin = Recorder(_admin_rows(topology))
+    with pytest.raises(ClusterSchemaError, match="declared read-only"):
+        validate_principals(
+            admin,
+            topology,
+            [Principal("reader", "app", "pw", readonly=True)],
+            _session({**READER, "readonly": "0"}),
+        )
+
+
+def test_one_login_cannot_be_both_a_declared_reader_and_a_writer(topology):
+    admin = Recorder(_admin_rows(topology))
+    with pytest.raises(ClusterSchemaError, match="both read-only and a writer"):
+        validate_principals(
+            admin,
+            topology,
+            [
+                Principal("v2", "app", "pw", writes=True),
+                Principal("legacy", "app", "pw", readonly=True),
+            ],
+            _session(GOOD),
+        )
+
+
+@pytest.mark.parametrize(
+    "v2_flag,legacy_flag,expected",
+    [
+        (
+            False,
+            "false",
+            {"v2-application": (True, False), "legacy-application": (True, False)},
+        ),
+        (
+            True,
+            "true",
+            {"v2-application": (False, True), "legacy-application": (False, True)},
+        ),
+        (
+            True,
+            "false",
+            {"v2-application": (False, True), "legacy-application": (True, False)},
+        ),
+    ],
+)
+def test_application_principals_follow_the_server_enforced_readonly_flags(
+    monkeypatch, settings, v2_flag, legacy_flag, expected
+):
+    from tracer.services.clickhouse.v2 import cluster_commands
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_v2_config",
+        lambda: {"user": "app", "password": "pw", "server_enforced_readonly": v2_flag},
+    )
+    settings.CLICKHOUSE = {
+        "CH_USERNAME": "legacy",
+        "CH_PASSWORD": "pw2",
+        "CH_SERVER_ENFORCED_READONLY": legacy_flag,
+    }
+    principals = {
+        p.role: (p.writes, p.readonly)
+        for p in cluster_commands.application_principals()
+    }
+    assert principals == expected
+    assert all(p.reads for p in cluster_commands.application_principals())
+
+
 # ------------------------------------------------------- C3 credential-free DDL
 
 
@@ -608,6 +700,35 @@ def test_catalog_users_send_only_a_salted_digest(monkeypatch, topology):
         digest_sql.split("SALT '")[1].split("'")[0],
     )
     assert hashlib.sha256((SECRET + salt).encode()).hexdigest() == digest
+
+
+def test_catalog_principals_are_a_writer_and_a_proven_read_only_reader(
+    monkeypatch, topology
+):
+    from tracer.services.clickhouse.v2 import cluster_cdc
+
+    seen = []
+    client = SimpleNamespace(command=lambda sql, **kwargs: None)
+    monkeypatch.setattr(cluster_cdc.ClusterTopology, "from_env", lambda *a: topology)
+    monkeypatch.setattr(cluster_cdc, "verify_columns", lambda *a: None)
+    monkeypatch.setattr(cluster_cdc, "apply_plan", lambda *a: None)
+    monkeypatch.setattr(
+        cluster_cdc,
+        "validate_principals",
+        lambda _client, _topology, principals, connect: seen.extend(principals),
+    )
+    cluster_cdc.apply_observed_catalog(
+        client,
+        database=topology.database,
+        writer_password="w",
+        reader_password="r",
+        connect=object(),
+    )
+    roles = {p.role: (p.user, p.writes, p.reads, p.readonly) for p in seen}
+    assert roles == {
+        "catalog-writer": ("observed_catalog_writer", True, True, False),
+        "catalog-reader": ("observed_catalog_reader", False, True, True),
+    }
 
 
 def test_catalog_principals_need_a_session_factory(monkeypatch, topology):
