@@ -641,6 +641,14 @@ def test_migration_preflight_includes_exact_selected_copy_destinations(
         "model_hub.apps.explicit_management_mutation_authorized", lambda *a: True
     )
     monkeypatch.setattr(cluster_commands, "application_principals", lambda: [])
+    # The validated source-aware plan, not the schema-wide table inventory,
+    # defines the copy destinations. Real planning is covered by scope tests.
+    expected = selected or [*cluster_migrate._ORDER, "spans"]
+    monkeypatch.setattr(
+        cluster_migrate,
+        "build_plan",
+        lambda *a, **k: SimpleNamespace(tables=dict.fromkeys(expected)),
+    )
     seen = []
 
     def stop_before_copy(client, topology, *, principals, connect):
@@ -666,7 +674,6 @@ def test_migration_preflight_includes_exact_selected_copy_destinations(
         argv += ["--table", table]
     with pytest.raises(CommandError, match="INSERT permission"):
         command.handle(**vars(parser.parse_args(argv)))
-    expected = selected or cluster_migrate.base_tables(native_plan(topology))[0]
     assert seen[0].role == "migration-writer"
     assert seen[0].insert_destinations == tuple(
         (topology.database, table) for table in expected

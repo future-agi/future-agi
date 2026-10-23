@@ -139,6 +139,22 @@ class Command(BaseCommand):
                 autogenerate_session_id=False,
             )
             source = migrate.ReadOnlySource(source_raw)
+            # Validate the source and resolve optional-table exclusions before
+            # declaring copy destinations. Planning is read-only; authorization
+            # still precedes every target copy and cutover endorsement in _run.
+            plan = migrate.build_plan(
+                source,
+                target,
+                steps=steps,
+                source_database=opts["source_database"],
+                target_database=cfg["database"],
+                window_hours=opts["window_hours"],
+                batch_rows=opts["batch_rows"],
+                projects=opts["project_id"],
+                since=opts["since"],
+                until=opts["until"],
+                tables=opts["table"] or None,
+            )
             if cluster_enabled() and mode in {"backfill", "cutover_check"}:
                 from tracer.services.clickhouse.v2.cluster_apply import (
                     Principal,
@@ -160,28 +176,12 @@ class Command(BaseCommand):
                             cfg["password"] or "",
                             writes=True,
                             insert_destinations=tuple(
-                                (topology.database, name)
-                                for name in (
-                                    opts["table"] or migrate.base_tables(steps)[0]
-                                )
+                                (topology.database, name) for name in plan.tables
                             ),
                         ),
                     ],
                     connect=http_session_factory(cfg["host"], cfg["http_port"]),
                 )
-            plan = migrate.build_plan(
-                source,
-                target,
-                steps=steps,
-                source_database=opts["source_database"],
-                target_database=cfg["database"],
-                window_hours=opts["window_hours"],
-                batch_rows=opts["batch_rows"],
-                projects=opts["project_id"],
-                since=opts["since"],
-                until=opts["until"],
-                tables=opts["table"] or None,
-            )
             return self._run(
                 mode,
                 migrate,
