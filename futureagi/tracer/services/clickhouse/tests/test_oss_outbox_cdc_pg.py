@@ -489,6 +489,28 @@ def test_install_gives_up_on_a_busy_table_instead_of_queueing_writers(
     assert cdc.broken_capture(cdc.capture_state(pg, TABLES)) == {}
 
 
+def test_install_type_mismatch_leaves_peerdb_capture_and_destination_untouched(
+    pg, ch, config
+):
+    pg.execute(
+        "ALTER TABLE simulate_agent_definition ALTER COLUMN production_project_id "
+        "TYPE text USING production_project_id::text"
+    )
+    pg.execute("CREATE PUBLICATION peerflow_pub_fi_cdc FOR TABLE tracer_trace")
+    before = cdc.peerdb_objects(pg, ch)
+    assert before["publications"] == ["peerflow_pub_fi_cdc"]
+    writes = list(ch.writes)
+
+    with pytest.raises(
+        core.BootstrapError, match=r"simulate_agent_definition\.production_project_id"
+    ):
+        _install(pg, ch, config, takeover_peerdb=True)
+
+    assert cdc.peerdb_objects(pg, ch) == before
+    assert not cdc._outbox_exists(pg)
+    assert ch.writes == writes and not ch.versions and not ch.insert_log
+
+
 def test_hosted_or_running_peerdb_refuses_before_any_write(pg, ch, config):
     hosted = Config(**{**config.__dict__, "hosted": True})
     with pytest.raises(cdc.OutboxCDCError, match="single-node"):
