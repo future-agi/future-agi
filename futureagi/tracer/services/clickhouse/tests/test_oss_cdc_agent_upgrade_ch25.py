@@ -42,7 +42,7 @@ def test_bootstrap_agent_fields(organization, workspace, retained):
         model_type=AIModel.ModelTypes.GENERATIVE_LLM, trace_type="observe",
     )
     agent = AgentDefinition.objects.create(
-        agent_name="CDC upgrade", agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        agent_name="CDC upgrade", inbound=True, agent_type=AgentDefinition.AgentTypeChoices.TEXT,
         organization=organization, workspace=workspace, production_project=project,
     )
     assert query(f"SELECT production_project_id FROM {TABLE} WHERE id = %s", [agent.id]) == [(project.id,)]

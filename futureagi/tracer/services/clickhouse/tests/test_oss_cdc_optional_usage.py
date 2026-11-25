@@ -663,7 +663,7 @@ def test_installer_propagates_resolved_selection_and_enforces_usage_writes(
         if not should_apply:
             assert result["derived_upgrade_required"] is False
             raw.command.assert_not_called()
-            raw.insert.assert_called_once()
+            raw.insert.assert_not_called()
         else:
             assert result["derived_upgrade_applied"] is include_usage_schema
     assert inspecting.call_count == 2
