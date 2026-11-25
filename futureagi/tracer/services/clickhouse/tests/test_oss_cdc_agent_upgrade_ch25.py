@@ -31,23 +31,40 @@ def test_bootstrap_agent_fields(organization, workspace, retained):
             cursor.execute(sql, params)
             return cursor.fetchall()
 
-    pg = core.PeerTarget("source", "localhost", 5432, query("SELECT current_database()", {})[0][0])
+    pg = core.PeerTarget(
+        "source", "localhost", 5432, query("SELECT current_database()", {})[0][0]
+    )
     tables = core.landing_tables(include_usage_schema=False)
 
     def source():
         return inspect_source(query, source=pg, tables=tables)
 
     project = Project.no_workspace_objects.create(
-        name="CDC upgrade", organization=organization, workspace=workspace,
-        model_type=AIModel.ModelTypes.GENERATIVE_LLM, trace_type="observe",
+        name="CDC upgrade",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     agent = AgentDefinition.objects.create(
-        agent_name="CDC upgrade", inbound=True, agent_type=AgentDefinition.AgentTypeChoices.TEXT,
-        organization=organization, workspace=workspace, production_project=project,
+        agent_name="CDC upgrade",
+        inbound=True,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        organization=organization,
+        workspace=workspace,
+        production_project=project,
     )
-    assert query(f"SELECT production_project_id FROM {TABLE} WHERE id = %s", [agent.id]) == [(project.id,)]
-    with _ch_test_owned_database("test_cdc_agent_") as db, closing(_open_ch_test_http_client(database=db)) as ch:
-        credentials = dict(ch_user=os.getenv("CH25_USER") or "default", ch_password=os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or "")
+    assert query(
+        f"SELECT production_project_id FROM {TABLE} WHERE id = %s", [agent.id]
+    ) == [(project.id,)]
+    with (
+        _ch_test_owned_database("test_cdc_agent_") as db,
+        closing(_open_ch_test_http_client(database=db)) as ch,
+    ):
+        credentials = dict(
+            ch_user=os.getenv("CH25_USER") or "default",
+            ch_password=os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or "",
+        )
         bootstrap_native(ch, database=db, **credentials)
         # Materialize the PeerDB transport shape separately from the bootstrap under test.
         for ddl in landing_definitions(source(), include_usage_schema=False).values():
@@ -59,15 +76,29 @@ def test_bootstrap_agent_fields(organization, workspace, retained):
 
         def bootstrap():
             return core.bootstrap_cdc(
-                ch, database=db, inspect_source=source, applied_by="test",
-                inspect_mirrors=lambda: core.MirrorInventory(db, tuple(("mirror", table) for table in tables), pg),
-                include_usage_schema=False, **credentials,
+                ch,
+                database=db,
+                inspect_source=source,
+                applied_by="test",
+                inspect_mirrors=lambda: core.MirrorInventory(
+                    db, tuple(("mirror", table) for table in tables), pg
+                ),
+                include_usage_schema=False,
+                **credentials,
             )
 
         assert bootstrap().upgrade_applied
-        rows = ch.query("SELECT name, type FROM system.columns WHERE database=currentDatabase() AND table=%(table)s AND name IN %(fields)s", parameters={"table": TABLE, "fields": tuple(FIELDS)}).result_rows
+        rows = ch.query(
+            "SELECT name, type FROM system.columns WHERE database=currentDatabase() AND table=%(table)s AND name IN %(fields)s",
+            parameters={"table": TABLE, "fields": tuple(FIELDS)},
+        ).result_rows
         assert dict(rows) == FIELDS
         if retained:
-            assert ch.query(f"SELECT production_project_id FROM {TABLE} WHERE id=%(id)s", parameters={"id": str(agent.id)}).result_rows == [(None,)]
+            assert ch.query(
+                f"SELECT production_project_id FROM {TABLE} WHERE id=%(id)s",
+                parameters={"id": str(agent.id)},
+            ).result_rows == [(None,)]
         assert bootstrap() == core.BootstrapResult((), False)
-        assert ch.query("SELECT count() FROM schema_versions WHERE filename='cdc_003_agent_definition_fields.sql'").result_rows == [(1,)]
+        assert ch.query(
+            "SELECT count() FROM schema_versions WHERE filename='cdc_003_agent_definition_fields.sql'"
+        ).result_rows == [(1,)]

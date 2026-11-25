@@ -58,9 +58,21 @@ MIGRATIONS = {
         ),
     },
     "cdc_003_agent_definition_fields.sql": {
-        ("simulate_agent_definition", "found_checked_at"): ("Nullable(DateTime64(6))", "", ""),
-        ("simulate_agent_definition", "production_project_id"): ("Nullable(UUID)", "", ""),
-        ("simulate_agent_definition", "source_checked_at"): ("Nullable(DateTime64(6))", "", ""),
+        ("simulate_agent_definition", "found_checked_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+        ("simulate_agent_definition", "production_project_id"): (
+            "Nullable(UUID)",
+            "",
+            "",
+        ),
+        ("simulate_agent_definition", "source_checked_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
     },
 }
 

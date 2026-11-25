@@ -53,13 +53,25 @@ ADDS = {
     ),
 }
 AGENT_FIELDS = {
-    ("simulate_agent_definition", "found_checked_at"): ("Nullable(DateTime64(6))", "", ""),
+    ("simulate_agent_definition", "found_checked_at"): (
+        "Nullable(DateTime64(6))",
+        "",
+        "",
+    ),
     ("simulate_agent_definition", "production_project_id"): ("Nullable(UUID)", "", ""),
-    ("simulate_agent_definition", "source_checked_at"): ("Nullable(DateTime64(6))", "", ""),
+    ("simulate_agent_definition", "source_checked_at"): (
+        "Nullable(DateTime64(6))",
+        "",
+        "",
+    ),
 }
 EVAL_FIELDS = list(ADDS)[3:]
 ADDS.update(AGENT_FIELDS)
-MIGRATION_NAMES = ("cdc_001_catalog_target_fields.sql", "cdc_002_usage_eval_fields.sql", "cdc_003_agent_definition_fields.sql")
+MIGRATION_NAMES = (
+    "cdc_001_catalog_target_fields.sql",
+    "cdc_002_usage_eval_fields.sql",
+    "cdc_003_agent_definition_fields.sql",
+)
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
 # production parsing. Only a later real server probe can qualify actual types.
@@ -1639,7 +1651,9 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
     client.insert = original_insert
     assert run(client).created == ("dataset_cells",)
     new_adds = [event for event in client.writes[len(before) :] if event[0] == "ADD"]
-    assert new_adds == ([] if stored else [("ADD", t, c) for t, c in EVAL_FIELDS]) + [("ADD", t, c) for t, c in AGENT_FIELDS]
+    assert new_adds == ([] if stored else [("ADD", t, c) for t, c in EVAL_FIELDS]) + [
+        ("ADD", t, c) for t, c in AGENT_FIELDS
+    ]
 
 
 def source_client():
@@ -1966,12 +1980,15 @@ def test_incompatible_agent_source_type_blocks_all_writes(field):
     name = "simulate_agent_definition"
     table = snapshot.tables[name]
     snapshot.tables[name] = core.SourceTable(
-        tuple((c, "String" if c == field else t) for c, t in table.columns), table.primary_key
+        tuple((c, "String" if c == field else t) for c, t in table.columns),
+        table.primary_key,
     )
     del client.columns[name][field]
     client.inspect_source = lambda: snapshot
     before = copy.deepcopy((client.columns, client.versions))
-    with pytest.raises(core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"):
+    with pytest.raises(
+        core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"
+    ):
         run_source(client)
     assert client.writes == []
     assert (client.columns, client.versions) == before

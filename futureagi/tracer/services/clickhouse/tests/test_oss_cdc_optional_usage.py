@@ -413,7 +413,12 @@ def test_source_owned_oss_bootstrap_needs_no_usage_ddl_or_receipt_and_repeats_no
     assert inspect(client) == core.Inspection(tuple(DEPENDENT_NAMES), False, False)
     assert client.writes == []
     assert bootstrap(client) == core.BootstrapResult(tuple(DEPENDENT_NAMES), True)
-    assert client.writes == [("CREATE", "schema_versions"), *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]], ("RECORD", CDC003), *[("CREATE", name) for name in DEPENDENT_NAMES]]
+    assert client.writes == [
+        ("CREATE", "schema_versions"),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]],
+        ("RECORD", CDC003),
+        *[("CREATE", name) for name in DEPENDENT_NAMES],
+    ]
     assert USAGE not in client.tables and "schema_versions" in client.tables
     assert set(client.versions) == {CDC003}
     assert all(client.columns[name] == columns for name, columns in before.items())
@@ -710,7 +715,13 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
     raw = SimpleNamespace(
         query=Mock(side_effect=query),
         command=Mock(side_effect=client.command),
-        insert=Mock(side_effect=lambda table, rows, column_names: client.insert(table, [[rows[0][0], rows[0][1], "offline-test", rows[0][3]]], column_names)),
+        insert=Mock(
+            side_effect=lambda table, rows, column_names: client.insert(
+                table,
+                [[rows[0][0], rows[0][1], "offline-test", rows[0][3]]],
+                column_names,
+            )
+        ),
         close=Mock(),
     )
     pg = Mock()
@@ -738,7 +749,12 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
         "created_objects": DEPENDENT_NAMES,
         "derived_upgrade_applied": True,
     }
-    assert client.writes == [("CREATE", "schema_versions"), *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]], ("RECORD", CDC003), *[("CREATE", name) for name in DEPENDENT_NAMES]]
+    assert client.writes == [
+        ("CREATE", "schema_versions"),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]],
+        ("RECORD", CDC003),
+        *[("CREATE", name) for name in DEPENDENT_NAMES],
+    ]
     writes = list(client.writes)
     assert run() == {
         "ready": True,

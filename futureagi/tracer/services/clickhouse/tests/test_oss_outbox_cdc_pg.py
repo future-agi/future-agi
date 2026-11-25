@@ -414,10 +414,16 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
     )
     # Derived usage columns came through the packaged cdc_002 migration and
     # its receipt, exactly as on the PeerDB path; cdc_001 is never recorded.
-    assert set(ch.versions) == {"cdc_002_usage_eval_fields.sql", "cdc_003_agent_definition_fields.sql"}
+    assert set(ch.versions) == {
+        "cdc_002_usage_eval_fields.sql",
+        "cdc_003_agent_definition_fields.sql",
+    }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
-    ] + [("ADD", table, col) for table, col in upgrade.MIGRATIONS["cdc_003_agent_definition_fields.sql"]]
+    ] + [
+        ("ADD", table, col)
+        for table, col in upgrade.MIGRATIONS["cdc_003_agent_definition_fields.sql"]
+    ]
     usage = ch.columns["usage_apicalllog"]
     assert usage["eval_score"][1] == "MATERIALIZED"
     assert usage["_peerdb_synced_at"] == ("DateTime64(9)", "DEFAULT", "now64 ( )")

@@ -398,8 +398,11 @@ def run(
         stack.callback(raw.close)
         migrations = [
             upgrade.migration_file(name)
-            for name in core.migration_names(include_usage_schema=config.include_usage_schema)
-            if name != upgrade.MIGRATION_NAME  # cdc001 is never applied to source-owned mirrors
+            for name in core.migration_names(
+                include_usage_schema=config.include_usage_schema
+            )
+            if name
+            != upgrade.MIGRATION_NAME  # cdc001 is never applied to source-owned mirrors
         ]
         receipts = {(m.path.name, m.sha256) for m in migrations}
         declarations, _ = core._definitions(
@@ -427,7 +430,8 @@ def run(
                 core._LEDGER_DDL,
                 *(declarations[name] for name in core.DEPENDENT),
                 *(
-                    sql for migration in migrations
+                    sql
+                    for migration in migrations
                     for sql in apply_schema.split_statements(migration.path.read_text())
                 ),
             ),

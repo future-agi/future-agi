@@ -511,7 +511,9 @@ def _source_definitions(
             "cdc_003_agent_definition_fields.sql"
         ].items():
             if target == name and columns[column] != expected_type:
-                raise BootstrapError(f"{name}.{column}: expected PostgreSQL mapping {expected_type}")
+                raise BootstrapError(
+                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
