@@ -65,7 +65,9 @@ def test_unparseable_value_logs_an_error(settings, deployment):
     settings.AUTH_TRUSTED_PROXY_CIDRS = "35.191.0.0/16,not-a-network"
     logger = _Logger()
     assert client_ip.check_trusted_proxy_setting(deployment, logger) is False
-    assert [event for event, _ in logger.errors] == ["trusted_proxy_setting_unparseable"]
+    assert [event for event, _ in logger.errors] == [
+        "trusted_proxy_setting_unparseable"
+    ]
     assert logger.errors[0][1]["setting"] == "AUTH_TRUSTED_PROXY_CIDRS"
 
 
@@ -94,7 +96,9 @@ def test_app_startup_is_quiet_when_configured(settings):
 
 
 def _request(peer, forwarded):
-    return SimpleNamespace(META={"REMOTE_ADDR": peer, "HTTP_X_FORWARDED_FOR": forwarded})
+    return SimpleNamespace(
+        META={"REMOTE_ADDR": peer, "HTTP_X_FORWARDED_FOR": forwarded}
+    )
 
 
 def test_request_logs_bind_the_resolved_client_when_configured(settings):
@@ -102,7 +106,9 @@ def test_request_logs_bind_the_resolved_client_when_configured(settings):
     structlog.contextvars.clear_contextvars()
     try:
         with patch.object(RequestMiddleware, "bind_ip") as base:
-            CallbackRequestMiddleware.bind_ip(_request("10.0.0.1", "198.51.100.4, 10.0.0.2"))
+            CallbackRequestMiddleware.bind_ip(
+                _request("10.0.0.1", "198.51.100.4, 10.0.0.2")
+            )
         base.assert_not_called()
         assert structlog.contextvars.get_contextvars()["ip"] == "198.51.100.4"
     finally:
