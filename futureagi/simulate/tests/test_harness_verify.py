@@ -1502,8 +1502,10 @@ class TestPerCaseReadsOfAVerifyRun:
     def _with_conversation(job):
         from simulate.models import HostedHarnessConversation
 
-        HostedHarnessConversation.no_workspace_objects.create(
-            job=job, organization=job.organization, workspace=job.workspace
+        # A run may already have its conversation; make sure one exists.
+        HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={"organization": job.organization, "workspace": job.workspace},
         )
         return job
 
