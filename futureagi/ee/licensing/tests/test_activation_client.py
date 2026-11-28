@@ -175,6 +175,31 @@ class TestActivationBackoff:
         assert post.call_args.kwargs["json"]["instance_id"] == "worker"
 
     @pytest.mark.asyncio
+    async def test_local_preparation_failure_preserves_remote_backoff(self, activation):
+        post, clock = activation
+        post.return_value = httpx.Response(401, json={"error": "invalid_license"})
+        assert await asyncio.to_thread(get_service_token) is None
+        post.assert_called_once()
+
+        clock.monotonic.return_value += 60
+        with patch(
+            "tfc.deployment_telemetry.state.get_or_create_telemetry_state",
+            side_effect=SynchronousOnlyOperation(),
+        ):
+            assert get_service_token() is None
+        post.assert_called_once()
+        assert await asyncio.to_thread(get_service_token) is None
+        assert post.call_count == 2
+
+        post.return_value = httpx.Response(200, json={"access_token": "renewed"})
+        clock.monotonic.return_value += 119
+        assert await asyncio.to_thread(get_service_token) is None
+        assert post.call_count == 2
+        clock.monotonic.return_value += 1
+        assert await asyncio.to_thread(get_service_token) is not None
+        assert post.call_count == 3
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("status", "reason", "message"),
         [

@@ -137,6 +137,7 @@ def _activate() -> ServiceToken | None:
     config = (url, key_hash)
     previous = _failure_state["last"]
     if previous and previous.config != config:
+        _failure_state["last"] = None
         previous = None
     if previous and time.monotonic() < previous.retry_at:
         return None
@@ -152,8 +153,7 @@ def _activate() -> ServiceToken | None:
         if key_hash:
             payload["license_key_hash"] = key_hash
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
-        # A worker can read telemetry even if an event-loop caller could not.
-        _failure_state["last"] = None
+        # No remote attempt: a worker may retry now with the same refusal history.
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
         return None
 
