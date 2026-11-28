@@ -208,13 +208,16 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
     if provider not in STORAGE:
-        # A copy with no credential input doesn't carry the old row forward.
+        # Non-voice providers keep their compatibility fields on the definition;
+        # they do not have a version-owned binding to authenticate. A new agent
+        # may therefore retain its explicitly supplied key and target, while a
+        # provider switch away from a bound voice row still requires re-entry.
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        if has_secrets and (moved_provider or supplied_key):
+        if moved_provider and (has_secrets or supplied_key):
             refuse(Reason.MOVED)
-        if supplied_key:
+        if supplied_key and row:
             refuse(Reason.AMBIGUOUS)
         if data.provider_was_provided or "assistant_id" in authored:
             plan.assistant = (

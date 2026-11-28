@@ -756,7 +756,7 @@ def _keep_one_family(
     secret_set: CredentialSet, provider_secrets: dict[str, str], family: str | None
 ) -> None:
     """Keys of any other provider stay in the blob, by name, instead of being refused."""
-    kept = set(_PROVIDER_ALIASES.get(family, ()))
+    kept = set(_PROVIDER_ALIASES.get(family or "", ()))
     for alias in sorted(set(provider_secrets) - kept):
         secret_set.files.pop(alias, None)
         secret_set.env[alias] = provider_secrets.pop(alias)
@@ -989,7 +989,6 @@ def _runtime_hash(runtime: HarnessAgentVersionRuntime) -> str:
     )
 
 
-@primary_required
 def create_agent_version(
     definition: AgentDefinition,
     *,
@@ -1070,7 +1069,7 @@ def create_agent_version(
         if legacy_parent and env is None:
             raise _agent_versions_unavailable()
         voice_plan = None
-        is_code = (source or {}).get("kind") in {"github", "archive"} or (
+        is_code = (source or {}).get("kind") in {"github", "archive", "remote"} or (
             not source
             and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
