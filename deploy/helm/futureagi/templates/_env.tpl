@@ -35,6 +35,9 @@ listener (rendered only while dedup is on). */}}
 {{- with $report }}{{ $_ := set $out "FI_TRAJECTORY_CANARY_PROJECTS" . }}{{ end -}}
 {{- if ne $mode "off" -}}
 {{- $_ := set $out "FI_TRAJECTORY_COLLECTOR_HEALTHZ" (printf "%s.%s.svc:%d" (include "futureagi.trajectory.healthzService" $root) $root.Release.Namespace (include "futureagi.collector.adminPort" $root | int)) -}}
+{{- $fc := $root.Values.fiCollector -}}
+{{- $minPods := ternary $fc.autoscaling.minReplicas $fc.replicas (eq (toString $fc.autoscaling.enabled) "true") -}}
+{{- $_ := set $out "FI_TRAJECTORY_COLLECTOR_MIN_PODS" (toString (int $minPods)) -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}

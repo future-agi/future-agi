@@ -18,27 +18,36 @@ ClickHouse (SELECT only, ``readonly=2``):
   queries (``log_comment = 'trajectory_hydration'``) in ``system.query_log``.
 
 Collectors (``FI_TRAJECTORY_COLLECTOR_HEALTHZ``: ``host:port`` entries; each
-host is resolved to every address, so a headless Service names every pod):
-the ``/healthz`` trajectory section of each pod: inline fallback rate, seen
-Redis error rate, seen-store commits skipped over its Redis budget, Go memory
-against GOMEMLIMIT, dead-letter bytes, gate state. Counters are cumulative per process; with the previous scrape of the
+host is resolved to every address, so a headless Service names every pod,
+ready or not): the ``/healthz`` status and trajectory section of each pod:
+inline fallback rate, seen Redis error rate, seen-store commits skipped over
+its Redis budget, Go memory against GOMEMLIMIT, dead-letter bytes, gate
+state. Counters are cumulative per process; with the previous scrape of the
 same pod and process start the rates cover the interval between them,
-otherwise the process lifetime (``basis`` says which).
+otherwise the process lifetime (``basis`` says which). Fewer pods than
+``FI_TRAJECTORY_COLLECTOR_MIN_PODS`` alerts.
 
 Redis: ``INFO memory`` of the collectors' Redis (which also holds billing
 streams and quota counters): used against ``maxmemory`` and the policy.
 
 Billing (Postgres, EE usage log; per organisation, because usage events carry
-no project id): stored and raw bytes of the canary organisations' dedup
-events, any event that stores more than it received, dedup billing for an
-organisation outside the canary (while every collector runs in canary
-mode), and events-billed counts against the 7-day
-hourly mean (informational: hourly traffic varies far more than 0.5%).
+no project id). Every statement is bounded by an index: the canary
+organisations' rows through ``(organization, event_type, -timestamp)``, and
+the newest ``BILLING_SCAN_ROWS`` rows through the primary key. It reports
+stored and raw bytes of the canary organisations' dedup events, any event
+that stores more than it received, dedup billing for an organisation outside
+the canary (while every collector runs in canary mode), and events-billed
+counts against the 7-day hourly mean (informational: hourly traffic varies
+far more than 0.5%).
 
 An alert is raised for each threshold crossed; a section that cannot be read
 is ``unavailable`` and also alerts, so a report is clean only when every
-alerting section was read and passed. The response to any alert is
-``manage.py trajectory_store_gate --close``.
+alerting section was read and passed. An hour in which nothing was
+deduplicated (a gate not open, no extracted span, a canary project without
+``items_v1`` spans) or the billing scan did not reach the window's start
+also alerts: such an hour proves nothing, so it is not clean. Each alert
+carries its response: for a fault ``manage.py trajectory_store_gate
+--close``.
 """
 
 from __future__ import annotations
@@ -90,6 +99,38 @@ MAX_REDIS_MEMORY_FRACTION = 0.85
 MAX_REPLICA_DELAY_S = int(FRESH_MISSING_WINDOW.total_seconds())
 
 ALERT_RESPONSE = "python manage.py trajectory_store_gate --close"
+# Not a fault: the hour has no deduplication (or billing rows) to check.
+NO_EVIDENCE_RESPONSE = (
+    "no fault found, but this hour proves nothing and is not clean: check "
+    "python manage.py trajectory_store_gate --status and the canary "
+    "projects' traffic"
+)
+NO_EVIDENCE_ALERTS = frozenset(
+    {
+        "collector_gate_not_open",
+        "no_extracted_spans",
+        "no_items_v1_spans",
+        "billing_scan_partial",
+    }
+)
+# Any failed ClickHouse write, trajectory or not, leaves the file non-empty
+# until it is replayed.
+DEAD_LETTER_RESPONSE = (
+    "find the failed ClickHouse writes in the collector log and replay the "
+    "dead-letter file; if trajectory_items inserts failed "
+    "(items_insert_failures grew), also run " + ALERT_RESPONSE
+)
+# Newest usage-log rows the billing section reads by primary key: bounded
+# cost whatever the table's size.
+BILLING_SCAN_ROWS = 500_000
+
+
+def alert_response(code: str) -> str:
+    if code in NO_EVIDENCE_ALERTS:
+        return NO_EVIDENCE_RESPONSE
+    if code == "dead_letter_not_empty":
+        return DEAD_LETTER_RESPONSE
+    return ALERT_RESPONSE
 
 
 @dataclass
@@ -109,13 +150,23 @@ class CanaryReport:
     def clean(self) -> bool:
         return not self.alerts
 
+    def responses(self) -> list[str]:
+        """Each distinct response, the gate's --close first."""
+        found = {alert_response(a.code) for a in self.alerts}
+        return sorted(found, key=lambda r: (r != ALERT_RESPONSE, r))
+
     def as_dict(self) -> dict[str, Any]:
+        responses = self.responses()
         return {
             "clean": self.clean,
             "window_s": self.window_s,
             "projects": self.projects,
-            "alerts": [{"code": a.code, **a.detail} for a in self.alerts],
-            "response": ALERT_RESPONSE if self.alerts else "",
+            "alerts": [
+                {"code": a.code, **a.detail, "response": alert_response(a.code)}
+                for a in self.alerts
+            ],
+            "response": responses[0] if responses else "",
+            "responses": responses,
             "sections": self.sections,
         }
 
@@ -475,6 +526,7 @@ def collector_pod(
         "redis_ops": int(seen.get("redis_ops") or 0),
         "redis_errors": int(seen.get("redis_errors") or 0),
         "budget_skips": int(seen.get("budget_skips") or 0),
+        "items_insert_failures": int(stats.get("items_insert_failures") or 0),
     }
     start = int(section.get("process_start_unix") or 0)
     basis = "lifetime"
@@ -488,6 +540,9 @@ def collector_pod(
     row = {
         "pod": key,
         "status": "ok",
+        # /healthz's own verdict: "unhealthy" (HTTP 503) while most insert
+        # batches fail.
+        "health": str(body.get("status") or ""),
         "basis": basis,
         "mode": stats.get("mode"),
         "gate": stats.get("gate"),
@@ -499,7 +554,7 @@ def collector_pod(
         ),
         "memory_fraction": round(_rate(memory, limit), 4) if limit else None,
         "dead_letter_bytes": int(section.get("dead_letter_bytes") or 0),
-        "items_insert_failures": int(stats.get("items_insert_failures") or 0),
+        "items_insert_failures": delta["items_insert_failures"],
         # Seen-store commits skipped because Redis was over the store's
         # memory budget: no cross-pod reuse for those items.
         "seen_budget_skips": delta["budget_skips"],
@@ -516,7 +571,8 @@ def collectors(
     pods: list[dict[str, Any]] = []
     state: dict[str, Any] = {}
     errors: list[str] = []
-    for address, port in resolve_targets(targets):
+    addresses = resolve_targets(targets)
+    for address, port in addresses:
         key = f"{address}:{port}"
         try:
             body = fetch(address, port)
@@ -529,7 +585,7 @@ def collectors(
         pods.append(row)
         if keep:
             state[key] = keep
-    return {"pods": pods, "unreachable": errors}, state
+    return {"pods": pods, "unreachable": errors, "resolved": len(addresses)}, state
 
 
 # --------------------------------------------------------------------------- #
@@ -538,12 +594,19 @@ def collectors(
 
 
 def billing(
-    projects: Sequence[str], *, since: datetime, max_rows: int = 50_000
+    projects: Sequence[str], *, since: datetime, scan_rows: int = BILLING_SCAN_ROWS
 ) -> dict[str, Any]:
+    """Every statement is bounded by an index (the table is append-only and
+    large): the canary organisations' rows through ``(organization,
+    event_type, -timestamp)``; dedup billing outside them in the newest
+    ``scan_rows`` rows by primary key, with ``window_covered`` saying whether
+    those reach back to ``since``."""
     from tfc.ee_loader import has_ee
 
     if not has_ee("ee.usage"):
         return {"status": "not_applicable", "reason": "usage log not installed"}
+    from django.db.models import Max
+
     from ee.usage.models.usage import UsageEventLog
     from tracer.models.project import Project
 
@@ -555,38 +618,49 @@ def billing(
             )
         }
     )
-    events = UsageEventLog.objects.filter(
-        timestamp__gte=since, event_type="observe_add"
-    ).order_by()
+    log = UsageEventLog.objects.order_by()
     raw = stored = dedup_events = over = 0
-    outside: set[str] = set()
-    for org_id, properties in events.filter(
-        properties__has_key="billing_basis"
-    ).values_list("organization_id", "properties")[:max_rows]:
+    canary_dedup = log.filter(
+        organization_id__in=orgs,
+        event_type="observe_add",
+        timestamp__gte=since,
+        properties__has_key="billing_basis",
+    ).values_list("properties", flat=True)
+    for properties in canary_dedup.iterator(chunk_size=2000):
         props = properties or {}
         dedup_events += 1
-        if str(org_id) not in orgs:
-            outside.add(str(org_id))
-            continue
         r, s = int(props.get("raw_bytes") or 0), int(props.get("stored_bytes") or 0)
         raw += r
         stored += s
         if s > r:
             over += 1
-    week = UsageEventLog.objects.filter(
-        organization_id__in=orgs,
-        event_type="tracing_event",
-        timestamp__gte=since - timedelta(days=7),
-        timestamp__lt=since,
+
+    # Outside the canary: the newest rows by primary key, never a scan of
+    # the whole table.
+    top = int(log.aggregate(top=Max("id"))["top"] or 0)
+    first_id = max(top - int(scan_rows), 0)
+    recent = log.filter(id__gt=first_id, id__lte=top)
+    oldest = recent.order_by("id").values_list("timestamp", flat=True).first()
+    outside = sorted(
+        {
+            str(o)
+            for o in recent.filter(
+                event_type="observe_add", properties__has_key="billing_basis"
+            )
+            .exclude(organization_id__in=orgs)
+            .values_list("organization_id", flat=True)
+            .distinct()
+        }
+    )
+    window_covered = first_id == 0 or (oldest is not None and oldest <= since)
+
+    events = log.filter(organization_id__in=orgs, event_type="tracing_event")
+    week = events.filter(
+        timestamp__gte=since - timedelta(days=7), timestamp__lt=since
     ).count()
-    hour = UsageEventLog.objects.filter(
-        organization_id__in=orgs, event_type="tracing_event", timestamp__gte=since
-    ).count()
-    events_with_dedup = UsageEventLog.objects.filter(
-        organization_id__in=orgs,
-        event_type="tracing_event",
-        timestamp__gte=since,
-        properties__has_key="stored_bytes",
+    hour = events.filter(timestamp__gte=since).count()
+    events_with_dedup = events.filter(
+        timestamp__gte=since, properties__has_key="stored_bytes"
     ).count()
     baseline = week / (7 * 24)
     return {
@@ -597,7 +671,13 @@ def billing(
         "stored_bytes": stored,
         "stored_over_raw": round(_rate(stored, raw), 6),
         "events_storing_more_than_raw": over,
-        "dedup_billing_outside_canary": sorted(outside),
+        "dedup_billing_outside_canary": outside,
+        "outside_scan": {
+            "from_id": first_id,
+            "to_id": top,
+            "oldest_scanned": oldest.isoformat() if oldest else None,
+            "window_covered": window_covered,
+        },
         "tracing_events_last_window": hour,
         "tracing_events_hourly_mean_7d": round(baseline, 2),
         "tracing_events_deviation": round(_rate(hour - baseline, baseline), 4)
@@ -641,9 +721,12 @@ def build_report(
     include_billing: bool = True,
     fetch: Callable[[str, int], dict[str, Any]] = fetch_healthz,
     redis_info: Callable[[], dict[str, Any]] | None = None,
+    min_pods: int = 0,
 ) -> tuple[CanaryReport, dict[str, Any]]:
     """The report and the collector state to keep for the next run.
-    ``redis_info`` returns ``INFO memory`` of the collectors' Redis."""
+    ``redis_info`` returns ``INFO memory`` of the collectors' Redis;
+    ``min_pods`` is the fewest collector pods the targets must resolve to
+    (0: not checked)."""
     report = CanaryReport(window_s=int(window.total_seconds()), projects=list(projects))
     now_us = _section(report, "server_time", lambda: {"now_us": server_now_us(execute)})
     if now_us is None:
@@ -714,6 +797,15 @@ def build_report(
                         {"project": project, "sides": sampled["sides_unavailable"]},
                     )
                 )
+            counts = row["encoding_counts"]
+            if not counts["items_v1"]:
+                # Nothing of this project was deduplicated: no evidence.
+                report.alerts.append(
+                    Alert(
+                        "no_items_v1_spans",
+                        {"project": project, "inline": counts["inline"]},
+                    )
+                )
         per_project[project] = row
     report.sections["projects"] = per_project
 
@@ -765,12 +857,42 @@ def build_report(
                         {"section": "collectors", "error": "no pods"},
                     )
                 )
+            if min_pods and pods["resolved"] < min_pods:
+                # A pod with no address (pending, evicted) is in no DNS answer.
+                report.alerts.append(
+                    Alert(
+                        "collector_pods_missing",
+                        {"resolved": pods["resolved"], "expected": min_pods},
+                    )
+                )
+            wired = [p for p in pods["pods"] if p["status"] == "ok"]
+            if wired and not sum(p["extracted_spans"] for p in wired):
+                # No pod extracted a span: dedup did not run this hour.
+                report.alerts.append(Alert("no_extracted_spans", {"pods": len(wired)}))
             for pod in pods["pods"]:
                 if pod["status"] != "ok":
                     report.alerts.append(
                         Alert("collector_not_wired", {"pod": pod["pod"]})
                     )
                     continue
+                if pod["health"] != "ok":
+                    report.alerts.append(
+                        Alert(
+                            "collector_unhealthy",
+                            {"pod": pod["pod"], "health": pod["health"]},
+                        )
+                    )
+                if pod["gate"] != "open":
+                    report.alerts.append(
+                        Alert(
+                            "collector_gate_not_open",
+                            {
+                                "pod": pod["pod"],
+                                "gate": pod["gate"],
+                                "reason": pod["gate_reason"],
+                            },
+                        )
+                    )
                 if pod["inline_fallback_rate"] > MAX_INLINE_FALLBACK_RATE:
                     report.alerts.append(
                         Alert(
@@ -862,6 +984,13 @@ def build_report(
                         {"organisations": len(bill["dedup_billing_outside_canary"])},
                     )
                 )
+            if not bill["outside_scan"]["window_covered"]:
+                report.alerts.append(
+                    Alert(
+                        "billing_scan_partial",
+                        {"oldest_scanned": bill["outside_scan"]["oldest_scanned"]},
+                    )
+                )
             if bill["tracing_events_with_dedup_properties"]:
                 report.alerts.append(
                     Alert(
@@ -949,6 +1078,9 @@ def run(
                 healthz_targets=targets,
                 previous_collectors=_load_state(redis_client) if keep_state else None,
                 redis_info=lambda: redis_client.info("memory"),
+                min_pods=int(
+                    getattr(settings, "FI_TRAJECTORY_COLLECTOR_MIN_PODS", 0) or 0
+                ),
                 kill_switch=bool(
                     getattr(settings, "FI_TRAJECTORY_HYDRATION_KILL", False)
                 ),
@@ -998,7 +1130,11 @@ def alert_text(report: CanaryReport) -> str:
     for alert in report.alerts:
         detail = ", ".join(f"{k}={v}" for k, v in sorted(alert.detail.items()))
         lines.append(f"- {alert.code}" + (f" ({detail})" if detail else ""))
-    lines.append(f"Response: {ALERT_RESPONSE}")
+    for response in report.responses():
+        codes = sorted(
+            {a.code for a in report.alerts if alert_response(a.code) == response}
+        )
+        lines.append(f"Response ({', '.join(codes)}): {response}")
     return "\n".join(lines)
 
 
@@ -1031,8 +1167,10 @@ def route_alerts(report: CanaryReport, *, webhook: str = "") -> bool:
 
 __all__ = [
     "ALERT_RESPONSE",
+    "NO_EVIDENCE_RESPONSE",
     "Alert",
     "CanaryReport",
+    "alert_response",
     "alert_text",
     "build_report",
     "collector_pod",

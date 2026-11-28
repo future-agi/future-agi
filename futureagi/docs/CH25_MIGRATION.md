@@ -461,8 +461,12 @@ hydrate. From S5 on the read state is one-way: readers stay on while any
    `canaryProjects: <two or three internal multi-turn projects>`,
    `billDedupedBytes: false` (our own organisations; shadow billing). Set the
    region's `dedup_ever` marker in the same change. Helm then also sets
-   `FI_TRAJECTORY_CANARY_PROJECTS` and `FI_TRAJECTORY_COLLECTOR_HEALTHZ` on
-   the workers, which turns the hourly canary report on.
+   `FI_TRAJECTORY_CANARY_PROJECTS`, `FI_TRAJECTORY_COLLECTOR_HEALTHZ` and
+   `FI_TRAJECTORY_COLLECTOR_MIN_PODS` on the workers, which turns the hourly
+   canary report on. With `redis.external.tls` the chart refuses dedup
+   unless `fiCollector.trajectory.acceptCollectorRedisMetering: true`: the
+   collector then gets a Redis, which also turns on its quota enforcement and
+   usage metering.
 2. Wait until every collector pod has written its reuse contract field
    (`trajectory_store_gate --status` lists them), then
    `python manage.py trajectory_store_gate --open --expect-collectors <pods> --cluster <name>`.
@@ -470,7 +474,11 @@ hydrate. From S5 on the read state is one-way: readers stay on while any
    every replica, the read flag is not `false`, the kill switch is off, at
    least that many collectors wrote a valid contract field in the last 75
    minutes, and no legacy seen-store key exists.
-3. Bake 72 h with a clean canary report every hour.
+3. Bake 72 h with a clean canary report every hour. An hour in which
+   nothing was deduplicated (a gate not open, no extracted span, a canary
+   project without `items_v1` spans) or the billing scan fell short of the
+   window also alerts and is not clean; its response is to find out why, not
+   `--close`. Every alert in the report names its response.
 
 Rollback: `trajectory_store_gate --close` (effective within 60 s), and/or
 `dedupMode: off`. Existing `items_v1` rows keep hydrating.

@@ -1878,6 +1878,9 @@ FI_TRAJECTORY_GC_DELETES_ENABLED = os.getenv(
 #       headless Service), whose /healthz trajectory section is read.
 #   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
 #       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
 FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
 FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
     "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
@@ -1885,6 +1888,10 @@ FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
 FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
     "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
 ).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
 # Cluster used to count a project's rows on every replica during erasure. Empty
 # means discover it from system.clusters (the single-shard cluster whose
 # replica count matches system.replicas); lifecycle jobs refuse if that fails.

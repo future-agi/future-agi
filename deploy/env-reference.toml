@@ -1805,7 +1805,13 @@ default renders and behaves as before. The enable steps are in
     keys = ["FI_TRAJECTORY_COLLECTOR_HEALTHZ"]
     default = "empty"
     setups = ["H"]
-    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, ready or not, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_MIN_PODS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Fewest collector pods `FI_TRAJECTORY_COLLECTOR_HEALTHZ` must resolve to; fewer raises a canary report alert. Empty or 0: not checked. Helm sets it while dedup is on, to `fiCollector.replicas` (or `fiCollector.autoscaling.minReplicas` with autoscaling)."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]

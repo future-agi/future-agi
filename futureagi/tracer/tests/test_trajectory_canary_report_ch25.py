@@ -11,9 +11,15 @@ fixtures, re-timed into the report window), every statement sent with
 - every statement is a SELECT.
 
 Without ClickHouse: the collector /healthz counters read from a real HTTP
-server (rates, deltas between scrapes, memory, dead-letter), unavailable
-sections alert, the scheduled report does no I/O while unconfigured, the
-schedule is registered, and alerts are routed.
+server (rates, deltas between scrapes, memory, dead-letter), an unhealthy or
+missing pod alerts, an hour with nothing deduplicated is not clean,
+unavailable sections alert, the scheduled report does no I/O while
+unconfigured, the schedule is registered, and alerts are routed with their
+responses.
+
+Postgres (EE usage log): the billing section's figures from real rows, every
+usage-log statement bounded by an organisation or primary-key predicate, and
+a scan that does not reach the window's start alerting.
 """
 
 from __future__ import annotations
@@ -28,7 +34,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 
 from tracer.services.clickhouse.v2 import trajectory_canary as canary
 from tracer.tests.trajectory_ops_support import owned_schema_database
@@ -97,6 +105,7 @@ def _planted(template: dict, at: datetime, missing_hash: str = MISSING_HASH) -> 
 
 def _clean_healthz(_address, _port):
     return {
+        "status": "ok",
         "trajectory": {
             "stats": {
                 "mode": "canary",
@@ -109,7 +118,7 @@ def _clean_healthz(_address, _port):
             "go_memory_total_bytes": 100,
             "go_memory_limit_bytes": 1000,
             "dead_letter_bytes": 0,
-        }
+        },
     }
 
 
@@ -420,6 +429,7 @@ def test_redis_memory_and_canary_only_billing_alerts():
         "status": "ok",
         "events_storing_more_than_raw": 0,
         "dedup_billing_outside_canary": ["org-x"],
+        "outside_scan": {"window_covered": True, "oldest_scanned": None},
         "tracing_events_with_dedup_properties": 0,
     }
 
@@ -467,3 +477,242 @@ def test_seen_store_budget_skips_alert(healthz_server):
     )
     (alert,) = [a for a in report.alerts if a.code == "seen_store_over_budget"]
     assert alert.detail["skips"] == 7
+
+
+def _report_with(fetch, *, projects=(), min_pods=0, targets=(("127.0.0.1", 9464),)):
+    return canary.build_report(
+        execute=MagicMock(side_effect=_empty_ch),
+        projects=list(projects),
+        healthz_targets=list(targets),
+        fetch=fetch,
+        include_billing=False,
+        redis_info=_redis_info,
+        min_pods=min_pods,
+    )[0]
+
+
+def test_unhealthy_pod_alerts(healthz_server):
+    """/healthz answers 503 with status "unhealthy" while most insert batches
+    fail; the pod is still read (the headless Service publishes not-ready
+    pods) and its verdict alerts."""
+    _Healthz.status = 503
+    body = _section(1000, 0, 1000, 0)
+    body["status"] = "unhealthy"
+    _Healthz.body = body
+    report = _report_with(
+        canary.fetch_healthz, targets=[("127.0.0.1", healthz_server.server_address[1])]
+    )
+    (alert,) = [a for a in report.alerts if a.code == "collector_unhealthy"]
+    assert alert.detail["health"] == "unhealthy"
+    assert canary.alert_response("collector_unhealthy") == canary.ALERT_RESPONSE
+    assert not report.clean
+
+
+def test_fewer_pods_than_expected_alerts():
+    report = _report_with(_clean_healthz, min_pods=2)
+    (alert,) = [a for a in report.alerts if a.code == "collector_pods_missing"]
+    assert alert.detail == {"resolved": 1, "expected": 2}
+    assert report.sections["collectors"]["resolved"] == 1
+    assert "collector_pods_missing" not in {
+        a.code for a in _report_with(_clean_healthz, min_pods=1).alerts
+    }
+    assert _report_with(_clean_healthz).clean  # 0: not checked
+
+
+def test_an_hour_without_dedup_is_not_clean():
+    """A gate that is not open, no extracted span on any pod, or a canary
+    project without items_v1 spans: nothing was checked, so the hour is not
+    clean, and the response is not --close."""
+
+    def closed(_address, _port):
+        body = _clean_healthz(_address, _port)
+        body["trajectory"]["stats"].update(
+            gate="closed", gate_reason="gate_key_missing", extracted_spans=0
+        )
+        return body
+
+    project = str(uuid.uuid4())
+    report = _report_with(closed, projects=[project])
+    codes = {a.code for a in report.alerts}
+    assert {
+        "collector_gate_not_open",
+        "no_extracted_spans",
+        "no_items_v1_spans",
+    } <= codes
+    (gate,) = [a for a in report.alerts if a.code == "collector_gate_not_open"]
+    assert gate.detail["reason"] == "gate_key_missing"
+    (items,) = [a for a in report.alerts if a.code == "no_items_v1_spans"]
+    assert items.detail == {"project": project, "inline": 0}
+    assert not report.clean
+    out = report.as_dict()
+    assert out["responses"] == [canary.NO_EVIDENCE_RESPONSE]
+    assert out["response"] == canary.NO_EVIDENCE_RESPONSE
+    assert all(a["response"] == canary.NO_EVIDENCE_RESPONSE for a in out["alerts"])
+    assert canary.ALERT_RESPONSE not in canary.alert_text(report)
+
+    # One idle pod next to a busy one is normal.
+    def idle_or_busy(address, port):
+        body = _clean_healthz(address, port)
+        if port == 1:
+            body["trajectory"]["stats"]["extracted_spans"] = 0
+        return body
+
+    with patch.object(
+        canary, "resolve_targets", lambda targets: [("10.0.0.1", 1), ("10.0.0.2", 2)]
+    ):
+        report = _report_with(idle_or_busy)
+    assert "no_extracted_spans" not in {a.code for a in report.alerts}
+
+
+def test_fault_and_no_evidence_responses_are_both_given():
+    report = canary.CanaryReport(window_s=3600, projects=["p"])
+    report.alerts += [
+        canary.Alert("no_items_v1_spans", {"project": "p"}),
+        canary.Alert("unresolved_refs", {"count": 1}),
+        canary.Alert("dead_letter_not_empty", {"bytes": 3}),
+    ]
+    out = report.as_dict()
+    assert out["response"] == canary.ALERT_RESPONSE  # a fault comes first
+    assert len(out["responses"]) == 3
+    text = canary.alert_text(report)
+    assert f"Response (unresolved_refs): {canary.ALERT_RESPONSE}" in text
+    assert f"Response (no_items_v1_spans): {canary.NO_EVIDENCE_RESPONSE}" in text
+    assert "replay the dead-letter file" in text
+
+
+def test_items_insert_failures_are_a_difference_between_scrapes(healthz_server):
+    targets = [("127.0.0.1", healthz_server.server_address[1])]
+    _Healthz.status = 200
+    body = _section(1000, 0, 1000, 0)
+    body["trajectory"]["stats"]["items_insert_failures"] = 5
+    _Healthz.body = body
+    first, state = canary.collectors(targets, None)
+    assert first["pods"][0]["items_insert_failures"] == 5
+    body["trajectory"]["stats"]["items_insert_failures"] = 7
+    second, _ = canary.collectors(targets, state)
+    assert second["pods"][0]["items_insert_failures"] == 2
+
+
+def _usage_row(org, event_type, at, properties):
+    from decimal import Decimal
+
+    from ee.usage.models.usage import UsageEventLog
+
+    return UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=org,
+        event_type=event_type,
+        dimension="storage",
+        amount_raw=Decimal("1"),
+        amount_display=Decimal("0"),
+        period=at.strftime("%Y-%m"),
+        timestamp=at,
+        properties=properties,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_billing_section_reads_real_rows_through_indexed_predicates(observe_project):
+    """billing() on real usage-log rows: the canary organisations' dedup sums,
+    an event storing more than it received, dedup billing for another
+    organisation, and events-billed counts. Every statement on the usage log
+    is bounded by an organisation filter or a primary-key range (the table
+    has no index that starts with the timestamp)."""
+    from accounts.models.organization import Organization
+    from ee.usage.models.usage import UsageEventLog
+
+    now = datetime.now(UTC)
+    since = now - timedelta(hours=1)
+    canary_org = observe_project.organization
+    other = Organization.objects.create(name="Outside the canary")
+    dedup = {"billing_basis": "stored"}
+    _usage_row(
+        canary_org,
+        "observe_add",
+        now - timedelta(hours=3),
+        {**dedup, "raw_bytes": 9, "stored_bytes": 9},
+    )
+    _usage_row(canary_org, "tracing_event", now - timedelta(days=2), {})
+    _usage_row(
+        canary_org,
+        "observe_add",
+        now - timedelta(minutes=30),
+        {**dedup, "raw_bytes": 1000, "stored_bytes": 400},
+    )
+    _usage_row(
+        canary_org,
+        "observe_add",
+        now - timedelta(minutes=20),
+        {**dedup, "raw_bytes": 1000, "stored_bytes": 1200},
+    )
+    _usage_row(
+        canary_org, "observe_add", now - timedelta(minutes=20), {"raw_bytes": 50}
+    )
+    _usage_row(canary_org, "tracing_event", now - timedelta(minutes=10), {})
+    _usage_row(
+        canary_org, "tracing_event", now - timedelta(minutes=10), {"stored_bytes": 1}
+    )
+    _usage_row(
+        other,
+        "observe_add",
+        now - timedelta(minutes=5),
+        {**dedup, "raw_bytes": 10, "stored_bytes": 5},
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        bill = canary.billing([str(observe_project.id)], since=since)
+    assert bill["status"] == "ok", bill
+    assert bill["organisations"] == 1
+    assert bill["dedup_events"] == 2
+    assert (bill["raw_bytes"], bill["stored_bytes"]) == (2000, 1600)
+    assert bill["events_storing_more_than_raw"] == 1
+    assert bill["dedup_billing_outside_canary"] == [str(other.id)]
+    assert bill["outside_scan"]["window_covered"] is True
+    assert bill["tracing_events_last_window"] == 2
+    assert bill["tracing_events_with_dedup_properties"] == 1
+    assert bill["tracing_events_hourly_mean_7d"] == round(1 / (7 * 24), 2)
+
+    table = UsageEventLog._meta.db_table
+    usage_sql = [q["sql"] for q in queries.captured_queries if f'"{table}"' in q["sql"]]
+    assert usage_sql
+    unbounded = [
+        sql
+        for sql in usage_sql
+        if '"organization_id" IN' not in sql
+        and '."id" >' not in sql
+        # MAX of the primary key reads one end of its index.
+        and not (
+            sql.startswith(f'SELECT MAX("{table}"."id")') and " WHERE " not in sql
+        )
+    ]
+    assert not unbounded, unbounded
+
+    # The newest row alone does not reach back to the window's start.
+    partial = canary.billing([str(observe_project.id)], since=since, scan_rows=1)
+    assert partial["outside_scan"]["window_covered"] is False
+    assert partial["outside_scan"]["oldest_scanned"]
+
+
+def test_billing_scan_short_of_the_window_alerts():
+    bill = {
+        "status": "ok",
+        "events_storing_more_than_raw": 0,
+        "dedup_billing_outside_canary": [],
+        "outside_scan": {
+            "window_covered": False,
+            "oldest_scanned": "2026-11-28T10:00:00+00:00",
+        },
+        "tracing_events_with_dedup_properties": 0,
+    }
+    with patch.object(canary, "billing", lambda projects, since: bill):
+        report = canary.build_report(
+            execute=MagicMock(side_effect=_empty_ch),
+            projects=[],
+            healthz_targets=[("127.0.0.1", 9464)],
+            fetch=_clean_healthz,
+            redis_info=_redis_info,
+        )[0]
+    (alert,) = report.alerts
+    assert alert.code == "billing_scan_partial"
+    assert canary.alert_response(alert.code) == canary.NO_EVIDENCE_RESPONSE

@@ -1720,6 +1720,7 @@ TRAJECTORY_VARS = (
     "FI_TRAJECTORY_GC_DELETES_ENABLED",
     "FI_TRAJECTORY_CANARY_PROJECTS",
     "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
+    "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
 )
 TRAJECTORY_PODS_SERVICE = "futureagi-fi-collector-pods"
 
@@ -1788,6 +1789,8 @@ def check_trajectory(docs: list[dict]) -> list[str]:
         "FI_TRAJECTORY_GC_DELETES_ENABLED": "true",
         "FI_TRAJECTORY_CANARY_PROJECTS": want["FI_TRAJECTORY_DEDUP_PROJECTS"],
         "FI_TRAJECTORY_COLLECTOR_HEALTHZ": f"{TRAJECTORY_PODS_SERVICE}.futureagi.svc:9464",
+        # fiCollector.replicas (examples/external.yaml leaves it at 1).
+        "FI_TRAJECTORY_COLLECTOR_MIN_PODS": "1",
     }
     pythons = [d for d in app_workloads(docs) if is_python(d)]
     if not pythons:
@@ -1815,6 +1818,12 @@ def check_trajectory(docs: list[dict]) -> list[str]:
     ] != ["admin"]:
         failed.append(
             f"trajectory: {TRAJECTORY_PODS_SERVICE} must be headless on the admin port"
+        )
+    elif service["spec"].get("publishNotReadyAddresses") is not True:
+        # A pod whose /healthz answers 503 fails readiness: the report must
+        # still resolve and read it.
+        failed.append(
+            f"trajectory: {TRAJECTORY_PODS_SERVICE} must publish not-ready pods"
         )
     return failed
 

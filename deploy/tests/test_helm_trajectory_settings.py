@@ -144,7 +144,13 @@ class NamesAreRead(unittest.TestCase):
 
     def test_the_read_flag_is_spelt_as_settings_reads_it(self):
         self.assertIn("FI_TRAJECTORY_STORE_READ_ENABLED", read_literals())
-        self.assertNotIn("FI_TRAJECTORY_STORE_READ_ENDABLED", read_literals())
+
+    def test_a_misspelt_name_is_caught(self):
+        # The check itself: a name no product code quotes is reported.
+        self.assertEqual(
+            sorted(_names("FI_TRAJECTORY_STORE_READ_ENDABLED") - read_literals()),
+            ["FI_TRAJECTORY_STORE_READ_ENDABLED"],
+        )
 
 
 if __name__ == "__main__":

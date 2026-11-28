@@ -13,8 +13,10 @@ ClickHouse is read with SELECT only (readonly=2).
 
 Prints one JSON report. Alerts are logged and posted to Slack
 (FI_TRAJECTORY_CANARY_ALERT_WEBHOOK, else the internal alerts channel) unless
---no-alerts; the command then exits non-zero. The response to an alert is
-``manage.py trajectory_store_gate --close``.
+--no-alerts; the command then exits non-zero. Each alert carries its
+response: ``manage.py trajectory_store_gate --close`` for a fault; an hour
+with nothing deduplicated to check also alerts (it is not clean) but needs no
+close.
 """
 
 from __future__ import annotations

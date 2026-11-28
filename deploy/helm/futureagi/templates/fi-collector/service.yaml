@@ -41,7 +41,9 @@ spec:
 ---
 # Every collector pod's admin listener, for the trajectory canary report's
 # /healthz reads (FI_TRAJECTORY_COLLECTOR_HEALTHZ). Headless: its name
-# resolves to each ready pod. Rendered only while trajectory dedup is on.
+# resolves to each pod, ready or not, so a pod whose /healthz answers 503
+# (and so fails its readiness probe) is still read and reported. Rendered only
+# while trajectory dedup is on.
 apiVersion: v1
 kind: Service
 metadata:
@@ -51,6 +53,7 @@ metadata:
     {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
 spec:
   clusterIP: None
+  publishNotReadyAddresses: true
   selector:
     {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
   ports:

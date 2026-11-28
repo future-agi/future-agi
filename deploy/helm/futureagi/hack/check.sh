@@ -153,6 +153,8 @@ refused=(
   "trajectory canary without projects|fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects|--set fiCollector.trajectory.dedupMode=canary"
   "trajectory billing flag without dedup|fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off|--set fiCollector.trajectory.billDedupedBytes=true"
   "an unknown trajectory dedup mode|re:dedupMode|--set fiCollector.trajectory.dedupMode=shadow"
+  "trajectory dedup over a TLS Redis without accepting collector metering|set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
+  "trajectory canary report projects with dedup off|backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on|--set backend.trajectoryStore.canaryReportProjects=11111111-1111-4111-8111-111111111111"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
 )
 for case in "${refused[@]}"; do
