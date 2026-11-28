@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import datetime
+from typing import cast
 
 import requests
 import structlog
@@ -43,6 +44,7 @@ from simulate.serializers.response.agent_version import (
 from simulate.services.agent_connect import found_check_required
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
+    WebsocketFields,
     delete_agent,
     delete_agents,
     is_masked,
@@ -785,7 +787,9 @@ class EditAgentDefinitionView(APIView):
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validated.update(
                     merge_websocket_secrets(
-                        validated, agent.websocket_url, agent.websocket_headers
+                        cast(WebsocketFields, validated),
+                        agent.websocket_url,
+                        agent.websocket_headers,
                     )
                 )
                 with edit_binding(
