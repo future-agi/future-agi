@@ -27,7 +27,7 @@ from tracer.services.derived_metrics.deletion_protocol import (
     _intent,
     serialized_project,
 )
-from tracer.services.derived_metrics.erasure_install import absence_proof
+from tracer.services.derived_metrics.erasure_install import absence_proof, writer_fences
 from tracer.services.derived_metrics.snapshot_sketches import (
     BUCKET_TABLE,
     UNIT_TABLE,
@@ -106,8 +106,7 @@ def pending_requests():
 
 def capture_blocked(metric):
     return (
-        MetricErasureRequest.objects.filter(organization_key=metric.organization_id)
-        .exclude(status="done")
+        writer_fences(metric.organization_id)
         .filter(
             Q(scope_kind="organization")
             | Q(

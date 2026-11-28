@@ -29,6 +29,13 @@ FILES = tuple(dict.fromkeys((*schema_install.FILES[2:], *SCHEMA_FILES)))
 ABSENCE_RECEIPT = {"live_metric_rows": {"never_installed": 1}}
 
 
+def writer_fences(org):
+    """A certified empty parent remains fenced even after its request is done."""
+    return MetricErasureRequest.objects.filter(
+        ~Q(status="done") | Q(receipts__contains=ABSENCE_RECEIPT), organization_key=org
+    )
+
+
 def has_control_markers(org, project, *, using, exclude=None):
     """Check roots, not their FK-dependent versions, runs, batches and pins."""
     metrics = DerivedMetric._base_manager.using(using).filter(organization_id=org)

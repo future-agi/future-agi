@@ -8,10 +8,16 @@ import pytest
 
 from accounts.models.organization import Organization
 from conftest import _ch_test_native_client, _ch_test_owned_database
-from tracer.models.derived_metric import MetricErasureRequest, MetricProjectRefresh
+from tracer.models.derived_metric import (
+    MetricErasureRequest,
+    MetricProjectRefresh,
+    MetricStateConflict,
+)
 from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 from tracer.services.derived_metrics import erasure, schema_install
+from tracer.services.derived_metrics.lease import project_lease
 from tracer.services.derived_metrics.publication import ClickHousePublicationStore
+from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.tests.test_derived_metric_clickhouse import SCHEMA
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -236,3 +242,38 @@ def test_absence_proof_covers_both_purge_paths_without_native_delete(
     assert not any(
         "FROM derived_metric_" in sql or "FROM metric_" in sql for sql in statements
     )
+
+
+@pytest.mark.parametrize("purpose", ["incremental", "backfill"])
+def test_certified_absence_is_a_writer_tombstone(
+    pre_metrics, observe_project, workspace, purpose
+):
+    # Model a certified parent whose row is still visible to a late worker.
+    request = MetricErasureRequest.objects.create(
+        organization_key=observe_project.organization_id,
+        project_key=observe_project.pk,
+        scope_kind="project",
+        deletion_key=f"project:{observe_project.pk}",
+        store_payload={"metric_state_present": False},
+    )
+    assert erasure.sweep() == 1
+    request.refresh_from_db()
+    assert request.status == "done"
+    assert request.receipts["live_metric_rows"]["never_installed"] == 1
+
+    apply_files(pre_metrics.client, *schema_install.FILES)
+    with project_lease(observe_project.pk, holder="late-install") as lease:
+        writer = RefreshWriter(
+            lease,
+            pre_metrics,
+            org_id=observe_project.organization_id,
+            workspace_id=workspace.id,
+        )
+        with pytest.raises(MetricStateConflict, match="erasure is in progress"):
+            writer.begin(purpose=purpose)
+    for table in schema_install.TABLES:
+        rows = pre_metrics.execute(
+            f"SELECT count() FROM {table} WHERE project_id = toUUID(%(project)s)",
+            {"project": str(observe_project.pk)},
+        )
+        assert rows == [(0,)]
