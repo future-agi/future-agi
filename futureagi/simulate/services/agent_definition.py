@@ -155,10 +155,10 @@ def refuse_moved_secrets(
 
 
 def sync_provider_credentials(version, data: ProviderCredentialsInput):
-    """Synchronize the selected row and its server-owned snapshot identity."""
+    """Return the written version; a changed destination belongs to a successor."""
     from simulate.services.voice_binding_writer import sync_locked
 
-    sync_locked(version, data)
+    return sync_locked(version, data)
 
 
 def resolve_api_key_for_version(version):

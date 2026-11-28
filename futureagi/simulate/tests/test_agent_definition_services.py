@@ -12,7 +12,6 @@ import pytest
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import (
-    CredentialsNeedReentry,
     is_masked,
     resolve_api_key_for_version,
     resolve_stored_api_key,
@@ -210,12 +209,16 @@ class TestSyncProviderCredentials:
             agent_version,
             ProviderCredentialsInput(provider="vapi", api_key="example-vapi-key", assistant_id="a"),
         )
-        with pytest.raises(CredentialsNeedReentry):
-            sync_provider_credentials(
-                agent_version,
-                ProviderCredentialsInput(provider="livekit", livekit_api_key="example-key",
-                                         livekit_api_secret="example-secret", livekit_agent_name="b"),
-            )
+        successor = sync_provider_credentials(
+            agent_version,
+            ProviderCredentialsInput(
+                provider="livekit", livekit_api_key="example-key",
+                livekit_api_secret="example-secret", livekit_agent_name="b",
+            ),
+        )
+        assert successor.pk != agent_version.pk
+        assert agent_version.agent_definition.active_version == successor
+        assert successor.credentials.get_api_secret() == "example-secret"
         assert agent_version.credentials.get_api_key() == "example-vapi-key"
 
     def test_masked_key_does_not_overwrite(self, agent_version):

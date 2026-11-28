@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
+from django.db.models.functions import Coalesce
 
-from simulate.models import AgentDefinition
+from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import CredentialsNeedReentry, is_masked
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -49,14 +52,43 @@ def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=Fal
     return lock_source(agent, version)
 
 
-def _destination_change(*, copying, fresh):
-    """A keyed destination move needs fresh credentials and a separate version.
+def definitions_for_edit():
+    # The subqueries see the PostgreSQL statement snapshot, before any wait on
+    # the definition lock. An omitted source can re-plan, but not fork twice.
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=OuterRef("pk")
+    ).order_by("-version_number")
+    return AgentDefinition.objects.annotate(
+        edit_base_id=Coalesce(
+            Subquery(versions.filter(status="active").values("pk")[:1]),
+            Subquery(versions.values("pk")[:1]),
+        )
+    ).select_for_update(of=("self",))
 
-    An in-place edit never forks implicitly or reinterprets an existing pin.
-    Clearing an identity disables it and is not a move to another destination.
-    """
-    if not copying or not fresh:
+
+def _destination_change(source, *, copying, fresh):
+    """Plan a distinct write target; do not save anything until validation finishes."""
+    if not fresh:
         refuse(Reason.MOVED)
+    if copying or source.version is None:
+        return None  # The caller is already creating a new version.
+    if (
+        source.version.pk != source.agent.edit_base_id
+        or source.version != locked_version(source.agent)
+    ):
+        refuse(Reason.MOVED)
+    from simulate.services.harness_agent_versions import next_version_number
+
+    # Current means highest active version. activate() would rewrite the parent
+    # (and all siblings); publishing a higher active version leaves pins intact.
+    return AgentVersion(
+        agent_definition=source.agent,
+        organization_id=source.agent.organization_id,
+        workspace_id=source.agent.workspace_id,
+        version_number=next_version_number(source.agent.pk),
+        commit_message="Update voice destination",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
 
 
 def _value(value):
@@ -93,10 +125,16 @@ class WritePlan:
     reuse: ProviderCredentials | None = field(repr=False)
     stamp: bool = False
     clear_fallback: bool = False
+    successor: AgentVersion | None = None
 
     def apply(self, version):
+        if self.successor is not None:
+            # Snapshot the definition after the other fields in this edit were saved.
+            version = self.successor
+            version.description = version.agent_definition.description or ""
+            version.save(force_insert=True)
         if not self.row_values and not self.identity_fields:
-            return
+            return version
         snapshot = dict(version.configuration_snapshot or {})
         snapshot.update(self.identity_fields)
         if self.row_values:
@@ -117,6 +155,7 @@ class WritePlan:
                 snapshot.pop(MARKER, None)
         version.configuration_snapshot = snapshot
         version.save(update_fields=["configuration_snapshot", "updated_at"])
+        return version
 
 
 def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False):
@@ -164,12 +203,10 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     assistant = (
         _value(data.assistant_id) if "assistant_id" in authored else source.assistant
     )
-    new_target = _value(data.livekit_agent_name) or assistant if lk else assistant
-    explicit_pair = bool(
-        fresh
-        and new_target
-        and ("assistant_id" in authored or (lk and "livekit_agent_name" in authored))
-    )
+    new_target = (
+        _value(data.livekit_agent_name) if lk else ""
+    ) or _value(data.assistant_id)
+    explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
     if provider not in STORAGE:
         if has_secrets and (moved_provider or key or secret or copying):
@@ -196,7 +233,9 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             moved_provider or (source.assistant and source.assistant != new_target)
             or (row and row.agent_version_id and (row.api_key or row.api_secret))
         ):
-            _destination_change(copying=copying, fresh=fresh)
+            plan.successor = _destination_change(
+                source, copying=copying, fresh=explicit_pair
+            )
     if proven and row:
         old_provider, old_target, old_server = identity
         if not moved_provider and "assistant_id" not in authored and not lk:
@@ -215,7 +254,9 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             or (lk and server != old_server)
             or (target and target != old_target)
         ):
-            _destination_change(copying=copying, fresh=explicit_pair)
+            plan.successor = _destination_change(
+                source, copying=copying, fresh=explicit_pair and target == new_target
+            )
         inherit = not moved_provider
     else:
         inherit = False
@@ -269,7 +310,7 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             "config_json": config if lk else {},
             "max_concurrency": concurrency,
         }
-        if not copying and row and (
+        if not copying and plan.successor is None and row and (
             (source.version and row.agent_version_id == source.version.pk)
             or (proven and not row.agent_version_id)
         ):
@@ -298,14 +339,17 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     return plan
 
 
-def lock_request_agent(request, agent_id):
+def lock_request_agent(request, agent_id, *, editing=False):
     organization = getattr(request, "organization", None) or request.user.organization
     workspace = getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
     )
-    agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
-        pk=agent_id, organization=organization
+    definitions = (
+        definitions_for_edit()
+        if editing
+        else AgentDefinition.objects.select_for_update(of=("self",))
     )
+    agent = definitions.get(pk=agent_id, organization=organization)
     if not scope_matches(agent, organization.pk, workspace):
         raise AgentDefinition.DoesNotExist
     return agent, workspace
@@ -326,13 +370,10 @@ def merge_definition_identity(agent, values, plan):
             values["assistant_id"] = plan.assistant
 
 
+@contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
-    source = writer_source(
-        agent,
-        selection,
-        workspace=workspace,
-        lock_siblings=selection is not CURRENT or "observability_enabled" in values,
-    )
+    """Validate before the definition save; publish from its edited fields afterward."""
+    source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)
     identity = source.provenance(repair=True)
@@ -342,6 +383,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
     plan = plan_write(source, data)
     merge_definition_identity(agent, values, plan)
+    yield
     version = source.version
     if version is None and plan.row_values:
         version = agent.create_version(
@@ -356,13 +398,20 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
 @primary_required
 @transaction.atomic
 def sync_locked(version, data):
-    agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
-        pk=version.agent_definition_id
+    agent = definitions_for_edit().get(pk=version.agent_definition_id)
+    source = writer_source(
+        agent, version.pk, workspace=agent.workspace, lock_siblings=True
     )
-    source = writer_source(agent, version.pk, workspace=agent.workspace)
     plan = plan_write(source, data)
-    if plan.clear_fallback:
+    if plan.successor is not None:
+        values = {"api_key": data.api_key or ""}
+        merge_definition_identity(agent, values, plan)
+        for key, value in values.items():
+            setattr(agent, key, value)
+        agent.save(update_fields=[*values, "updated_at"])
+    elif plan.clear_fallback:
         agent.api_key = ""
         agent.save(update_fields=["api_key", "updated_at"])
-    plan.apply(source.version)
+    written = plan.apply(source.version)
     version.refresh_from_db(using="default")
+    return written

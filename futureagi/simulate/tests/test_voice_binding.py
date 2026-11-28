@@ -2,14 +2,16 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
-from django.db import DatabaseError, connection, connections
+from django.db import DatabaseError, connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
-from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup
+from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup, RunTest
+from simulate.models import TestExecution as SimulationExecution
 from simulate.models.agent_definition import ProviderCredentials
 # Assert the public write behavior on the base as well as the new code: the
 # failing-first endpoint cases must collect without importing the new resolver.
@@ -87,6 +89,8 @@ def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, m
     send = getattr(auth_client, method)
     assert send(url, {"api_key": "rotated-example-key"}, format="json").status_code == 200
     after = assert_marker(version, "vapi", "assistant-a")
+    assert agent.active_version == version
+    assert agent.versions.count() == 1
     assert after["row"] == before["row"]
     assert after["revision"] != before["revision"]
     assert version.credentials.get_api_key() == "rotated-example-key"
@@ -97,15 +101,90 @@ def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, m
     assert resolve(agent) == Refused(Reason.TARGET)
 
 
-@pytest.mark.parametrize("values", [{"provider": "bland"}, {"assistant_id": "b"}, {"api_key": "nope...xxxx"}])
+@pytest.mark.parametrize(
+    ("method", "provider", "target"),
+    [("put", "bland", "assistant-a"), ("patch", "vapi", "assistant-b")],
+)
+def test_edit_forks_without_rebinding_an_execution(
+    auth_client, agent, version, method, provider, target
+):
+    fresh(auth_client, agent)
+    parent = AgentVersion.objects.filter(pk=version.pk).values()
+    credential = ProviderCredentials.objects.filter(agent_version=version).values()
+    parent_before, credential_before = parent.get(), credential.get()
+    run = RunTest.objects.create(
+        name="Pinned run",
+        agent_definition=agent,
+        agent_version=version,
+        organization=agent.organization,
+        workspace=agent.workspace,
+    )
+    execution = SimulationExecution.objects.create(
+        run_test=run, agent_definition=agent, agent_version=version
+    )
+    values = {
+        "provider": provider,
+        "assistant_id": target,
+        "api_key": "second-example-value",
+        "description": "New settings",
+    }
+    if method == "put":
+        response = edit(auth_client, agent, source_version_id=str(version.pk), **values)
+    else:
+        response = auth_client.patch(
+            f"/simulate/api/agent-definition-operations/{agent.pk}/", values, format="json"
+        )
+    assert response.status_code == 200
+    assert parent.get() == parent_before
+    assert credential.get() == credential_before
+    execution.refresh_from_db()
+    assert execution.agent_version_id == version.pk
+    pinned = resolve(
+        agent,
+        definition_id=execution.agent_definition_id,
+        selection=execution.agent_version_id,
+        organization_id=execution.run_test.organization_id,
+        workspace=execution.run_test.workspace,
+        purpose="call_logs",
+    )
+    assert (pinned.row_id, pinned.target, pinned.api_key) == (
+        credential_before["id"], "assistant-a", "first-example-value"
+    )
+
+    child = agent.active_version
+    assert agent.versions.count() == 2
+    assert child.version_number == version.version_number + 1
+    assert child.configuration_snapshot["description"] == "New settings"
+    assert assert_marker(child, provider, target)["row"] != str(pinned.row_id)
+    current = resolve(agent, expected_provider=provider)
+    assert (current.version_id, current.target, current.api_key) == (
+        child.pk, target, "second-example-value"
+    )
+
+
+def assert_no_binding_writes(queries):
+    prefixes = ('UPDATE "simulate_', 'INSERT INTO "simulate_', 'DELETE FROM "simulate_')
+    assert not any(query["sql"].lstrip().startswith(prefixes) for query in queries)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"provider": "bland", "assistant_id": "pathway"},
+        {"assistant_id": "b"},
+        {"assistant_id": "b", "api_key": "firs...alue"},
+        {"api_key": "nope...xxxx"},
+    ],
+)
 def test_refuses_before_any_save(auth_client, agent, version, values):
     fresh(auth_client, agent)
     before = assert_marker(version, "vapi", "assistant-a")
     with CaptureQueriesContext(connection) as queries:
         response = edit(auth_client, agent, description="must not persist", **values)
     assert response.status_code == 400
-    assert not any(q["sql"].lstrip().startswith(('UPDATE "simulate_', 'INSERT INTO "simulate_')) for q in queries)
+    assert_no_binding_writes(queries)
     assert assert_marker(version, "vapi", "assistant-a") == before
+    assert agent.versions.count() == 1
     agent.refresh_from_db()
     assert agent.description == "Initial settings"
 
@@ -169,7 +248,10 @@ def test_restore_keeps_current_definition_key_only_for_same_assistant(
     assert_marker(version, provider, "target")
 
 
-def test_lock_and_row_rollback_on_snapshot_failure(auth_client, agent, version, monkeypatch):
+@pytest.mark.parametrize("target", ["assistant-a", "assistant-b"])
+def test_lock_and_row_rollback_on_snapshot_failure(
+    auth_client, agent, version, monkeypatch, target
+):
     fresh(auth_client, agent)
     before = assert_marker(version, "vapi", "assistant-a")
     original = AgentVersion.save
@@ -180,7 +262,12 @@ def test_lock_and_row_rollback_on_snapshot_failure(auth_client, agent, version, 
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(AgentVersion, "save", fail_snapshot)
-    assert edit(auth_client, agent, api_key="other-example-key").status_code == 500
+    response = edit(auth_client, agent, assistant_id=target, api_key="other-example-key")
+    assert response.status_code == 500
+    agent.refresh_from_db()
+    assert agent.versions.count() == 1
+    assert agent.assistant_id == "assistant-a"
+    assert agent.api_key == "first-example-value"
     assert assert_marker(version, "vapi", "assistant-a") == before
     assert version.credentials.get_api_key() == "first-example-value"
 
@@ -216,7 +303,25 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
     assert response.status_code == 200
     assert assert_bridge() == initial
     assert create_version(auth_client, agent).status_code == 201
+    parent = agent.active_version
     assert assert_bridge() != initial
+    move = {
+        "livekit_agent_name": "dispatch",
+        "livekit_url": "wss://second.example",
+        "livekit_api_key": "next-example-key",
+    }
+    with CaptureQueriesContext(connection) as queries:
+        response = edit(auth_client, agent, **move)
+    assert response.status_code == 400
+    assert_no_binding_writes(queries)
+    response = edit(auth_client, agent, **move, livekit_api_secret="next-example-secret")
+    assert response.status_code == 200
+    assert assert_bridge() != parent.pk
+    assert parent.credentials.server_url == "wss://room.example"
+    current = resolve(agent, expected_provider="livekit_bridge")
+    assert (current.server, current.api_key, current.api_secret) == (
+        "wss://second.example", "next-example-key", "next-example-secret",
+    )
 
 
 def test_stale_livekit_rotation_and_child_fallback_dispatch(auth_client, agent, version):
@@ -342,6 +447,58 @@ def test_incomplete_livekit_pair_does_not_fall_back(agent, version):
     version.save(update_fields=["configuration_snapshot"])
     ProviderCredentials.objects.create(agent_version=version, provider_type="livekit", api_key="example-key")
     assert resolve(agent, expected_provider="livekit") == Refused(Reason.KEY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_destination_edits_fork_once(
+    auth_client, agent, version, user, workspace
+):
+    fresh(auth_client, agent)
+    url = f"/simulate/agent-definitions/{agent.pk}/edit/"
+
+    def competing_edit():
+        client = APIClient()
+        client.force_authenticate(user=user)
+        try:
+            return client.put(
+                url,
+                {"assistant_id": "third-target", "api_key": "third-example"},
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.pk),
+                HTTP_X_ORGANIZATION_ID=str(agent.organization_id),
+            )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # Keep the winning edit uncommitted. The other request omits the source
+        # and names a different target, so simple serialization would fork twice.
+        with transaction.atomic():
+            first = edit(
+                auth_client, agent, assistant_id="second-target", api_key="second-example"
+            )
+            assert first.status_code == 200
+            pending = pool.submit(competing_edit)
+            with connection.cursor() as cursor:
+                deadline = monotonic() + 15
+                while monotonic() < deadline:
+                    cursor.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+                    )
+                    if cursor.fetchone()[0]:
+                        break
+                    sleep(0.025)
+                else:
+                    pytest.fail("the competing request never waited for the edit lock")
+        second = pending.result(timeout=15)
+
+    assert second.status_code == 400
+    assert second.json()["message"] == "credential_destination_changed"
+    assert agent.versions.count() == 2
+    assert_marker(version, "vapi", "assistant-a")
+    assert_marker(agent.active_version, "vapi", "second-target")
+    assert agent.active_version.credentials.get_api_key() == "second-example"
 
 
 @pytest.mark.django_db(transaction=True)

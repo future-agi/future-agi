@@ -782,30 +782,30 @@ class EditAgentDefinitionView(APIView):
         try:
             validated = dict(request.validated_data)
             with transaction.atomic():
-                agent, workspace = lock_request_agent(request, agent_id)
+                agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validated.update(
                     merge_websocket_secrets(
                         validated, agent.websocket_url, agent.websocket_headers
                     )
                 )
-                edit_binding(
+                with edit_binding(
                     agent, validated, request.data, workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
-                )
-                columns = {
-                    "agent_name", "agent_type", "description", "provider", "api_key",
-                    "assistant_id", "authentication_method", "language", "languages",
-                    "contact_number", "inbound", "target_speaks_first", "model",
-                    "model_details", "websocket_url", "websocket_headers",
-                }
-                changed_fields = columns.intersection(validated)
-                for name in changed_fields:
-                    setattr(agent, name, validated[name])
-                if "knowledge_base" in validated:
-                    agent.knowledge_base_id = validated["knowledge_base"]
-                    changed_fields.add("knowledge_base")
-                if changed_fields:
-                    agent.save(update_fields=[*changed_fields, "updated_at"])
+                ):
+                    columns = {
+                        "agent_name", "agent_type", "description", "provider", "api_key",
+                        "assistant_id", "authentication_method", "language", "languages",
+                        "contact_number", "inbound", "target_speaks_first", "model",
+                        "model_details", "websocket_url", "websocket_headers",
+                    }
+                    changed_fields = columns.intersection(validated)
+                    for name in changed_fields:
+                        setattr(agent, name, validated[name])
+                    if "knowledge_base" in validated:
+                        agent.knowledge_base_id = validated["knowledge_base"]
+                        changed_fields.add("knowledge_base")
+                    if changed_fields:
+                        agent.save(update_fields=[*changed_fields, "updated_at"])
                 if "production_project_id" in validated:
                     link_production_project(
                         agent_definition=agent,
