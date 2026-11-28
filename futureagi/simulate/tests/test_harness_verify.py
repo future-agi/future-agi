@@ -1484,3 +1484,79 @@ class TestGenericJobReadOfAVerifyRun:
 
         assert read.status_code == 200, read.content
         assert read.json()["job"]["job_id"] == str(run.id)
+
+
+PER_CASE_ROUTES = [
+    "conversation/history/?kind=messages",
+    "conversation/history/?kind=events",
+    "scenarios/",
+    "scenarios/coverage/",
+]
+
+
+class TestPerCaseReadsOfAVerifyRun:
+    """Reads that show a run's cases (builder chat history, scenarios, coverage) do
+    not find a verify run, for a person or a coding agent key."""
+
+    @staticmethod
+    def _with_conversation(job):
+        from simulate.models import HostedHarnessConversation
+
+        HostedHarnessConversation.no_workspace_objects.create(
+            job=job, organization=job.organization, workspace=job.workspace
+        )
+        return job
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_verify_run_is_not_found_by_a_person(
+        self, api_client, environment, keys, route
+    ):
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 404, read.content
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_coding_agent_key_is_refused_the_route(
+        self, api_client, environment, keys, route
+    ):
+        # These routes are closed to a coding agent's key for every job (the key's
+        # route table lists only the job read), so a verify run is never reached.
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 403, read.content
+        assert read.json().get("code") == "coding_agent_route_refused"
+
+    def test_an_ordinary_run_s_chat_history_reads_as_before(
+        self, api_client, environment, keys
+    ):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+        self._with_conversation(run)
+
+        read = _as(
+            api_client,
+            keys.user,
+            "get",
+            f"{JOBS}/{run.id}/conversation/history/?kind=messages",
+        )
+
+        assert read.status_code == 200, read.content
+
+    def test_the_environment_s_scenarios_read_as_before(
+        self, api_client, environment, keys
+    ):
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
+
+        assert read.status_code == 200, read.content
