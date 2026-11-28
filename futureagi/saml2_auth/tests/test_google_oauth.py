@@ -279,7 +279,10 @@ def test_google_callback_signs_in_with_google_issuer(
 @pytest.mark.parametrize(
     "route", ["auth0_callback", "github-callback", "microsoft-callback"]
 )
-def test_oauth_login_identifies_the_account(identity_server, google_user, route):
+def test_oauth_login_identifies_the_account(
+    identity_server, google_user, route, posthog_legacy_snapshot
+):
+    posthog_legacy_snapshot(google_user)
     with patch("analytics.posthog_util.posthog_tracker.client") as tracker_client:
         response = APIClient().get(reverse(route), {"code": CODE})
         assert "sso_token=" in response["Location"]

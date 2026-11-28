@@ -161,7 +161,10 @@ class TestPostHogLoginIdentity:
             format="json",
         )
 
-    def test_only_first_success_identifies(self, api_client, user, workspace):
+    def test_only_first_success_identifies(
+        self, api_client, user, workspace, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(user)
         org = user.organization
         user.update_config(orgWorkspaceMap={str(org.id): str(workspace.id)})
         with patch("analytics.posthog_util.posthog_tracker.client") as client:
@@ -188,7 +191,26 @@ class TestPostHogLoginIdentity:
             client.alias.assert_not_called()
             client.set.assert_not_called()
 
-    def test_identification_error_does_not_change_response(self, api_client, user):
+    def test_recreated_account_does_not_alias_the_previous_owner(
+        self, api_client, second_user, organization, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(second_user)
+        previous_id, email = second_user.id, second_user.email
+        second_user.delete()
+        replacement = type(second_user).objects.create_user(
+            email=email, password="testpassword123", organization=organization
+        )
+        assert replacement.id != previous_id
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, replacement).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_called_once()
+            assert client.set.call_args.kwargs["distinct_id"] == str(replacement.id)
+
+    def test_identification_error_does_not_change_response(
+        self, api_client, user, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(user)
         with patch("analytics.posthog_util.posthog_tracker.client") as client:
             with patch(
                 "analytics.posthog_util.posthog_tracker.identify_user",

@@ -27,9 +27,10 @@ def _signed_login(api_client, saml_tenants, signed_a_response):
 
 
 def test_tenant_login_completes_while_the_switch_is_on(
-    api_client, idp_a, saml_tenants, signed_a_response
+    api_client, idp_a, saml_tenants, signed_a_response, posthog_legacy_snapshot
 ):
     attempt, payload = _signed_login(api_client, saml_tenants, signed_a_response)
+    posthog_legacy_snapshot(saml_tenants.a1)
 
     with patch("analytics.posthog_util.posthog_tracker.client") as tracker_client:
         response = complete(api_client, post_acs(api_client, attempt.relay, payload))

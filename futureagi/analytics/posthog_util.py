@@ -1,4 +1,6 @@
 import os
+from functools import lru_cache
+from pathlib import Path
 
 import structlog
 from django.core.cache import cache
@@ -8,6 +10,21 @@ logger = structlog.get_logger(__name__)
 
 IDENTITY_CACHE_TIMEOUT = 400 * 24 * 60 * 60
 _token_warning_logged = False
+
+
+@lru_cache(maxsize=1)
+def _legacy_alias_owners(path: str) -> dict[str, str | None]:
+    """Read a trusted pre-migration snapshot of aliasable UUID<TAB>email pairs.
+
+    Never derive this list from current user emails. Already-identified emails
+    require a separate migration; conflicting owners are ineligible as well.
+    """
+    owners: dict[str, str | None] = {}
+    with Path(path).open(encoding="utf-8") as snapshot:
+        for row in snapshot:
+            owner, email = row.rstrip("\n").split("\t")
+            owners[email] = owner if owners.get(email, owner) == owner else None
+    return owners
 
 
 class PostHogTracker:
@@ -56,7 +73,13 @@ class PostHogTracker:
 
             try:
                 alias_key = f"posthog:email-alias:{distinct_id}"
-                if user.email and cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT):
+                snapshot = os.environ.get("POSTHOG_LEGACY_ALIAS_FILE")
+                if (
+                    user.email
+                    and snapshot
+                    and _legacy_alias_owners(snapshot).get(user.email) == distinct_id
+                    and cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT)
+                ):
                     try:
                         self.client.alias(
                             previous_id=distinct_id, distinct_id=user.email

@@ -1062,6 +1062,19 @@ def _teardown_workspace_aware_clients():
 
 
 @pytest.fixture
+def posthog_legacy_snapshot(tmp_path, monkeypatch):
+    """Install a synthetic, immutable list of previously verified alias owners."""
+
+    def install(*users):
+        path = tmp_path / "legacy-aliases.tsv"
+        rows = "".join(f"{u.id}\t{u.email}\n" for u in users)
+        path.write_text(rows, encoding="utf-8")
+        monkeypatch.setenv("POSTHOG_LEGACY_ALIAS_FILE", str(path))
+
+    return install
+
+
+@pytest.fixture
 def organization(db):
     """Create a test organization."""
     return Organization.objects.create(name="Test Organization")

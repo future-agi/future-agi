@@ -31,7 +31,10 @@ def user():
     )
 
 
-def test_profile_uses_the_app_user_id_and_aliases_email_once(user):
+def test_profile_uses_the_app_user_id_and_aliases_email_once(
+    user, posthog_legacy_snapshot
+):
+    posthog_legacy_snapshot(user)
     events = []
 
     def record(event):
@@ -55,7 +58,29 @@ def test_profile_uses_the_app_user_id_and_aliases_email_once(user):
     assert updated["$set"] == {"email": user.email, "name": "Updated"}
 
 
-def test_alias_failure_allows_retry_and_still_updates_profile(client_spy, user):
+@pytest.mark.parametrize("history", ["unverified", "changed_email", "ambiguous"])
+def test_only_proven_legacy_pairs_are_aliased(
+    client_spy, user, posthog_legacy_snapshot, monkeypatch, history
+):
+    if history == "unverified":
+        monkeypatch.delenv("POSTHOG_LEGACY_ALIAS_FILE", raising=False)
+    elif history == "changed_email":
+        posthog_legacy_snapshot(user)
+        user.email = "changed@example.com"
+    else:
+        posthog_legacy_snapshot(user, SimpleNamespace(id=uuid4(), email=user.email))
+
+    assert posthog_tracker.identify_user(user)
+    client_spy.alias.assert_not_called()
+    client_spy.set.assert_called_once_with(
+        distinct_id=str(user.id), properties={"email": user.email, "name": user.name}
+    )
+
+
+def test_alias_failure_allows_retry_and_still_updates_profile(
+    client_spy, user, posthog_legacy_snapshot
+):
+    posthog_legacy_snapshot(user)
     client_spy.alias.side_effect = [RuntimeError("tracker unavailable"), None]
 
     assert not posthog_tracker.identify_user(user)
