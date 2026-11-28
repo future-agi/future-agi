@@ -3728,7 +3728,7 @@ class SandboxHarnessProvider:
 
     @classmethod
     def _owns(cls, request, pk) -> bool:
-        return cls._tenant_rows(request).filter(harness_job_id=str(pk)).exists()
+        return bool(cls._tenant_rows(request).filter(harness_job_id=str(pk)).exists())
 
     @staticmethod
     def _job_id(item) -> str | None:
