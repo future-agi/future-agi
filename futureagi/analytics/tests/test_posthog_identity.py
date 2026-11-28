@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import caches
 from django.http import HttpResponse
 from django.urls import resolve
 from posthog import Posthog
@@ -88,6 +89,35 @@ def test_alias_failure_allows_retry_and_still_updates_profile(
     client_spy.set.assert_called_once()
     assert posthog_tracker.identify_user(user)
     assert client_spy.alias.call_count == 2
+
+
+def test_alias_completion_follows_enqueue_under_a_bounded_redis_lock(
+    client_spy, user, posthog_legacy_snapshot
+):
+    posthog_legacy_snapshot(user)
+    backend = caches["default"]
+    done = f"posthog:email-alias:{user.id}"
+
+    def enqueue(**kwargs):
+        assert backend.get(done) is None
+        return "queued-alias"
+
+    client_spy.alias.side_effect = enqueue
+    with patch.object(backend, "lock", create=True) as make_lock:
+        lock = make_lock.return_value
+        lock.acquire.return_value = False
+        assert posthog_tracker.alias_legacy_email(user)
+        client_spy.alias.assert_not_called()
+        assert backend.get(done) is None
+        lock.release.assert_not_called()
+
+        lock.acquire.return_value = True
+        assert posthog_tracker.alias_legacy_email(user)
+        make_lock.assert_called_with(f"{done}:pending", timeout=60)
+        lock.acquire.assert_called_with(blocking=False)
+        client_spy.alias.assert_called_once()
+        assert backend.get(done)
+        lock.release.assert_called_once()
 
 
 def test_profile_without_email_does_not_send_an_alias(client_spy, user):

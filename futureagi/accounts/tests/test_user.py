@@ -4,6 +4,7 @@ User API Tests
 Tests for user authentication, token management, and user info endpoints.
 """
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -322,6 +323,43 @@ class TestPostHogLoginIdentity:
             assert self.login(api_client, user).status_code == 200
             client.alias.assert_not_called()
             client.set.assert_not_called()
+
+    @pytest.mark.parametrize("work", ["identified", "email-alias"])
+    @override_settings(
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    )
+    def test_login_recovers_abandoned_identity_claim(
+        self, api_client, user, posthog_legacy_snapshot, work
+    ):
+        key = f"posthog:{work}:{user.id}"
+        add = cache.add
+
+        def abandon_after_add(claim, *args, **kwargs):
+            acquired = add(claim, *args, **kwargs)
+            if acquired and claim.startswith(key):
+                # The claim reached the cache, but its owner never got to enqueue.
+                raise ConnectionError("lost claim reply")
+            return acquired
+
+        posthog_legacy_snapshot()
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            if work == "email-alias":
+                assert self.login(api_client, user).status_code == 200
+                client.set.assert_called_once()
+                posthog_legacy_snapshot(user)
+                client.reset_mock()
+
+            with patch.object(cache, "add", side_effect=abandon_after_add):
+                assert self.login(api_client, user).status_code == 200
+            assert self.login(api_client, user).status_code == 200
+            client.set.assert_not_called()
+            client.alias.assert_not_called()
+
+            with patch("time.time", return_value=time.time() + 120):
+                assert self.login(api_client, user).status_code == 200
+                assert self.login(api_client, user).status_code == 200
+            assert client.set.call_count == (1 if work == "identified" else 0)
+            assert client.alias.call_count == (1 if work == "email-alias" else 0)
 
     def test_disabled_login_does_not_claim_identity(self, api_client, user):
         with patch("analytics.posthog_util.posthog_tracker.client", None):

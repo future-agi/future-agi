@@ -37,25 +37,24 @@ def _login_workspace_id(user, org):
 def identify_login_user(user, *, org=_SESSION_ORG):
     """Identify at interactive token issue, never at refresh or impersonation."""
     try:
-        from analytics.posthog_util import IDENTITY_CACHE_TIMEOUT, posthog_tracker
+        from analytics.posthog_util import posthog_tracker, queue_identity_once
 
         if not posthog_tracker.is_enabled:
             return
-        key = f"posthog:identified:{user.id}"
-        if not cache.add(key, True, timeout=IDENTITY_CACHE_TIMEOUT):
+
+        def enqueue():
+            login_org = (
+                APIKeyAuthentication.resolve_session_organization(user)
+                if org is _SESSION_ORG
+                else org
+            )
+            return posthog_tracker.identify_user(
+                user, org=login_org, workspace_id=_login_workspace_id(user, login_org)
+            )
+
+        if queue_identity_once(f"posthog:identified:{user.id}", enqueue) is None:
             # A snapshot installed after the profile update may now verify this pair.
             posthog_tracker.alias_legacy_email(user)
-            return
-        identified = False
-        try:
-            if org is _SESSION_ORG:
-                org = APIKeyAuthentication.resolve_session_organization(user)
-            identified = posthog_tracker.identify_user(
-                user, org=org, workspace_id=_login_workspace_id(user, org)
-            )
-        finally:
-            if not identified:
-                cache.delete(key)  # Retry synchronous failures at the next login.
     except Exception:
         logger.warning("posthog_login_identification_failed", exc_info=True)
 

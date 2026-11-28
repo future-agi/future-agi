@@ -1,15 +1,63 @@
 import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from uuid import uuid4
 
 import structlog
 from django.core.cache import cache
 from posthog import Posthog
+from redis.exceptions import LockNotOwnedError
 
 logger = structlog.get_logger(__name__)
 
 IDENTITY_CACHE_TIMEOUT = 400 * 24 * 60 * 60
+_IDENTITY_LEASE_SECONDS = 60
+_local_claim_lock = Lock()
 _token_warning_logged = False
+
+
+@contextmanager
+def _pending_identity_claim(key: str) -> Iterator[bool]:
+    make_lock = getattr(cache, "lock", None)
+    if make_lock is not None:
+        lock = make_lock(key, timeout=_IDENTITY_LEASE_SECONDS)
+        acquired = lock.acquire(blocking=False)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                # Redis checks ownership, even if a later login now holds the lease.
+                with suppress(LockNotOwnedError):
+                    lock.release()
+        return
+
+    # The in-process cache has no lock API. Fence release against a new owner.
+    owner = uuid4().hex
+    with _local_claim_lock:
+        acquired = bool(cache.add(key, owner, timeout=_IDENTITY_LEASE_SECONDS))
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with _local_claim_lock:
+                if cache.get(key) == owner:
+                    cache.delete(key)
+
+
+def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
+    """Return the enqueue result, or None if completed or claimed by another login."""
+    if cache.get(key):
+        return None
+    with _pending_identity_claim(f"{key}:pending") as claimed:
+        if not claimed or cache.get(key):
+            return None
+        if not enqueue():
+            return False
+        cache.set(key, True, timeout=IDENTITY_CACHE_TIMEOUT)
+        return True
 
 
 @lru_cache(maxsize=1)
@@ -72,17 +120,14 @@ class PostHogTracker:
         distinct_id = str(user.id)
         if owners.get(user.email) != distinct_id:
             return True
-        alias_key = f"posthog:email-alias:{distinct_id}"
-        if not cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT):
-            return True
+        client = self.client
 
-        event = None
-        try:
-            event = self.client.alias(previous_id=distinct_id, distinct_id=user.email)
+        def enqueue():
+            event = client.alias(previous_id=distinct_id, distinct_id=user.email)
             return event is not None
-        finally:
-            if event is None:
-                cache.delete(alias_key)
+
+        queued = queue_identity_once(f"posthog:email-alias:{distinct_id}", enqueue)
+        return queued is not False
 
     def identify_user(self, user, org=None, workspace_id=None) -> bool:
         """Link the legacy email and report whether all required work was queued."""
