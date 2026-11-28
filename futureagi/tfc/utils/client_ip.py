@@ -14,6 +14,7 @@ X-Forwarded-For on the way.
 
 import ipaddress
 import os
+import re
 from functools import lru_cache
 
 from django.conf import settings
@@ -140,7 +141,9 @@ def trusted_proxies_configured():
     """
     configured = _configured_value()
     if isinstance(configured, str):
-        return bool(configured.replace(",", "").strip())
+        # Any supplied value counts, even one with no usable entry ("," or
+        # "0"): it then trusts no proxy, and startup logs an error.
+        return bool(configured.strip())
     if isinstance(configured, (list, tuple)):
         return any(not isinstance(v, str) or v.strip() for v in configured)
     return bool(configured)
@@ -154,6 +157,34 @@ def trusted_proxy_networks():
         return _trusted_networks(tuple(values))
     except (TypeError, ValueError, AttributeError):
         return ()
+
+
+_PORT_SUFFIX = re.compile(r"^(?P<host>[0-9.]+):(?P<port>[0-9]{1,5})$")
+_BRACKETED = re.compile(r"^\[(?P<host>[0-9A-Fa-f:.]+)\](?::(?P<port>[0-9]{1,5}))?$")
+
+
+def _forwarded_address(value):
+    """One X-Forwarded-For entry as an address.
+
+    Accepts a bare address, ``IPv4:port``, ``[IPv6]`` and ``[IPv6]:port``
+    (load balancers that preserve the client port write these). The port must
+    be 1-65535; anything else raises ValueError.
+    """
+    text = str(value).strip()
+    match = _BRACKETED.match(text) or (
+        _PORT_SUFFIX.match(text) if text.count(":") == 1 else None
+    )
+    if match is None:
+        if text.startswith("[") or text.count(":") == 1:
+            raise ValueError("Malformed address with port")
+        return _address(text)
+    port = match.group("port")
+    if port is not None and not 0 < int(port) <= 65535:
+        raise ValueError("Port out of range")
+    host = match.group("host")
+    if text.startswith("[") and ":" not in host:
+        raise ValueError("Brackets are only for IPv6 addresses")
+    return _address(host)
 
 
 def _trusted_client_address(request):
@@ -179,7 +210,7 @@ def _trusted_client_address(request):
                     break
                 # Entries left of the first unlisted hop were not written by a
                 # configured proxy (even when malformed).
-                peer = _address(value)
+                peer = _forwarded_address(value)
         except ValueError:
             # A malformed chain cannot replace the connection's known peer.
             peer = _address(request.META["REMOTE_ADDR"])
@@ -210,22 +241,34 @@ def check_trusted_proxy_setting(cloud_deployment, logger):
     Returns True when the configuration is usable. It never raises: the
     process starts either way.
     """
-    from tfc.ee_loader import is_cloud_env
-
     if trusted_proxies_configured():
-        if not trusted_proxy_networks():
+        usable = [
+            network
+            for network in trusted_proxy_networks()
+            if not (
+                network.prefixlen == network.max_prefixlen
+                and network.network_address.is_unspecified
+            )
+        ]
+        if not usable:
             logger.error(
                 "trusted_proxy_setting_unparseable",
                 setting=SETTING_NAME,
-                detail="no proxy is trusted; every connection is keyed on its own address",
+                detail=(
+                    "no usable proxy entry: every connection is keyed on its own "
+                    "address; see AUTH_TRUSTED_PROXY_CIDRS in deploy/env-reference.toml"
+                ),
             )
             return False
         return True
-    if is_cloud_env(cloud_deployment):
+    if str(cloud_deployment or "").strip():
         logger.error(
             "trusted_proxy_setting_missing",
             setting=SETTING_NAME,
-            detail="set it to the load balancer ranges for this region",
+            detail=(
+                "see AUTH_TRUSTED_PROXY_CIDRS in deploy/env-reference.toml; "
+                "set the per-region values from the deployment configuration"
+            ),
         )
         return False
     return True

@@ -263,7 +263,68 @@ def unset(settings, monkeypatch):
     monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
 
 
-@pytest.mark.parametrize("value", ["", " , ", [], (), None])
+@pytest.mark.parametrize("value", [",", " , ", "0"])
+def test_supplied_value_without_a_usable_entry_trusts_no_proxy(settings, value):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = value
+    assert client_ip.trusted_proxies_configured()
+    request = _request("10.0.0.1", "198.51.100.10, 10.0.0.2")
+    assert client_ip.get_client_ip(request) == ("10.0.0.1", False)
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("198.51.100.10:50123", "198.51.100.11:50124"),
+        ("[2001:db8::10]:50123", "[2001:db8::11]:50124"),
+        ("[2001:db8::10]", "[2001:db8::11]"),
+    ],
+)
+def test_clients_with_ports_behind_one_listed_proxy_get_distinct_keys(
+    settings, first, second
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    keys = {
+        client_ip.get_client_ip(_request("10.0.0.5", f"{client}, 10.0.0.9:443"))[0]
+        for client in (first, second)
+    }
+    assert len(keys) == 2
+    assert all(":" not in key or "::" in key for key in keys)
+    assert "10.0.0.5" not in keys
+
+
+@pytest.mark.parametrize(
+    "client,expected",
+    [
+        ("198.51.100.10:50123", "198.51.100.10"),
+        ("[2001:db8::10]:443", "2001:db8::10"),
+        ("[::ffff:198.51.100.10]:443", "198.51.100.10"),
+    ],
+)
+def test_port_is_dropped_from_the_client_address(settings, client, expected):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    assert client_ip.get_client_ip(_request("10.0.0.5", client))[0] == expected
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "198.51.100.10:",
+        "198.51.100.10:0",
+        "198.51.100.10:65536",
+        "198.51.100.10:http",
+        "[2001:db8::10",
+        "[2001:db8::10]x",
+        "[2001:db8::10]:",
+        "[198.51.100.10]",
+        "[198.51.100.10]:443",
+    ],
+)
+def test_malformed_port_forms_keep_the_connection_address(settings, malformed):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    assert client_ip.get_client_ip(_request("10.0.0.5", malformed))[0] == "10.0.0.5"
+
+
+@pytest.mark.parametrize("value", ["", "  ", [], (), None])
 def test_empty_values_count_as_unset(settings, monkeypatch, value):
     monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
     settings.AUTH_TRUSTED_PROXY_CIDRS = value

@@ -28,7 +28,7 @@ def no_environment_value(monkeypatch):
     monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
 
 
-@pytest.mark.parametrize("deployment", ["US", "eu", " DEV "])
+@pytest.mark.parametrize("deployment", ["US", "eu", " DEV ", "staging"])
 def test_hosted_deployment_without_proxies_logs_an_error(settings, deployment):
     settings.AUTH_TRUSTED_PROXY_CIDRS = ""
     logger = _Logger()
@@ -38,13 +38,16 @@ def test_hosted_deployment_without_proxies_logs_an_error(settings, deployment):
             "trusted_proxy_setting_missing",
             {
                 "setting": "AUTH_TRUSTED_PROXY_CIDRS",
-                "detail": "set it to the load balancer ranges for this region",
+                "detail": (
+                    "see AUTH_TRUSTED_PROXY_CIDRS in deploy/env-reference.toml; "
+                    "set the per-region values from the deployment configuration"
+                ),
             },
         )
     ]
 
 
-@pytest.mark.parametrize("deployment", ["", "false", "self-hosted"])
+@pytest.mark.parametrize("deployment", ["", "  ", None])
 def test_self_hosted_install_without_proxies_logs_nothing(settings, deployment):
     settings.AUTH_TRUSTED_PROXY_CIDRS = ""
     logger = _Logger()
@@ -69,6 +72,17 @@ def test_unparseable_value_logs_an_error(settings, deployment):
         "trusted_proxy_setting_unparseable"
     ]
     assert logger.errors[0][1]["setting"] == "AUTH_TRUSTED_PROXY_CIDRS"
+
+
+@pytest.mark.parametrize("value", [",", "0"])
+@pytest.mark.parametrize("deployment", ["US", ""])
+def test_value_without_a_usable_entry_logs_an_error(settings, deployment, value):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = value
+    logger = _Logger()
+    assert client_ip.check_trusted_proxy_setting(deployment, logger) is False
+    assert [event for event, _ in logger.errors] == [
+        "trusted_proxy_setting_unparseable"
+    ]
 
 
 def test_the_check_never_raises(settings):
