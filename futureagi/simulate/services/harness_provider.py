@@ -1607,9 +1607,14 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    refs = mint_secret_refs(organization, secret_values)
-    if minted is not None:
-        minted.extend((organization, ref["key"]) for ref in refs.values())
+    keys: list = []
+    try:
+        refs = mint_secret_refs(organization, secret_values, keys)
+    finally:
+        # Recorded as each row is stored, so a value that fails part way still
+        # leaves the earlier rows removable.
+        if minted is not None:
+            minted.extend((organization, key) for key in keys)
     data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
     return None
 
@@ -3890,13 +3895,30 @@ class SandboxHarnessProvider:
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
-                save_environment_credentials(
-                    job_id,
-                    environment_values={},
-                    secret_refs=payload.get("secret_refs") or {},
-                    organization=organization,
-                    workspace=workspace,
-                )
+                try:
+                    save_environment_credentials(
+                        job_id,
+                        environment_values={},
+                        secret_refs=payload.get("secret_refs") or {},
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                except Exception:
+                    # A job nobody can see is no use: stop it and say so plainly.
+                    logger.exception(
+                        "sandbox_harness_job_unrecorded", extra={"job_id": job_id}
+                    )
+                    try:
+                        self._client().cancel(job_id)
+                    except Exception:
+                        logger.exception(
+                            "sandbox_harness_job_cancel_failed",
+                            extra={"job_id": job_id},
+                        )
+                    return Response(
+                        {"detail": "the job could not be recorded; it was cancelled"},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -3933,7 +3955,11 @@ class SandboxHarnessProvider:
         # The check reads the submitted values through refs the sandbox server can
         # resolve; they are for this check only, so the rows go once it answers.
         minted: list = []
-        refused = _mint_sandbox_values(request, minted)
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
         if refused is not None:
             return refused
         try:

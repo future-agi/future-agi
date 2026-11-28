@@ -966,6 +966,75 @@ class TestSandboxProvider:
             == before
         )
 
+    def test_a_check_that_fails_part_way_keeps_no_values(
+        self, client, user, workspace, settings
+    ):
+        from simulate.services import harness_credentials
+
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        real_create = HostedHarnessSecret.objects.create
+        calls = []
+
+        def fail_on_second(**fields):
+            calls.append(fields["name"])
+            if len(calls) == 2:
+                raise RuntimeError("storage failed part way")
+            return real_create(**fields)
+
+        with (
+            patch.object(
+                harness_credentials.HostedHarnessSecret.objects,
+                "create",
+                side_effect=fail_on_second,
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert len(calls) == 2
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_job_that_cannot_be_recorded_is_cancelled(
+        self, client, user, workspace, settings
+    ):
+        settings.HARNESS_PROVIDER = "sandbox"
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+                return_value={"job_id": "unrecorded-job"},
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.cancel",
+                return_value={},
+            ) as cancel,
+            patch(
+                "simulate.services.harness_credentials.save_environment_credentials",
+                side_effect=RuntimeError("record failed"),
+            ),
+        ):
+            created = _post(client, workspace, _body(values=VALUES))
+
+        assert created.status_code == 503
+        assert b"cancelled" in created.content
+        cancel.assert_called_once_with("unrecorded-job")
+
 
 class TestSecretHygiene:
     def test_no_value_reaches_logs_bodies_or_reprs(
