@@ -1,12 +1,16 @@
-"""Shared pytest fixtures for PostHog identity tests."""
+"""Shared pytest fixtures for PostHog identity tests.
+
+Import the underscored function; pytest registers it as
+``posthog_legacy_snapshot``, so test arguments do not shadow the import.
+"""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 
-@pytest.fixture
-def posthog_legacy_snapshot(monkeypatch):
+@pytest.fixture(name="posthog_legacy_snapshot")
+def _posthog_legacy_snapshot(monkeypatch):
     """Make the given users predate the email-alias cutover; later accounts do not.
 
     With no users, the cutover moves to the past so no account is aliased.

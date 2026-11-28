@@ -2,6 +2,7 @@ import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
+from functools import cache
 from threading import Lock
 from uuid import uuid4
 
@@ -66,19 +67,19 @@ def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
 DEFAULT_EMAIL_ALIAS_CUTOVER = "2026-12-01T00:00:00+00:00"
 
 
-_invalid_cutover_logged = False
+@cache
+def _warn_invalid_cutover(raw: str) -> None:
+    """Log each invalid cutover value once per process."""
+    logger.warning("posthog_email_alias_cutover_invalid", value_length=len(raw))
 
 
 def _email_alias_cutover() -> datetime | None:
     """Return the configured cutover, or None (no aliasing) if it is invalid."""
-    global _invalid_cutover_logged
     raw = (os.environ.get("POSTHOG_EMAIL_ALIAS_CUTOVER") or "").strip()
     try:
         cutover = datetime.fromisoformat(raw or DEFAULT_EMAIL_ALIAS_CUTOVER)
     except ValueError:
-        if not _invalid_cutover_logged:
-            logger.warning("posthog_email_alias_cutover_invalid")
-            _invalid_cutover_logged = True
+        _warn_invalid_cutover(raw)
         return None
     return cutover if cutover.tzinfo else cutover.replace(tzinfo=UTC)
 
