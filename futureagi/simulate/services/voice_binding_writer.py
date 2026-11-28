@@ -134,6 +134,18 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     )
     if not data.provider_was_provided and source.version and copying:
         provider = old_provider
+    # Call preparation reads the authored label (notably livekit_bridge).
+    # Normalize for binding comparisons and row storage, not for that snapshot.
+    provider_label = data.provider
+    if not data.provider_was_provided:
+        provider_label = next(
+            (
+                label
+                for label in (source.snapshot.get("provider"), source.agent.provider)
+                if label and logical(label) == provider
+            ),
+            provider,
+        )
     plan = WritePlan(provider, source.assistant, {}, {}, None)
     owner_error = source.owner_error()
     if owner_error in {Reason.OWNER, Reason.SOURCE}:
@@ -168,7 +180,7 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             plan.assistant = (
                 assistant if not moved_provider or "assistant_id" in authored else ""
             )
-            plan.identity_fields.update(provider=provider, assistant_id=plan.assistant)
+            plan.identity_fields.update(provider=provider_label, assistant_id=plan.assistant)
         return plan
     if (
         row and row.provider_type == "vapi" and not row.api_key
@@ -266,7 +278,7 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             proven and MARKER in source.snapshot
         )
     plan.assistant = assistant
-    plan.identity_fields = {"provider": provider, "assistant_id": assistant}
+    plan.identity_fields = {"provider": provider_label, "assistant_id": assistant}
     if lk or moved_provider:
         plan.identity_fields.update(
             livekit_url=server if lk else "",
@@ -308,8 +320,8 @@ def merge_definition_identity(agent, values, plan):
     ):
         values["api_key"] = ""
     if plan.identity_fields:
-        if logical(agent.provider) != plan.provider:
-            values["provider"] = plan.provider
+        if (agent.provider or "") != plan.identity_fields["provider"]:
+            values["provider"] = plan.identity_fields["provider"]
         if (agent.assistant_id or "") != plan.assistant:
             values["assistant_id"] = plan.assistant
 

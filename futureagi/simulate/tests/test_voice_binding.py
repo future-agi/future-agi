@@ -162,6 +162,40 @@ def test_lock_and_row_rollback_on_snapshot_failure(auth_client, agent, version, 
     assert version.credentials.get_api_key() == "first-example-value"
 
 
+def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Bridge agent",
+            "agent_type": "voice",
+            "commit_message": "Initial version",
+            "provider": "livekit_bridge",
+            "livekit_agent_name": "dispatch",
+            "livekit_url": "wss://room.example",
+            "livekit_api_key": "initial-example-key",
+            "livekit_api_secret": "initial-example-secret",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+
+    def assert_bridge():
+        agent.refresh_from_db()
+        version = agent.active_version
+        assert agent.provider == "livekit_bridge"
+        assert version.configuration_snapshot["provider"] == agent.provider
+        assert_marker(version, "livekit", "dispatch")
+        return version.pk
+
+    initial = assert_bridge()
+    response = edit(auth_client, agent, livekit_api_key="rotated-example-key")
+    assert response.status_code == 200
+    assert assert_bridge() == initial
+    assert create_version(auth_client, agent).status_code == 201
+    assert assert_bridge() != initial
+
+
 def test_stale_livekit_rotation_and_child_fallback_dispatch(auth_client, agent, version):
     from simulate.services.voice_binding import Bound, Reason, Refused
 
