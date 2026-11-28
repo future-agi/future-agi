@@ -74,19 +74,13 @@ class TestServiceToken:
 
 
 class TestGetServiceToken:
-    def test_returns_cached_token_if_valid(self):
-        import ee.licensing.activation_client as mod
-
-        mod._cached_token = ServiceToken(
-            access_token="cached_tok",
-            gateway_url="https://gw.test",
-            expires_at=time.time() + 3600,
-            allowed_services=["turing"],
-            allowed_models=["turing_large"],
-            scope="enterprise",
-        )
-        result = get_service_token()
-        assert result.access_token == "cached_tok"
+    def test_returns_cached_token_if_valid(self, activation):
+        post, _ = activation
+        post.return_value = httpx.Response(200, json={"access_token": "cached_tok"})
+        token = get_service_token()
+        assert token is not None and token.access_token == "cached_tok"
+        assert get_service_token() is token
+        post.assert_called_once()
 
     @patch("ee.licensing.activation_client._activate")
     def test_activates_on_first_call(self, mock_activate):
@@ -330,6 +324,59 @@ class TestActivationBackoff:
             gateway_factory()
         assert exc.value.code == "ACTIVATION_FAILED"
         assert post.call_count == 2
+
+    @pytest.mark.parametrize("change", ["key", "endpoint"])
+    @pytest.mark.parametrize("lifetime", [3600, 240], ids=["fresh", "refresh-due"])
+    def test_gateway_does_not_reuse_token_after_config_change(
+        self, activation, gateway_factory, settings, monkeypatch, change, lifetime
+    ):
+        post, clock = activation
+        old_url = "https://original.example.invalid"
+        post.return_value = httpx.Response(
+            200,
+            json={
+                "access_token": "original",
+                "gateway_url": old_url,
+                "expires_in": lifetime,
+            },
+        )
+        client = gateway_factory()
+        assert client.api_key == "original"
+        assert client.base_url == f"{old_url}/v1"
+        first_request = post.call_args
+
+        if change == "key":
+            settings.EE_LICENSE_KEY = "replacement-key"
+        else:
+            monkeypatch.setenv("FUTURE_AGI_LICENSE_URL", "https://new.example.invalid")
+        post.return_value = httpx.Response(503)
+        with pytest.raises(ManagedServiceError) as exc:
+            gateway_factory()
+        assert exc.value.code == "ACTIVATION_FAILED"
+        if change == "key":
+            assert (
+                post.call_args.kwargs["json"]["license_key_hash"]
+                != first_request.kwargs["json"]["license_key_hash"]
+            )
+        else:
+            assert post.call_args.args[0] != first_request.args[0]
+        assert get_service_token() is None
+        assert post.call_count == 2
+
+        clock.monotonic.return_value += 60
+        post.return_value = httpx.Response(200, json={"access_token": "replacement"})
+        assert gateway_factory().api_key == "replacement"
+        assert post.call_count == 3
+
+    def test_removing_key_drops_ee_gateway_client(
+        self, activation, gateway_factory, settings
+    ):
+        post, _ = activation
+        post.return_value = httpx.Response(200, json={"access_token": "original"})
+        assert gateway_factory().api_key == "original"
+        settings.EE_LICENSE_KEY = ""
+        assert gateway_factory() is None
+        post.assert_called_once()
 
     def test_gateway_replaces_client_when_expired_token_is_renewed(
         self, activation, gateway_factory

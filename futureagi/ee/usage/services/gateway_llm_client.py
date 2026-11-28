@@ -67,9 +67,7 @@ def _get_ee_service_token():
         return None
 
 
-def _can_reuse_client(client, base_url: str, api_key: str, mode: str) -> bool:
-    if mode != "ee":
-        return True
+def _can_reuse_client(client, base_url: str, api_key: str) -> bool:
     # The SDK client keeps the credentials and URL it was constructed with.
     if not api_key or client.api_key != api_key:
         return False
@@ -81,7 +79,7 @@ def get_gateway_client(force_new: bool = False):
 
     base_url, api_key, mode = _resolve_gateway_config()
     if _client is not None and not force_new:
-        if _can_reuse_client(_client, base_url, api_key, mode):
+        if _can_reuse_client(_client, base_url, api_key):
             return _client
         _client = None
 
@@ -208,7 +206,7 @@ def get_async_gateway_client(force_new: bool = False):
 
     base_url, api_key, mode = _resolve_gateway_config()
     if _async_client is not None and not force_new:
-        if _can_reuse_client(_async_client, base_url, api_key, mode):
+        if _can_reuse_client(_async_client, base_url, api_key):
             return _async_client
         _async_client = None
 

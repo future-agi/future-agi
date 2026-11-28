@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
@@ -58,6 +58,9 @@ class ServiceToken:
     allowed_services: list[str]
     allowed_models: list[str]
     scope: str
+    activation_config: tuple[str, str] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def refresh_due(self) -> bool:
@@ -92,22 +95,33 @@ def get_activation_url() -> str:
     )
 
 
+def _activation_config() -> tuple[str, str]:
+    license_key = _get_configured_license_key()
+    key_hash = hash_key(license_key) if license_key else ""
+    return get_activation_url(), key_hash
+
+
 def get_service_token() -> ServiceToken | None:
     global _cached_token
 
-    if _cached_token and not _cached_token.refresh_due:
-        return _cached_token
-
     with _lock:
-        if _cached_token and not _cached_token.refresh_due:
+        if (
+            _cached_token
+            and not _cached_token.refresh_due
+            and _cached_token.activation_config == _activation_config()
+        ):
             return _cached_token
 
         _cached_token = _activate()
         return _cached_token
 
 
-def _unexpired_cached_token() -> ServiceToken | None:
-    if _cached_token and not _cached_token.is_expired:
+def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
+    if (
+        _cached_token
+        and _cached_token.activation_config == config
+        and not _cached_token.is_expired
+    ):
         return _cached_token
     return None
 
@@ -136,16 +150,14 @@ def _refusal_detail(response: httpx.Response) -> str:
 
 def _activate() -> ServiceToken | None:
     """Called under the token lock so only one caller retries an expired window."""
-    license_key = _get_configured_license_key()
-    key_hash = hash_key(license_key) if license_key else ""
-    url = get_activation_url()
-    config = (url, key_hash)
+    config = _activation_config()
+    url, key_hash = config
     previous = _failure_state["last"]
     if previous and previous.config != config:
         _failure_state["last"] = None
         previous = None
     if previous and time.monotonic() < previous.retry_at:
-        return _unexpired_cached_token()
+        return _unexpired_cached_token(config)
 
     try:
         import httpx
@@ -160,7 +172,7 @@ def _activate() -> ServiceToken | None:
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
-        return _unexpired_cached_token()
+        return _unexpired_cached_token(config)
 
     retry_after = None
     status = None
@@ -168,7 +180,7 @@ def _activate() -> ServiceToken | None:
         response = httpx.post(url, json=payload, timeout=10.0)
         status = response.status_code
         if status == 200:
-            token = _parse_service_token(response.json())
+            token = _parse_service_token(response.json(), config)
             if token is not None or not key_hash:  # Includes keyless OSS check-in.
                 _failure_state["last"] = None
                 return token
@@ -192,10 +204,10 @@ def _activate() -> ServiceToken | None:
     # Only an explicit license refusal invalidates a still-valid token.
     if status in (401, 403):
         return None
-    return _unexpired_cached_token()
+    return _unexpired_cached_token(config)
 
 
-def _parse_service_token(data: dict) -> ServiceToken | None:
+def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | None:
     access_token = data.get("access_token")
     if not access_token:
         return None
@@ -207,6 +219,7 @@ def _parse_service_token(data: dict) -> ServiceToken | None:
         allowed_services=data.get("allowed_services", []),
         allowed_models=data.get("allowed_models", []),
         scope=data.get("scope", "oss"),
+        activation_config=config,
     )
 
 
