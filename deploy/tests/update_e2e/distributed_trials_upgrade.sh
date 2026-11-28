@@ -34,7 +34,18 @@ ch=$(volume clickhouse /var/lib/clickhouse)
 printf 'Distributed upgrade: %s (%s) -> %s\n' "$stable" "$source_sha" "$head"
 git checkout --detach "$head"
 [[ $(git rev-parse HEAD) == "$head" ]]
-./bin/install --distributed --from-source -y
+# On failure, show the one-shot setup containers' state and recent logs
+# (CI-generated test credentials are masked) before exiting.
+dump_setup() {
+    docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' || true
+    docker compose logs --no-color --tail 200 peerdb-init clickhouse-cdc-bootstrap 2>&1 |
+        sed -E 's/(password|PASSWORD|passwd)([=:" ]+)[^ "&]+/\1\2***/g' || true
+}
+if ! ./bin/install --distributed --from-source -y; then
+    printf 'Upgrade install to %s failed; setup diagnostics follow\n' "$head"
+    dump_setup
+    exit 1
+fi
 [[ $(volume postgres /var/lib/postgresql/data) == "$pg" ]]
 [[ $(volume clickhouse /var/lib/clickhouse) == "$ch" ]]
 
