@@ -3675,6 +3675,48 @@ class SandboxHarnessProvider:
 
         return HarnessSandboxClient()
 
+    # The sandbox server is shared by every organization on an install, and its job
+    # list is not scoped. The platform records which organization and workspace
+    # created each job (its saved environment row) and answers only for those.
+    @staticmethod
+    def _tenant_rows(request):
+        from simulate.models import HarnessEnvironmentCredentials
+        from simulate.services.harness_credentials import request_scope
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return HarnessEnvironmentCredentials.no_workspace_objects.none()
+        return HarnessEnvironmentCredentials.no_workspace_objects.filter(
+            organization=organization, workspace=workspace
+        )
+
+    @classmethod
+    def _owns(cls, request, pk) -> bool:
+        return cls._tenant_rows(request).filter(harness_job_id=str(pk)).exists()
+
+    @staticmethod
+    def _job_id(item) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        job = item.get("job")
+        value = (job.get("job_id") if isinstance(job, dict) else None) or item.get(
+            "job_id"
+        )
+        return str(value) if value else None
+
+    @staticmethod
+    def _not_found(envelope: bool = False) -> Response:
+        if envelope:
+            return Response(
+                build_error_envelope(
+                    "harness job not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {"detail": "harness job not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+
     def rerun_saved(
         self,
         job_id: str,
@@ -3794,17 +3836,36 @@ class SandboxHarnessProvider:
         return {key: value for key, value in flat.items() if value is not None}
 
     def create(self, request) -> Response:
+        from simulate.services.harness_credentials import (
+            request_scope,
+            save_environment_credentials,
+        )
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
 
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return Response(
+                {"detail": "an organization is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         refused = _mint_sandbox_values(request)
         if refused is not None:
             return refused
         try:
             payload = self._flatten_source(request.validated_data)
             result = self._client().submit(payload)
+            job_id = self._job_id(result)
+            if job_id:
+                save_environment_credentials(
+                    job_id,
+                    environment_values={},
+                    secret_refs=payload.get("secret_refs") or {},
+                    organization=organization,
+                    workspace=workspace,
+                )
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -3821,14 +3882,16 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        owned = set(self._tenant_rows(request).values_list("harness_job_id", flat=True))
         try:
-            return Response(self._client().list_jobs())
+            jobs = self._client().list_jobs()
         except HarnessSandboxRejected as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except HarnessSandboxUnavailable as exc:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
         from simulate.services.harness_sandbox import (
@@ -3869,6 +3932,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().get(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -3884,6 +3949,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().cancel(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -3899,6 +3966,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found(envelope=True)
         try:
             return Response(self._client().adjust(str(pk), request.validated_data))
         except HarnessSandboxRejected as exc:
