@@ -221,14 +221,25 @@ class UpdateCiAdmission(unittest.TestCase):
             # Fails closed on a pull request: a failed decision starts neither
             # ~3 h rehearsal there; push to dev and schedules still run them.
             self.assertIn("github.event_name != 'pull_request'", condition)
+        # The Distributed case is PR-only. An unsuccessful planner must never
+        # start it; the default success() condition on `needs` is deliberate.
+        trials = workflow_job(self.WORKFLOW, "distributed-trials-upgrade")
+        self.assertIn("    needs: changes\n", trials)
+        self.assertIn(
+            "    if: github.event_name == 'pull_request' && needs.changes.outputs.upgrade == 'true'\n",
+            trials,
+        )
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", trials)
+        self.assertIn("persist-credentials: false", trials)
         names = re.findall(
             r"^  ([a-z0-9-]+):$", self.WORKFLOW.split("\njobs:\n", 1)[1], re.MULTILINE
         )
-        ordinary = [
-            n
-            for n in names
-            if n not in ("changes", "automatic-upgrade", "automatic-a-b-c")
-        ]
+        rehearsals = {
+            "automatic-upgrade",
+            "automatic-a-b-c",
+            "distributed-trials-upgrade",
+        }
+        ordinary = [n for n in names if n != "changes" and n not in rehearsals]
         self.assertGreaterEqual(len(ordinary), 6)
         for job in ordinary:
             head = workflow_job(self.WORKFLOW, job).split("    steps:", 1)[0]
@@ -804,7 +815,6 @@ class CandidateScope(unittest.TestCase):
         self.assertEqual(result["backend"], "true")
         self.assertEqual(json.loads(result["scope"])["policy_base"], published)
 
-
     def test_pull_request_plans_from_the_merge_base_tip_not_a_stale_event_base(self):
         # GitHub keeps base.sha at the base tip of the PR's last base sync, while
         # refs/pull/N/merge is built on the current tip. Plan from that tip.
@@ -833,10 +843,14 @@ class CandidateScope(unittest.TestCase):
                     GITHUB_OUTPUT=str(output),
                     RUNNER_TEMP=temp,
                 )
-                done = subprocess.run(["bash", "-ec", driver], env=env, capture_output=True)
+                done = subprocess.run(
+                    ["bash", "-ec", driver], env=env, capture_output=True, check=False
+                )
                 if done.returncode:
                     return None
-                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+                return dict(
+                    line.split("=", 1) for line in output.read_text().splitlines()
+                )
 
         for base in (stale, tip):
             result = run(base, head)
