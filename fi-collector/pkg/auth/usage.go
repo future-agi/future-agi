@@ -164,14 +164,16 @@ func (p StorageUsageProperties) Amount() int64 {
 }
 
 // BilledClaim makes a storage event claim "first billed" for its event_id in
-// the same MULTI/EXEC as its XADD: the claim succeeds when no key of
-// ReadKeys holds the event_id and HSETNX WriteKey event_id succeeds.
-// WriteKey expires at ExpireAt.
+// the same MULTI/EXEC as its XADD: SET KeyPrefix+event_id "1" NX EX TTL. The
+// claim is first when the SET wrote the key. Each claim is its own key and
+// expires on its own; TTL must be positive.
 type BilledClaim struct {
-	WriteKey string
-	ReadKeys []string
-	ExpireAt time.Time
+	KeyPrefix string
+	TTL       time.Duration
 }
+
+// key is the claim key of event id.
+func (c *BilledClaim) key(id string) string { return c.KeyPrefix + id }
 
 // StorageUsageRecord is one storage-mode observe_add event.
 type StorageUsageRecord struct {
@@ -191,8 +193,9 @@ type StorageEmitResult struct {
 	// Err is non-nil when the event was not written to the stream.
 	Err error
 	// FirstBilled reports that the event is the first for its event_id (no
-	// claim: always true). A later duplicate is dropped by the consumer, so
-	// its bytes are never billed.
+	// claim: true for every written or zero-amount record; a zero-amount
+	// record with a claim writes nothing and is false). A later duplicate is
+	// dropped by the consumer, so its bytes are never billed.
 	FirstBilled bool
 }
 
@@ -202,7 +205,7 @@ var errNoUsageEmitter = errors.New("usage emitter disabled")
 // (claims and XADDs together, so the stream order is the claim order) under
 // the caller's ctx deadline. The records' billing mode was resolved when the
 // request was accepted. A record with a zero amount writes nothing and
-// succeeds. Results are in record order.
+// succeeds (FirstBilled only without a claim). Results are in record order.
 func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsageRecord) []StorageEmitResult {
 	res := make([]StorageEmitResult, len(recs))
 	if u == nil || u.rdb == nil {
@@ -212,7 +215,6 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		return res
 	}
 	type recCmds struct {
-		reads []*redis.BoolCmd
 		claim *redis.BoolCmd
 		xadd  *redis.StringCmd
 	}
@@ -222,7 +224,9 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 	for i, r := range recs {
 		amount := r.Properties.Amount()
 		if amount <= 0 {
-			res[i].FirstBilled = true
+			// Nothing is written. An event that should have claimed its
+			// event_id did not, so it is not known to be first.
+			res[i].FirstBilled = r.Claim == nil
 			continue
 		}
 		props := r.Properties
@@ -236,11 +240,7 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		}
 		id := billingEventID(r.DedupKey)
 		if r.Claim != nil {
-			for _, k := range r.Claim.ReadKeys {
-				cmds[i].reads = append(cmds[i].reads, pipe.HExists(ctx, k, id))
-			}
-			cmds[i].claim = pipe.HSetNX(ctx, r.Claim.WriteKey, id, "1")
-			pipe.ExpireAt(ctx, r.Claim.WriteKey, r.Claim.ExpireAt)
+			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(id), "1", r.Claim.TTL)
 		}
 		cmds[i].xadd = pipe.XAdd(ctx, &redis.XAddArgs{
 			Stream: usageStreamKey,
@@ -279,7 +279,7 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 			res[i].Err = err
 			continue
 		}
-		res[i].FirstBilled = claimFirst(c.claim, c.reads)
+		res[i].FirstBilled = claimFirst(c.claim)
 	}
 	if execErr != nil {
 		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
@@ -289,19 +289,11 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 
 // claimFirst reports whether a claim made in a transaction was the first for
 // its event_id. No claim: true.
-func claimFirst(claim *redis.BoolCmd, reads []*redis.BoolCmd) bool {
+func claimFirst(claim *redis.BoolCmd) bool {
 	if claim == nil {
 		return true
 	}
-	if claim.Err() != nil || !claim.Val() {
-		return false
-	}
-	for _, r := range reads {
-		if r.Err() != nil || r.Val() {
-			return false
-		}
-	}
-	return true
+	return claim.Err() == nil && claim.Val()
 }
 
 // EmitIngestionClaimed is EmitIngestion for a request that was not
@@ -331,11 +323,7 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := billingEventID(dedupKey)
 	pipe := u.rdb.TxPipeline()
-	for _, k := range claim.ReadKeys {
-		pipe.HExists(ctx, k, id)
-	}
-	pipe.HSetNX(ctx, claim.WriteKey, id, "1")
-	pipe.ExpireAt(ctx, claim.WriteKey, claim.ExpireAt)
+	pipe.SetNX(ctx, claim.key(id), "1", claim.TTL)
 	pipe.XAdd(ctx, &redis.XAddArgs{
 		Stream: usageStreamKey,
 		MaxLen: u.maxLen,

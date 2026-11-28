@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -50,8 +51,9 @@ type pendingUsage struct {
 	acceptedAt time.Time
 	// modeUnknown: the billing mode could not be read; billed raw.
 	modeUnknown bool
-	// items are the request's items written to trajectory_items (with their
-	// seen-store commit records), recorded once the request is settled.
+	// items are the keys and seen-store commit records of the request's
+	// items written to trajectory_items (commitRecords: no content),
+	// recorded once the request is settled.
 	items []trajectory.Item
 }
 
@@ -103,7 +105,7 @@ func (s *Server) prepareUsage(ctx context.Context, traces ptrace.Traces, res tra
 	}
 	var items []trajectory.Item
 	if res.batch != nil {
-		items = res.batch.Items()
+		items = commitRecords(res.batch.Items())
 	}
 	u := s.buildPendingUsage(ctx, traces, res.usage, distinctTraceIDs(traces), dedupKey)
 	if u == nil {
@@ -122,6 +124,32 @@ func (s *Server) prepareUsage(ctx context.Context, traces ptrace.Traces, res tra
 	return u
 }
 
+// commitRecords copies what the seen-store commit of items needs: each
+// item's key and commit record, without its content. A pendingUsage can wait
+// in the usage queue after its drain released the memory its request was
+// accounted for, so it must not keep the request's payload alive.
+func commitRecords(items []trajectory.Item) []trajectory.Item {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]trajectory.Item, len(items))
+	for i, it := range items {
+		out[i] = trajectory.Item{
+			ProjectID: strings.Clone(it.ProjectID),
+			ScopeID:   strings.Clone(it.ScopeID),
+			ItemHash:  strings.Clone(it.ItemHash),
+			Commit:    it.Commit,
+		}
+	}
+	return out
+}
+
+// billedClaim is the claim every single-trace storage event of a
+// deduplicated project writes (see trajectory.BilledKeyPrefix).
+func billedClaim() *auth.BilledClaim {
+	return &auth.BilledClaim{KeyPrefix: trajectory.BilledKeyPrefix, TTL: trajectory.BilledClaimTTL}
+}
+
 // trajectoryResult is what prepareUsage needs from a conversion.
 type trajectoryResult struct {
 	usage trajectory.UsageReport
@@ -132,6 +160,13 @@ type trajectoryResult struct {
 // request's rows were accepted, where dev emits: every request that was not
 // deduplicated (dev's EmitIngestion, byte for byte) and every deduplicated
 // request of an events-mode org (also EmitIngestion: traces + spans).
+//
+// Known gap, open before enabling: a deduplicated storage-mode request is
+// emitted after its drain, so a request of the same trace that was not
+// deduplicated and was accepted after it can reach the stream first. The
+// consumer then keeps the later chunk's amount where dev keeps the
+// first-accepted chunk's. The claim keeps the deduplicated chunk's items
+// from being credited, but the billed amount can differ from dev's.
 func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, u *pendingUsage) {
 	if u == nil {
 		s.emitUsageWithReport(ctx, traces, report)
@@ -153,7 +188,7 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 	if u == nil {
 		return
 	}
-	if claim := s.devPathClaim(ctx, traces, u.dedupKey); claim != nil {
+	if claim := s.devPathClaim(traces, u.dedupKey); claim != nil {
 		if ce, ok := s.usage.(ClaimingUsageEmitter); ok {
 			ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
 			return
@@ -164,20 +199,21 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 
 // devPathClaim returns the billed claim for a request that was not
 // deduplicated, or nil: only while the store is active, for a single-trace
-// key, for a request with a span of a dedup-enabled project, and while the
-// seen store may write Redis. Dormant traffic never gets here past Active.
-func (s *Server) devPathClaim(ctx context.Context, traces ptrace.Traces, dedupKey string) *auth.BilledClaim {
-	if !s.trajCfg.Active() || dedupKey == "" || s.trajSeen == nil {
+// key and for a request with a span of a dedup-enabled project. It does not
+// depend on the seen store's Redis budget or seen_redis: a claim that is
+// skipped would let a later chunk of the trace look first. Dormant traffic
+// never gets here past Active.
+func (s *Server) devPathClaim(traces ptrace.Traces, dedupKey string) *auth.BilledClaim {
+	if !s.trajCfg.Active() || dedupKey == "" {
 		return nil
 	}
 	if _, ok := s.usage.(ClaimingUsageEmitter); !ok {
 		return nil
 	}
-	if !s.anyDedupProject(traces) || !s.trajSeen.ClaimsWritable(ctx) {
+	if !s.anyDedupProject(traces) {
 		return nil
 	}
-	w, reads, exp := trajectory.BilledClaimKeys(s.trajSeen.Now())
-	return &auth.BilledClaim{WriteKey: w, ReadKeys: reads, ExpireAt: exp}
+	return billedClaim()
 }
 
 // anyDedupProject reports whether a resource of traces names a project that

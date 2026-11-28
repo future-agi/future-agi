@@ -749,7 +749,9 @@ func requireNoPointerKeys(t *testing.T, rows []map[string]any) {
 
 // recordingTrajUsage records which emission path each request took. It is a
 // StorageUsageEmitter, so deduplicated storage requests reach
-// EmitStorageBatch.
+// EmitStorageBatch. It honours claims as the real emitter does, within one
+// instance: a record with a Claim is first only for an event key no earlier
+// written record claimed.
 type recordingTrajUsage struct {
 	mu     sync.Mutex
 	legacy int
@@ -757,6 +759,9 @@ type recordingTrajUsage struct {
 	raw    []int64
 	stored []int64
 	recs   []auth.StorageUsageRecord
+	first  []bool // FirstBilled per storage event
+	// claimed holds the event keys claimed so far.
+	claimed map[string]bool
 	// fail makes EmitStorageBatch report every record as not written.
 	fail bool
 }
@@ -780,7 +785,16 @@ func (u *recordingTrajUsage) EmitStorageBatch(_ context.Context, recs []auth.Sto
 		u.raw = append(u.raw, r.Properties.RawBytes)
 		u.stored = append(u.stored, r.Properties.StoredBytes)
 		u.recs = append(u.recs, r)
-		out[i].FirstBilled = true
+		first := true
+		if r.Claim != nil {
+			if u.claimed == nil {
+				u.claimed = map[string]bool{}
+			}
+			first = !u.claimed[r.DedupKey]
+			u.claimed[r.DedupKey] = true
+		}
+		u.first = append(u.first, first)
+		out[i].FirstBilled = first
 	}
 	return out
 }

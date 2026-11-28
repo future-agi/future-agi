@@ -88,10 +88,14 @@ const (
 	MinItemsInsertTimeout = 2 * time.Second
 	MaxItemsInsertTimeout = 60 * time.Second
 
-	// DefaultSeenRedisMaxMB is the Redis memory budget for the shared seen
-	// store, enforced by the seen store (the same Redis holds billing streams
-	// and quota counters).
-	DefaultSeenRedisMaxMB = 64
+	// DefaultSeenRedisMaxMB is the default absolute Redis memory cap of the
+	// shared seen store: 0, no absolute cap. The cap is compared with the
+	// whole instance's used_memory (the same Redis holds billing streams and
+	// quota counters), so a fixed default would stop the store on any busy
+	// instance. The store is bounded by SeenDefaultRedisMaxFraction of
+	// maxmemory instead; seen_redis_max_mb adds an absolute cap only when it
+	// is set.
+	DefaultSeenRedisMaxMB = 0
 
 	// SeenRedisOn and SeenRedisOff are the values of seen_redis.
 	SeenRedisOn  = "on"
@@ -155,8 +159,9 @@ type Config struct {
 	// SeenRedis is "on" (default) or "off". Off keeps the seen store in the
 	// pod-local LRU only (single-collector installs).
 	SeenRedis string `yaml:"seen_redis"`
-	// SeenRedisMaxMB is the Redis memory budget of the shared seen store
-	// (0 -> DefaultSeenRedisMaxMB).
+	// SeenRedisMaxMB, when positive, is an absolute cap on Redis used_memory
+	// (the whole instance) above which the shared seen store stops writing
+	// (0 -> no absolute cap; the maxmemory fraction always applies).
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
 
 	normalized bool
@@ -327,7 +332,8 @@ func (c Config) SeenRedisEnabled() bool {
 // max_reuse_age bounds the reuse age of every scope; session_ttl and
 // project_ttl can only lower it for their scope, so no setting lets a copy be
 // reused for longer than max_reuse_age. seen_redis_max_mb is the store's
-// Redis memory cap (SeenOptions.RedisMaxBytes).
+// absolute Redis memory cap (SeenOptions.RedisMaxBytes; 0: none, only the
+// maxmemory fraction applies).
 func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 	cfg = cfg.Normalize()
 	if !cfg.SeenRedisEnabled() {

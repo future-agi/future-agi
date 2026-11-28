@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -196,12 +197,11 @@ func TestEmitStorageBatchOneTransactionPerJob(t *testing.T) {
 	}
 	var pipelines, singles atomic.Int32
 	rdb.AddHook(countingHook{pipelines: &pipelines, singles: &singles})
-	w := "traj:billed:v1:1"
 	var recs []StorageUsageRecord
 	for i := 0; i < 5; i++ {
 		r := StorageUsageRecord{OrgID: goldenOrg, DedupKey: "k" + string(rune('a'+i)), AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true)}
 		if i%2 == 0 {
-			r.Claim = &BilledClaim{WriteKey: w, ReadKeys: []string{"traj:billed:v1:0"}, ExpireAt: goldenAt.Add(72 * time.Hour)}
+			r.Claim = testClaim()
 		}
 		recs = append(recs, r)
 	}
@@ -255,13 +255,19 @@ func TestEmitStorageBatchFieldsMatchSingleEmit(t *testing.T) {
 	}
 }
 
+// testClaim is the claim the collector writes (server.billedClaim).
+func testClaim() *BilledClaim {
+	return &BilledClaim{KeyPrefix: "traj:billed:v2:", TTL: 73 * time.Hour}
+}
+
 // TestEmitStorageBatchClaimFirstOnlyOnce: the first event for an event_id
 // claims it; a later event for the same id (an export chunk of the same
-// trace, in the same or a later job, or found in an older generation) is
-// not first; another id is.
+// trace, in the same or a later job, or claimed by another pod at any time
+// within the claim's TTL) is not first; another id is. Each claim is its own
+// key with the claim's TTL, and a later claim does not extend it.
 func TestEmitStorageBatchClaimFirstOnlyOnce(t *testing.T) {
-	u, rdb, _ := newTestEmitter(t)
-	claim := &BilledClaim{WriteKey: "traj:billed:v1:10", ReadKeys: []string{"traj:billed:v1:9", "traj:billed:v1:8"}, ExpireAt: time.Now().Add(72 * time.Hour)}
+	u, rdb, mr := newTestEmitter(t)
+	claim := testClaim()
 	rec := func(key string) StorageUsageRecord {
 		return StorageUsageRecord{OrgID: goldenOrg, DedupKey: key, AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim}
 	}
@@ -269,20 +275,53 @@ func TestEmitStorageBatchClaimFirstOnlyOnce(t *testing.T) {
 	if !res[0].FirstBilled || res[1].FirstBilled || !res[2].FirstBilled {
 		t.Fatalf("same job: %+v", res)
 	}
-	if res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{rec("t1")}); res[0].FirstBilled {
-		t.Fatal("a later job's duplicate must not be first")
+	key := claim.KeyPrefix + billingEventID("t1")
+	if ttl := mr.TTL(key); ttl != claim.TTL {
+		t.Fatalf("claim key %s ttl %s, want %s", key, ttl, claim.TTL)
 	}
-	if err := rdb.HSet(context.Background(), "traj:billed:v1:8", billingEventID("t3"), "1").Err(); err != nil {
+	mr.FastForward(claim.TTL - time.Hour)
+	if res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{rec("t1")}); res[0].FirstBilled {
+		t.Fatal("a later job's duplicate within the TTL must not be first")
+	}
+	if ttl := mr.TTL(key); ttl != time.Hour {
+		t.Fatalf("a duplicate must not extend the claim: ttl %s", ttl)
+	}
+	// Another pod's claim, whatever its clock, is the same key.
+	if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("t3"), "1", time.Hour).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{rec("t3")}); res[0].FirstBilled {
-		t.Fatal("an id claimed two generations ago must not be first")
+		t.Fatal("an id another pod claimed must not be first")
 	}
-	if ttl := rdb.TTL(context.Background(), claim.WriteKey).Val(); ttl <= 0 {
-		t.Fatalf("claim key has no expiry (ttl %s)", ttl)
+	for _, k := range mr.Keys() {
+		if strings.HasPrefix(k, claim.KeyPrefix) && mr.Type(k) != "string" {
+			t.Fatalf("claim %s is a %s, want one string key per event", k, mr.Type(k))
+		}
 	}
 	if got := len(streamFields(t, rdb)); got != 5 {
 		t.Fatalf("every event is still written: %d", got)
+	}
+}
+
+// TestEmitStorageBatchZeroAmountClaimNotFirst: a zero-amount record writes
+// nothing, so it cannot claim its event_id: with a claim it is not first
+// (its items are recorded as unbilled); without one it is.
+func TestEmitStorageBatchZeroAmountClaimNotFirst(t *testing.T) {
+	u, rdb, _ := newTestEmitter(t)
+	zero := goldenProps(BasisRawShadow, false)
+	zero.RawBytes = 0
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "z1", AcceptedAt: goldenAt, Properties: zero, Claim: testClaim()},
+		{OrgID: goldenOrg, DedupKey: "", AcceptedAt: goldenAt, Properties: zero},
+	})
+	if res[0].Err != nil || res[0].FirstBilled {
+		t.Fatalf("zero amount with a claim: %+v", res[0])
+	}
+	if res[1].Err != nil || !res[1].FirstBilled {
+		t.Fatalf("zero amount without a claim: %+v", res[1])
+	}
+	if got := len(streamFields(t, rdb)); got != 0 {
+		t.Fatalf("a zero amount writes nothing: %d events", got)
 	}
 }
 
@@ -365,7 +404,7 @@ func TestBillRawForcedReadsKey(t *testing.T) {
 // tracing_event and no claim.
 func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 	u, rdb, mr := newTestEmitter(t)
-	claim := &BilledClaim{WriteKey: "traj:billed:v1:10", ReadKeys: []string{"traj:billed:v1:9"}, ExpireAt: time.Now().Add(72 * time.Hour)}
+	claim := testClaim()
 	for _, mode := range []string{"storage", "events"} {
 		mr.FlushAll()
 		setTracingMode(t, rdb, goldenOrg, mode)
@@ -382,9 +421,12 @@ func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 		if !reflect.DeepEqual(got[0], dev) {
 			t.Fatalf("%s: claimed event %v, dev %v", mode, got[0], dev)
 		}
-		claimed := rdb.HExists(context.Background(), claim.WriteKey, billingEventID("trace-y")).Val()
+		claimed := mr.Exists(claim.KeyPrefix + billingEventID("trace-y"))
 		if claimed != (mode == "storage") {
 			t.Fatalf("%s: claimed=%v", mode, claimed)
+		}
+		if claimed && mr.TTL(claim.KeyPrefix+billingEventID("trace-y")) != claim.TTL {
+			t.Fatalf("%s: dev-path claim has no TTL", mode)
 		}
 	}
 	// A storage chunk after a claimed dev-path event of the same trace is

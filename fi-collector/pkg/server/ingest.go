@@ -366,6 +366,8 @@ type IngestStats struct {
 	PendingLeased     int64            `json:"pending_leased_bytes"`
 	LiveHeapBytes     int64            `json:"live_heap_bytes"`
 	Rejected          map[string]int64 `json:"rejected"` // by transport/reason/code
+	// Usage is the deferred (storage-mode, deduplicated) usage path.
+	Usage UsageStats `json:"usage"`
 	// ConnectionsClosed counts connections the listeners closed: past the
 	// connection cap (grpc_over_cap, http_over_cap), and gRPC connections
 	// that sent too many small DATA frames (grpc_small_frames) or had too
@@ -397,6 +399,7 @@ func (s *Server) IngestStats() IngestStats {
 		InsertsInFlight: s.draining.Load(),
 		Wire:            poolStats(s.wire), Work: poolStats(s.work), LiveHeapBytes: s.heap.live.Load(),
 		Rejected: map[string]int64{},
+		Usage:    s.UsageStats(),
 		ConnectionsClosed: map[string]int64{
 			"grpc_over_cap": s.grpcConnsRefused.Load(), "http_over_cap": s.httpConnsRefused.Load(),
 			"grpc_small_frames": s.smallFrameConns.Load(), "grpc_refused_calls": s.tapRefusalConns.Load(),

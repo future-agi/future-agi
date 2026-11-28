@@ -584,16 +584,28 @@ func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 // that sends them writes and bills them again. Before the fix they were
 // recorded under T's token and credited to the later trace. Chunk 1 claims
 // T's event_id whatever it stored: items, nothing extractable (dev's path),
-// or nothing because its items insert failed.
+// or nothing because its items insert failed. The claims do not depend on
+// the seen store sharing Redis: with seen_redis off (pod-local seen store)
+// the same holds, and a billed chunk's items are still credited later on the
+// pod. Before claims were decoupled from the seen store, seen_redis off
+// recorded every item as unbilled and the control case reused nothing.
 func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 	big := "Chunk two question " + strings.Repeat("c", 2000)
 	noContent := func(sp ptrace.Span) {
 		sp.Attributes().Remove("input.value")
 		sp.Attributes().Remove("output.value")
 	}
-	run := func(t *testing.T, chunk2Trace byte, chunk1 string) (chunk2, later streamProps) {
+	run := func(t *testing.T, seenRedis string, chunk2Trace byte, chunk1 string) (chunk2, later streamProps) {
 		e := newBillingEnv(t)
-		pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
+		var seen *trajectory.SeenStore
+		if seenRedis == trajectory.SeenRedisOff {
+			cfg := storageCfg()
+			cfg.SeenRedis = trajectory.SeenRedisOff
+			seen = trajectory.NewSeenStoreFor(cfg, e.rdb)
+		} else {
+			seen = trajectory.NewSeenStore(e.rdb, 10_000, time.Hour, time.Hour)
+		}
+		pod := e.podWithSeen(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg(), seen)
 		h := billingHistory()
 		var mutate func(ptrace.Span)
 		switch chunk1 {
@@ -627,50 +639,217 @@ func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 		if chunk2.NewItemBytes < int64(len(big)) {
 			t.Fatalf("fixture: chunk 2 must carry the big item as new (%d)", chunk2.NewItemBytes)
 		}
+		if seenRedis == trajectory.SeenRedisOff && e.seenFields(t) != 0 {
+			t.Fatal("fixture: seen_redis off must not write seen keys")
+		}
 		return chunk2, later
 	}
-	for _, chunk1 := range []string{"items", "no content", "items insert failed"} {
-		t.Run("same trace, chunk 1 "+chunk1, func(t *testing.T) {
-			_, later := run(t, 0xc0, chunk1)
-			if later.NewItemBytes < int64(len(big)) {
-				t.Fatalf("the later trace must write and bill chunk 2's item again: new_item_bytes %d < %d", later.NewItemBytes, len(big))
+	for _, seenRedis := range []string{trajectory.SeenRedisOn, trajectory.SeenRedisOff} {
+		t.Run("seen_redis "+seenRedis, func(t *testing.T) {
+			for _, chunk1 := range []string{"items", "no content", "items insert failed"} {
+				t.Run("same trace, chunk 1 "+chunk1, func(t *testing.T) {
+					_, later := run(t, seenRedis, 0xc0, chunk1)
+					if later.NewItemBytes < int64(len(big)) {
+						t.Fatalf("the later trace must write and bill chunk 2's item again: new_item_bytes %d < %d", later.NewItemBytes, len(big))
+					}
+				})
 			}
+			t.Run("control: chunk 2 its own trace", func(t *testing.T) {
+				_, later := run(t, seenRedis, 0xc1, "items")
+				if later.NewItemBytes >= int64(len(big)) {
+					t.Fatalf("a billed chunk's items are credited later: new_item_bytes %d", later.NewItemBytes)
+				}
+			})
 		})
 	}
-	t.Run("control: chunk 2 its own trace", func(t *testing.T) {
-		_, later := run(t, 0xc1, "items")
-		if later.NewItemBytes >= int64(len(big)) {
-			t.Fatalf("a billed chunk's items are credited later: new_item_bytes %d", later.NewItemBytes)
-		}
-	})
 }
 
-// TestClaimsOverRedisBudgetRecordNothing: while Redis is above the seen
-// store's memory budget, a single-trace storage request writes no billed
-// claim and records no item (in Redis or the pod LRU), so the Redis memory
-// shared with usage:events does not grow, and nothing unbilled is credited.
-func TestClaimsOverRedisBudgetRecordNothing(t *testing.T) {
+// TestOverRedisBudgetKeepsClaimsAndPodLocalReuse: while Redis is above the
+// seen store's memory budget the store writes no Redis key, but every
+// single-trace storage event still claims its event_id in the transaction
+// of its XADD, so its items are recorded in the pod LRU and a later trace on
+// the same pod reuses them; only another pod does not (over budget costs only
+// cross-pod dedup, as before claims existed). Before the fix no claim was
+// written over budget, every item was recorded as unbilled, and the later
+// trace on the same pod reused nothing.
+func TestOverRedisBudgetKeepsClaimsAndPodLocalReuse(t *testing.T) {
 	e := newBillingEnv(t)
-	over := trajectory.NewSeenStoreWithOptions(e.rdb, trajectory.SeenOptions{
-		LRUSize: 1000, MaxReuseAge: 2 * time.Hour, Logger: e.log,
-		MemoryProbe: func(context.Context) (int64, int64, error) { return 95, 100, nil },
-	})
-	pod := e.podWithSeen(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg(), over)
+	overStore := func() *trajectory.SeenStore {
+		return trajectory.NewSeenStoreWithOptions(e.rdb, trajectory.SeenOptions{
+			LRUSize: 1000, MaxReuseAge: 2 * time.Hour, Logger: e.log,
+			MemoryProbe: func(context.Context) (int64, int64, error) { return 95, 100, nil },
+		})
+	}
+	emitter := auth.NewUsageEmitter(e.rdb, nil, e.log, 1000)
+	pod := e.podWithSeen(t, emitter, storageCfg(), overStore())
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xd0, 0x01, billingHistory(), "r", nil))
 	pod.drainNow(context.Background())
 	if len(e.stream(t)) != 1 {
 		t.Fatal("the usage event must still be written")
 	}
+	if n := e.seenFields(t); n != 0 {
+		t.Fatalf("over budget, the seen store wrote %d Redis entries", n)
+	}
+	claims := 0
 	for _, k := range e.mr.Keys() {
-		if strings.HasPrefix(k, "traj:billed:") || strings.HasPrefix(k, "traj:seen:v2:") {
-			t.Fatalf("over budget, key %s was written", k)
+		if strings.HasPrefix(k, trajectory.BilledKeyPrefix) {
+			claims++
 		}
+	}
+	if claims != 1 {
+		t.Fatalf("billed claims %d, want the event's one claim", claims)
 	}
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xd1, 0x01, billingHistory(), "r", nil))
 	pod.drainNow(context.Background())
-	_, p := entryProps(t, e.stream(t)[1])
-	if p.ReusedItems != 0 {
-		t.Fatalf("an unrecorded item was credited: reused=%d", p.ReusedItems)
+	if _, p := entryProps(t, e.stream(t)[1]); p.ReusedItems == 0 {
+		t.Fatal("the same pod must reuse the items it recorded in its LRU")
+	}
+	other := e.podWithSeen(t, emitter, storageCfg(), overStore())
+	postTrajOTLP(t, other, trajTestOID, trajTestPID, billingTrace(t, 0xd2, 0x01, billingHistory(), "r", nil))
+	other.drainNow(context.Background())
+	if _, p := entryProps(t, e.stream(t)[2]); p.ReusedItems != 0 {
+		t.Fatalf("another pod reused %d items that were never written to Redis", p.ReusedItems)
+	}
+}
+
+// TestUsageStatsCountJobs: the /healthz ingest section reports the usage
+// queue and what the usage jobs did: events written, events not written
+// (their items stay unrecorded) and events whose event_id was already
+// claimed (a later chunk of the same trace).
+func TestUsageStatsCountJobs(t *testing.T) {
+	e := newBillingEnv(t)
+	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
+	h := billingHistory()
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x01, h, "r1", nil))
+	pod.drainNow(context.Background())
+	h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": "chunk two"})
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x02, h2, "r2", nil))
+	pod.drainNow(context.Background())
+	st := pod.IngestStats().Usage
+	if st.Jobs != 2 || st.Records != 2 || st.RecordsNotFirst != 1 || st.RecordsFailed != 0 {
+		t.Fatalf("usage stats %+v, want 2 jobs, 2 records, 1 not first, 0 failed", st)
+	}
+	if st.QueueCapacity <= 0 || st.QueueDepth != 0 || st.WorkersRunning {
+		t.Fatalf("queue stats %+v", st)
+	}
+	failing := &attemptUsage{}
+	failing.fail = true
+	bad := e.pod(t, failing, storageCfg())
+	postTrajOTLP(t, bad, trajTestOID, trajTestPID, billingTrace(t, 0xe1, 0x01, h, "r", nil))
+	bad.drainNow(context.Background())
+	if st := bad.UsageStats(); st.RecordsFailed != 1 || st.Records != 1 {
+		t.Fatalf("failed write not counted: %+v", st)
+	}
+}
+
+// TestRecordingUsageHonoursClaims: the shared test emitter answers claims as
+// the real one does, so tests built on it see a later chunk of a trace as
+// not first and its items as unrecorded.
+func TestRecordingUsageHonoursClaims(t *testing.T) {
+	e := newBillingEnv(t)
+	u := &recordingTrajUsage{}
+	pod := e.pod(t, u, storageCfg())
+	h := billingHistory()
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe8, 0x01, h, "r1", nil))
+	pod.drainNow(context.Background())
+	before := e.seenFields(t)
+	h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": "chunk two " + strings.Repeat("z", 500)})
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe8, 0x02, h2, "r2", nil))
+	pod.drainNow(context.Background())
+	u.mu.Lock()
+	first := append([]bool(nil), u.first...)
+	u.mu.Unlock()
+	if len(first) != 2 || !first[0] || first[1] {
+		t.Fatalf("first per event %v, want [true false]", first)
+	}
+	if after := e.seenFields(t); after != before {
+		t.Fatalf("a not-first chunk recorded %d items", after-before)
+	}
+}
+
+// TestQueuedUsageKeepsNoItemContent: a request's usage record keeps only the
+// keys and commit records of its items, not their content, so a usage job
+// waiting in the queue does not hold the request's payload after its drain
+// released the memory it was accounted for. The batch's own items, which
+// the drain inserts, keep their content.
+func TestQueuedUsageKeepsNoItemContent(t *testing.T) {
+	e := newBillingEnv(t)
+	pod := e.pod(t, &recordingTrajUsage{}, storageCfg())
+	b := trajectory.NewBatch()
+	content := strings.Repeat("payload ", 1000)
+	it := trajectory.Item{ProjectID: trajTestPID, ScopeID: "sess", ItemHash: strings.Repeat("a", 32), ItemType: "message", Role: "user", Content: content,
+		Commit: trajectory.ItemCommit{Committer: "c0ffee", Refresh: true}}
+	b.AddItem(it)
+	traces := ptrace.NewTraces()
+	traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetTraceID(pcommon.TraceID([16]byte{1}))
+	u := pod.prepareUsage(context.Background(), traces, trajectoryResult{usage: trajectory.UsageReport{DedupApplied: true}, batch: b}, "k")
+	if u == nil || len(u.items) != 1 {
+		t.Fatalf("usage %+v", u)
+	}
+	got := u.items[0]
+	if got.Content != "" || got.Role != "" || got.ItemType != "" {
+		t.Fatalf("queued usage keeps item content (%d bytes)", len(got.Content))
+	}
+	if got.Key() != it.Key() || got.Commit != it.Commit {
+		t.Fatalf("commit record changed: %+v", got)
+	}
+	if b.Items()[0].Content != content {
+		t.Fatal("the batch's items must keep their content for the insert")
+	}
+}
+
+// TestStoredBillCoversPersistedBytes checks the bill against what the fake
+// ClickHouse received, not against the bill's own formula: a request that
+// reuses another trace's history is billed below its raw bytes, yet never
+// below the bytes it persisted (its span row's input, output and envelope,
+// and the content and key columns of the items it wrote).
+func TestStoredBillCoversPersistedBytes(t *testing.T) {
+	e := newBillingEnv(t)
+	seedHistory(t, e)
+	e.ch.reset()
+	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
+	q := "A new question " + strings.Repeat("n", 1500)
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe4, 0x01, withQuestion(q), "A new reply "+strings.Repeat("r", 300), nil))
+	pod.drainNow(context.Background())
+	inserts := e.ch.snapshot()
+	var kept int64
+	str := func(row map[string]any, k string) int64 {
+		v, _ := row[k].(string)
+		return int64(len(v))
+	}
+	spanRows := 0
+	for _, ins := range insertsInto(inserts, "spans") {
+		for _, row := range ins.Rows {
+			spanRows++
+			kept += str(row, "input") + str(row, "output") + str(row, "payload_envelope")
+		}
+	}
+	itemRows := 0
+	for _, ins := range insertsInto(inserts, trajectory.ItemsTable) {
+		for _, row := range ins.Rows {
+			itemRows++
+			kept += str(row, "content") + str(row, "scope_id") + str(row, "item_hash") + str(row, "item_type") + str(row, "role")
+		}
+	}
+	if spanRows != 1 || itemRows == 0 {
+		t.Fatalf("fixture: span rows %d, item rows %d", spanRows, itemRows)
+	}
+	entries := e.stream(t)
+	if len(entries) != 1 {
+		t.Fatalf("events %d", len(entries))
+	}
+	amount, p := entryProps(t, entries[0])
+	if p.BillingBasis != auth.BasisDedupedStorage || amount != p.StoredBytes {
+		t.Fatalf("basis %q amount %d stored %d", p.BillingBasis, amount, p.StoredBytes)
+	}
+	if amount < kept {
+		t.Fatalf("billed %d below the %d bytes persisted for the request", amount, kept)
+	}
+	if amount >= p.RawBytes {
+		t.Fatalf("billed %d of raw %d: the reused history must be credited", amount, p.RawBytes)
+	}
+	if p.ReusedItems == 0 {
+		t.Fatal("fixture: the history must be reused")
 	}
 }
 

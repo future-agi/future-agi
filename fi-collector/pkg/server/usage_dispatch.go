@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -18,6 +19,36 @@ const (
 	// usageCommitBudget bounds the seen-store commit after a job's events.
 	usageCommitBudget = time.Second
 )
+
+// usageCounters count the deferred usage path since start (UsageStats).
+type usageCounters struct {
+	jobs     atomic.Int64 // usage jobs run
+	records  atomic.Int64 // storage events attempted
+	failed   atomic.Int64 // storage events not written (items unrecorded)
+	notFirst atomic.Int64 // written events whose event_id was already claimed
+}
+
+// UsageStats is the deferred usage path in the /healthz ingest section: the
+// queue of usage jobs waiting for a worker, and what the jobs did.
+type UsageStats struct {
+	QueueDepth      int   `json:"queue_depth"`
+	QueueCapacity   int   `json:"queue_capacity"`
+	WorkersRunning  bool  `json:"workers_running"`
+	InlineJobs      int64 `json:"inline_jobs"` // run on the drain because the queue was full
+	Jobs            int64 `json:"jobs"`
+	Records         int64 `json:"records"`
+	RecordsFailed   int64 `json:"records_failed"`
+	RecordsNotFirst int64 `json:"records_not_first"`
+}
+
+// UsageStats reports the deferred usage path.
+func (s *Server) UsageStats() UsageStats {
+	return UsageStats{
+		QueueDepth: len(s.usageCh), QueueCapacity: cap(s.usageCh), WorkersRunning: s.usageRunning.Load(),
+		InlineJobs: s.usageInline.Load(), Jobs: s.usageCount.jobs.Load(), Records: s.usageCount.records.Load(),
+		RecordsFailed: s.usageCount.failed.Load(), RecordsNotFirst: s.usageCount.notFirst.Load(),
+	}
+}
 
 // usageJob is one drain's deferred (storage-mode) usage, built once the drain
 // knows how its spans were stored.
@@ -94,7 +125,7 @@ func (s *Server) runUsageJob(job usageJob) {
 	start := time.Now()
 	written := make([]bool, len(job.usages))
 	first := make([]bool, len(job.usages))
-	failed := 0
+	failed, notFirst := 0, 0
 
 	ctx, cancel := context.WithTimeout(context.Background(), usageJobBudget)
 	se, ok := s.usage.(StorageUsageEmitter)
@@ -113,9 +144,10 @@ func (s *Server) runUsageJob(job usageJob) {
 		}
 		billDeduped := s.trajCfg.BillsDedupedBytes()
 		// Every single-trace event claims its event_id, whether or not it
-		// has items to record: a later chunk of the same trace must find the
-		// claim even when this one stored nothing new.
-		claims := s.trajSeen.ClaimsWritable(ctx)
+		// has items to record and whatever the seen store's Redis budget: a
+		// later chunk of the same trace must find the claim even when this
+		// one stored nothing new. The claim is written in the same
+		// transaction as the event, so an event is never written unclaimed.
 		recs := make([]auth.StorageUsageRecord, len(job.usages))
 		for i, u := range job.usages {
 			recs[i] = auth.StorageUsageRecord{
@@ -124,9 +156,8 @@ func (s *Server) runUsageJob(job usageJob) {
 				AcceptedAt: u.acceptedAt,
 				Properties: storageProperties(u, job.fallback, billDeduped, forceRaw),
 			}
-			if claims && u.dedupKey != "" {
-				w, reads, exp := trajectory.BilledClaimKeys(s.trajSeen.Now())
-				recs[i].Claim = &auth.BilledClaim{WriteKey: w, ReadKeys: reads, ExpireAt: exp}
+			if u.dedupKey != "" {
+				recs[i].Claim = billedClaim()
 			}
 		}
 		results := se.EmitStorageBatch(ctx, recs)
@@ -136,12 +167,17 @@ func (s *Server) runUsageJob(job usageJob) {
 				continue
 			}
 			written[i] = true
-			// A single-trace event whose claim could not be made may be a
-			// duplicate: its items are recorded as unbilled.
-			first[i] = results[i].FirstBilled && (recs[i].Claim != nil || job.usages[i].dedupKey == "")
+			first[i] = results[i].FirstBilled
+			if !first[i] {
+				notFirst++
+			}
 		}
 	}
 	cancel()
+	s.usageCount.jobs.Add(1)
+	s.usageCount.records.Add(int64(len(job.usages)))
+	s.usageCount.failed.Add(int64(failed))
+	s.usageCount.notFirst.Add(int64(notFirst))
 
 	if job.itemsStored {
 		var commit []trajectory.Item
@@ -169,7 +205,7 @@ func (s *Server) runUsageJob(job usageJob) {
 			"event", "trajectory_drain_usage_emit_ms", "ms", ms, "records", len(job.usages), "failed", failed)
 		return
 	}
-	s.log.Debug("usage job emitted", "event", "trajectory_drain_usage_emit_ms", "ms", ms, "records", len(job.usages))
+	s.log.Debug("usage job emitted", "event", "trajectory_drain_usage_emit_ms", "ms", ms, "records", len(job.usages), "not_first", notFirst)
 }
 
 // startUsageWorkers starts the usage workers (once).

@@ -2,7 +2,6 @@ package trajectory
 
 import (
 	"math/rand"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,27 +113,15 @@ func TestItemRowMetaBytes(t *testing.T) {
 	}
 }
 
-// TestBilledClaimKeysCoverMaxReuseAge: a claim made at t is read back for at
-// least SeenMaxReuseAge, and its key expires after that.
-func TestBilledClaimKeysCoverMaxReuseAge(t *testing.T) {
-	t0 := time.Date(2026, 11, 28, 23, 59, 0, 0, time.UTC)
-	w0, _, exp := BilledClaimKeys(t0)
-	if !exp.After(t0.Add(SeenMaxReuseAge)) {
-		t.Fatalf("claim key expires %s, before t0 + max reuse age", exp)
+// TestBilledClaimTTLCoversMaxReuseAge: a claim outlives the longest reuse
+// age by at least a day (the shortest window the per-day claim keys gave),
+// and its key is the event_id under the claim prefix.
+func TestBilledClaimTTLCoversMaxReuseAge(t *testing.T) {
+	if BilledClaimTTL < SeenMaxReuseAge+24*time.Hour {
+		t.Fatalf("BilledClaimTTL %s < max reuse age %s + 24h", BilledClaimTTL, SeenMaxReuseAge)
 	}
-	for _, d := range []time.Duration{0, time.Hour, 24 * time.Hour, SeenMaxReuseAge - time.Minute} {
-		w, reads, _ := BilledClaimKeys(t0.Add(d))
-		found := w == w0
-		for _, k := range reads {
-			found = found || k == w0
-		}
-		if !found {
-			t.Fatalf("a claim made at t0 is not read at t0+%s (write %s, reads %v)", d, w, reads)
-		}
-	}
-	g, _ := strconv.ParseInt(strings.TrimPrefix(w0, billedKeyPrefix), 10, 64)
-	if g != t0.Unix()/86400 {
-		t.Fatalf("claim generation %d", g)
+	if got := BilledClaimKey("e1"); got != "traj:billed:v2:e1" {
+		t.Fatalf("claim key %q", got)
 	}
 }
 

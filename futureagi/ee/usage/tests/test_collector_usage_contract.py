@@ -211,8 +211,10 @@ def test_collector_repeated_event_id_is_billed_once_either_order(
     assert rows[0].amount_raw == want
     assert rows[0].properties["billing_basis"] == first
 
+    # The consumer counts an event in the period of its own timestamp.
+    period = by_name[first]["fields"]["timestamp"][:7]
     counter = billing_stream.get(
-        f"usage:{organization.id}:{call_type.dimension}:2026-11"
+        f"usage:{organization.id}:{call_type.dimension}:{period}"
     )
     assert (
         counter is not None

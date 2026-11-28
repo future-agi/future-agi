@@ -150,6 +150,7 @@ type Server struct {
 	usageWG      sync.WaitGroup
 	usageRunning atomic.Bool
 	usageInline  atomic.Int64
+	usageCount   usageCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
