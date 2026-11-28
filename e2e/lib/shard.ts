@@ -52,12 +52,13 @@ export function readDurations(file: string = DURATIONS_FILE): Record<string, num
  * splits evenly.
  */
 export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
-  // From two restore runs (46132309560, 46143864945), at 2.066 units per
-  // second (planned units over suite wall time, restoring legs of the second):
-  // shard 2's boot from zero took 305 s and 219 s more than a restoring leg's
-  // restore and boot, mean 262 s, so 540; shard 3's compare took 461 s and
-  // 394 s, mean 428 s, so 880.
-  distributed: { 2: 540, 3: 880 },
+  // From three restore runs (46132309560, 46143864945, 46149428544), at 2.066
+  // units per second (planned units over suite wall time, restoring legs of
+  // 46143864945): shard 2's boot from zero took 305, 219 and 437 s more than a
+  // restoring leg's restore and boot, mean 320 s, so 660; shard 3's compare
+  // took 461, 394 and 415 s, mean 423 s, so 870. A boot from zero varies most:
+  // 393 to 638 s across the eight legs of one run (46144707882).
+  distributed: { 2: 660, 3: 870 },
   // One restore run (46132312899), at the same 2.066: shard 2's boot from zero
   // took 399 s more than a restoring leg's restore and boot (460 s against 50
   // to 66 s), so 820; shard 3's compare took 435 s, so 900.
