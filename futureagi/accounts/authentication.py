@@ -1427,6 +1427,15 @@ class CacheUnavailable(APIException):
     default_code = "service_unavailable"
 
 
+class TraceContentUnavailable(APIException):
+    """A trajectory-store read that cannot be answered exactly right now
+    (``TrajectoryHydrationUnavailable``): never a preview, never a 500."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "Trace data is temporarily unavailable. Please retry."
+    default_code = "service_unavailable"
+
+
 def _database_unavailable_metadata(exc):
     """Allowlisted attribution only: never render exceptions or inspect locals."""
 
@@ -1479,8 +1488,14 @@ def custom_exception_handler(exc, context):
     from rest_framework.views import exception_handler
 
     from tfc.ee_gating import FeatureUnavailable
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
 
-    if isinstance(exc, (OperationalError, InterfaceError)):
+    if isinstance(exc, TrajectoryHydrationUnavailable):
+        logger.warning("api_trajectory_read_unavailable", error_code=exc.code)
+        exc = TraceContentUnavailable()
+    elif isinstance(exc, (OperationalError, InterfaceError)):
         logger.warning(
             "api_database_unavailable", **_database_unavailable_metadata(exc)
         )

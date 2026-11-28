@@ -14,6 +14,7 @@ Each case pins the read state, so nothing here probes ClickHouse:
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -360,8 +361,6 @@ def test_evidence_identity_chars_use_logical_lengths_only_once_readable():
 
 
 def test_evidence_extra_rest_hides_sentinels_only_with_pointers():
-    from datetime import UTC, datetime
-
     from ee.agenthub.insights.evidence import EvidenceQueryBuilder
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         PhysicalSpanIdentity,
@@ -400,3 +399,108 @@ def test_voice_call_list_hides_sentinels_only_on_items_v1_rows():
         ]
     assert "payload_encoding = 'items_v1'" in ready
     assert SENTINEL_PROMOTED_OUTPUT_KEY in ready
+
+
+# --------------------------------------------------------------------------- #
+# Each refusal site refuses a promoted key or sentinel only while readable,
+# before any statement runs, and the API answers it with the typed 503.
+# --------------------------------------------------------------------------- #
+def _refusal_sites():
+    from unittest.mock import MagicMock
+
+    from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
+    from tracer.services.clickhouse.exact_attribute_detail import (
+        read_exact_attribute_detail,
+    )
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        TraceListQueryBuilderV2,
+    )
+    from tracer.services.eval_tasks.sampling.query import SamplingQuery
+    from tracer.services.users_list_manager import _users_attr_enrichment_query
+
+    executor = MagicMock()
+    return executor, {
+        "attribute_values": lambda key: AttributeReadSelector(executor).read_values(
+            [PROJECT_ID], key
+        ),
+        "attribute_value_cursor": lambda key: AttributeReadSelector(
+            executor
+        ).read_value_cursor_page(
+            [PROJECT_ID],
+            key,
+            page_size=10,
+            window_start=datetime(2026, 11, 1, tzinfo=UTC),
+            window_end=datetime(2026, 11, 2, tzinfo=UTC),
+        ),
+        "exact_attribute_detail": lambda key: read_exact_attribute_detail(
+            project_id=PROJECT_ID, attribute_key=key, executor=executor
+        ),
+        "trace_attribute_columns": lambda key: TraceListQueryBuilderV2(
+            project_id=PROJECT_ID
+        ).build_span_attributes_query(["t1"], [key]),
+        "users_attribute_columns": lambda key: _users_attr_enrichment_query(
+            project_id=PROJECT_ID, attribute_keys=[key]
+        ),
+        "eval_task_sampling": lambda key: SamplingQuery.__new__(
+            SamplingQuery
+        ).attribute({"key": key, "source": "span"}),
+    }
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        "attribute_values",
+        "attribute_value_cursor",
+        "exact_attribute_detail",
+        "trace_attribute_columns",
+        "users_attribute_columns",
+        "eval_task_sampling",
+    ],
+)
+@pytest.mark.parametrize("key", ["input.value", SENTINEL_PROMOTED_OUTPUT_KEY])
+def test_promoted_attribute_refusal_sites(site, key):
+    executor, sites = _refusal_sites()
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        sites[site](key)
+    assert caught.value.code == f"logical_attribute_unsupported:{site}"
+    executor.execute.assert_not_called()
+
+
+def test_trajectory_read_unavailable_is_a_typed_503():
+    from rest_framework import status
+
+    from accounts.authentication import custom_exception_handler
+
+    response = custom_exception_handler(
+        TrajectoryHydrationUnavailable("logical_content_unavailable"), context={}
+    )
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.data["code"] == "service_unavailable"
+
+
+def test_dashboard_maps_trajectory_refusals_to_read_unavailable():
+    from tracer.views.dashboard import _dashboard_api_read_unavailable
+
+    assert _dashboard_api_read_unavailable(
+        TrajectoryHydrationUnavailable("logical_attribute_unsupported:x")
+    )
+
+
+@pytest.mark.parametrize("op", ["contains", "equals"])
+def test_graph_session_message_filter_refuses_while_ready(op):
+    from tracer.services.clickhouse.exact_graph_reads import _session_having_clause
+
+    item = _filter("first_message", op, "abc")
+    with pinned_read_state(NOT_READY):
+        assert "first_message" in _session_having_clause([item], {})
+    with pinned_read_state(READY), pytest.raises(TrajectoryHydrationUnavailable):
+        _session_having_clause([item], {})
+    with pinned_read_state(READY):
+        empty = _filter("first_message", "is_not_null", None)
+        assert _session_having_clause([empty], {}) == (
+            "(first_message IS NOT NULL AND first_message != '')"
+        )

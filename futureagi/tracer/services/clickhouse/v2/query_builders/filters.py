@@ -466,11 +466,13 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
 
             raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
         assert side is not None
+        # The relation always reads the physical spans table: ``self.table``
+        # can name a caller's candidate relation, which need not carry every
+        # compacted row or the pointer columns.
         return trajectory_sql.logical_text_predicate(
             side,
             lambda expression: base(expression, filter_type, filter_op, filter_value),
             project_sql=self._project_scope_predicate(),
-            table=self.table,
         )
 
     def _score_resolved_span_columns_sql(self) -> str:

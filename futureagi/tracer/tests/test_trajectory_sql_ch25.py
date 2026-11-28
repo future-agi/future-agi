@@ -414,3 +414,58 @@ def test_emptiness_filters_unchanged_and_equal_inline(ch):
         assert _matching_ids(native, COMPACT, item) == _matching_ids(
             native, INLINE, item
         )
+
+
+# --------------------------------------------------------------------------- #
+# Through a real list builder: the filter lands in the latest-state collapse,
+# which must pack the pointer columns the predicate names.
+# --------------------------------------------------------------------------- #
+_WINDOW = {
+    "column_id": "start_time",
+    "filter_config": {
+        "filter_type": "datetime",
+        "filter_op": "between",
+        "filter_value": ["2026-11-19T00:00:00.000000Z", "2026-11-22T00:00:00.000000Z"],
+    },
+}
+
+
+def _span_list_ids_and_count(native, project_id: str, item: dict):
+    from tracer.services.clickhouse.v2.query_builders.span_list import (
+        SpanListQueryBuilderV2,
+    )
+
+    with pinned_read_state(TrajectoryReadState.READY):
+        builder = SpanListQueryBuilderV2(
+            project_id=project_id,
+            page_number=0,
+            page_size=50,
+            filters=[_WINDOW, item],
+            sort_params=[],
+            eval_config_ids=[],
+            annotation_label_ids=[],
+        )
+        sql, params = builder.build()
+        count_sql, count_params = builder.build_count_query()
+    rows, columns = native.execute(sql, params, with_column_types=True)
+    names = [name for name, _type in columns]
+    position = names.index("span_id") if "span_id" in names else names.index("id")
+    count = native.execute(count_sql, count_params)[0][0]
+    return {row[position] for row in rows}, count
+
+
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_span_list_builder_content_filter_items_v1_equals_inline(ch, op):
+    _database, _http, native = ch
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    text = payload["input"]
+    item = _content_filter("input", op, text[len(text) // 2 : len(text) // 2 + 10])
+    expected = _matching_ids(native, INLINE, item)
+    assert payload["span_id"] in expected if op == "contains" else expected
+    inline_ids, inline_count = _span_list_ids_and_count(native, INLINE, item)
+    compact_ids, compact_count = _span_list_ids_and_count(native, COMPACT, item)
+    assert inline_ids == expected
+    assert compact_ids == expected
+    assert compact_count == inline_count == len(expected)

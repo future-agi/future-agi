@@ -181,3 +181,37 @@ def test_every_attributes_extra_sql_reader_is_registered():
     assert not stale, "these entries no longer read attributes_extra:\n" + "\n".join(
         stale
     )
+
+
+# Modules the plan named as attribute-filter compilers that the scan above does
+# not match (they hold no attributes_extra SQL literal of their own). Each one's
+# READY-mode handling is recorded here; the test pins that they still exist.
+PLAN_NAMED_HANDLING: dict[str, str] = {
+    "tracer/services/clickhouse/v2/query_builders/dashboard.py": (
+        "exact replay never packs input/output, so content filters are not "
+        "compiled there; JSON attribute filters go through "
+        "compile_span_attribute_row_predicate, which refuses a promoted key or "
+        "sentinel (503 via _dashboard_api_read_unavailable)"
+    ),
+    "tracer/services/clickhouse/query_builders/dashboard.py": (
+        "base of DashboardQueryBuilderV2; its JSON attribute filters use "
+        "compile_span_attribute_row_predicate too, which refuses a promoted key "
+        "or sentinel"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/columns.py": (
+        "column-name constants and the typed JSON path helper; no reader"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/__init__.py": (
+        "package docs and exports; no reader"
+    ),
+    "model_hub/services/bulk_selection.py": (
+        "bulk selection reuses the list builders and ClickHouseFilterBuilderV2, "
+        "so it inherits the logical content filters and the refusals"
+    ),
+}
+
+
+def test_plan_named_attribute_compilers_have_a_recorded_disposition():
+    missing = sorted(p for p in PLAN_NAMED_HANDLING if not (FUTUREAGI / p).is_file())
+    assert not missing, "named modules moved or were removed:\n" + "\n".join(missing)
+    assert not set(PLAN_NAMED_HANDLING) & set(READY_HANDLING)

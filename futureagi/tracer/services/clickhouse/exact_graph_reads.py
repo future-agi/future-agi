@@ -2965,6 +2965,17 @@ def _session_having_clause(
                     else (f"({message_column} IS NOT NULL AND {message_column} != '')")
                 )
                 continue
+            from tracer.services.clickhouse.v2 import trajectory_sql
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryHydrationUnavailable,
+            )
+
+            # argMin/argMax of a root's stored input is a preview on a
+            # compacted side; no logical rewrite yet, so refuse while READY.
+            if trajectory_sql.require_logical_reads():
+                raise TrajectoryHydrationUnavailable(
+                    "logical_session_message_unsupported"
+                )
             text_operator = {
                 "equals": "=",
                 "not_equals": "!=",
