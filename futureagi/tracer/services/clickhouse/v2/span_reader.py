@@ -1924,6 +1924,16 @@ class CHSpanReader:
             ).result_rows
             rows.extend(dict(zip(keys, row, strict=True)) for row in result)
 
+        state = self._traj_state()
+        if not state.fetches_items and any(
+            r["in_compact"] or r["out_compact"] for r in rows
+        ):
+            # The kill switch serves no item: a compacted step's media and
+            # head cannot be known, and a preview is never shown as a step.
+            raise TrajectoryContentUnavailable(
+                "trajectory content unavailable under the kill switch",
+                surface="span_activity",
+            )
         compacted = [r for r in rows if r["in_compact"]]
         if compacted:
             counts = self._item_media_counts(
@@ -1960,7 +1970,6 @@ class CHSpanReader:
                 r["in_trace"] = in_trace
                 selected.append(r)
 
-        state = self._traj_state()
         query_fn = self._items_dict_query()
         for column, flag in (("input", "in_compact"), ("output", "out_compact")):
             heads = [r for r in selected if r[flag]]

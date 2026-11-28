@@ -655,6 +655,19 @@ def test_activity_items_v1_equals_inline_including_per_trace_cap(ch, per_trace):
         assert media["images"] == 1 and media["input_chars"] == len(CONV_MEDIA[0])
 
 
+def test_activity_under_the_kill_switch_never_shows_a_preview(ch):
+    from ee.agenthub.insights.units import AUDIO_PART, IMAGE_PART
+
+    reader = _reader(ch)
+    with (
+        pinned_read_state(TrajectoryReadState.KILLED),
+        pytest.raises(trajectory_hydration.TrajectoryContentUnavailable),
+    ):
+        reader.activity_by_trace_ids(
+            [T4], project_id=COMPACT, media_patterns=(IMAGE_PART, AUDIO_PART)
+        )
+
+
 def test_activity_items_v1_memory_bounded(ch):
     """The compacted path reads no step's full content: heads are prefixes,
     lengths come from the envelope and media from per-item counts."""
