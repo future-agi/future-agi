@@ -483,13 +483,24 @@ class TestArchivedQueueLabels:
         assert Score.objects.get(label=thumbs_label).value == stale["value"]
 
     @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("revisions_enabled", [False, True])
     def test_bulk_save_overlapping_archive_preserves_score_history(
-        self, auth_client, observation_span, star_label, thumbs_label
+        self,
+        auth_client,
+        observation_span,
+        star_label,
+        thumbs_label,
+        settings,
+        revisions_enabled,
     ):
         import time
         from concurrent.futures import ThreadPoolExecutor
 
         from django.db import connection, connections, transaction
+
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
 
         source = {"source_type": "observation_span", "source_id": observation_span.id}
         original = {"label_id": str(thumbs_label.pk), "value": {"value": "up"}}
@@ -513,24 +524,30 @@ class TestArchivedQueueLabels:
             finally:
                 connections.close_all()
 
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with transaction.atomic():
-                thumbs_label.delete()
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # Without revisions the row is the first lock. With revisions,
+                # pause the archive between taking the writer and taking the row.
+                if not revisions_enabled:
+                    thumbs_label.delete()
                 saving = pool.submit(save_both)
-                # Commit only once the save is waiting on this transaction or has
-                # finished using the pre-archive snapshot (the regression).
                 deadline = time.monotonic() + 15
                 with connection.cursor() as cursor:
                     while not saving.done():
                         cursor.execute(
-                            "SELECT 1 FROM pg_locks waiter JOIN pg_locks holder "
-                            "USING (transactionid) WHERE NOT waiter.granted "
-                            "AND holder.pid = pg_backend_pid()"
+                            "SELECT 1 FROM pg_locks WHERE NOT granted "
+                            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
                         )
                         if cursor.fetchone():
                             break
                         assert time.monotonic() < deadline, "save did not reach archive"
                         time.sleep(0.02)
+                    if revisions_enabled:
+                        assert not saving.done(), "save bypassed the revision writer"
+                        # Fail promptly if the waiting save already holds this row.
+                        cursor.execute("SET LOCAL lock_timeout = '2s'")
+                        thumbs_label.delete()
             response = saving.result(timeout=15)
 
         assert response.status_code == status.HTTP_200_OK, response.data

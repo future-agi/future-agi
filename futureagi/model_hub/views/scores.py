@@ -41,6 +41,9 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.span_notes import SpanNotes
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -569,9 +572,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
-        with transaction.atomic():
-            # Keep archive/restore ordered with score writes, even for overlapping
-            # batches in different request orders. Only lock labels, not workspaces.
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # Match archive/restore lock order: revision writer, then label rows
+            # in PK order. Only lock labels, not their workspaces.
             locked_labels = (
                 AnnotationsLabels.all_objects.filter(
                     organization=request.organization, pk__in=label_ids
