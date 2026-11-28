@@ -633,13 +633,19 @@ class TestMiddlewareIpBlockedRouting:
         assert body["result"]["error_code"] == "LOGIN_IP_RATE_LIMITED"
 
     def test_ip_request_cache_ttl_matches_full_window(self):
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
+        from accounts.authentication import (
+            RATE_LIMIT_WINDOW_SECONDS,
+            AuthMonitoringMiddleware,
+        )
 
-        middleware = self._middleware()
+        # Only a failed sign-in is recorded.
+        middleware = AuthMonitoringMiddleware(
+            lambda r: HttpResponse("Invalid credentials", status=400)
+        )
         with patch("accounts.authentication.cache.set", wraps=cache.set) as cache_set:
             resp = middleware(self._request("/api/accounts/token/"))
 
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         cache_set.assert_any_call(
             f"ip_requests_{self.TEST_IP}",
             ANY,

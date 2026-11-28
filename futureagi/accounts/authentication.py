@@ -1022,7 +1022,45 @@ class AuthMonitoringMiddleware:
                 **_cache_unavailable_metadata(exc),
             )
             refused = None
-        return refused if refused is not None else self.get_response(request)
+        if refused is not None:
+            return refused
+        response = self.get_response(request)
+        if (
+            request.method == "POST"
+            and self._is_sign_in(request)
+            and 400 <= response.status_code < 500
+        ):
+            try:
+                self._record_failed_sign_in(request)
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="auth_rate_limit",
+                    fallback="not_recorded",
+                    **_cache_unavailable_metadata(exc),
+                )
+        return response
+
+    @staticmethod
+    def _is_sign_in(request):
+        return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _recent(key):
+        now = time.time()
+        return now, [
+            at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
+        ]
+
+    def _record_failed_sign_in(self, request):
+        """Count one failed sign-in against the client address."""
+        client_ip, _ = get_client_ip(request)
+        key = f"ip_requests_{client_ip}"
+        now, failures = self._recent(key)
+        failures.append(now)
+        cache.set(key, failures, RATE_LIMIT_WINDOW_SECONDS)
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
@@ -1057,38 +1095,38 @@ class AuthMonitoringMiddleware:
                 f"rate_limit_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS
             )
 
-        if (
-            request.path.endswith("login/")
-            or request.path.endswith("token/")
-            or request.path.endswith("signup/")
-        ):
-            # Check if IP is blocked
+        if self._is_sign_in(request) or request.path.endswith("signup/"):
             if cache.get(f"blocked_ip_{client_ip}"):
                 return self._json_forbidden(
                     "LOGIN_IP_BLOCKED",
-                    "IP address temporarily blocked due to multiple failed attempts",
+                    "IP address temporarily blocked after too many attempts",
                     blocked=True,
                 )
 
-            # Check rate limiting
-            requests = cache.get(f"ip_requests_{client_ip}", [])
-            now = time.time()
-
-            # Remove requests older than 1 hour
-            requests = [
-                req for req in requests if now - req < RATE_LIMIT_WINDOW_SECONDS
-            ]
-
-            if len(requests) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request):
+            # Only failed sign-ins count (recorded after the response), so a
+            # team behind one address is not limited by its successful ones.
+            _, failures = self._recent(f"ip_requests_{client_ip}")
+            if len(failures) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
-                    "Too many login attempts",
+                    "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
-
-            requests.append(now)
-            cache.set(f"ip_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS)
+        elif request.path.endswith("signup/"):
+            # Every sign-up attempt counts, as before.
+            key = f"signup_requests_{client_ip}"
+            now, attempts = self._recent(key)
+            if len(attempts) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
+                return self._json_forbidden(
+                    "LOGIN_IP_RATE_LIMITED",
+                    "Too many sign-up attempts from this IP address",
+                    blocked=True,
+                )
+            attempts.append(now)
+            cache.set(key, attempts, RATE_LIMIT_WINDOW_SECONDS)
 
         return None
 

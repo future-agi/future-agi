@@ -1343,10 +1343,10 @@ err_dict.update(BILLING_ERROR_CODES)
 # ── Login Error Codes ────────────────────────────────────────────────────
 LOGIN_ERROR_CODES = {
     "LOGIN_IP_BLOCKED": [
-        "Your IP address has been temporarily blocked due to multiple failed attempts. Please try again later."
+        "Your IP address is temporarily blocked after too many attempts. Please try again later."
     ],
     "LOGIN_IP_RATE_LIMITED": [
-        "Too many login attempts from your network. Please try again later."
+        "Too many attempts from your network. Please try again later."
     ],
     "LOGIN_ACCOUNT_BLOCKED": [
         "Account temporarily blocked due to too many failed attempts. Please try again later."

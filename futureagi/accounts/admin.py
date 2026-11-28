@@ -277,7 +277,8 @@ class BlockedKeysAdmin(admin.ModelAdmin):
     KEY_PREFIXES = [
         # IP blocking (authentication.py - login/signup/token endpoints)
         ("blocked_ip_", "Blocked IP (Login/Signup)"),
-        ("ip_requests_", "IP Request Log (Login/Signup)"),
+        ("ip_requests_", "Failed Sign-in Log (per IP)"),
+        ("signup_requests_", "Sign-up Request Log (per IP)"),
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
