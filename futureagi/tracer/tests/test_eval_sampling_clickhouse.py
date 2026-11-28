@@ -441,10 +441,7 @@ def test_closed_watermark_precedes_physical_winner_election(project, ch_seed):
     with _retained_span_revisions() as client:
         client.insert(
             "spans",
-            [
-                (project.id, trace_id, span, event, original, *old_clock)
-                for span in ids
-            ],
+            [(project.id, trace_id, span, event, original, *old_clock) for span in ids],
             column_names=columns,
         )
         expected = {(span, f"session:{original}") for span in ids}
@@ -539,7 +536,12 @@ def test_closed_span_type_cannot_match_a_different_trace(project, ch_seed):
     }
     seed_ch_spans(
         [
-            {**base, "trace_id": a, "id": root, "start_time": event - timedelta(days=1)},
+            {
+                **base,
+                "trace_id": a,
+                "id": root,
+                "start_time": event - timedelta(days=1),
+            },
             {**base, "trace_id": a, "id": child, "parent_span_id": root},
             {**base, "trace_id": b, "id": other},
             # Reuse both A's out-of-window root ID and its in-window child ID.
@@ -622,7 +624,10 @@ def test_closed_span_rows_replay_out_of_hour_tombstone_and_root(project, ch_seed
             "filters": [
                 {
                     "column_id": "user_id",
-                    "filter_config": {"filter_type": "text", "filter_op": "is_not_null"},
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "is_not_null",
+                    },
                 }
             ]
         },
