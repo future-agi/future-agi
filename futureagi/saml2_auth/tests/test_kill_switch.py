@@ -13,6 +13,7 @@ import pytest
 from django.test import override_settings
 
 from accounts.models.auth_token import AuthToken
+from analytics.tests.fixtures import posthog_legacy_snapshot  # noqa: F401
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]

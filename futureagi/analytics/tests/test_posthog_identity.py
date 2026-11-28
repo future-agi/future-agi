@@ -9,6 +9,7 @@ from django.urls import resolve
 from posthog import Posthog
 
 from analytics.posthog_util import posthog_tracker
+from analytics.tests.fixtures import posthog_legacy_snapshot  # noqa: F401
 from tfc.middleware.posthog_middleware import PostHogMiddleware
 from tfc.settings.settings import default_error_next_url
 

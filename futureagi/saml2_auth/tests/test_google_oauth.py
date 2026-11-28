@@ -32,6 +32,7 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
+from analytics.tests.fixtures import posthog_legacy_snapshot  # noqa: F401
 from saml2_auth import google_oauth, views
 
 CLIENT_ID = "synthetic-google-client"

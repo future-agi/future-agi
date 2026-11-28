@@ -12,6 +12,8 @@ from django.core.cache import cache
 from django.test import override_settings
 from rest_framework import status
 
+from analytics.tests.fixtures import posthog_legacy_snapshot  # noqa: F401
+
 
 def assert_unknown_field(response, field_name):
     assert response.status_code == status.HTTP_400_BAD_REQUEST
