@@ -48,7 +48,37 @@ def hard_delete(target, scope):
 
 
 @pytest.mark.parametrize("parent", ["project", "organization"])
-def test_uninstalled_hard_delete_resumes_after_install(
+def test_uninstalled_hard_delete_certifies(pre_metrics, observe_project, parent):
+    target = (
+        observe_project
+        if parent == "project"
+        else Organization.objects.create(name="Empty organization")
+    )
+    request = hard_delete(target, parent)
+    with patch.object(erasure.private_logger, "exception") as log:
+        assert erasure.sweep() == 1
+        assert erasure.sweep() == 0
+        log.assert_not_called()
+    request.refresh_from_db()
+    assert request.status == "done" and request.attempt_count == 0
+    assert request.store_payload.get("cleanup_failures", 0) == 0
+    assert set(request.receipts) == set(MetricErasureRequest.Store.values)
+    for receipt in request.receipts.values():
+        assert receipt == {
+            "remaining": 0,
+            "never_installed": 1,
+            "databases_verified": 1,
+            "replicas_checked": 1,
+            "metric_names_checked": len(schema_install.TABLES) + 1,
+            "metric_names_present": 0,
+            "schema_files_checked": len(schema_install.FILES) - 2,
+            "schema_receipts_found": 0,
+            "control_markers_found": 0,
+        }
+
+
+@pytest.mark.parametrize("parent", ["project", "organization"])
+def test_installed_hard_delete_purges_only_its_scope(
     pre_metrics, observe_project, parent
 ):
     if parent == "project":
@@ -59,16 +89,6 @@ def test_uninstalled_hard_delete_resumes_after_install(
         target = Organization.objects.create(name="Empty organization")
         org_id, project_id = target.pk, uuid4()
     request = hard_delete(target, parent)
-    with patch.object(erasure.private_logger, "exception") as log:
-        for _ in range(erasure.MAX_AUTOMATIC_ATTEMPTS + 1):
-            assert erasure.sweep() == 0
-            request.refresh_from_db()
-            assert request.status == "queued"
-            assert request.attempt_count == 0
-            assert request.store_payload.get("cleanup_failures", 0) == 0
-            assert not request.receipts and request.claim_token is None
-        log.assert_not_called()
-
     apply_files(pre_metrics.client, *schema_install.FILES)
     # A subsequent pass must actually purge the scope, not just certify it.
     keep = str(uuid4())

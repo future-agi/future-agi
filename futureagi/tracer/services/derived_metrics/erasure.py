@@ -27,6 +27,7 @@ from tracer.services.derived_metrics.deletion_protocol import (
     _intent,
     serialized_project,
 )
+from tracer.services.derived_metrics.erasure_install import absence_proof
 from tracer.services.derived_metrics.snapshot_sketches import (
     BUCKET_TABLE,
     UNIT_TABLE,
@@ -541,53 +542,6 @@ def _redact_subjects(store, request):
         raise MetricStateConflict("snapshot namespace cleanup is pending")
 
 
-def _hard_delete_waits_for_install(store, request):
-    """Only defer an unused namespace on the configured single native shard."""
-    from tracer.services.clickhouse.v2 import get_v2_config
-    from tracer.services.derived_metrics import schema_install
-
-    if (
-        request.scope_kind
-        not in {"organization", "project", "metric", "version", "run"}
-        or not request.deletion_key
-        or not request.deletion_key.startswith(f"{request.scope_kind}:")
-        or request.store_payload.get("cleanup_failures", 0)
-    ):
-        return False
-    database = get_v2_config()["database"]
-    # Observe the destination and its inventory in one statement. A partial
-    # install must still take the ordinary purge/verification path.
-    [(actual, names)] = store.execute(
-        "SELECT currentDatabase(), groupArray(name) FROM system.tables "
-        "WHERE database = %(database)s AND name IN %(names)s",
-        {
-            "database": database,
-            "names": (*schema_install.TABLES, "derived_metrics", "spans"),
-        },
-    )
-    if actual != database:
-        raise MetricStateConflict("erasure database does not match its target")
-    if set(names) != {"spans"} or request.receipts:
-        return False
-    # system.tables hides objects the user cannot see. A filtered inventory,
-    # a recorded installation, or evidence of prior writers is not absence.
-    if store.execute("CHECK GRANT SHOW TABLES ON *") != [(1,)]:
-        return False
-    if store.execute(
-        "SELECT 1 FROM schema_versions WHERE filename IN %(files)s LIMIT 1",
-        {"files": schema_install.FILES[2:]},  # 009/011 predate Metrics.
-    ):
-        return False
-    jobs = MetricErasureRequest.objects.filter(
-        organization_key=request.organization_key, scope_kind__in=["run", "history"]
-    )
-    if request.project_key:
-        jobs = jobs.filter(project_key=request.project_key)
-    # Writers insert into the packaged stores; they never create them. Keep
-    # the parent fence until a later pass can run the real purge after install.
-    return not jobs.exists()
-
-
 def _purge_snapshots(store, request):
     if request.scope_kind == "history":
         return
@@ -769,17 +723,20 @@ def _process_erasure(request_id, *, store=None, writer=None):
             } and not request.store_payload.get("protocol"):
                 invalidate_scope(request.organization_key, request.project_key)
             phase = "snapshot_cleanup"
-            if _hard_delete_waits_for_install(connection, request):
-                MetricErasureRequest.objects.filter(
-                    id=request.id, status="running", claim_token=token
-                ).update(
-                    status="queued",
-                    claim_token=None,
-                    claim_expires_at=None,
-                    attempt_count=F("attempt_count") - 1,
-                    updated_at=timezone.now(),
-                )
-                return False
+            proof = absence_proof(connection, request)
+            if proof is not None:
+                # Replace the outstanding fence with its tombstone atomically;
+                # a lost claim cannot leave partial receipts or refund a retry.
+                with transaction.atomic():
+                    for name in MetricErasureRequest.Store.values:
+                        MetricErasureRequest.record_receipt(
+                            request.id, token=token, store=name, counts=proof
+                        )
+                    MetricErasureRequest.objects.filter(
+                        pk=request.id, claim_token=token
+                    ).update(attempt_count=F("attempt_count") - 1)
+                    MetricErasureRequest.finish(request.id, token=token)
+                return True
             if request.store_payload.get("protocol") == "metric_snapshot_redaction":
                 _redact(connection, request, token)
                 request.refresh_from_db()

@@ -68,16 +68,17 @@ ROLLUPS = ("overall", "session", "user", "cohort", "day")
 
 
 @contextmanager
-def snapshot_store():
+def snapshot_store(*, endpoint=None):
     from clickhouse_driver import Client
 
     from tracer.services.clickhouse.v2 import get_v2_config
     from tracer.services.derived_metrics.publication import ClickHousePublicationStore
 
     config = get_v2_config()
+    host, port = endpoint or (config["host"], config["tcp_port"])
     client = Client(
-        host=config["host"],
-        port=config["tcp_port"],
+        host=host,
+        port=port,
         user=config["user"],
         password=config["password"],
         database=config["database"],
