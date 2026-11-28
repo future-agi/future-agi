@@ -10,9 +10,10 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
 from simulate.models import AgentDefinition
-from simulate.services.agent_definition import (
-    is_masked,
-    resolve_stored_api_key,
+from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.voice_credential_source import (
+    SourceVersionUnavailable,
+    verification_key,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -182,19 +183,7 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def verify_api_key(self, request):
         try:
             provider = request.data.get("provider")
-            api_key = request.data.get("api_key")
-            agent_id = request.data.get("agent_id")
-
-            if is_masked(api_key):
-                api_key = resolve_stored_api_key(
-                    organization=get_request_organization(request),
-                    workspace=getattr(request, "workspace", None),
-                    agent_id=agent_id,
-                    masked_value=api_key,
-                )
-                if not api_key:
-                    msg = "Could not resolve the api key. Please recheck the same"
-                    return self._gm.bad_request(msg)
+            api_key = verification_key(request)
 
             # VAPI/RETELL/BLAND support key verification; reject the rest clearly.
             if provider in (
@@ -214,6 +203,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"API key verification is not supported for provider: {provider}"
                 )
+        except (SourceVersionUnavailable, CredentialsNeedReentry) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"Error verifying API key: {e}")
             return self._gm.bad_request(f"Error verifying API key: {e}")
@@ -226,20 +217,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def verify_assistant_id(self, request):
         try:
             assistant_id = request.data.get("assistant_id")
-            api_key = request.data.get("api_key")
             provider = request.data.get("provider")
-            agent_id = request.data.get("agent_id")
-            if is_masked(api_key):
-                api_key = resolve_stored_api_key(
-                    organization=get_request_organization(request),
-                    workspace=getattr(request, "workspace", None),
-                    agent_id=agent_id,
-                    assistant_id=assistant_id,
-                    masked_value=api_key,
-                )
-                if not api_key:
-                    msg = "Could not resolve the api key. Please recheck the same"
-                    return self._gm.bad_request(msg)
+            api_key = verification_key(request)
 
             # VAPI/RETELL/BLAND have an assistant/pathway to verify against.
             if provider in (
@@ -262,6 +241,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"Assistant ID verification is not supported for provider: {provider}"
                 )
+        except (SourceVersionUnavailable, CredentialsNeedReentry) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"Error verifying assistant ID: {e}")
             return self._gm.bad_request(f"Error verifying assistant ID: {e}")

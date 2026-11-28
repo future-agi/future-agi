@@ -41,12 +41,20 @@ from simulate.services.agent_definition import (
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_credential_source import (
+    SourceVersionUnavailable,
+    requested_source_id,
+    retained_credentials,
+    source_agents,
+    source_version,
+)
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
     _get_completed_call_executions_for_agent_version,
     _get_eval_config_for_agent_version,
 )
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
@@ -153,16 +161,19 @@ class CreateAgentVersionView(APIView):
         },
         reject_unknown_fields=True,
     )
+    @transaction.atomic
+    @force_primary()
     def post(self, request, agent_id, *args, **kwargs):
         """
         Create a new version of an agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
-                id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+            workspace = getattr(request, "workspace", None)
+            agents = source_agents(
+                getattr(request, "organization", None) or request.user.organization,
+                workspace,
             )
+            agent = agents.select_for_update(of=("self",)).get(pk=agent_id)
             refused = _agents_page_only(agent)
             if refused is not None:
                 return refused
@@ -185,10 +196,40 @@ class CreateAgentVersionView(APIView):
                 incoming_livekit_api_secret is not None
                 and is_masked(incoming_livekit_api_secret)
             )
-            active_version = agent.active_version or agent.latest_version
+            source_id = requested_source_id(request)
+            source = source_version(agent, workspace, source_id)
+            provider = validated.get("provider", agent.provider) or ""
+            copy_key = preserve_existing_api_key or (
+                "api_key" not in validated
+                and provider in ("vapi", "bland", "retell")
+                and source is not None
+                and (
+                    source_id is not None
+                    or (source.configuration_snapshot or {}).get("provider") == provider
+                )
+            )
+            existing_api_key = None
+            if copy_key and provider not in ("livekit", "livekit_bridge"):
+                mask = incoming_api_key if preserve_existing_api_key else None
+                existing_api_key, assistant = retained_credentials(
+                    source,
+                    provider,
+                    mask,
+                    workspace=workspace,
+                    explicit_source=source_id is not None,
+                    allow_keep_marker=source_id is None,
+                )
+                if (
+                    source_id is not None or existing_api_key
+                ) and "assistant_id" not in validated:
+                    validated = {**validated, "assistant_id": assistant}
             if preserve_livekit_api_key or preserve_livekit_api_secret:
+                if source_id is not None:
+                    raise CredentialsNeedReentry(
+                        "Enter the LiveKit credentials to save from a selected version."
+                    )
                 refuse_moved_secrets(
-                    stored_url=resolve_server_url_for_version(active_version),
+                    stored_url=resolve_server_url_for_version(source),
                     new_url=(validated.get("livekit_url") or "").strip(),
                     api_key=incoming_livekit_api_key or "",
                     api_secret=incoming_livekit_api_secret or "",
@@ -212,8 +253,13 @@ class CreateAgentVersionView(APIView):
                 "model_details",
             ]
             changed_fields = []
+            if source_id is not None and copy_key and agent.provider != provider:
+                # Do not relabel the definition's fallback key when retaining a
+                # historical version belonging to a different provider.
+                agent.api_key = ""
+                changed_fields.append("api_key")
             for field in update_fields:
-                if field == "api_key" and preserve_existing_api_key:
+                if field == "api_key" and copy_key:
                     continue
                 if field in validated:
                     setattr(agent, field, validated[field])
@@ -250,32 +296,16 @@ class CreateAgentVersionView(APIView):
                     # request's stale copy of the observability link.
                     agent.save(update_fields=[*changed_fields, "updated_at"])
 
-                # Resolve masked secrets *before* creating the new version so we read
-                # them from the active version rather than the brand-new one. The UI
-                # resends the LiveKit key/secret masked (it never holds the real
-                # value), so without this a new version blanks them → the hosted
-                # runner authenticates with empty creds and room create returns 401.
-                existing_api_key = None
-                existing_livekit_api_key = None
-                existing_livekit_api_secret = None
-                if (
-                    preserve_existing_api_key
-                    or preserve_livekit_api_key
-                    or preserve_livekit_api_secret
-                ):
-                    if active_version:
-                        if preserve_existing_api_key:
-                            existing_api_key = resolve_api_key_for_version(
-                                active_version
-                            )
-                        if preserve_livekit_api_key:
-                            existing_livekit_api_key = resolve_api_key_for_version(
-                                active_version
-                            )
-                        if preserve_livekit_api_secret:
-                            existing_livekit_api_secret = (
-                                resolve_api_secret_for_version(active_version)
-                            )
+                existing_livekit_api_key = (
+                    resolve_api_key_for_version(source)
+                    if preserve_livekit_api_key
+                    else None
+                )
+                existing_livekit_api_secret = (
+                    resolve_api_secret_for_version(source)
+                    if preserve_livekit_api_secret
+                    else None
+                )
 
                 version = agent.create_version(
                     description=agent.description,
@@ -286,11 +316,7 @@ class CreateAgentVersionView(APIView):
 
                 creds_input = ProviderCredentialsInput(
                     provider=validated.get("provider") or agent.provider or "",
-                    api_key=(
-                        existing_api_key
-                        if preserve_existing_api_key
-                        else validated.get("api_key")
-                    ),
+                    api_key=existing_api_key if copy_key else validated.get("api_key"),
                     assistant_id=validated.get("assistant_id"),
                     livekit_url=validated.get("livekit_url"),
                     livekit_api_key=(
@@ -357,7 +383,9 @@ class CreateAgentVersionView(APIView):
                     and not has_setting_value
                     and agent_is_source(agent)
                 ):
-                    sync_provider_credentials(version, creds_input)
+                    sync_provider_credentials(
+                        version, creds_input, adopt_legacy=source_id is None
+                    )
 
                 if observability_enabled is None:
                     # An absent field leaves a code agent's switch as it is.
@@ -391,8 +419,8 @@ class CreateAgentVersionView(APIView):
             )
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
-        except CredentialsNeedReentry as error:
-            return _error_response(error.message, status.HTTP_400_BAD_REQUEST)
+        except (CredentialsNeedReentry, SourceVersionUnavailable) as error:
+            return _error_response(str(error), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return _error_response(
                 f"Failed to create agent version: {str(e)}",

@@ -34608,6 +34608,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
       simulateAgentDefinitionsVersionsCreateCreateBodyCommitMessageDefault,
     ),
   observability_enabled: zod.boolean().optional(),
+  source_version_id: zod.string().uuid().optional(),
 });
 
 /**
@@ -100267,6 +100268,7 @@ export const TracerObservabilityProviderVerifyApiKeyBody = zod.object({
   provider: zod.enum(["vapi", "retell", "bland"]),
   api_key: zod.string().optional(),
   agent_id: zod.string().optional(),
+  source_version_id: zod.string().uuid().optional(),
 });
 
 export const tracerObservabilityProviderVerifyApiKeyResponseStatusDefault =
@@ -100287,6 +100289,7 @@ export const TracerObservabilityProviderVerifyAssistantIdBody = zod.object({
   assistant_id: zod.string().optional(),
   api_key: zod.string().optional(),
   agent_id: zod.string().optional(),
+  source_version_id: zod.string().uuid().optional(),
 });
 
 export const tracerObservabilityProviderVerifyAssistantIdResponseStatusDefault =
