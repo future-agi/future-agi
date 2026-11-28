@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.utils import timezone
@@ -775,6 +775,120 @@ class TestSettleAndForget:
         assert lease.state == "active"
         assert lease.provider_ref == f"sandbox-{conversation.id}"
         assert [call.args[0] for call in provider.get.call_args_list] == [ref] * 3
+
+    @patch("simulate.tasks.evidence_drafts.close_old_connections", new=lambda: None)
+    def test_sweep_retries_a_rejected_stop_without_expiring_the_next_start(
+        self, starting_sandbox, cases, user, scheduled
+    ):
+        from simulate.tasks.evidence_drafts import sweep_stale_evidence_drafts
+        from simulate.tasks.harness_nudges import stop_harness_nudge_sandbox
+
+        conversation = _start(cases, user)
+        leases = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=conversation
+        )
+        old_ref = "sandbox-late"
+        successor = "pending:successor"
+
+        def replace_during_create(*args, **kwargs):
+            replaced = leases.filter(state="starting").update(
+                provider_ref=successor, fence_hash="f" * 64, token_hash="b" * 64
+            )
+            assert replaced == 1
+            return SimpleNamespace(id=old_ref)
+
+        provider = starting_sandbox
+        provider.create.side_effect = replace_during_create
+        provider.delete.side_effect = [False, False, True]
+        with patch.object(
+            stop_harness_nudge_sandbox,
+            "apply_async",
+            side_effect=[RuntimeError("dispatch unavailable")] * 2 + [object()],
+        ) as dispatch:
+            lease = HostedHarnessGateway().ensure_conversation_runtime(
+                conversation.job, conversation=conversation, endpoint_base_url=BASE_URL
+            )
+            conversation.refresh_from_db()
+            assert (lease.state, lease.provider_ref, conversation.state) == (
+                "starting",
+                successor,
+                "starting",
+            )
+            capability = issue_conversation_capability(
+                conversation,
+                claim_ref=successor,
+                endpoint_base_url=BASE_URL,
+                provider_ref="sandbox-successor",
+                attempt=None,
+                ttl_seconds=600,
+            )
+            assert capability is not None
+            # The first sweep is rejected too. The next hands off the old ID;
+            # after acceptance there is nothing for the following sweep to submit.
+            for _ in range(3):
+                assert sweep_stale_evidence_drafts._original_func() == {
+                    "timed_out": 0,
+                    "forgotten": 0,
+                }
+            args = [str(conversation.id), old_ref]
+            dispatched = [call.kwargs["args"] for call in dispatch.call_args_list]
+            assert dispatched == [args] * 3
+            with pytest.raises(RuntimeError, match="did not confirm"):
+                stop_harness_nudge_sandbox._original_func(*args)
+            assert stop_harness_nudge_sandbox._original_func(*args) == "stopped"
+
+        assert [call.args[0] for call in provider.get.call_args_list] == [old_ref] * 3
+        lease.refresh_from_db()
+        assert (lease.state, lease.provider_ref) == ("starting", "sandbox-successor")
+        assert _command(conversation).state == "queued"
+
+    @pytest.mark.parametrize("replaced", [False, True])
+    @pytest.mark.parametrize(
+        "code",
+        ["conversation_workspace_prepare_failed", "authoring_artifacts_not_found"],
+    )
+    @patch("simulate.tasks.harness_nudges.schedule_sandbox_stop")
+    def test_failure_after_capability_issue_only_settles_its_own_start(
+        self, retry, starting_sandbox, cases, user, scheduled, replaced, code
+    ):
+        conversation = _start(cases, user)
+        leases = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=conversation
+        )
+        sandbox = Mock(id="sandbox-first")
+
+        def fail_setup(*args):
+            if replaced:
+                updated = leases.filter(provider_ref=sandbox.id).update(
+                    provider_ref="pending:successor", fence_hash="f" * 64
+                )
+                assert updated == 1
+            raise HostedHarnessError(code, "could not prepare chat")
+
+        sandbox.fs.upload_file.side_effect = fail_setup
+        starting_sandbox.create.return_value = sandbox
+        starting_sandbox.delete.return_value = False
+        with pytest.raises(HostedHarnessError, match="could not prepare chat"):
+            HostedHarnessGateway().ensure_conversation_runtime(
+                conversation.job, conversation=conversation, endpoint_base_url=BASE_URL
+            )
+
+        retry.assert_called_once_with(conversation.id, sandbox.id)
+        conversation.refresh_from_db()
+        lease = leases.get()
+        if replaced:
+            assert lease.provider_ref == "pending:successor"
+            assert lease.state == "starting"
+            assert conversation.state == "starting"
+            assert _command(conversation).state == "queued"
+        else:
+            assert lease.state == "expired"
+            if code == "authoring_artifacts_not_found":
+                assert conversation.state == "retired"
+                assert _command(conversation).state == "failed"
+            else:
+                assert conversation.state == "degraded"
+                assert _command(conversation).state == "queued"
 
     def test_a_deletion_that_stopped_part_way_is_finished_by_the_sweep(
         self, cases, user, scheduled, storage

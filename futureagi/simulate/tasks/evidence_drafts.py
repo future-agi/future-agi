@@ -31,11 +31,14 @@ def forget_evidence_drafting(
 def sweep_stale_evidence_drafts() -> dict[str, int]:
     """Settle drafting chats that never finished, and finish any deletion that
     stopped part way, so no customer text outlives its import in a hidden job."""
+    from simulate.services.chat_sandbox_cleanup import retry_pending_sandbox_stops
     from simulate.services.evidence_drafts import sweep
 
     close_old_connections()
     try:
-        return sweep()
+        counts = sweep()
+        retry_pending_sandbox_stops()
+        return counts
     finally:
         close_old_connections()
 
