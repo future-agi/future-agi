@@ -556,49 +556,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     )
 
         label_ids = {score_data["label_id"] for score_data in data["scores"]}
-        labels = AnnotationsLabels.all_objects.filter(
-            organization=request.organization
-        ).in_bulk(label_ids)
-        active_label_ids = [label.pk for label in labels.values() if not label.deleted]
-        # A stale form with nothing left to save shouldn't create a default queue item.
-        if (
-            not active_label_ids
-            and label_ids == labels.keys()
-            and span_notes is None
-            and not data.get("queue_item_id")
-        ):
-            return self._gm.success_response({"scores": [], "errors": []})
-
-        # Resolve queue context once per request — every score in this bulk
-        # call shares the same source, so they all land in the same
-        # queue_item. See create() for the rationale on requiring queue_item.
-        queue_item = _resolve_queue_item(
-            data.get("queue_item_id"),
-            source_type,
-            source_obj,
-            request.organization,
-            request.user,
-        )
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
-        conflict = _score_project_conflict(
-            queue_item,
-            tracer_project_id,
-            source_lookup={f"{fk_field}_id": source_obj.pk},
-            label_ids=active_label_ids,
-            annotator_id=request.user.pk,
-        )
-        if conflict:
-            return self._gm.custom_error_response(
-                status.HTTP_409_CONFLICT,
-                conflict,
-                code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
-            )
-
         created_scores = []
         errors = []
         source_trace_id = _span_source_trace_id(source_type, source_obj)
@@ -612,6 +570,54 @@ class ScoreViewSet(viewsets.ModelViewSet):
         )
 
         with transaction.atomic():
+            # Keep archive/restore ordered with score writes, even for overlapping
+            # batches in different request orders. Only lock labels, not workspaces.
+            locked_labels = (
+                AnnotationsLabels.all_objects.filter(
+                    organization=request.organization, pk__in=label_ids
+                )
+                .order_by("pk")
+                .select_for_update(of=("self",), no_key=True)
+            )
+            labels = {label.pk: label for label in locked_labels}
+            active_label_ids = [
+                label.pk for label in labels.values() if not label.deleted
+            ]
+            # Don't start a review for a stale form with nothing left to save.
+            if (
+                not active_label_ids
+                and label_ids == labels.keys()
+                and span_notes is None
+                and not data.get("queue_item_id")
+            ):
+                return self._gm.success_response({"scores": [], "errors": []})
+
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"),
+                source_type,
+                source_obj,
+                request.organization,
+                request.user,
+            )
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=active_label_ids,
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
             for score_data in data["scores"]:
                 label_id = score_data["label_id"]
                 value = score_data["value"]

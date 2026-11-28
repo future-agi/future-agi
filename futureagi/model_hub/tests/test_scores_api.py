@@ -482,6 +482,66 @@ class TestArchivedQueueLabels:
         assert Score.objects.get(label=star_label).value == {"rating": 4}
         assert Score.objects.get(label=thumbs_label).value == stale["value"]
 
+    @pytest.mark.django_db(transaction=True)
+    def test_bulk_save_overlapping_archive_preserves_score_history(
+        self, auth_client, observation_span, star_label, thumbs_label
+    ):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from django.db import connection, connections, transaction
+
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        original = {"label_id": str(thumbs_label.pk), "value": {"value": "up"}}
+        previous = auth_client.post(SCORE_URL, {**source, **original}, format="json")
+        assert previous.status_code == status.HTTP_200_OK, previous.data
+        score = Score.objects.get(label=thumbs_label)
+        history = score.value_history
+        active = {"label_id": str(star_label.pk), "value": {"rating": 4}}
+
+        def save_both():
+            try:
+                return auth_client.post(
+                    f"{SCORE_URL}bulk/",
+                    {
+                        **source,
+                        "queue_item_id": str(score.queue_item_id),
+                        "scores": [active, {**original, "value": {"value": "down"}}],
+                    },
+                    format="json",
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                thumbs_label.delete()
+                saving = pool.submit(save_both)
+                # Commit only once the save is waiting on this transaction or has
+                # finished using the pre-archive snapshot (the regression).
+                deadline = time.monotonic() + 15
+                with connection.cursor() as cursor:
+                    while not saving.done():
+                        cursor.execute(
+                            "SELECT 1 FROM pg_locks waiter JOIN pg_locks holder "
+                            "USING (transactionid) WHERE NOT waiter.granted "
+                            "AND holder.pid = pg_backend_pid()"
+                        )
+                        if cursor.fetchone():
+                            break
+                        assert time.monotonic() < deadline, "save did not reach archive"
+                        time.sleep(0.02)
+            response = saving.result(timeout=15)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == []
+        assert [entry["label_id"] for entry in result["scores"]] == [active["label_id"]]
+        assert Score.objects.get(label=star_label).value == active["value"]
+        score.refresh_from_db()
+        assert score.value == original["value"]
+        assert score.value_history == history
+
     def test_only_archived_labels_do_not_start_a_review(
         self, auth_client, observation_span, star_label
     ):
