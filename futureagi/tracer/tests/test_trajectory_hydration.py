@@ -1390,8 +1390,12 @@ def test_activity_by_trace_ids_caps_after_media_is_known_when_enabled():
             == []
         )
     assert len(seen_sql) == 1
-    assert "LIMIT %(per)s BY trace_id" not in seen_sql[0][0]
-    assert "in_compact = 1" in seen_sql[0][0]
+    # Decided rows are still capped in SQL; undecided compacted steps are not.
+    assert (
+        "LIMIT %(per)s BY trace_id, if(in_compact = 1 AND NOT "
+        "(observation_type = 'tool' OR upper(status) = 'ERROR'), id, '')"
+    ) in seen_sql[0][0]
+    assert seen_sql[0][1]["per"] == 42
     with trajectory_hydration.pinned_read_state(NOT_READY):
         reader.activity_by_trace_ids(
             [TRACE_ID],

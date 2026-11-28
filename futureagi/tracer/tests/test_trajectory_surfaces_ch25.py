@@ -573,8 +573,18 @@ def test_rca_search_fails_closed_when_items_are_gone(ch, monkeypatch):
 # --------------------------------------------------------------------------- #
 # RD-9: instant-eval excerpt source
 # --------------------------------------------------------------------------- #
+_FACET_IDS = {
+    "traces": (T1, T2, T3),
+    "sessions": (S1, S2),
+    "spans": tuple(_span_id(name) for name, *_rest in SPANS),
+}
+
+
+@pytest.mark.parametrize("row_type", ["traces", "sessions", "spans"])
 @pytest.mark.parametrize("cut", ["whole", "mid_code_point", "short"])
-def test_instant_eval_row_excerpt_items_v1_equals_inline(ch, monkeypatch, cut):
+def test_instant_eval_row_excerpt_items_v1_equals_inline(
+    ch, monkeypatch, cut, row_type
+):
     from tracer.services import instant_eval_rows
     from tracer.services.clickhouse.v2 import query_service
 
@@ -590,29 +600,31 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(ch, monkeypatch, cut):
     seen = {}
     for project, state in _each(ch):
         with pinned_read_state(state):
-            sql = instant_eval_rows._facet_sql("traces").format(window=window)
+            sql = instant_eval_rows._facet_sql(row_type).format(window=window)
             rows = ch.analytics.execute_ch_query(
                 sql,
                 {
                     "pid": project,
-                    "ids": (T1, T2, T3),
+                    "ids": _FACET_IDS[row_type],
                     "raw": limit,
                     **window_params,
                 },
             ).data
             instant_eval_rows._hydrate_excerpt_sources(rows)
         seen[project] = {
-            r["rid"]: (r["raw"], instant_eval_rows.excerpt_of(r["raw"]))
+            str(r["rid"]): (r["raw"], instant_eval_rows.excerpt_of(r["raw"]))
             if isinstance(r["raw"], str)
             else (r["raw"], None)
             for r in rows
         }
     assert seen[COMPACT] == seen[INLINE]
-    raw_t3 = seen[COMPACT][T3][0]
-    if cut == "mid_code_point":
-        assert isinstance(raw_t3, bytes) or "é" not in str(raw_t3)
-    if cut == "whole":
-        assert raw_t3 == CONV3[0]
+    assert seen[COMPACT], "the facet read returned no rows"
+    if row_type == "traces":
+        raw_t3 = seen[COMPACT][T3][0]
+        if cut == "mid_code_point":
+            assert isinstance(raw_t3, bytes) or "é" not in str(raw_t3)
+        if cut == "whole":
+            assert raw_t3 == CONV3[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -669,16 +681,21 @@ def test_activity_under_the_kill_switch_never_shows_a_preview(ch):
 
 def test_activity_items_v1_memory_bounded(ch):
     """The compacted path reads no step's full content: heads are prefixes,
-    lengths come from the envelope and media from per-item counts."""
+    lengths come from the envelope and media from per-item counts. The
+    statement still caps every row it can decide."""
     from ee.agenthub.insights.units import AUDIO_PART, IMAGE_PART
 
     reader = _reader(ch)
     statements: list[str] = []
     real_query = ch.http.query
 
+    returned: list[int] = []
+
     def recording(sql, *args, **kwargs):
         statements.append(sql)
-        return real_query(sql, *args, **kwargs)
+        result = real_query(sql, *args, **kwargs)
+        returned.append(len(result.result_rows))
+        return result
 
     reader._client = SimpleNamespace(query=recording)
     with pinned_read_state(READY):
@@ -687,8 +704,11 @@ def test_activity_items_v1_memory_bounded(ch):
             project_id=COMPACT,
             media_patterns=(IMAGE_PART, AUDIO_PART),
             field_chars=12,
-            per_trace=100,
+            per_trace=1,
         )
+    # T4: the decided rows (a1 tool call, a4 failed) are capped to one; the
+    # two undecided compacted steps (a2, a3) wait for their media counts.
+    assert returned[0] == 3
     items_reads = [s for s in statements if "trajectory_items" in s]
     assert items_reads, "the compacted steps were not read from their items"
     # One media count read, then prefix reads: never more than the steps'

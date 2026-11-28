@@ -638,3 +638,34 @@ def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
             project_sql="project_id = %(p)s",
             span_scope_sql="trace_id IN %(t)s",
         )
+
+
+def test_rca_logical_search_failure_is_unavailable_not_no_matches(monkeypatch):
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    def fail(query, params):
+        raise RuntimeError("Code: 159. Timeout exceeded")
+
+    monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", fail)
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        cluster_rca_spans.search_trace_ids(PROJECT, ["t1"], "needle")
+    assert caught.value.code == "rca_logical_search_failed"
+    assert caught.value.retryable
+
+
+def test_rebinding_current_facts_rechooses_content_refs():
+    from tracer.services.clickhouse.v2.query_builders import session_list
+
+    builder = _session_builder()
+    builder._current_facts = None
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        assert builder._page_message_refs() is True
+        builder.bind_current_facts(None)
+        assert "refs" not in session_list._TRAJECTORY_DECISIONS.get(builder, {})

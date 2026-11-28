@@ -131,6 +131,8 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         if read is not None and not isinstance(read, CurrentFactsRead):
             raise TypeError("expected a qualified current-fact read")
         self._current_facts = read
+        # The content-ref choice follows the source; the scope answer stays.
+        _TRAJECTORY_DECISIONS.get(self, {}).pop("refs", None)
 
     def _current_facts_available(self):
         """Whether the qualified current-fact relation answers this read.

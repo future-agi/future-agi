@@ -1840,7 +1840,10 @@ class CHSpanReader:
         The same selection as the inline read, row for row: every live
         non-root span that is shown or has media, failed steps first, then
         by start and id, ``per_trace`` per trace, with ``in_trace`` counting
-        the trace's shown steps. A compacted span's media counts are not in
+        the trace's shown steps. The statement still caps per trace every
+        row whose inclusion it can decide; only compacted steps that are
+        neither tool calls nor failed come back uncapped, as their media
+        decides them. A compacted span's media counts are not in
         its preview, so they are summed from per-item ``countMatches`` over
         ``trajectory_items`` (each item counted once per slot that names it)
         plus the envelope's literal gaps, and the cut and limit are applied
@@ -1868,7 +1871,8 @@ class CHSpanReader:
             "SELECT trace_id, id, name, observation_type, start_time, status,"
             " status_head, input_head, output_head, input_chars, output_chars,"
             " images, audio, created_at, in_compact, out_compact, in_ref, out_ref,"
-            " gap_images, gap_audio FROM ("
+            f" gap_images, gap_audio, countIf({shown}) OVER (PARTITION BY trace_id)"
+            " AS in_trace FROM ("
             " SELECT trace_id, id, name, observation_type, start_time, created_at, status,"
             " substringUTF8(status_message, 1, %(err)s) AS status_head,"
             " substringUTF8(input, 1, %(chars)s) AS input_head,"
@@ -1892,6 +1896,12 @@ class CHSpanReader:
             f" LIMIT 1 BY {_DEDUP_KEY}"
             ") WHERE is_deleted = 0"
             f" AND ({shown} OR images > 0 OR audio > 0 OR in_compact = 1)"
+            " ORDER BY trace_id, upper(status) = 'ERROR' DESC, start_time, id"
+            # A row whose inclusion is already known (inline, or shown) is
+            # capped per trace as the inline read caps it; a compacted step
+            # that is neither waits for its media count, so each is its own
+            # group. The exact cap is applied once the counts are known.
+            f" LIMIT %(per)s BY trace_id, if(in_compact = 1 AND NOT {shown}, id, '')"
         )
         keys = (
             "trace_id",
@@ -1914,6 +1924,7 @@ class CHSpanReader:
             "out_ref",
             "gap_images",
             "gap_audio",
+            "in_trace",
         )
         rows: list[dict[str, Any]] = []
         ids = [str(t) for t in trace_ids]
@@ -1958,7 +1969,6 @@ class CHSpanReader:
                 by_trace.setdefault(str(r["trace_id"]), []).append(r)
         selected: list[dict[str, Any]] = []
         for t_rows in by_trace.values():
-            in_trace = sum(1 for r in t_rows if _is_shown(r))
             t_rows.sort(
                 key=lambda r: (
                     0 if str(r.get("status") or "").upper() == "ERROR" else 1,
@@ -1966,9 +1976,7 @@ class CHSpanReader:
                     str(r["id"]),
                 )
             )
-            for r in t_rows[:per_trace]:
-                r["in_trace"] = in_trace
-                selected.append(r)
+            selected.extend(t_rows[:per_trace])
 
         query_fn = self._items_dict_query()
         for column, flag in (("input", "in_compact"), ("output", "out_compact")):

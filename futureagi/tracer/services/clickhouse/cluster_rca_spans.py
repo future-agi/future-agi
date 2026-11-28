@@ -315,10 +315,14 @@ def _rca_logical_text_preds(project_id: str) -> list[str] | None:
 
 
 def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
-    """``_execute_read`` for a statement with logical-content markers: a
-    marker failure is the typed ``TrajectoryHydrationUnavailable`` (a tool
-    error), never an empty result; other failures read as before."""
+    """The read of a statement over logical content: any failure is a
+    typed ``TrajectoryHydrationUnavailable`` (a tool error), never an empty
+    result that reads as "no matches". A marker failure keeps its code; a
+    timeout or memory error is retryable."""
     from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
 
     try:
         return _execute_read_raising(query, params)
@@ -329,8 +333,8 @@ def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
                 typed, params, surface=surface
             )
             raise typed from e
-        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return []
+        logger.warning("cluster_rca_ch_logical_read_failed", error=str(e))
+        raise TrajectoryHydrationUnavailable("rca_logical_search_failed") from e
 
 
 def search_spans_in_traces(
