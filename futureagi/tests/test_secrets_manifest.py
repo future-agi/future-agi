@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -126,8 +127,17 @@ def test_the_bash_include_lists_what_bin_install_generates(data: dict) -> None:
         and "compose" in e.get("generated_by", [])
         and e["lifecycle"] == "fresh_only"
     }
-    for key in fresh:
-        assert f"  {key}\n" in text.split("MANIFEST_KEEP_FERNET_SECRETS")[0]
+    array = re.search(r"^MANIFEST_FRESH_SECRETS=\(([^)]*)\)", text, re.MULTILINE)
+    assert array is not None
+    assert array.group(1).split() == [
+        "SECRET_KEY",
+        "PG_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN",
+        "CH_PASSWORD",
+    ], "bin/install's order, which its messages print"
+    assert set(array.group(1).split()) == fresh
 
 
 def test_hosted_only_keys_say_where_they_are_read(data: dict) -> None:
