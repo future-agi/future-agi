@@ -107,6 +107,7 @@ const files = [...changed.keys()];
 const eslint = new ESLint({
   cwd: frontendRoot,
   useEslintrc: false,
+  rulePaths: [path.join(__dirname, "eslint-rules")],
   overrideConfigFile: path.join(frontendRoot, ".eslintrc.ds.cjs"),
 });
 const results = files.length ? await eslint.lintFiles(files) : [];
@@ -114,6 +115,7 @@ const results = files.length ? await eslint.lintFiles(files) : [];
 // Editing the module path of a multiline import can flag an unchanged specifier
 // line. Compare imports file-wide; keep styling checks scoped to added lines.
 const isImportMessage = ({ ruleId, nodeType }) =>
+  ruleId === "ds-no-bare-dialog" ||
   ruleId === "no-restricted-imports" ||
   (ruleId === "no-restricted-syntax" && /^(Import|Export)/.test(nodeType));
 

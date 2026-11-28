@@ -6,27 +6,6 @@
 
 const DS = (selector, message) => ({ selector, message: `[DS] ${message}` });
 
-// Match the component binding, not every binding in its declaration: a value
-// import such as Button can share a declaration with a type-only Dialog.
-const restrictDialog = (source, name) => {
-  const from = `[source.value='${source}']`;
-  const imports = `ImportDeclaration${from}[importKind!='type']`;
-  const exports = `ExportNamedDeclaration${from}[exportKind!='type']`;
-  const named = (field) =>
-    `:matches([${field}.name='${name}'], [${field}.value='${name}'])`;
-  const selectors = [
-    `${imports} > ImportSpecifier[importKind!='type']${named("imported")}`,
-    `${imports} > ImportNamespaceSpecifier`,
-    `${exports} > ExportSpecifier[exportKind!='type']${named("local")}`,
-    `ExportAllDeclaration${from}[exportKind!='type']`,
-  ];
-  if (name === "default") selectors.push(`${imports} > ImportDefaultSpecifier`);
-  return DS(
-    selectors.join(", "),
-    `Use ConfirmDialog (confirm or delete), ModalWrapper (a form with submit) or ClosableDialog (any other popup), not a bare MUI Dialog from ${source}.`,
-  );
-};
-
 const styleRestrictions = [
   DS(
     "ImportDeclaration[source.value='@mui/material'] > ImportSpecifier[imported.name=/^(Card|CardContent|CardHeader)$/]",
@@ -138,7 +117,7 @@ module.exports = {
       ],
       rules: {
         "no-restricted-imports": "off",
-        "no-restricted-syntax": ["error", ...styleRestrictions],
+        "ds-no-bare-dialog": "off",
       },
     },
   ],
@@ -174,11 +153,7 @@ module.exports = {
         ],
       },
     ],
-    "no-restricted-syntax": [
-      "error",
-      ...styleRestrictions,
-      restrictDialog("@mui/material", "Dialog"),
-      restrictDialog("@mui/material/Dialog", "default"),
-    ],
+    "ds-no-bare-dialog": "error",
+    "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

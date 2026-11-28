@@ -32,6 +32,11 @@ beforeAll(() => {
   ]) {
     copyFileSync(join(process.cwd(), file), join(root, file));
   }
+  symlinkSync(
+    join(process.cwd(), "scripts/eslint-rules"),
+    join(root, "scripts/eslint-rules"),
+    "dir",
+  );
   symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"));
 
   const page = [
@@ -57,6 +62,14 @@ beforeAll(() => {
   write("views/Multiline.ts", multiline("./dialog"));
   const originalAlias = 'import OriginalDialog from "@mui/material/Dialog";';
   write("views/Aliases.ts", originalAlias);
+  const editor = (bindings: string) =>
+    [
+      ["/* eslint-disable", "no-restricted-syntax -- ds: editor theme */"].join(" "),
+      `import { ${bindings} } from "@mui/material";`,
+      'export const color = "#abc";',
+    ].join("\n");
+  const editorPath = "sections/evals/components/CodeEditor.jsx";
+  write(editorPath, editor("Box"));
   git("init", "--quiet");
   git("add", "src");
   git(
@@ -80,6 +93,8 @@ beforeAll(() => {
     "views/Aliases.ts",
     `import NewDialog from "@mui/material/Dialog";\n${originalAlias}`,
   );
+
+  write(editorPath, editor("Box, Dialog"));
 
   // A conversion that reformats an old import and introduces a new one.
   git("mv", "src/views/Page.jsx", "src/views/Page.tsx");
@@ -143,7 +158,8 @@ it("reports new restricted imports but not ones already linted before a rename",
   expect(stdout).not.toMatch(/Multiline\.ts:.*Hex colour/);
   expect(stdout).toMatch(/Aliases\.ts:1:.*error.*bare MUI Dialog/);
   expect(stdout).not.toContain("Aliases.ts:2:");
-  expect(stdout).toContain("7 design-system error(s) and 1 warning(s)");
+  expect(stdout).toMatch(/CodeEditor\.jsx:2:.*error.*bare MUI Dialog/);
+  expect(stdout).toContain("8 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {
@@ -173,6 +189,9 @@ it("includes typed source files in the full design-system lint", () => {
   expect(messages("views/Preferences.tsx")).toEqual([]);
   expect(messages("views/MixedType.ts")).toEqual([]);
   expect(messages("views/MixedValue.ts")).toEqual([bareDialog]);
+  expect(messages("sections/evals/components/CodeEditor.jsx")).toEqual([
+    bareDialog,
+  ]);
 });
 
 it("counts TS and TSX opt-outs against the same budget", () => {
