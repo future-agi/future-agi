@@ -405,7 +405,11 @@ def provider_sync(
     digest = profile_digest(profile)
     document = profile_document(provider, assistant_id, profile, modality=modality)
     with transaction.atomic():
-        locked = AgentDefinition.objects.select_for_update().filter(pk=definition.pk).first()
+        locked = (
+            AgentDefinition.objects.select_for_update(of=("self",))
+            .filter(pk=definition.pk)
+            .first()
+        )
         if locked is None or not scope_matches(locked, org_id, workspace):
             raise HostedHarnessError("agent_not_found", "Agent not found", status_code=404)
         definition = locked

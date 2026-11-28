@@ -169,9 +169,11 @@ class AgentVersion(BaseModel):
         from simulate.models.agent_definition import AgentDefinition
         from simulate.services.voice_binding import lock_source, scope_matches
 
-        agent = AgentDefinition.objects.select_for_update().get(pk=self.agent_definition_id)
+        agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
+            pk=self.agent_definition_id
+        )
         versions = AgentVersion.objects.filter(agent_definition=agent)
-        siblings = list(versions.select_for_update().order_by("pk"))
+        siblings = list(versions.select_for_update(of=("self",)).order_by("pk"))
         scope = workspace or agent.workspace
         if not any(v.pk == self.pk for v in siblings) or not all(
             scope_matches(v, agent.organization_id, scope) for v in siblings
@@ -254,8 +256,12 @@ class AgentVersion(BaseModel):
         from simulate.models.agent_definition import AgentDefinition
         from simulate.services.voice_binding import lock_source, scope_matches
 
-        agent = AgentDefinition.objects.select_for_update().get(pk=self.agent_definition_id)
-        version = AgentVersion.objects.select_for_update().get(pk=self.pk, agent_definition=agent)
+        agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
+            pk=self.agent_definition_id
+        )
+        version = AgentVersion.objects.select_for_update(of=("self",)).get(
+            pk=self.pk, agent_definition=agent
+        )
         if not scope_matches(version, agent.organization_id, workspace or agent.workspace):
             raise AgentVersion.DoesNotExist
         lock_source(agent, version)

@@ -39,7 +39,7 @@ def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=Fal
     if lock_siblings:
         # Activation and the edit switch also update sibling snapshots/statuses.
         list(
-            agent.versions.select_for_update().order_by("pk").values_list("pk", flat=True)
+            agent.versions.only("pk").select_for_update(of=("self",)).order_by("pk")
         )
     version = locked_version(agent, selection)
     if version is None and selection is not CURRENT:
@@ -291,7 +291,7 @@ def lock_request_agent(request, agent_id):
     workspace = getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
     )
-    agent = AgentDefinition.objects.select_for_update().get(
+    agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
         pk=agent_id, organization=organization
     )
     if not scope_matches(agent, organization.pk, workspace):
@@ -344,7 +344,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
 @primary_required
 @transaction.atomic
 def sync_locked(version, data):
-    agent = AgentDefinition.objects.select_for_update().get(
+    agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
         pk=version.agent_definition_id
     )
     source = writer_source(agent, version.pk, workspace=agent.workspace)

@@ -241,7 +241,7 @@ class AgentDefinition(BaseModel):
         """Create a new version of this agent"""
         from .agent_version import AgentVersion
 
-        definition = AgentDefinition.objects.select_for_update().get(pk=self.pk)
+        definition = AgentDefinition.objects.select_for_update(of=("self",)).get(pk=self.pk)
         version = AgentVersion.objects.create(
             agent_definition=definition,
             organization=definition.organization,

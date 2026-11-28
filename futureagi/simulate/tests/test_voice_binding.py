@@ -335,6 +335,20 @@ def test_default_workspace_can_read_legacy_null_version(auth_client, agent, vers
     assert isinstance(resolve(agent, selection=version.pk, purpose="call_logs"), Bound)
 
 
+def test_default_workspace_can_switch_versions_with_a_legacy_sibling(
+    auth_client, agent, version, workspace
+):
+    assert workspace.is_default
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(workspace=None)
+    assert create_version(auth_client, agent).status_code == 201
+    assert agent.active_version.pk != version.pk
+
+    root = f"/simulate/agent-definitions/{agent.pk}/versions/{version.pk}/"
+    assert auth_client.post(root + "restore/", {}, format="json").status_code == 200
+    assert auth_client.post(root + "activate/", {}, format="json").status_code == 200
+    assert agent.active_version.pk == version.pk
+
+
 def test_unversioned_retell_pair_needs_its_own_target(agent):
     from simulate.services.voice_binding import Bound, Reason, Refused
 
