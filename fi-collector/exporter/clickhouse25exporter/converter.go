@@ -293,7 +293,10 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 
 	var report trajectory.UsageReport
 	sentinelNameSpans := 0
-	projectSet := make(map[string]struct{}, 1)
+	var projectSet map[string]struct{}
+	if dedupOpen {
+		projectSet = make(map[string]struct{}, 1)
+	}
 
 	rss := traces.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
@@ -330,8 +333,10 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 				// BEFORE Phase 1 replaces spans.input/output with 512B previews,
 				// because trace-level evals read traces.input/output directly.
 				curatedRoot := collectTraceWithIO(ids, row, projectID, origInput, origOutput)
-				if pid, _ := row["project_id"].(string); pid != "" {
-					projectSet[pid] = struct{}{}
+				if dedupOpen {
+					if pid, _ := row["project_id"].(string); pid != "" {
+						projectSet[pid] = struct{}{}
+					}
 				}
 
 				if dedupProject && hasSentinelNamedAttr(row) {

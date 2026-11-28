@@ -60,7 +60,10 @@ type pendingUsage struct {
 // before conversion so items can be classified for it; the event uses the
 // same string.
 func billingKeyFor(traces ptrace.Traces) string {
-	ids := distinctTraceIDs(traces)
+	return billingKeyOf(distinctTraceIDs(traces))
+}
+
+func billingKeyOf(ids [][16]byte) string {
 	if len(ids) == 1 {
 		return hex.EncodeToString(ids[0][:])
 	}
@@ -68,9 +71,10 @@ func billingKeyFor(traces ptrace.Traces) string {
 }
 
 // buildPendingUsage measures the request as dev does: raw bytes are the OTLP
-// protobuf size of the converted (normalized) traces. dedupKey is the key the
-// items were classified for (billingKeyFor before conversion).
-func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, dedupKey string) *pendingUsage {
+// protobuf size of the converted (normalized) traces and ids its distinct
+// trace ids. dedupKey is the usage event key (for a deduplicated request,
+// the key its items were classified for: billingKeyFor before conversion).
+func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, ids [][16]byte, dedupKey string) *pendingUsage {
 	result := auth.FromContext(ctx)
 	if result == nil || traces.SpanCount() == 0 {
 		return nil
@@ -80,7 +84,7 @@ func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, re
 	return &pendingUsage{
 		kind:       usageDeferred,
 		orgID:      result.OrgID,
-		traceCount: countDistinctTraces(traces),
+		traceCount: len(ids),
 		spanCount:  traces.SpanCount(),
 		rawBytes:   rawBytes,
 		dedupKey:   dedupKey,
@@ -101,7 +105,7 @@ func (s *Server) prepareUsage(ctx context.Context, traces ptrace.Traces, res tra
 	if res.batch != nil {
 		items = res.batch.Items()
 	}
-	u := s.buildPendingUsage(ctx, traces, res.usage, dedupKey)
+	u := s.buildPendingUsage(ctx, traces, res.usage, distinctTraceIDs(traces), dedupKey)
 	if u == nil {
 		return &pendingUsage{kind: usageUnbilled, items: items}
 	}
@@ -139,13 +143,53 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 }
 
 // emitUsageWithReport emits dev's legacy EmitIngestion for a request none of
-// whose spans was deduplicated.
+// whose spans was deduplicated. While the trajectory store is active and the
+// request belongs to a deduplicated project, its single-trace event_id is
+// also claimed (devPathClaim), so that a later export chunk of the same
+// trace, which carries the same event_id, is known to be a duplicate.
 func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
-	u := s.buildPendingUsage(ctx, traces, report, billingKeyFor(traces))
+	ids := distinctTraceIDs(traces)
+	u := s.buildPendingUsage(ctx, traces, report, ids, billingKeyOf(ids))
 	if u == nil {
 		return
 	}
+	if claim := s.devPathClaim(ctx, traces, u.dedupKey); claim != nil {
+		if ce, ok := s.usage.(ClaimingUsageEmitter); ok {
+			ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
+			return
+		}
+	}
 	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+}
+
+// devPathClaim returns the billed claim for a request that was not
+// deduplicated, or nil: only while the store is active, for a single-trace
+// key, for a request with a span of a dedup-enabled project, and while the
+// seen store may write Redis. Dormant traffic never gets here past Active.
+func (s *Server) devPathClaim(ctx context.Context, traces ptrace.Traces, dedupKey string) *auth.BilledClaim {
+	if !s.trajCfg.Active() || dedupKey == "" || s.trajSeen == nil {
+		return nil
+	}
+	if _, ok := s.usage.(ClaimingUsageEmitter); !ok {
+		return nil
+	}
+	if !s.anyDedupProject(traces) || !s.trajSeen.ClaimsWritable(ctx) {
+		return nil
+	}
+	w, reads, exp := trajectory.BilledClaimKeys(s.trajSeen.Now())
+	return &auth.BilledClaim{WriteKey: w, ReadKeys: reads, ExpireAt: exp}
+}
+
+// anyDedupProject reports whether a resource of traces names a project that
+// dedup is configured for.
+func (s *Server) anyDedupProject(traces ptrace.Traces) bool {
+	rss := traces.ResourceSpans()
+	for i := 0; i < rss.Len(); i++ {
+		if v, ok := rss.At(i).Resource().Attributes().Get("fi.project_id"); ok && s.trajCfg.EnabledForProject(v.AsString()) {
+			return true
+		}
+	}
+	return false
 }
 
 // storageProperties is the observe_add properties of a deferred request.

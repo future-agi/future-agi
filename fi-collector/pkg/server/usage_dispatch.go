@@ -112,7 +112,10 @@ func (s *Server) runUsageJob(job usageJob) {
 			forceRaw = sw.BillRawForced(ctx)
 		}
 		billDeduped := s.trajCfg.BillsDedupedBytes()
-		claims := job.itemsStored && s.trajSeen.ClaimsWritable(ctx)
+		// Every single-trace event claims its event_id, whether or not it
+		// has items to record: a later chunk of the same trace must find the
+		// claim even when this one stored nothing new.
+		claims := s.trajSeen.ClaimsWritable(ctx)
 		recs := make([]auth.StorageUsageRecord, len(job.usages))
 		for i, u := range job.usages {
 			recs[i] = auth.StorageUsageRecord{
@@ -121,7 +124,7 @@ func (s *Server) runUsageJob(job usageJob) {
 				AcceptedAt: u.acceptedAt,
 				Properties: storageProperties(u, job.fallback, billDeduped, forceRaw),
 			}
-			if claims && u.dedupKey != "" && len(u.items) > 0 {
+			if claims && u.dedupKey != "" {
 				w, reads, exp := trajectory.BilledClaimKeys(s.trajSeen.Now())
 				recs[i].Claim = &auth.BilledClaim{WriteKey: w, ReadKeys: reads, ExpireAt: exp}
 			}

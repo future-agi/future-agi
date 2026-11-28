@@ -582,15 +582,36 @@ func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 // trace T carries T's event_id, which the consumer drops, so the new items
 // it stored were never billed. They must not be recorded: a later trace
 // that sends them writes and bills them again. Before the fix they were
-// recorded under T's token and credited to the later trace.
+// recorded under T's token and credited to the later trace. Chunk 1 claims
+// T's event_id whatever it stored: items, nothing extractable (dev's path),
+// or nothing because its items insert failed.
 func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 	big := "Chunk two question " + strings.Repeat("c", 2000)
-	run := func(t *testing.T, chunk2Trace byte) (chunk2, later streamProps) {
+	noContent := func(sp ptrace.Span) {
+		sp.Attributes().Remove("input.value")
+		sp.Attributes().Remove("output.value")
+	}
+	run := func(t *testing.T, chunk2Trace byte, chunk1 string) (chunk2, later streamProps) {
 		e := newBillingEnv(t)
 		pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
 		h := billingHistory()
-		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xc0, 0x01, h, "r1", nil))
+		var mutate func(ptrace.Span)
+		switch chunk1 {
+		case "no content":
+			mutate = noContent
+		case "items insert failed":
+			e.ch.mu.Lock()
+			e.ch.failTrajItem = true
+			e.ch.mu.Unlock()
+		}
+		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xc0, 0x01, h, "r1", mutate))
 		pod.drainNow(context.Background())
+		if chunk1 == "items insert failed" {
+			e.ch.mu.Lock()
+			e.ch.failTrajItem = false
+			e.ch.mu.Unlock()
+			e.clock.Advance(trajectory.DefaultBreakerHold + time.Second)
+		}
 		h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": big})
 		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, chunk2Trace, 0x02, h2, "r2", nil))
 		pod.drainNow(context.Background())
@@ -603,19 +624,21 @@ func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 		}
 		_, chunk2 = entryProps(t, entries[1])
 		_, later = entryProps(t, entries[2])
-		return chunk2, later
-	}
-	t.Run("same trace: chunk 2 unbilled", func(t *testing.T) {
-		chunk2, later := run(t, 0xc0)
-		if later.NewItemBytes < int64(len(big)) {
-			t.Fatalf("the later trace must write and bill chunk 2's item again: new_item_bytes %d < %d", later.NewItemBytes, len(big))
-		}
 		if chunk2.NewItemBytes < int64(len(big)) {
 			t.Fatalf("fixture: chunk 2 must carry the big item as new (%d)", chunk2.NewItemBytes)
 		}
-	})
+		return chunk2, later
+	}
+	for _, chunk1 := range []string{"items", "no content", "items insert failed"} {
+		t.Run("same trace, chunk 1 "+chunk1, func(t *testing.T) {
+			_, later := run(t, 0xc0, chunk1)
+			if later.NewItemBytes < int64(len(big)) {
+				t.Fatalf("the later trace must write and bill chunk 2's item again: new_item_bytes %d < %d", later.NewItemBytes, len(big))
+			}
+		})
+	}
 	t.Run("control: chunk 2 its own trace", func(t *testing.T) {
-		_, later := run(t, 0xc1)
+		_, later := run(t, 0xc1, "items")
 		if later.NewItemBytes >= int64(len(big)) {
 			t.Fatalf("a billed chunk's items are credited later: new_item_bytes %d", later.NewItemBytes)
 		}

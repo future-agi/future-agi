@@ -266,25 +266,92 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		if c.xadd == nil {
 			continue
 		}
-		if err := c.xadd.Err(); err != nil {
+		// A transport failure (e.g. the dial) can leave every command
+		// without its own error, so an event counts as written only when
+		// XADD returned its entry id.
+		if err := c.xadd.Err(); err != nil || c.xadd.Val() == "" {
+			if err == nil {
+				err = execErr
+			}
+			if err == nil {
+				err = errors.New("XADD returned no entry id")
+			}
 			res[i].Err = err
 			continue
 		}
-		first := true
-		if c.claim != nil {
-			first = c.claim.Err() == nil && c.claim.Val()
-			for _, r := range c.reads {
-				if r.Err() != nil || r.Val() {
-					first = false
-				}
-			}
-		}
-		res[i].FirstBilled = first
+		res[i].FirstBilled = claimFirst(c.claim, c.reads)
 	}
 	if execErr != nil {
 		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
 	}
 	return res
+}
+
+// claimFirst reports whether a claim made in a transaction was the first for
+// its event_id. No claim: true.
+func claimFirst(claim *redis.BoolCmd, reads []*redis.BoolCmd) bool {
+	if claim == nil {
+		return true
+	}
+	if claim.Err() != nil || !claim.Val() {
+		return false
+	}
+	for _, r := range reads {
+		if r.Err() != nil || r.Val() {
+			return false
+		}
+	}
+	return true
+}
+
+// EmitIngestionClaimed is EmitIngestion for a request that was not
+// deduplicated while the trajectory store is active: the event is the one
+// EmitIngestion writes, field for field. For a storage-mode org with a
+// single-trace key the event_id is also claimed (BilledClaim) in the same
+// MULTI/EXEC as the XADD, so a later export chunk of the same trace knows it
+// is a duplicate. Events-mode orgs, empty keys and a nil claim take
+// EmitIngestion itself.
+func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
+	if u == nil {
+		return
+	}
+	if claim == nil || dedupKey == "" {
+		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if u.tracingBillingMode(ctx, orgID) != "storage" {
+		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		return
+	}
+	if payloadBytes <= 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	id := billingEventID(dedupKey)
+	pipe := u.rdb.TxPipeline()
+	for _, k := range claim.ReadKeys {
+		pipe.HExists(ctx, k, id)
+	}
+	pipe.HSetNX(ctx, claim.WriteKey, id, "1")
+	pipe.ExpireAt(ctx, claim.WriteKey, claim.ExpireAt)
+	pipe.XAdd(ctx, &redis.XAddArgs{
+		Stream: usageStreamKey,
+		MaxLen: u.maxLen,
+		Approx: true,
+		Values: map[string]any{
+			"event_id":   id,
+			"org_id":     orgID,
+			"event_type": "observe_add",
+			"timestamp":  now,
+			"amount":     strconv.FormatInt(payloadBytes, 10),
+			"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+		},
+	})
+	if _, err := pipe.Exec(ctx); err != nil {
+		u.log.Warn("usage event emit failed", "err", err)
+	}
 }
 
 // ResolveTracingBillingMode resolves the org's tracing billing mode as

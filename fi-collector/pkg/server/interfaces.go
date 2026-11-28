@@ -22,6 +22,13 @@ type StorageUsageEmitter interface {
 	EmitStorageBatch(ctx context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult
 }
 
+// ClaimingUsageEmitter is implemented by *auth.UsageEmitter: dev's
+// EmitIngestion event, with the event_id claimed for a storage-mode org
+// (auth.BilledClaim).
+type ClaimingUsageEmitter interface {
+	EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *auth.BilledClaim)
+}
+
 // BillingModeResolver resolves an org's tracing billing mode at request time
 // (implemented by *auth.UsageEmitter). known is false when the mode could
 // not be read.

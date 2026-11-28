@@ -358,3 +358,42 @@ func TestBillRawForcedReadsKey(t *testing.T) {
 		t.Fatal("key set: forced")
 	}
 }
+
+// TestEmitIngestionClaimedFieldsMatchDev: the claimed variant writes dev's
+// EmitIngestion event field for field (timestamp aside) and claims the
+// event_id for a storage-mode org; an events-mode org gets dev's
+// tracing_event and no claim.
+func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
+	u, rdb, mr := newTestEmitter(t)
+	claim := &BilledClaim{WriteKey: "traj:billed:v1:10", ReadKeys: []string{"traj:billed:v1:9"}, ExpireAt: time.Now().Add(72 * time.Hour)}
+	for _, mode := range []string{"storage", "events"} {
+		mr.FlushAll()
+		setTracingMode(t, rdb, goldenOrg, mode)
+		u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-y")
+		dev := streamFields(t, rdb)[0]
+		mr.Del(usageStreamKey)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-y", claim)
+		got := streamFields(t, rdb)
+		if len(got) != 1 {
+			t.Fatalf("%s: events %d", mode, len(got))
+		}
+		delete(dev, "timestamp")
+		delete(got[0], "timestamp")
+		if !reflect.DeepEqual(got[0], dev) {
+			t.Fatalf("%s: claimed event %v, dev %v", mode, got[0], dev)
+		}
+		claimed := rdb.HExists(context.Background(), claim.WriteKey, billingEventID("trace-y")).Val()
+		if claimed != (mode == "storage") {
+			t.Fatalf("%s: claimed=%v", mode, claimed)
+		}
+	}
+	// A storage chunk after a claimed dev-path event of the same trace is
+	// not first.
+	mr.FlushAll()
+	setTracingMode(t, rdb, goldenOrg, "storage")
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-z", claim)
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{OrgID: goldenOrg, DedupKey: "trace-z", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim}})
+	if res[0].Err != nil || res[0].FirstBilled {
+		t.Fatalf("a chunk after a claimed dev-path event must not be first: %+v", res[0])
+	}
+}
