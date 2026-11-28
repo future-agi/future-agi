@@ -6,11 +6,13 @@ const dialogSelector = (source, name) => {
   const exports = `ExportNamedDeclaration${from}[exportKind!='type']`;
   const named = (field) =>
     `:matches([${field}.name='${name}'], [${field}.value='${name}'])`;
+  // A plain export * omits default; export * as ns exposes ns.default.
+  const star = `ExportAllDeclaration${from}[exportKind!='type']`;
   const selectors = [
     `${imports} > ImportSpecifier[importKind!='type']${named("imported")}`,
     `${imports} > ImportNamespaceSpecifier`,
     `${exports} > ExportSpecifier[exportKind!='type']${named("local")}`,
-    `ExportAllDeclaration${from}[exportKind!='type']`,
+    name === "default" ? `${star}[exported]` : star,
   ];
   if (name === "default") selectors.push(`${imports} > ImportDefaultSpecifier`);
   return selectors.join(", ");

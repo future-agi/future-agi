@@ -126,6 +126,15 @@ beforeAll(() => {
       "  <ClosableDialog {...props} className={dialogClasses.root} />;",
     ].join("\n"),
   );
+  write(
+    "views/Exports.ts",
+    [
+      'export * from "@mui/material/Dialog";',
+      'export { default as Dialog } from "@mui/material/Dialog";',
+      'export * as dialogModule from "@mui/material/Dialog";',
+      'export * from "@mui/material";',
+    ].join("\n"),
+  );
   const optout = [
     "// eslint-disable-next-line",
     "no-restricted-syntax -- ds: brand",
@@ -159,7 +168,13 @@ it("reports new restricted imports but not ones already linted before a rename",
   expect(stdout).toMatch(/Aliases\.ts:1:.*error.*bare MUI Dialog/);
   expect(stdout).not.toContain("Aliases.ts:2:");
   expect(stdout).toMatch(/CodeEditor\.jsx:2:.*error.*bare MUI Dialog/);
-  expect(stdout).toContain("8 design-system error(s) and 1 warning(s)");
+  expect(stdout).not.toContain("Exports.ts:1:");
+  for (const line of [2, 3, 4]) {
+    expect(stdout).toMatch(
+      new RegExp(`Exports\\.ts:${line}:.*error.*bare MUI Dialog`),
+    );
+  }
+  expect(stdout).toContain("11 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {
