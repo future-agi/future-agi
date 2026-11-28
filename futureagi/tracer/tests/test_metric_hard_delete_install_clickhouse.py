@@ -8,7 +8,7 @@ import pytest
 
 from accounts.models.organization import Organization
 from conftest import _ch_test_native_client, _ch_test_owned_database
-from tracer.models.derived_metric import MetricErasureRequest
+from tracer.models.derived_metric import MetricErasureRequest, MetricProjectRefresh
 from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 from tracer.services.derived_metrics import erasure, schema_install
 from tracer.services.derived_metrics.publication import ClickHousePublicationStore
@@ -111,11 +111,14 @@ def test_installed_hard_delete_purges_only_its_scope(
 
 
 @pytest.mark.parametrize(
-    "condition", ["partial", "wrong_db", "unreachable", "prior_install", "writer"]
+    "condition",
+    ["partial", "wrong_db", "unreachable", "prior_install", "writer", "refresh"],
 )
 def test_uncertain_store_is_a_counted_failure(
     pre_metrics, observe_project, settings, monkeypatch, condition
 ):
+    if condition == "refresh":
+        MetricProjectRefresh.for_project(observe_project.pk)
     request = hard_delete(observe_project, "project")
     if condition == "partial":
         # A live store alone disproves absence even when ALL snapshot stores are missing.
@@ -123,12 +126,20 @@ def test_uncertain_store_is_a_counted_failure(
     elif condition == "wrong_db":
         settings.CLICKHOUSE_V2 = {"CH25_DATABASE": "other_database"}
     elif condition == "unreachable":
-        monkeypatch.setattr(pre_metrics, "execute", Mock(side_effect=ConnectionError))
+        execute = pre_metrics.execute
+
+        def interrupted(sql, *args):
+            if "FROM schema_versions" in sql:
+                raise ConnectionError
+            return execute(sql, *args)
+
+        monkeypatch.setattr(pre_metrics, "execute", interrupted)
     elif condition == "prior_install":
         pre_metrics.execute(
-            "INSERT INTO schema_versions (filename) VALUES ('028_derived_metrics.sql')"
+            "INSERT INTO schema_versions (filename, applied_by, notes) VALUES "
+            "('028_derived_metrics.sql', 'unknown', '')"
         )
-    else:
+    elif condition == "writer":
         MetricErasureRequest.objects.create(
             organization_key=request.organization_key,
             project_key=request.project_key,
@@ -140,3 +151,52 @@ def test_uncertain_store_is_a_counted_failure(
     assert request.status == "failed"
     assert request.attempt_count == request.store_payload["cleanup_failures"] == 1
     assert not request.receipts
+    if condition == "refresh":
+        assert not MetricProjectRefresh.objects.filter(project_id=request.project_key)
+        assert request.store_payload["metric_state_present"]
+    if condition == "unreachable":
+        monkeypatch.setattr(pre_metrics, "execute", execute)
+        assert erasure.sweep() == 1
+        request.refresh_from_db()
+        assert request.attempt_count == 1  # Only the interrupted claim counted.
+
+
+@pytest.mark.parametrize("remote_shape", ["absent", "partial", "offline", "ledger"])
+def test_all_configured_members_must_prove_absence(
+    pre_metrics, observe_project, monkeypatch, remote_shape
+):
+    from tracer.services.derived_metrics import erasure_install
+
+    request = hard_delete(observe_project, "project")
+    execute = pre_metrics.execute
+    members = [(1, 1, "local", 9000, 1), (2, 1, "remote", 9000, 0)]
+    monkeypatch.setenv("CH_CLUSTER_NAME", "metric_test")
+
+    def local(sql, params=None):
+        if "FROM system.clusters" in sql:
+            assert params == {"cluster": "metric_test"}
+            return members
+        return execute(sql, params)
+
+    def remote(sql, params=None):
+        if remote_shape == "offline":
+            raise ConnectionError
+        if "FROM system.tables" in sql:
+            [(database, _, names)] = execute(sql, params)
+            if remote_shape == "partial":
+                names.append("derived_metrics")
+            return [(database, str(uuid4()), names)]
+        if remote_shape == "ledger" and "FROM schema_versions" in sql:
+            return [(1,)]
+        return execute(sql, params)
+
+    connect = Mock(return_value=nullcontext(Mock(execute=remote)))
+    monkeypatch.setattr(erasure_install, "snapshot_store", connect)
+    monkeypatch.setattr(pre_metrics, "execute", local)
+    assert erasure.sweep() == int(remote_shape == "absent")
+    connect.assert_called_once_with(endpoint=("remote", 9000))
+    request.refresh_from_db()
+    if remote_shape == "absent":
+        assert request.receipts["live_metric_rows"]["replicas_checked"] == 2
+    else:
+        assert not request.receipts and request.status == "failed"

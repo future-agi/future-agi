@@ -35,7 +35,7 @@ def has_control_markers(org, project, *, using, exclude=None):
         .exclude(status="done", receipts__contains=ABSENCE_RECEIPT)
         .exclude(
             scope_kind__in=["project", "organization"],
-            store_payload__metric_state_present=False,
+            store_payload__contains={"metric_state_present": False},
             receipts={},
         )
     )
@@ -80,9 +80,8 @@ def _replicas(store, cluster):
 
 
 def absence_proof(store, request):
-    key = {"project": request.project_key, "organization": request.organization_key}.get(
-        request.scope_kind
-    )
+    targets = {"project": request.project_key, "organization": request.organization_key}
+    key = targets.get(request.scope_kind)
     if key is None or request.deletion_key != f"{request.scope_kind}:{key}":
         return None
     database = get_v2_config()["database"]
