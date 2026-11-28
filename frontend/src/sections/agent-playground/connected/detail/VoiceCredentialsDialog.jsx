@@ -29,7 +29,8 @@ export default function VoiceCredentialsDialog({ agent, onClose }) {
           enqueueSnackbar("Voice credentials saved", { variant: "success" });
           onClose();
         },
-        onError: (error) => enqueueSnackbar(errorMessage(error), { variant: "error" }),
+        onError: (error) =>
+          enqueueSnackbar(errorMessage(error), { variant: "error" }),
       },
     );
   };

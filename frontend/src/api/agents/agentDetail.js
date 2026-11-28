@@ -283,7 +283,8 @@ export function useDeleteAgent(agentId) {
 export function useEditVoiceCredentials(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body) => axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
   });
 }

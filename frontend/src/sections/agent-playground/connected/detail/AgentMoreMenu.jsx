@@ -34,7 +34,9 @@ export default function AgentMoreMenu({ agent }) {
   const canReenter =
     agent.connected &&
     agent.agentKind !== "source" &&
-    [agent.provider, agent.source].some((value) => ["vapi", "bland"].includes(value)) &&
+    [agent.provider, agent.source].some((value) =>
+      ["vapi", "bland"].includes(value),
+    ) &&
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const [reentering, setReentering] = useState(false);
   const [anchor, setAnchor] = useState(null);
@@ -111,7 +113,10 @@ export default function AgentMoreMenu({ agent }) {
         )}
       </Menu>
       {reentering && canReenter && (
-        <VoiceCredentialsDialog agent={agent} onClose={() => setReentering(false)} />
+        <VoiceCredentialsDialog
+          agent={agent}
+          onClose={() => setReentering(false)}
+        />
       )}
       <ConfirmDialog
         open={confirm}
