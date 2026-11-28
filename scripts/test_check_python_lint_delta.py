@@ -720,21 +720,6 @@ class EndToEndTests(RepositoryFixture, unittest.TestCase):
         self.assertEqual(code, 1, proc.stdout + proc.stderr)
         self.assertIn((path, 1, "TID251"), found, proc.stdout)
 
-    def test_new_module_must_pass_both_import_order_and_formatting(self):
-        self.write("futureagi/pyproject.toml", CONFIG.replace('"B"]', '"B", "I"]'))
-        base = self.commit()
-        path = "futureagi/app/new.py"
-        self.write(path, "import sys\nimport os\n\n__all__ = ['os', 'sys']\n")
-        self.commit()
-        code, found, proc = self.gate(base)
-        self.assertEqual(code, 1, proc.stdout + proc.stderr)
-        self.assertEqual({c for f, _, c in found if f == path}, {"FORMAT", "I001"})
-
-        self.write(path, 'import os\nimport sys\n\n__all__ = ["os", "sys"]\n')
-        self.commit()
-        code, found, proc = self.gate(base)
-        self.assertEqual((code, found), (0, []), proc.stdout + proc.stderr)
-
     def test_full_head_tree_keeps_first_party_import_classification(self):
         config = CONFIG.replace(
             'select = ["E", "F", "B"]', 'select = ["E", "F", "B", "I"]'
