@@ -917,6 +917,7 @@ class TestSandboxProvider:
                 SimpleNamespace(
                     organization=user.organization,
                     organization_id=user.organization_id,
+                    workspace=workspace,
                     agent_version_id=None,
                     environment_id=None,
                     payload={"agent": {"secret_refs": created_refs}},
