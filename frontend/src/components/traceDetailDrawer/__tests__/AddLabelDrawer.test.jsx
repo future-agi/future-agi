@@ -74,8 +74,8 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useEditableQueueLabels: (id) => ({
     data: id ? defaultQueueState.labels : undefined,
   }),
-  useAddLabelToQueue: () => ({ mutate: vi.fn() }),
-  useRemoveLabelFromQueue: () => ({ mutate: vi.fn() }),
+  useAddLabelToQueue: () => ({ mutateAsync: vi.fn() }),
+  useRemoveLabelFromQueue: () => ({ mutateAsync: vi.fn() }),
 }));
 
 vi.mock("src/sections/annotations/labels/create-label-drawer", () => ({

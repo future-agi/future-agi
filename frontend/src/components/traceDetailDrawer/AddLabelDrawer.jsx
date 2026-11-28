@@ -113,15 +113,20 @@ const AddLabelDrawerContent = ({
   const queueLabelIds = new Set(selectedLabels.map((label) => label.id));
   const saving = addLabelMutation.isPending || removeLabelMutation.isPending;
 
-  const handleToggle = (labelId) => {
+  const handleToggle = async (labelId) => {
     if (!queueId || saving) return;
     const mutation = queueLabelIds.has(labelId)
       ? removeLabelMutation
       : addLabelMutation;
-    mutation.mutate(
-      { queueId, labelId },
-      { onSuccess: () => onLabelsChanged?.() },
-    );
+    try {
+      await mutation.mutateAsync({ queueId, labelId });
+    } catch {
+      // The mutation hook already reports the error.
+      return;
+    }
+    // Next can unmount this drawer before the save finishes. The parent still
+    // needs to reload its labels, even when the mutation observer is gone.
+    onLabelsChanged?.();
   };
 
   const isInitialLoading =
