@@ -1732,6 +1732,88 @@ with `Retry-After` (gRPC `UNAVAILABLE`), which OpenTelemetry exporters retry. A 
     text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
 
   [[part.section]]
+  heading = "Trajectory store"
+  body = '''
+The trajectory store keeps each message and tool definition of a multi-turn
+trace once and has later spans point at it. This release ships it off: the
+trace collector refuses to start with dedup on, and every key below at its
+default renders and behaves as before. The enable steps are in
+[the CH25 migration guide](repo:futureagi/docs/CH25_MIGRATION.md#trajectory-store-rollout).
+'''
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_MODE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Any value but `off` makes this release's collector refuse to start. With dedup on, a collector writes pointer rows only while the gate key is set (`manage.py trajectory_store_gate --open`). Helm: `fiCollector.trajectory.dedupMode`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_PROJECTS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated project UUIDs deduplicated with `FI_TRAJECTORY_DEDUP_MODE=canary`; replaces the collector config's list. Helm: `fiCollector.trajectory.canaryProjects`."
+
+    [[part.section.row]]
+    keys = ["FI_BILL_DEDUPED_BYTES"]
+    default = "unset"
+    setups = ["H"]
+    text = "Storage billing of deduplicated requests. Unset bills the bytes stored after dedup whenever dedup runs; `false` is the billing kill switch (bill raw bytes while dedup keeps storing). Events-billed organisations are unaffected. Helm: `fiCollector.trajectory.billDedupedBytes`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_MAX_REUSE_AGE"]
+    default = "`24h`"
+    setups = ["H"]
+    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Lifecycle GC relies on this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS"]
+    default = { S = "`off`", "D H" = "`on`" }
+    setups = ["S", "D", "H"]
+    text = "Where the collector remembers which items are stored: `on` shares it across collector pods through Redis, `off` keeps it in the collector's memory (Standalone runs one collector and keeps it out of its small Redis). Read only while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_REDIS_TLS"]
+    default = "`false`"
+    setups = ["H"]
+    text = "Connect the trace collector to Redis over TLS (also implied by a `rediss://` address). Helm sets it, with the Redis address, when dedup is on and `redis.external.tls` is true; with dedup off a TLS Redis stays unconfigured for the collector, as before."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_STORE_READ_ENABLED"]
+    default = "unset (auto)"
+    setups = ["H"]
+    text = "Readers hydrate deduplicated spans once the 040 schema is on every probed replica. `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode`, rendered on the API, the workers and the bootstrap job."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_READ_PROBE_CLUSTER"]
+    default = "empty"
+    setups = ["H"]
+    text = "ClickHouse cluster whose every replica must have the 040 columns before readers turn on; the gate command and the canary report read the same replicas. Helm: `backend.trajectoryStore.probeCluster`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_GC_DELETES_ENABLED"]
+    default = "`false`"
+    setups = ["H"]
+    text = "Lets the daily trajectory_items GC delete. Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed. Helm: `backend.trajectoryStore.gcDeletes`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_PROJECTS"]
+    default = "empty (report off)"
+    setups = ["H"]
+    text = "Projects of the hourly trajectory canary report. Empty turns the scheduled report off; it then makes no database, Redis or HTTP call. Helm: `backend.trajectoryStore.canaryReportProjects`, else `fiCollector.trajectory.canaryProjects` while dedup is `canary`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_HEALTHZ"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]
+    default = "empty"
+    setups = ["H"]
+    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. Helm: `backend.trajectoryStore.canaryAlertWebhook`."
+
+  [[part.section]]
   heading = "Databases and storage"
   body = '''
 The Postgres and ClickHouse hosts are set by the compose files. To use a managed

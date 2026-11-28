@@ -356,6 +356,153 @@ soaked for the agreed-on window.
 
 ---
 
+## Trajectory store rollout
+
+Hosted production, one region at a time: EU (one node) first, then US (two
+replicas). US starts after EU completes S8, or after 7 days, whichever comes
+first. Each step is its own Helm revision or operator action, and each
+production step needs an explicit go from the release owner.
+
+The operator commands (all print one JSON report and exit non-zero when a
+check fails):
+
+- `python manage.py trajectory_store_preflight --snapshot <file> [--cluster <name> [--zk-table-path-prefix <prefix>]]`
+  and `--postflight <file>`: read-only checks around applying 040 (every
+  statement is a SELECT sent with `readonly=2`; with a cluster, every replica
+  is read through `clusterAllReplicas`).
+- `python manage.py trajectory_store_gate --status | --open --expect-collectors <n> [--cluster <name>] | --close`:
+  the Redis key `fi:trajectory:dedup_allowed` that lets collectors write
+  pointer rows. `--close` is the stop button: every collector writes rows
+  exactly as with dedup off within 60 s, with no deploy, and rows already
+  written keep hydrating.
+- `python manage.py trajectory_canary_report --projects <uuid,...>`: the
+  hourly report (also the `trajectory-canary-report` schedule once
+  `FI_TRAJECTORY_CANARY_PROJECTS` is set). The response to any alert it
+  raises is `trajectory_store_gate --close`.
+
+The settings, all off by default (Helm values in brackets):
+
+| Setting | Read by | Default |
+| --- | --- | --- |
+| `FI_TRAJECTORY_DEDUP_MODE` (`fiCollector.trajectory.dedupMode`) | collector | `off` |
+| `FI_TRAJECTORY_DEDUP_PROJECTS` (`fiCollector.trajectory.canaryProjects`) | collector | empty |
+| `FI_BILL_DEDUPED_BYTES` (`fiCollector.trajectory.billDedupedBytes`) | collector | unset: bill stored bytes once dedup runs; `false` bills raw |
+| `FI_TRAJECTORY_MAX_REUSE_AGE` (`fiCollector.trajectory.maxReuseAge`) | collector | `24h` |
+| `FI_TRAJECTORY_SEEN_REDIS` | collector | `on` (Standalone: `off`) |
+| `FI_REDIS_TLS` (set by Helm with dedup on over `redis.external.tls`) | collector | `false` |
+| `FI_TRAJECTORY_STORE_READ_ENABLED` (`backend.trajectoryStore.readMode`) | API, workers | unset (auto) |
+| `FI_TRAJECTORY_READ_PROBE_CLUSTER` (`backend.trajectoryStore.probeCluster`) | API, workers, gate | empty |
+| `FI_TRAJECTORY_HYDRATION_KILL` (`backend.extraEnv`) | API, workers | off |
+| `FI_TRAJECTORY_GC_DELETES_ENABLED` (`backend.trajectoryStore.gcDeletes`) | workers (GC) | off |
+| `FI_TRAJECTORY_CANARY_PROJECTS` (`backend.trajectoryStore.canaryReportProjects`) | workers (report) | empty: report off |
+| `FI_TRAJECTORY_COLLECTOR_HEALTHZ` (set by Helm with dedup on) | workers (report) | empty |
+| `FI_TRAJECTORY_CANARY_ALERT_WEBHOOK` (`backend.trajectoryStore.canaryAlertWebhook`) | workers (report) | empty: `ERROR_LOGS_WEBHOOK` |
+
+The chart refuses to render dedup on with `readMode: false`, `canary` without
+projects, and `billDedupedBytes: true` with dedup off. Keep every
+`FI_TRAJECTORY_*` and `FI_BILL_DEDUPED_BYTES` key out of automatic deploys.
+
+Until the release that removes the collector's dormant guard
+(`trajectory.Config.RequireDormant`), a collector with
+`FI_TRAJECTORY_DEDUP_MODE` other than `off` refuses to start: steps S5 and
+later need that release.
+
+**S0. Dormant store merged.** The 040 file and its update-safety rows are
+reviewed; nothing is active. Rollback: a normal rollback.
+
+**S1. Release N with every enable change, all settings at their defaults.**
+Collector dedup is off and the gate key is absent; readers probe and stay
+NOT_READY because 040 is not applied. Bake 3 days. Rollback: a normal
+rollback; nothing references 040 yet.
+
+**S1a. Pre-canary checks.**
+
+- The collector reaches Redis (TLS through `FI_REDIS_TLS` where Redis needs
+  it). The hosted Redis `maxmemory` and policy leave room for the seen store
+  next to billing streams and quota counters.
+- The ingest and backend users can SELECT `system.columns`, `system.tables`,
+  `system.parts`, `system.mutations`, `system.replicas`, `system.disks` and
+  `system.query_log`.
+- The release-N validation run is green.
+- The private retention and hard-delete code has been read and its trajectory
+  change merged; until then GC deletes stay off (S7).
+
+Rollback: nothing to undo.
+
+**S2. Freeze 040.** Its sha256 must equal the reviewed update-safety row.
+
+**S3. Apply 040.** From a one-off bootstrap pod:
+
+1. `python manage.py trajectory_store_preflight --snapshot /tmp/spans-parts.json --cluster <system.clusters name>`.
+   Every check must pass: ClickHouse 25.3 on every replica, Replicated
+   `spans` (the report prints its Keeper prefix), 040 the only pending file
+   under the printed topology, no unfinished `spans` mutation or DDL entry,
+   at least 20% free disk on every replica.
+2. `python manage.py ch25_apply_schema --replicated --cluster <name> --zk-table-path-prefix <prefix from the preflight> --files 040_trajectory_items.sql`.
+3. `python manage.py trajectory_store_preflight --postflight /tmp/spans-parts.json`:
+   exact columns on every replica, `ReplicatedReplacingMergeTree('<prefix>/{shard}/trajectory_items', '{replica}', persisted_at)`,
+   the recorded sha256 equal to the file's, no `spans` part rewritten and no
+   `spans` mutation created.
+
+Readers latch READY within 15 s; every row is still inline, so nothing is
+hydrated. Watch trace-detail p95 and 5xx for 24 h. Rollback: set
+`FI_TRAJECTORY_STORE_READ_ENABLED=false` (honoured only while
+`trajectory_items` is empty). Never drop the table or the columns.
+
+**S4. One more successful release N+1; stage the rollback floor at N**
+(previous section). After this no rollback lands on an image that cannot
+hydrate. From S5 on the read state is one-way: readers stay on while any
+`items_v1` row exists.
+
+**S5. Internal canary.**
+
+1. A Helm revision that changes only the collector:
+   `fiCollector.trajectory.dedupMode: canary`,
+   `canaryProjects: <two or three internal multi-turn projects>`,
+   `billDedupedBytes: false` (our own organisations; shadow billing). Set the
+   region's `dedup_ever` marker in the same change. Helm then also sets
+   `FI_TRAJECTORY_CANARY_PROJECTS` and `FI_TRAJECTORY_COLLECTOR_HEALTHZ` on
+   the workers, which turns the hourly canary report on.
+2. Wait until every collector pod has written its reuse contract field
+   (`trajectory_store_gate --status` lists them), then
+   `python manage.py trajectory_store_gate --open --expect-collectors <pods> --cluster <name>`.
+   It refuses unless the readers' own probe finds the complete 040 schema on
+   every replica, the read flag is not `false`, the kill switch is off, at
+   least that many collectors wrote a valid contract field in the last 75
+   minutes, and no legacy seen-store key exists.
+3. Bake 72 h with a clean canary report every hour.
+
+Rollback: `trajectory_store_gate --close` (effective within 60 s), and/or
+`dedupMode: off`. Existing `items_v1` rows keep hydrating.
+
+**S6. External canary.** Remove `billDedupedBytes: false`; with dedup on,
+storage billing then uses the stored bytes. Release N must carry the re-poll
+billing fix, the events-mode path and a passing billing reconciliation. Add
+events-billed projects first, then storage-billed projects. For 7 days the
+report's billing section must show no event storing more than it received and
+no dedup billing outside the canary organisations. Rollback:
+`billDedupedBytes: false` bills raw bytes at once while dedup keeps storing;
+`trajectory_store_gate --close` stops dedup.
+
+**S7. GC deletes.** Set `backend.trajectoryStore.gcDeletes: true`
+(`FI_TRAJECTORY_GC_DELETES_ENABLED`) once every collector pod runs the bounded
+seen store (the contract key proves it) and the private retention change is
+merged. GC deletes only while the contract key is present, no legacy seen key
+exists, the reference audit is clean, and the quiet period
+(`traj:gc:quiet_since`, 8 days) has passed, so the first delete comes at least
+8 days later. Rollback: `gcDeletes: false`, or pause the `trajectory-items-gc`
+schedule.
+
+**S8. `dedupMode: on`.** Rollback as in S5.
+
+OSS releases: the release that adds the named 040 upgrade keeps
+`FI_TRAJECTORY_DEDUP_MODE` at `off` in both compose files (Standalone also runs
+its one collector with `FI_TRAJECTORY_SEEN_REDIS=off`). Going back to the
+dormant release is safe only while no `items_v1` row exists; the compose
+default turns on no earlier than one release after the upgrade qualifies.
+
+---
+
 ## Trajectory store: the hosted rollback floor
 
 Once a region's collector has written deduplicated trajectory rows

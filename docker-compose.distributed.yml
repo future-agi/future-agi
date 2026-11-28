@@ -932,6 +932,9 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: ":9464"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise.
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:

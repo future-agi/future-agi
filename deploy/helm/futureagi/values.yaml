@@ -570,6 +570,18 @@ backend:
     accessLog: false
   # -- Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs).
   collectStatic: true
+  # Trajectory store readers and lifecycle. Rendered on every Python process (API, workers, bootstrap job), so they all read the same way; the defaults render nothing.
+  trajectoryStore:
+    # -- [FI_TRAJECTORY_STORE_READ_ENABLED] `auto` (unset: hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (honoured only while trajectory_items is empty).
+    readMode: auto
+    # -- [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only.
+    probeCluster: ""
+    # -- [FI_TRAJECTORY_GC_DELETES_ENABLED] let the daily trajectory_items GC delete (rollout step S7). Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed.
+    gcDeletes: false
+    # -- [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report. Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off.
+    canaryReportProjects: ""
+    # -- [FI_TRAJECTORY_CANARY_ALERT_WEBHOOK] Slack webhook for the canary report's alerts. Empty: the internal alerts channel (ERROR_LOGS_WEBHOOK), if set.
+    canaryAlertWebhook: ""
   service:
     # -- Service type of the API.
     type: ClusterIP
@@ -826,6 +838,16 @@ fiCollector:
   grpcMaxRecvMiB: 0
   # -- [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap.
   maxConnections: 0
+  # Trajectory store: content-addressed dedup of multi-turn traces. Everything here is off by default and then renders nothing. This release's collector refuses to start with dedup on (it ships dormant); the enable steps are in docs/CH25_MIGRATION.md ("Trajectory store rollout"). A collector with dedup on also needs the gate key (`manage.py trajectory_store_gate --open`) before it writes pointer rows. Its /healthz `trajectory` section (only while dedup is on) carries `extracted_spans`, `inline_fallback_spans`, `items_insert_failures`, `seen.redis_ops`, `seen.redis_errors`, `gate`, `go_memory_total_bytes` and `dead_letter_bytes`, which `manage.py trajectory_canary_report` reads; its logs carry the events `trajectory_items_fallback_inline`, `trajectory_dedup_inline_due_to_gate`, `trajectory_seen_redis_error` and `trajectory_dedup_gate_open`.
+  trajectory:
+    # -- [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs.
+    dedupMode: "off"
+    # -- [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used).
+    canaryProjects: ""
+    # -- [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing).
+    billDedupedBytes: ""
+    # -- [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h.
+    maxReuseAge: ""
   # -- Resources of each collector pod.
   resources:
     requests: { cpu: 100m, memory: 128Mi }

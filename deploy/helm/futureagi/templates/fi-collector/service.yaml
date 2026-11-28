@@ -37,3 +37,25 @@ spec:
 ---
 {{ include "futureagi.pdb" (dict "root" . "component" "fi-collector" "name" (include "futureagi.component" $ctx) "pdb" $c.pdb) }}
 {{- end }}
+{{- if ne (include "futureagi.trajectory.mode" .) "off" }}
+---
+# Every collector pod's admin listener, for the trajectory canary report's
+# /healthz reads (FI_TRAJECTORY_COLLECTOR_HEALTHZ). Headless: its name
+# resolves to each ready pod. Rendered only while trajectory dedup is on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "futureagi.trajectory.healthzService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: admin
+      port: {{ include "futureagi.collector.adminPort" . }}
+      targetPort: admin
+      protocol: TCP
+{{- end }}
