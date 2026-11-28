@@ -1609,10 +1609,11 @@ class TestAcceptInvitationEdgeCases:
 @pytest.mark.integration
 @pytest.mark.api
 class TestInitiatePasswordResetSSO:
-    """SSO guard for POST /accounts/password-reset-initiate/."""
+    """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
-    def test_sso_user_rejected(self, api_client, user, db):
-        """Password reset is rejected for SSO-enabled organization users."""
+    def test_sso_user_gets_the_standard_response(self, api_client, user, db):
+        """No reset for an SSO organization's user, but no distinct answer
+        either: the standard response, and no email."""
         from saml2_auth.models import SAMLMetadataModel
 
         SAMLMetadataModel.objects.create(
@@ -1621,13 +1622,15 @@ class TestInitiatePasswordResetSSO:
             relay_state="test-saml-relay",
         )
 
-        response = api_client.post(
-            "/accounts/password-reset-initiate/",
-            {"email": user.email},
-            format="json",
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "sso" in response.json()["message"].lower()
+        with patch("accounts.views.signup.email_helper") as mail:
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert "sso" not in str(response.json()).lower()
+        mail.assert_not_called()
 
 
 OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
