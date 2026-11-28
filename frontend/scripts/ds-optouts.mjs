@@ -86,7 +86,14 @@ for (const file of walk(srcRoot)) {
   const rel = path.relative(srcRoot, file).split(path.sep).join("/");
   const wrapper = dialogWrappers.some((glob) => path.matchesGlob(`src/${rel}`, glob));
   // Read actual comments so multiline rule lists count, but examples in strings don't.
-  const { comments } = tsParser.parse(source, { filePath: file, jsx: true, comment: true, loc: true });
+  const { comments } = tsParser.parse(source, {
+    filePath: file,
+    jsx: true,
+    comment: true,
+    loc: true,
+    // The parser also runs scope analysis, which reads node ranges.
+    range: true,
+  });
   for (const comment of comments) {
     const text = comment.value.trim();
     const where = `src/${rel}:${comment.loc.start.line}`;
