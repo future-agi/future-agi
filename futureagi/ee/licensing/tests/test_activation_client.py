@@ -26,11 +26,13 @@ from ee.licensing.activation_client import (
 def reset_token_cache():
     import ee.licensing.activation_client as mod
 
+    # The failing-first baseline has a token cache but no failure cache.
+    failure_state = getattr(mod, "_failure_state", {})
     mod._cached_token = None
-    mod._failure_state["last"] = None
+    failure_state["last"] = None
     yield
     mod._cached_token = None
-    mod._failure_state["last"] = None
+    failure_state["last"] = None
 
 
 class TestServiceToken:
