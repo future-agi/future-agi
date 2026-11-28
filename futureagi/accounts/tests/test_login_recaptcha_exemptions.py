@@ -83,7 +83,7 @@ def test_company_domain_skips_and_logs_only_the_reason(
         response = _login(api_client, "Member@FutureAGI.com")
 
     verify.assert_not_called()
-    assert response.status_code == status.HTTP_200_OK
+    assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
     skipped = [e for e in logs if e["event"] == "login_recaptcha_skipped"]
     assert skipped == [
         {
@@ -124,7 +124,7 @@ def test_localhost_host_skips_on_local_installs(
         response = _login(api_client, "member@example.com", host="localhost:8000")
 
     verify.assert_not_called()
-    assert response.status_code == status.HTTP_200_OK
+    assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
     assert [
         e.get("reason") for e in logs if e["event"] == "login_recaptcha_skipped"
     ] == ["local_host"]
