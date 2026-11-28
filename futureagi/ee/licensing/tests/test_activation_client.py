@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -20,6 +21,7 @@ from ee.licensing.activation_client import (
     invalidate_token,
     stream_managed_service,
 )
+from ee.usage.services import gateway_llm_client as gateway
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +49,7 @@ class TestServiceToken:
         )
         assert token.is_expired is False
 
-    def test_expired_within_refresh_margin(self):
+    def test_usable_within_refresh_margin(self):
         token = ServiceToken(
             access_token="tok_123",
             gateway_url="https://gateway.futureagi.com",
@@ -56,7 +58,8 @@ class TestServiceToken:
             allowed_models=[],
             scope="enterprise",
         )
-        assert token.is_expired is True
+        assert token.is_expired is False
+        assert token.refresh_due is True
 
     def test_expired_past_expiry(self):
         token = ServiceToken(
@@ -154,6 +157,19 @@ def activation(settings):
     ):
         clock.monotonic.return_value = 100.0
         yield post, clock
+
+
+@pytest.fixture(params=["sync", "async"])
+def gateway_factory(request, settings, monkeypatch):
+    settings.AGENTCC_INTERNAL_API_KEY = ""
+    if request.param == "sync":
+        factory, cache, constructor = gateway.get_gateway_client, "_client", "OpenAI"
+    else:
+        factory = gateway.get_async_gateway_client
+        cache, constructor = "_async_client", "AsyncOpenAI"
+    monkeypatch.setattr(gateway, cache, None)
+    with patch(f"openai.{constructor}", side_effect=SimpleNamespace):
+        yield factory
 
 
 class TestActivationBackoff:
@@ -266,6 +282,60 @@ class TestActivationBackoff:
         assert get_service_token() is token
         clock.time.return_value += 10
         clock.monotonic.return_value += 10
+        assert get_service_token() is None
+        assert post.call_count == 2
+
+    def test_gateway_uses_token_until_expiry_during_backoff(
+        self, activation, gateway_factory
+    ):
+        post, clock = activation
+        clock.time.return_value = 1000
+        post.return_value = httpx.Response(
+            200, json={"access_token": "original", "expires_in": 360}
+        )
+        client = gateway_factory()
+        assert client.api_key == "original"
+
+        clock.time.return_value += 350
+        clock.monotonic.return_value += 350
+        post.return_value = httpx.Response(503)
+        assert gateway_factory() is client
+        assert post.call_count == 2
+
+        clock.time.return_value += 9
+        clock.monotonic.return_value += 9
+        assert gateway_factory(force_new=True).api_key == "original"
+        clock.time.return_value += 1
+        clock.monotonic.return_value += 1
+        with pytest.raises(ManagedServiceError) as exc:
+            gateway_factory()
+        assert exc.value.code == "ACTIVATION_FAILED"
+        assert post.call_count == 2
+
+    def test_gateway_replaces_client_when_expired_token_is_renewed(
+        self, activation, gateway_factory
+    ):
+        post, clock = activation
+        clock.time.return_value = 1000
+        post.return_value = httpx.Response(
+            200, json={"access_token": "original", "expires_in": 360}
+        )
+        assert gateway_factory().api_key == "original"
+        clock.time.return_value += 360
+        clock.monotonic.return_value += 360
+        post.return_value = httpx.Response(200, json={"access_token": "renewed"})
+        assert gateway_factory().api_key == "renewed"
+        assert post.call_count == 2
+
+    @pytest.mark.parametrize("status", [401, 403, 429])
+    def test_refused_refresh_does_not_reuse_cached_token(self, activation, status):
+        post, _ = activation
+        post.return_value = httpx.Response(
+            200, json={"access_token": "original", "expires_in": 240}
+        )
+        assert get_service_token() is not None
+        post.return_value = httpx.Response(status)
+        assert get_service_token() is None
         assert get_service_token() is None
         assert post.call_count == 2
 

@@ -60,8 +60,12 @@ class ServiceToken:
     scope: str
 
     @property
-    def is_expired(self) -> bool:
+    def refresh_due(self) -> bool:
         return time.time() >= self.expires_at - REFRESH_MARGIN_SECONDS
+
+    @property
+    def is_expired(self) -> bool:
+        return time.time() >= self.expires_at
 
 
 @dataclass(frozen=True)
@@ -91,20 +95,21 @@ def get_activation_url() -> str:
 def get_service_token() -> ServiceToken | None:
     global _cached_token
 
-    if _cached_token and not _cached_token.is_expired:
+    if _cached_token and not _cached_token.refresh_due:
         return _cached_token
 
     with _lock:
-        if _cached_token and not _cached_token.is_expired:
+        if _cached_token and not _cached_token.refresh_due:
             return _cached_token
 
-        token = _activate()
-        # Refresh starts early. A failed refresh can use the old token until
-        # its actual expiry, but never send an expired token during backoff.
-        if token is None and _cached_token and time.time() < _cached_token.expires_at:
-            return _cached_token
-        _cached_token = token
-        return token
+        _cached_token = _activate()
+        return _cached_token
+
+
+def _unexpired_cached_token() -> ServiceToken | None:
+    if _cached_token and not _cached_token.is_expired:
+        return _cached_token
+    return None
 
 
 def invalidate_token() -> None:
@@ -140,7 +145,7 @@ def _activate() -> ServiceToken | None:
         _failure_state["last"] = None
         previous = None
     if previous and time.monotonic() < previous.retry_at:
-        return None
+        return _unexpired_cached_token()
 
     try:
         import httpx
@@ -155,7 +160,7 @@ def _activate() -> ServiceToken | None:
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
-        return None
+        return _unexpired_cached_token()
 
     retry_after = None
     status = None
@@ -184,6 +189,9 @@ def _activate() -> ServiceToken | None:
     logger.error(
         "activation_failed", status_code=status, detail=detail, retry_after=delay
     )
+    # A transient outage need not interrupt a still-valid token. A refusal must.
+    if status is None or status >= 500:
+        return _unexpired_cached_token()
     return None
 
 

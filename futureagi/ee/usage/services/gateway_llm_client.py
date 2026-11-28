@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
@@ -67,19 +67,24 @@ def _get_ee_service_token():
         return None
 
 
+def _can_reuse_client(client, base_url: str, api_key: str, mode: str) -> bool:
+    if mode != "ee":
+        return True
+    # The SDK client keeps the credentials and URL it was constructed with.
+    if not api_key or client.api_key != api_key:
+        return False
+    return str(client.base_url).rstrip("/") == f"{base_url.rstrip('/')}/v1"
+
+
 def get_gateway_client(force_new: bool = False):
     global _client
 
-    mode = _deployment_mode()
+    base_url, api_key, mode = _resolve_gateway_config()
     if _client is not None and not force_new:
-        if mode != "ee":
-            return _client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
+        if _can_reuse_client(_client, base_url, api_key, mode):
             return _client
         _client = None
 
-    base_url, api_key, mode = _resolve_gateway_config()
     if not api_key:
         if mode == "ee":
             raise ManagedServiceError(
@@ -141,7 +146,7 @@ def call_llm(
     temperature: float = 0.7,
     max_tokens: int = 8100,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     mode = _deployment_mode()
     client = get_gateway_client()
 
@@ -179,7 +184,7 @@ def _call_litellm(
     temperature: float,
     max_tokens: int,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     try:
         import litellm
 
@@ -201,16 +206,12 @@ def _call_litellm(
 def get_async_gateway_client(force_new: bool = False):
     global _async_client
 
-    mode = _deployment_mode()
+    base_url, api_key, mode = _resolve_gateway_config()
     if _async_client is not None and not force_new:
-        if mode != "ee":
-            return _async_client
-        token = _get_ee_service_token()
-        if token and not token.is_expired:
+        if _can_reuse_client(_async_client, base_url, api_key, mode):
             return _async_client
         _async_client = None
 
-    base_url, api_key, mode = _resolve_gateway_config()
     if not api_key:
         if mode == "ee":
             raise ManagedServiceError(
@@ -254,7 +255,7 @@ async def acall_llm(
     temperature: float = 0.7,
     max_tokens: int = 8100,
     **kwargs,
-) -> Optional[str]:
+) -> str | None:
     mode = _deployment_mode()
     client = get_async_gateway_client()
 
