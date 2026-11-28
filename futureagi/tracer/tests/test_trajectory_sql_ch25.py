@@ -684,18 +684,12 @@ def test_evidence_identity_chars_items_v1_equal_inline(ch):
 
 def test_evidence_identity_charges_stored_attributes_of_compacted_spans(ch):
     """``_cost_parts`` takes a promoted value back out of ``extra_bytes``; on
-    a compacted span the identity query adds it first, so what is charged
-    for its attributes is the stored ``attributes_extra`` (the same bytes an
-    inline copy of the row stores), never 0."""
+    a compacted span the identity query adds it first, so its attributes
+    are charged like those of an inline copy of the same stored row (whose
+    ``attributes_extra`` holds no promoted copy), never 0."""
     from ee.agenthub.insights.evidence import _cost_parts
 
     _database, _http, native = ch
-    stored = dict(
-        native.execute(
-            "SELECT id, length(attributes_extra) FROM spans WHERE project_id = %(p)s",
-            {"p": COMPACT},
-        )
-    )
     compact = _evidence_identity(native, COMPACT)
     inline = _evidence_identity(native, INLINE)
     promoted = 0
@@ -703,9 +697,16 @@ def test_evidence_identity_charges_stored_attributes_of_compacted_spans(ch):
         _fixed, columns, _status, sizes = _cost_parts(row)
         _ifixed, inline_columns, _istatus, inline_sizes = _cost_parts(inline[span_id])
         # columns = [input, (value), output, (value), extra, attrs, events, metadata]
-        assert columns[-4] == inline_columns[-4] == stored[span_id], span_id
+        assert columns[-4] == inline_columns[-4], span_id
         assert sizes["attributes"] == inline_sizes["attributes"], span_id
-        promoted += row["input_value_chars"] > 0 or row["output_value_chars"] > 0
+        stored = SPANS[span_id]["attributes_extra"]
+        if SPANS[span_id].get("payload_encoding") == "items_v1" and "input.value" in (
+            stored.get(trajectory_hydration.SENTINEL_PROMOTED_INPUT_KEY),
+            stored.get(trajectory_hydration.SENTINEL_PROMOTED_OUTPUT_KEY),
+        ):
+            assert row["extra_bytes"] > inline[span_id]["extra_bytes"], span_id
+            assert columns[-4] > 0, span_id
+            promoted += 1
     assert promoted > 0, "no compacted span carries a promoted value"
 
 
