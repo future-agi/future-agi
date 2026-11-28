@@ -417,6 +417,47 @@ class TestArchivedQueueLabels:
         key = "label_id" if read == "detail" else "id"
         assert [str(label[key]) for label in entry["labels"]] == [str(star_label.id)]
 
+    def test_settings_round_trip_preserves_archived_membership(
+        self, auth_client, observe_project, star_label, thumbs_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        created = auth_client.post(
+            f"{queues_url}get-or-create-default/",
+            {"project_id": str(observe_project.pk)},
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.data
+        queue_id = created.data["result"]["queue"]["id"]
+        detail_url = f"{queues_url}{queue_id}/"
+        AnnotationQueueLabel.objects.create(queue_id=queue_id, label=star_label)
+        membership = AnnotationQueueLabel.objects.create(
+            queue_id=queue_id, label=thumbs_label, required=True, order=7
+        )
+        thumbs_label.delete()
+
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        label_ids = [str(label["label_id"]) for label in detail.data["labels"]]
+        assert label_ids == [str(star_label.pk)]
+        updated = auth_client.patch(
+            detail_url,
+            {"description": "New description", "label_ids": label_ids},
+            format="json",
+        )
+        assert updated.status_code == status.HTTP_200_OK, updated.data
+        assert updated.data["description"] == "New description"
+
+        restored = auth_client.post(f"{LABEL_URL}{thumbs_label.pk}/restore/")
+        assert restored.status_code == status.HTTP_200_OK, restored.data
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        labels = {str(label["label_id"]): label for label in detail.data["labels"]}
+        assert set(labels) == {str(star_label.pk), str(thumbs_label.pk)}
+        restored_label = labels[str(thumbs_label.pk)]
+        assert restored_label["id"] == str(membership.pk)
+        assert restored_label["required"] is True
+        assert restored_label["order"] == 7
+
     def test_stale_save_skips_archived_but_reports_unknown_labels(
         self, auth_client, observation_span, star_label, thumbs_label
     ):
