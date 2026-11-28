@@ -6,23 +6,31 @@ from django.db.models import Q
 
 from tracer.models.derived_metric import (
     DerivedMetric,
+    DerivedMetricRun,
+    MetricAttemptBatch,
+    MetricAttemptLedgerChunk,
+    MetricCompactionRange,
     MetricErasureRequest,
+    MetricGenerationPin,
     MetricProjectRefresh,
+    MetricReadManifest,
     MetricRefreshAttempt,
     MetricStateConflict,
 )
 from tracer.services.clickhouse.v2 import get_v2_config
 from tracer.services.derived_metrics import schema_install
 from tracer.services.derived_metrics.snapshots import snapshot_store
+from tracer.services.derived_metrics.storage import SCHEMA_FILES, TABLES
 
-NAMES = (*schema_install.TABLES, "derived_metrics")
-FILES = schema_install.FILES[2:]  # The two earlier files are shared prerequisites.
+# The proof covers every object the snapshot purge and the live-row purge touch.
+NAMES = tuple(dict.fromkeys((*schema_install.TABLES, "derived_metrics", *TABLES)))
+# 009/011 are shared prerequisites, not evidence of a Metrics install.
+FILES = tuple(dict.fromkeys((*schema_install.FILES[2:], *SCHEMA_FILES)))
 ABSENCE_RECEIPT = {"live_metric_rows": {"never_installed": 1}}
 
 
 def has_control_markers(org, project, *, using, exclude=None):
     """Check roots, not their FK-dependent versions, runs, batches and pins."""
-    scope = {"project_id": project} if project else {"project__organization_id": org}
     metrics = DerivedMetric._base_manager.using(using).filter(organization_id=org)
     jobs = MetricErasureRequest.objects.using(using).filter(organization_key=org)
     if project:
@@ -39,27 +47,66 @@ def has_control_markers(org, project, *, using, exclude=None):
             receipts={},
         )
     )
+    if project:
+        refresh_filter = {"project_id": project}
+        run_filter = {"definition__metric__project_id": project}
+        manifest_filter = {"project_id": project}
+        pin_filter = {"project_id": project}
+        attempt_filter = {"project_id": project}
+        ledger_filter = {"attempt__project_id": project}
+        batch_filter = {"attempt__project_id": project}
+        range_filter = {"attempt__project_id": project}
+    else:
+        refresh_filter = {"project__organization_id": org}
+        run_filter = {"definition__metric__organization_id": org}
+        manifest_filter = {"project__organization_id": org}
+        pin_filter = {"project__organization_id": org}
+        attempt_filter = {"project__organization_id": org}
+        ledger_filter = {"attempt__project__organization_id": org}
+        batch_filter = {"attempt__project__organization_id": org}
+        range_filter = {"attempt__project__organization_id": org}
     return (
         metrics.exists()
-        or MetricProjectRefresh.objects.using(using).filter(**scope).exists()
-        or MetricRefreshAttempt.objects.using(using).filter(**scope).exists()
+        or MetricProjectRefresh.objects.using(using).filter(**refresh_filter).exists()
+        or DerivedMetricRun.objects.using(using).filter(**run_filter).exists()
+        or MetricReadManifest.objects.using(using).filter(**manifest_filter).exists()
+        or MetricGenerationPin.objects.using(using).filter(**pin_filter).exists()
+        or MetricRefreshAttempt.objects.using(using).filter(**attempt_filter).exists()
+        or MetricAttemptLedgerChunk.objects.using(using).filter(**ledger_filter).exists()
+        or MetricAttemptBatch.objects.using(using).filter(**batch_filter).exists()
+        or MetricCompactionRange.objects.using(using).filter(**range_filter).exists()
         or jobs.exists()
     )
 
 
 def _inventory(store, database):
-    [(actual, server, names)] = store.execute(
-        "SELECT currentDatabase(), toString(serverUUID()), groupArray(name) "
-        "FROM system.tables WHERE database = %(database)s AND name IN %(names)s",
-        {"database": database, "names": (*NAMES, "spans")},
-    )
+    [(actual,)] = store.execute("SELECT currentDatabase()")
+    [(server,)] = store.execute("SELECT toString(serverUUID())")
     if actual != database:
         raise MetricStateConflict("erasure database does not match its target")
-    present = set(names) & set(NAMES)
+    names = {
+        row[0]
+        for row in store.execute(
+            "SELECT name FROM system.tables "
+            "WHERE database = %(database)s AND name IN %(names)s",
+            {"database": database, "names": NAMES},
+        )
+    }
+    present = names & set(NAMES)
     if present == set(NAMES):
         return server, True
-    if present or set(names) != {"spans"}:
+    if present:
         raise MetricStateConflict("metric catalog is incomplete")
+    spans = {
+        row[0]
+        for row in store.execute(
+            "SELECT name FROM system.tables "
+            "WHERE database = %(database)s AND name = 'spans'",
+            {"database": database},
+        )
+    }
+    if spans != {"spans"}:
+        raise MetricStateConflict("base catalog visibility is unproven")
     # An empty access-filtered catalog, or a dropped install, is not absence.
     if store.execute("CHECK GRANT SHOW TABLES ON *") != [(1,)]:
         raise MetricStateConflict("metric catalog visibility is unproven")
@@ -90,9 +137,10 @@ def absence_proof(store, request):
     replicas = _replicas(store, cluster)
     servers = {local}
     if not replicas:
-        if os.environ.get("CH_CLUSTER_NAME") or store.execute(
-            "SELECT 1 FROM system.clusters WHERE NOT is_local LIMIT 1"
-        ):
+        # A configured cluster must be enumerable. The pinned default name with
+        # no members is the single-node deployment; stock server configs list
+        # unrelated sample clusters, so their members are not evidence here.
+        if os.environ.get("CH_CLUSTER_NAME"):
             raise MetricStateConflict("metric erasure topology is unknown")
     else:
         if sum(row[4] for row in replicas) != 1:

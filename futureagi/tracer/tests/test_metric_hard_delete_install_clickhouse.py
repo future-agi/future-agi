@@ -112,7 +112,16 @@ def test_installed_hard_delete_purges_only_its_scope(
 
 @pytest.mark.parametrize(
     "condition",
-    ["partial", "wrong_db", "unreachable", "prior_install", "writer", "refresh"],
+    [
+        "partial",
+        "partial_retired_parts",
+        "partial_list_facts",
+        "wrong_db",
+        "unreachable",
+        "prior_install",
+        "writer",
+        "refresh",
+    ],
 )
 def test_uncertain_store_is_a_counted_failure(
     pre_metrics, observe_project, settings, monkeypatch, condition
@@ -123,6 +132,10 @@ def test_uncertain_store_is_a_counted_failure(
     if condition == "partial":
         # A live store alone disproves absence even when ALL snapshot stores are missing.
         apply_files(pre_metrics.client, "031_metric_field_values.sql")
+    elif condition == "partial_retired_parts":
+        apply_files(pre_metrics.client, "035_metric_bucket_retired_parts.sql")
+    elif condition == "partial_list_facts":
+        apply_files(pre_metrics.client, "036_list_current_root_facts.sql")
     elif condition == "wrong_db":
         settings.CLICKHOUSE_V2 = {"CH25_DATABASE": "other_database"}
     elif condition == "unreachable":
@@ -181,11 +194,13 @@ def test_all_configured_members_must_prove_absence(
     def remote(sql, params=None):
         if remote_shape == "offline":
             raise ConnectionError
+        if "serverUUID()" in sql:
+            return [(str(uuid4()),)]
         if "FROM system.tables" in sql:
-            [(database, _, names)] = execute(sql, params)
+            names = [row[0] for row in execute(sql, params)]
             if remote_shape == "partial":
                 names.append("derived_metrics")
-            return [(database, str(uuid4()), names)]
+            return [(name,) for name in names]
         if remote_shape == "ledger" and "FROM schema_versions" in sql:
             return [(1,)]
         return execute(sql, params)
@@ -200,3 +215,24 @@ def test_all_configured_members_must_prove_absence(
         assert request.receipts["live_metric_rows"]["replicas_checked"] == 2
     else:
         assert not request.receipts and request.status == "failed"
+
+
+def test_absence_proof_covers_both_purge_paths_without_native_delete(
+    pre_metrics, observe_project, monkeypatch
+):
+    request = hard_delete(observe_project, "project")
+    execute = pre_metrics.execute
+    statements = []
+
+    def observed(sql, params=None):
+        statements.append(sql)
+        return execute(sql, params)
+
+    monkeypatch.setattr(pre_metrics, "execute", observed)
+    assert erasure.sweep() == 1
+    request.refresh_from_db()
+    assert request.status == "done"
+    assert not any("ALTER TABLE" in sql for sql in statements)
+    assert not any(
+        "FROM derived_metric_" in sql or "FROM metric_" in sql for sql in statements
+    )
