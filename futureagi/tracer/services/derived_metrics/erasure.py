@@ -547,8 +547,11 @@ def _hard_delete_waits_for_install(store, request):
     from tracer.services.derived_metrics import schema_install
 
     if (
-        request.scope_kind not in {"organization", "project"}
+        request.scope_kind
+        not in {"organization", "project", "metric", "version", "run"}
         or not request.deletion_key
+        or not request.deletion_key.startswith(f"{request.scope_kind}:")
+        or request.store_payload.get("cleanup_failures", 0)
     ):
         return False
     database = get_v2_config()["database"]
