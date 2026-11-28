@@ -6,11 +6,14 @@
 // This check fails when:
 //   - an opt-out has no `-- ds: <reason>`, or a reason outside ALLOWED_REASONS;
 //   - a file turns the rule off for the whole file and isn't in WHOLE_FILE_EXCEPTIONS;
+//   - a directive disables the Dialog rule outside the shared wrappers;
 //   - the number of opt-outs grows past MAX_DS_OPTOUTS.
 // Lower MAX_DS_OPTOUTS (and trim WHOLE_FILE_EXCEPTIONS) when you remove opt-outs.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import tsParser from "@typescript-eslint/parser";
+import dialogWrappers from "./eslint-rules/dialog-wrappers.cjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(__dirname, "..", "src");
@@ -51,9 +54,9 @@ export const WHOLE_FILE_EXCEPTIONS = [
 
 export const MAX_DS_OPTOUTS = 81;
 
-const RULE = "no-restricted-syntax";
-const DISABLE =
-  /eslint-disable(-next-line|-line)?\s+([^*\n]*?)(?:\s*\*\/|\s*$)/;
+const STYLE_RULE = "no-restricted-syntax";
+const DIALOG_RULE = "ds-no-bare-dialog";
+const DISABLE = /^eslint-disable(-next-line|-line)?(?:\s+([\s\S]*))?$/;
 
 const walk = (dir) =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -78,13 +81,24 @@ const problems = [];
 let optouts = 0;
 
 for (const file of walk(srcRoot)) {
-  const rel = path.relative(srcRoot, file);
-  const lines = fs.readFileSync(file, "utf8").split("\n");
-  lines.forEach((line, i) => {
-    const match = line.match(DISABLE);
-    if (!match || !match[2].includes(RULE)) return;
-    const [, kind, rest] = match;
-    const where = `src/${rel}:${i + 1}`;
+  const source = fs.readFileSync(file, "utf8");
+  if (!source.includes("eslint-disable")) continue;
+  const rel = path.relative(srcRoot, file).split(path.sep).join("/");
+  const wrapper = dialogWrappers.some((glob) => path.matchesGlob(`src/${rel}`, glob));
+  // Read actual comments so multiline rule lists count, but examples in strings don't.
+  const { comments } = tsParser.parse(source, { filePath: file, jsx: true, comment: true, loc: true });
+  for (const comment of comments) {
+    const match = comment.value.trim().match(DISABLE);
+    if (!match) continue;
+    const [, kind, rest = ""] = match;
+    if (!kind && comment.type !== "Block") continue;
+    const ruleList = rest.split(/(?:^|\s)--+(?:\s|$)/, 1)[0];
+    const rules = ruleList.split(",").map((s) => s.trim()).filter(Boolean);
+    const where = `src/${rel}:${comment.loc.start.line}`;
+    if (!wrapper && (!rules.length || rules.includes(DIALOG_RULE))) {
+      problems.push(`${where}  cannot disable ${DIALOG_RULE} outside a shared dialog wrapper`);
+    }
+    if (!rules.includes(STYLE_RULE)) continue;
     const reason = reasonOf(rest);
     if (!kind) {
       if (!WHOLE_FILE_EXCEPTIONS.includes(rel)) {
@@ -92,7 +106,7 @@ for (const file of walk(srcRoot)) {
           `${where}  turns the design-system rules off for the whole file; opt out per line instead`,
         );
       }
-      return;
+      continue;
     }
     optouts += 1;
     if (!reason) {
@@ -104,7 +118,7 @@ for (const file of walk(srcRoot)) {
         `${where}  "${reason}" isn't an allowed reason (${Object.keys(ALLOWED_REASONS).join(", ")})`,
       );
     }
-  });
+  }
 }
 
 if (optouts > MAX_DS_OPTOUTS) {

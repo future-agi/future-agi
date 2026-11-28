@@ -226,3 +226,26 @@ it("counts TS and TSX opt-outs against the same budget", () => {
   expect(status, stderr).toBe(0);
   expect(stdout).toContain("2 opt-out(s)");
 });
+
+it("rejects Dialog disables outside shared wrappers, even in colour exceptions", () => {
+  const rule = "ds-no-bare-dialog";
+  const dialog = 'import Dialog from "@mui/material/Dialog";';
+  const files = {
+    "views/Disabled.tsx": `/* eslint-disable ${rule} */\n${dialog}`,
+    "views/Blanket.jsx": `// eslint-disable-next-line\n${dialog}`,
+    "sections/project/TagEditor.jsx":
+      `/* eslint-disable no-restricted-syntax,\n  ${rule} -- ds: brand */\n${dialog}`,
+    "components/ModalWrapper/Shared.jsx": `/* eslint-disable ${rule} */\n${dialog}`,
+  };
+  try {
+    for (const [file, text] of Object.entries(files)) write(file, text);
+    const { status, stdout, stderr } = run(process.execPath, "scripts/ds-optouts.mjs");
+    expect(status, stderr).toBe(1);
+    for (const file of ["views/Disabled.tsx", "views/Blanket.jsx", "sections/project/TagEditor.jsx"]) {
+      expect(stdout).toContain(`src/${file}:1  cannot disable ${rule}`);
+    }
+    expect(stdout).toContain("2 opt-out(s), limit 81, 3 problem(s)");
+  } finally {
+    for (const file of Object.keys(files)) rmSync(join(root, "src", file), { force: true });
+  }
+});

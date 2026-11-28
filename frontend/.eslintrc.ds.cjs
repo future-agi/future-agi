@@ -113,10 +113,7 @@ module.exports = {
     },
     {
       // The shared dialogs are built on MUI Dialog. Style checks still apply.
-      files: [
-        "src/components/custom-dialog/**",
-        "src/components/ModalWrapper/**",
-      ],
+      files: require("./scripts/eslint-rules/dialog-wrappers.cjs"),
       rules: {
         "no-restricted-imports": "off",
         "ds-no-bare-dialog": "off",
