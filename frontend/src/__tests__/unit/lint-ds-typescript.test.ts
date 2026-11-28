@@ -56,7 +56,8 @@ beforeAll(() => {
   write("views/Fields.ts", `${dialog}\n${fields}`);
   const preview =
     'export const Preview = () => <Dialog open aria-label="Account preferences" />;';
-  write("views/Preview.stories.tsx", `${dialog}\n${preview}`);
+  write("views/Aperçu.stories.tsx", `${dialog}\n${preview}`);
+  write("views/Déjà.ts", `${dialog}\nexport const existing = Dialog;`);
   const multiline = (source: string) =>
     `import {\n  Dialog,\n} from "${source}";\nexport const color = "#abc";`;
   write("views/Multiline.ts", multiline("./dialog"));
@@ -71,6 +72,7 @@ beforeAll(() => {
   const editorPath = "sections/evals/components/CodeEditor.jsx";
   write(editorPath, editor("Box"));
   git("init", "--quiet");
+  git("config", "core.quotePath", "true");
   git("add", "src");
   git(
     "-c",
@@ -86,7 +88,9 @@ beforeAll(() => {
   const reformatted = dialog.slice(0, -1);
   git("mv", "src/views/Fields.ts", "src/views/Fields.tsx");
   write("views/Fields.tsx", `${reformatted}\n${fields.replace("<T>", "<T,>")}`);
-  git("mv", "src/views/Preview.stories.tsx", "src/views/Preview.tsx");
+  git("mv", "src/views/Aperçu.stories.tsx", "src/views/Aperçu.tsx");
+  git("mv", "src/views/Déjà.ts", "src/views/Archivé.ts");
+  write("views/Couleur-écran.ts", 'export const color = "#abc";');
   // The import source changes, but the specifier and color lines do not.
   write("views/Multiline.ts", multiline("@mui/material"));
   write(
@@ -158,7 +162,9 @@ it("reports new restricted imports but not ones already linted before a rename",
   expect(stdout).toMatch(/Page\.tsx:.*error.*bare MUI Dialog/);
   expect(stdout).toMatch(/Other\.jsx:.*error.*bare MUI Dialog/);
   expect(stdout).not.toContain("Fields.tsx:");
-  expect(stdout).toMatch(/Preview\.tsx:.*error.*bare MUI Dialog/);
+  expect(stdout).toMatch(/Aperçu\.tsx:.*error.*bare MUI Dialog/);
+  expect(stdout).not.toContain("Archivé.ts:");
+  expect(stdout).toMatch(/Couleur-écran\.ts:1:.*error.*Hex colour/);
   expect(stdout).toMatch(/colors\.ts:.*error.*\[DS\] Hex colour/);
   expect(stdout).toMatch(/Other\.jsx:.*warning.*EmptyLayout/);
   expect(stdout).not.toContain("MixedType.ts:");
@@ -174,7 +180,7 @@ it("reports new restricted imports but not ones already linted before a rename",
       new RegExp(`Exports\\.ts:${line}:.*error.*bare MUI Dialog`),
     );
   }
-  expect(stdout).toContain("11 design-system error(s) and 1 warning(s)");
+  expect(stdout).toContain("12 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {

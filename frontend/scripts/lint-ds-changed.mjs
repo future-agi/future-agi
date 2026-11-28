@@ -60,12 +60,19 @@ const resolveMergeBase = () => {
 
 const repoRoot = git("rev-parse", "--show-toplevel");
 
-// Added line numbers per file, from a zero-context diff.
+// Read paths from Git's NUL-delimited raw records. The patches follow in
+// the same order; only their hunk ranges (not their quoted paths) matter.
 const addedLines = (mergeBase) => {
   const diff = git(
     "diff",
+    "--raw",
+    "--patch",
+    "-z",
     "-U0",
     "--diff-filter=AMR",
+    "--find-renames",
+    "--no-relative",
+    "--no-ext-diff",
     "--no-color",
     mergeBase,
     "--",
@@ -76,27 +83,34 @@ const addedLines = (mergeBase) => {
     "src/*.tsx",
   );
   const byFile = new Map();
-  let basePath = null;
-  let current = null;
-  for (const line of diff.split("\n")) {
-    // Exact renames have no ---/+++ headers or added lines.
-    if (line.startsWith("rename from ")) {
-      basePath = line.slice("rename from ".length);
-    } else if (line.startsWith("--- ")) {
-      basePath = line.startsWith("--- a/") ? line.slice(6) : null;
-    } else if (line.startsWith("+++ b/") || line.startsWith("rename to ")) {
-      const file = line.startsWith("+++ b/")
-        ? line.slice(6)
-        : line.slice("rename to ".length);
-      current = { basePath, lines: new Set() };
-      byFile.set(path.resolve(repoRoot, file), current);
-    } else if (current && line.startsWith("@@")) {
+  if (!diff) return byFile;
+  const boundary = diff.indexOf("\0\0");
+  if (boundary < 0) throw new Error("Missing patch after Git raw records");
+  const raw = diff.slice(0, boundary).split("\0");
+  for (let i = 0; i < raw.length; ) {
+    const status = raw[i++].split(" ").at(-1);
+    const original = raw[i++];
+    const file = status.startsWith("R") ? raw[i++] : original;
+    byFile.set(path.resolve(repoRoot, file), {
+      basePath: status === "A" ? null : original,
+      lines: new Set(),
+    });
+  }
+
+  const files = byFile.values();
+  let current;
+  for (const line of diff.slice(boundary + 2).split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      current = files.next().value;
+      if (!current) throw new Error("Unexpected extra file in Git patch");
+    } else if (line.startsWith("@@")) {
       const [, start, count = "1"] = line.match(/\+(\d+)(?:,(\d+))?/);
       for (let n = 0; n < Number(count); n += 1) {
         current.lines.add(Number(start) + n);
       }
     }
   }
+  if (!files.next().done) throw new Error("Missing file in Git patch");
   return byFile;
 };
 
