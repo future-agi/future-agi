@@ -1444,3 +1444,43 @@ class TestActorRoutesRefuseACodingAgent:
         assert coder.status_code == 403, coder.content
         assert coder.json()["code"] == "coding_agent_route_refused"
         assert hidden not in coder.content.decode()
+
+
+JOBS = "/simulate/api/harness-jobs"
+
+
+class TestGenericJobReadOfAVerifyRun:
+    """The generic job read gives a verify run as its counts only, as the
+    environment's verify read does; a coding agent key does not find it."""
+
+    def test_a_person_reads_only_the_counts(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 200, read.content
+        body = read.json()
+        assert set(body) == VERIFY_FIELDS
+        text = json.dumps(body)
+        for hidden in _suite_keys(environment):
+            assert hidden not in text
+
+    def test_a_coding_agent_key_does_not_find_it(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 404
+
+    def test_an_ordinary_run_reads_as_before(self, api_client, environment, keys):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{run.id}/")
+
+        assert read.status_code == 200, read.content
+        assert read.json()["job"]["job_id"] == str(run.id)

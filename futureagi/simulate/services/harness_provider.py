@@ -2048,7 +2048,17 @@ class HostedHarnessProvider:
         return Response(body)
 
     def retrieve(self, request, pk) -> Response:
+        from simulate.selectors.held_back import coding_agent_key, verify_result
+
         job = self._job(request, pk)
+        if job is not None and job.verify_of_id is not None:
+            # A verify run reads as its counts only, as the environment's verify read
+            # gives them; a coding agent key does not read it at all.
+            if coding_agent_key(request) is None:
+                counts = Response(verify_result(job))
+                counts.counts_only = True
+                return counts
+            job = None
         if job is None:
             return Response(
                 {"detail": "Hosted harness job not found"},
