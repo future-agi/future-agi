@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable
 from uuid import UUID
 
+from django.conf import settings
 from django.core.signing import BadSignature, Signer
 from minio.error import S3Error
 
@@ -19,17 +20,23 @@ logger = logging.getLogger(__name__)
 _PREFIX = "harness-conversations/pending-stops/"
 
 
+def _stop_key(
+    conversation_id: UUID | str, provider_ref: str, *, signing_key: str | None = None
+) -> str:
+    signer = Signer(key=signing_key, salt=_PREFIX)
+    return _PREFIX + signer.sign_object([str(conversation_id), provider_ref])
+
+
 def stop_detached_sandbox(
     conversation_id: UUID,
     provider_ref: str,
     *,
     delete_now: Callable[[], bool] | None = None,
 ) -> None:
-    """Retain the immutable target until deletion or an accepted stop workflow."""
+    """Retain the immutable target until the provider confirms it is gone."""
     from simulate.tasks.harness_nudges import schedule_sandbox_stop
 
-    target = Signer(salt=_PREFIX).sign_object([str(conversation_id), provider_ref])
-    key = _PREFIX + target
+    key = _stop_key(conversation_id, provider_ref)
     recorded = False
     try:
         client = get_storage_client()
@@ -40,16 +47,22 @@ def stop_detached_sandbox(
         # The provider or scheduler can still take the sandbox off our hands.
         logger.exception("Could not retain a pending sandbox stop")
 
-    if delete_now is None or not delete_now():
-        try:
-            schedule_sandbox_stop(conversation_id, provider_ref)
-        except Exception:
-            if not recorded:
-                raise  # No durable owner; do not report a successful handoff.
-            logger.exception("Pending sandbox stop will be dispatched by the sweep")
-            return
-    if recorded:
-        _remove_stop(key)
+    if delete_now is not None and delete_now():
+        if recorded:
+            _remove_stop(key)
+        return
+    try:
+        schedule_sandbox_stop(conversation_id, provider_ref)
+    except Exception:
+        if not recorded:
+            raise  # No durable owner; do not report a successful handoff.
+        logger.exception("Pending sandbox stop will be dispatched by the sweep")
+
+
+def clear_completed_sandbox_stop(conversation_id: str, provider_ref: str) -> None:
+    # Clear names signed before a key rotation too: the sweep accepts them.
+    for signing_key in (None, *settings.SECRET_KEY_FALLBACKS):
+        _remove_stop(_stop_key(conversation_id, provider_ref, signing_key=signing_key))
 
 
 def _remove_stop(key: str) -> None:
@@ -57,7 +70,7 @@ def _remove_stop(key: str) -> None:
         get_storage_client().remove_object(UPLOAD_BUCKET_NAME, key)
     except Exception:
         # Repeating a stop by the same sandbox ID is safe.
-        logger.exception("Could not clear a completed sandbox stop handoff")
+        logger.exception("Could not clear a completed sandbox stop")
 
 
 def retry_pending_sandbox_stops() -> None:
@@ -82,8 +95,6 @@ def retry_pending_sandbox_stops() -> None:
                 schedule_sandbox_stop(conversation_id, provider_ref)
             except Exception:
                 logger.exception("Could not redispatch pending sandbox stop")
-                continue
-            _remove_stop(key)
     except S3Error as exc:
         if exc.code != "NoSuchBucket":
             raise

@@ -788,8 +788,9 @@ class TestSettleAndForget:
 
     @patch("simulate.tasks.harness_nudges.schedule_sandbox_stop")
     def test_a_late_start_does_not_replace_the_next_claim(
-        self, retry, starting_sandbox, cases, user, scheduled
+        self, retry, starting_sandbox, cases, user, scheduled, settings
     ):
+        from simulate.services.chat_sandbox_cleanup import retry_pending_sandbox_stops
         from simulate.tasks.harness_nudges import stop_harness_nudge_sandbox
 
         conversation = _start(cases, user)
@@ -808,15 +809,24 @@ class TestSettleAndForget:
         args = [str(conversation.id), ref]
         with pytest.raises(RuntimeError, match="did not confirm"):
             stop_harness_nudge_sandbox._original_func(*args)
+        # An accepted stop is still pending. It can also outlive a signing key.
+        settings.SECRET_KEY_FALLBACKS = [settings.SECRET_KEY]
+        settings.SECRET_KEY = "new-test-signing-key"
+        retry_pending_sandbox_stops()
+        assert retry.call_count == 2
+        retry.assert_called_with(*args)
         assert stop_harness_nudge_sandbox._original_func(*args) == "stopped"
+        retry_pending_sandbox_stops()
+        assert retry.call_count == 2
         lease.refresh_from_db()
         assert lease.state == "active"
         assert lease.provider_ref == f"sandbox-{conversation.id}"
         assert [call.args[0] for call in provider.get.call_args_list] == [ref] * 3
 
+    @pytest.mark.parametrize("already_gone", [False, True])
     @patch("simulate.tasks.evidence_drafts.close_old_connections", new=lambda: None)
     def test_sweep_retries_a_rejected_stop_without_expiring_the_next_start(
-        self, starting_sandbox, cases, user, scheduled
+        self, starting_sandbox, cases, user, scheduled, already_gone
     ):
         from simulate.tasks.evidence_drafts import sweep_stale_evidence_drafts
         from simulate.tasks.harness_nudges import stop_harness_nudge_sandbox
@@ -837,11 +847,15 @@ class TestSettleAndForget:
 
         provider = starting_sandbox
         provider.create.side_effect = replace_during_create
-        provider.delete.side_effect = [False, False, True]
+        provider.delete.return_value = False
+        attempts = 1 + stop_harness_nudge_sandbox._metadata["max_retries"]
+        sweep = sweep_stale_evidence_drafts._original_func
+        idle = {"timed_out": 0, "forgotten": 0}
+        unavailable = RuntimeError("dispatch unavailable")
         with patch.object(
             stop_harness_nudge_sandbox,
             "apply_async",
-            side_effect=[RuntimeError("dispatch unavailable")] * 2 + [object()],
+            side_effect=[unavailable, unavailable, object(), object()],
         ) as dispatch:
             lease = HostedHarnessGateway().ensure_conversation_runtime(
                 conversation.job, conversation=conversation, endpoint_base_url=BASE_URL
@@ -861,21 +875,28 @@ class TestSettleAndForget:
                 ttl_seconds=600,
             )
             assert capability is not None
-            # The first sweep is rejected too. The next hands off the old ID;
-            # after acceptance there is nothing for the following sweep to submit.
-            for _ in range(3):
-                assert sweep_stale_evidence_drafts._original_func() == {
-                    "timed_out": 0,
-                    "forgotten": 0,
-                }
+            assert sweep() == idle  # Dispatch still unavailable.
+            assert sweep() == idle  # Workflow accepted.
             args = [str(conversation.id), old_ref]
-            dispatched = [call.kwargs["args"] for call in dispatch.call_args_list]
-            assert dispatched == [args] * 3
-            with pytest.raises(RuntimeError, match="did not confirm"):
-                stop_harness_nudge_sandbox._original_func(*args)
-            assert stop_harness_nudge_sandbox._original_func(*args) == "stopped"
+            assert [c.kwargs["args"] for c in dispatch.call_args_list] == [args] * 3
+            for _ in range(attempts):
+                with pytest.raises(RuntimeError, match="did not confirm"):
+                    stop_harness_nudge_sandbox._original_func(*args)
 
-        assert [call.args[0] for call in provider.get.call_args_list] == [old_ref] * 3
+            # After the accepted workflow exhausts its attempts, the next sweep
+            # must start another stop for the same sandbox, not the replacement.
+            assert sweep() == idle
+            assert [c.kwargs["args"] for c in dispatch.call_args_list] == [args] * 4
+            if already_gone:
+                provider.get.side_effect = SandboxNotFoundError("already gone")
+            else:
+                provider.delete.return_value = True
+            assert stop_harness_nudge_sandbox._original_func(*args) == "stopped"
+            assert sweep() == idle
+            assert dispatch.call_count == 4
+
+        refs = [call.args[0] for call in provider.get.call_args_list]
+        assert refs == [old_ref] * (attempts + 2)
         lease.refresh_from_db()
         assert (lease.state, lease.provider_ref) == ("starting", "sandbox-successor")
         assert _command(conversation).state == "queued"
