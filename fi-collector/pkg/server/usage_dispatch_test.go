@@ -712,10 +712,11 @@ func TestOverRedisBudgetKeepsClaimsAndPodLocalReuse(t *testing.T) {
 	}
 }
 
-// TestUsageStatsCountJobs: the /healthz ingest section reports the usage
-// queue and what the usage jobs did: events written, events not written
-// (their items stay unrecorded) and events whose event_id was already
-// claimed (a later chunk of the same trace).
+// TestUsageStatsCountJobs: while the store is active the /healthz ingest
+// section reports the usage queue and what the usage jobs did: events
+// written, events not written (their items stay unrecorded) and events whose
+// event_id was already claimed (a later chunk of the same trace). A dormant
+// collector's section is unchanged.
 func TestUsageStatsCountJobs(t *testing.T) {
 	e := newBillingEnv(t)
 	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
@@ -725,7 +726,14 @@ func TestUsageStatsCountJobs(t *testing.T) {
 	h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": "chunk two"})
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x02, h2, "r2", nil))
 	pod.drainNow(context.Background())
-	st := pod.IngestStats().Usage
+	if dormant := e.pod(t, &recordingTrajUsage{}, trajectory.Config{}.Normalize()); dormant.IngestStats().Usage != nil {
+		t.Fatal("a dormant collector's /healthz must not carry the usage section")
+	}
+	stp := pod.IngestStats().Usage
+	if stp == nil {
+		t.Fatal("an active store's /healthz must carry the usage section")
+	}
+	st := *stp
 	if st.Jobs != 2 || st.Records != 2 || st.RecordsNotFirst != 1 || st.RecordsFailed != 0 {
 		t.Fatalf("usage stats %+v, want 2 jobs, 2 records, 1 not first, 0 failed", st)
 	}
