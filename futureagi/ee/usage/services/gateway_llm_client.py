@@ -12,15 +12,11 @@ from ee.licensing.activation_client import ManagedServiceError
 
 logger = structlog.get_logger(__name__)
 
-
-@dataclass(frozen=True, repr=False)
-class _GatewayClient:
-    config: tuple[str, str, str]
-    client: Any
-
-
-_client: _GatewayClient | None = None
-_async_client: _GatewayClient | None = None
+# Keep the original config alongside the SDK client: the SDK normalizes URLs.
+# The managed mock probe runs the factory without importing this module.
+_ClientEntry = tuple[tuple[str, str, str], Any]
+_client: _ClientEntry | None = None
+_async_client: _ClientEntry | None = None
 
 
 def _get_setting(name: str, default: str = "") -> str:
@@ -79,8 +75,8 @@ def get_gateway_client(force_new: bool = False):
 
     config = _resolve_gateway_config()
     cached = _client
-    if cached is not None and cached.config == config and not force_new:
-        return cached.client
+    if cached is not None and cached[0] == config and not force_new:
+        return cached[1]
     _client = None
     base_url, api_key, mode = config
 
@@ -101,7 +97,7 @@ def get_gateway_client(force_new: bool = False):
             timeout=300.0,
             max_retries=2,
         )
-        _client = _GatewayClient(config, client)
+        _client = (config, client)
         logger.info("gateway_client_ready", base_url=base_url, mode=mode)
         return client
     except ImportError as exc:
@@ -208,8 +204,8 @@ def get_async_gateway_client(force_new: bool = False):
 
     config = _resolve_gateway_config()
     cached = _async_client
-    if cached is not None and cached.config == config and not force_new:
-        return cached.client
+    if cached is not None and cached[0] == config and not force_new:
+        return cached[1]
     _async_client = None
     base_url, api_key, mode = config
 
@@ -230,7 +226,7 @@ def get_async_gateway_client(force_new: bool = False):
             timeout=300.0,
             max_retries=2,
         )
-        _async_client = _GatewayClient(config, client)
+        _async_client = (config, client)
         logger.info("async_gateway_client_ready", base_url=base_url, mode=mode)
         return client
     except ImportError as exc:
