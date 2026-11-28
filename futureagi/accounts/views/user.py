@@ -1,11 +1,13 @@
 # views.py
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 import structlog
-from django.contrib.auth.hashers import check_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -64,6 +66,18 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _placeholder_login_hash():
+    # A usable hash: check_password returns early for an unusable one.
+    return make_password(get_random_string(32))
+
+
+def _check_unknown_account_password(password):
+    """Hash the submitted password for an address with no account, as a real
+    check would, so both cases do the same work."""
+    check_password(password, _placeholder_login_hash())
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -129,10 +143,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 )
 
             try:
-                # Query without is_active filter so we can distinguish
-                # "user not found" from "account deactivated".
+                # Query without an is_active filter: a deactivated account is
+                # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
+                _check_unknown_account_password(validated_data["password"])
                 failed_attempts += 1
                 cache.set(
                     attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
@@ -161,25 +176,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                         "remaining_attempts": remaining_attempts,
                     }
                 )
-
-            if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
-                return self._gm.bad_request(
-                    {
-                        "error": "Account deactivated",
-                        "error_code": "LOGIN_ACCOUNT_DEACTIVATED",
-                        "message": "Your account has been deactivated. Please contact your organization admin.",
-                    }
-                )
-
-            try:
-                user.update_config(remember_me=remember_me)
-            except Exception:
-                logger.exception("login_config_save_failed", email=email)
 
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
@@ -212,6 +208,28 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                         "remaining_attempts": remaining_attempts,
                     }
                 )
+
+            # The account state is reported, and settings saved, only after the
+            # password has been verified, so every account answers a wrong
+            # password the same way.
+            if not user.is_active:
+                logger.warning(
+                    "login_deactivated_user",
+                    email=email,
+                    user_id=str(user.id),
+                )
+                return self._gm.bad_request(
+                    {
+                        "error": "Account deactivated",
+                        "error_code": "LOGIN_ACCOUNT_DEACTIVATED",
+                        "message": "Your account has been deactivated. Please contact your organization admin.",
+                    }
+                )
+
+            try:
+                user.update_config(remember_me=remember_me)
+            except Exception:
+                logger.exception("login_config_save_failed", email=email)
 
             # --- 2FA check ---
             if user.has_2fa_enabled:

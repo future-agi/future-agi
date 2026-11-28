@@ -484,9 +484,10 @@ def initiate_password_reset(request):
                 if SAMLMetadataModel.objects.filter(
                     organization=user.organization, deleted=False
                 ).exists():
-                    return _gm.bad_request(
-                        "Single sign-on (SSO) is enabled for your organization. Please log in using your organization's SSO provider."
-                    )
+                    # Accounts that sign in through their organization's SSO
+                    # have no password to reset. They get the same response
+                    # as any other address, and no email is sent.
+                    raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
                 track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
