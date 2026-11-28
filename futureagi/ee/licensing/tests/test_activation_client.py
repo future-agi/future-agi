@@ -161,8 +161,12 @@ def gateway_factory(request, settings, monkeypatch):
     else:
         factory = gateway.get_async_gateway_client
         cache, constructor = "_async_client", "AsyncOpenAI"
+
+    def sdk_client(*, base_url, **kwargs):
+        return SimpleNamespace(base_url=httpx.URL(f"{base_url}/"), **kwargs)
+
     monkeypatch.setattr(gateway, cache, None)
-    with patch(f"openai.{constructor}", side_effect=SimpleNamespace):
+    with patch(f"openai.{constructor}", side_effect=sdk_client):
         yield factory
 
 
@@ -342,7 +346,7 @@ class TestActivationBackoff:
         )
         client = gateway_factory()
         assert client.api_key == "original"
-        assert client.base_url == f"{old_url}/v1"
+        assert str(client.base_url) == f"{old_url}/v1/"
         first_request = post.call_args
 
         if change == "key":
@@ -376,6 +380,22 @@ class TestActivationBackoff:
         assert gateway_factory().api_key == "original"
         settings.EE_LICENSE_KEY = ""
         assert gateway_factory() is None
+        post.assert_called_once()
+
+    def test_gateway_reuses_client_when_sdk_normalizes_url(
+        self, activation, gateway_factory
+    ):
+        post, _ = activation
+        post.return_value = httpx.Response(
+            200,
+            json={
+                "access_token": "original",
+                "gateway_url": "https://gw.example.invalid:443",
+            },
+        )
+        client = gateway_factory()
+        assert str(client.base_url) == "https://gw.example.invalid/v1/"
+        assert gateway_factory() is client
         post.assert_called_once()
 
     def test_gateway_replaces_client_when_expired_token_is_renewed(

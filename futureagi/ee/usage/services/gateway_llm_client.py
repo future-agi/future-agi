@@ -12,8 +12,15 @@ from ee.licensing.activation_client import ManagedServiceError
 
 logger = structlog.get_logger(__name__)
 
-_client = None
-_async_client = None
+
+@dataclass(frozen=True, repr=False)
+class _GatewayClient:
+    config: tuple[str, str, str]
+    client: Any
+
+
+_client: _GatewayClient | None = None
+_async_client: _GatewayClient | None = None
 
 
 def _get_setting(name: str, default: str = "") -> str:
@@ -67,21 +74,15 @@ def _get_ee_service_token():
         return None
 
 
-def _can_reuse_client(client, base_url: str, api_key: str) -> bool:
-    # The SDK client keeps the credentials and URL it was constructed with.
-    if not api_key or client.api_key != api_key:
-        return False
-    return str(client.base_url).rstrip("/") == f"{base_url.rstrip('/')}/v1"
-
-
 def get_gateway_client(force_new: bool = False):
     global _client
 
-    base_url, api_key, mode = _resolve_gateway_config()
-    if _client is not None and not force_new:
-        if _can_reuse_client(_client, base_url, api_key):
-            return _client
-        _client = None
+    config = _resolve_gateway_config()
+    cached = _client
+    if cached is not None and cached.config == config and not force_new:
+        return cached.client
+    _client = None
+    base_url, api_key, mode = config
 
     if not api_key:
         if mode == "ee":
@@ -94,14 +95,15 @@ def get_gateway_client(force_new: bool = False):
     try:
         from openai import OpenAI
 
-        _client = OpenAI(
+        client = OpenAI(
             api_key=api_key,
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,
         )
+        _client = _GatewayClient(config, client)
         logger.info("gateway_client_ready", base_url=base_url, mode=mode)
-        return _client
+        return client
     except ImportError as exc:
         if mode == "ee":
             raise ManagedServiceError(
@@ -204,11 +206,12 @@ def _call_litellm(
 def get_async_gateway_client(force_new: bool = False):
     global _async_client
 
-    base_url, api_key, mode = _resolve_gateway_config()
-    if _async_client is not None and not force_new:
-        if _can_reuse_client(_async_client, base_url, api_key):
-            return _async_client
-        _async_client = None
+    config = _resolve_gateway_config()
+    cached = _async_client
+    if cached is not None and cached.config == config and not force_new:
+        return cached.client
+    _async_client = None
+    base_url, api_key, mode = config
 
     if not api_key:
         if mode == "ee":
@@ -221,14 +224,15 @@ def get_async_gateway_client(force_new: bool = False):
     try:
         from openai import AsyncOpenAI
 
-        _async_client = AsyncOpenAI(
+        client = AsyncOpenAI(
             api_key=api_key,
             base_url=f"{base_url.rstrip('/')}/v1",
             timeout=300.0,
             max_retries=2,
         )
+        _async_client = _GatewayClient(config, client)
         logger.info("async_gateway_client_ready", base_url=base_url, mode=mode)
-        return _async_client
+        return client
     except ImportError as exc:
         if mode == "ee":
             raise ManagedServiceError(
