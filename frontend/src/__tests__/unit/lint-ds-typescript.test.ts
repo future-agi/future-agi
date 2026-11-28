@@ -141,6 +141,25 @@ beforeAll(() => {
       'export * from "@mui/material";',
     ].join("\n"),
   );
+  write(
+    "views/LazyDialog.tsx",
+    [
+      'import { lazy } from "react";',
+      'export const Popup = lazy(() => import("@mui/material/Dialog"));',
+      'export const Named = lazy(() => import("@mui/material").then(m => ({ default: m.Dialog })));',
+      'export async function load() { const { default: Dialog } = await import("@mui/material/Dialog"); return Dialog; }',
+    ].join("\n"),
+  );
+  write(
+    "views/DialogHelpers.ts",
+    [
+      'export type Props = import("@mui/material/Dialog").DialogProps;',
+      'export type Component = typeof import("@mui/material").Dialog;',
+      'export const classes = import("@mui/material/Dialog").then(({ dialogClasses }) => dialogClasses);',
+      'export const button = import("@mui/material").then(m => m.Button);',
+      'export async function root() { const mod = await import("@mui/material/Dialog"); return mod.dialogClasses.root; }',
+    ].join("\n"),
+  );
   const optout = [
     "// eslint-disable-next-line",
     "no-restricted-syntax -- ds: brand",
@@ -183,7 +202,11 @@ it("reports new restricted imports but not ones already linted before a rename",
     );
   }
   expect(stdout).toMatch(/Panel\.jsx:1:.*error.*instead of CardHeader/);
-  expect(stdout).toContain("13 design-system error(s) and 1 warning(s)");
+  for (const line of [2, 3, 4]) {
+    expect(stdout).toMatch(new RegExp(`LazyDialog\\.tsx:${line}:.*error.*bare MUI Dialog`));
+  }
+  expect(stdout).not.toContain("DialogHelpers.ts:");
+  expect(stdout).toContain("16 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {
@@ -213,6 +236,8 @@ it("includes typed source files in the full design-system lint", () => {
   expect(messages("views/Preferences.tsx")).toEqual([]);
   expect(messages("views/MixedType.ts")).toEqual([]);
   expect(messages("views/MixedValue.ts")).toEqual([bareDialog]);
+  expect(messages("views/LazyDialog.tsx")).toEqual([bareDialog, bareDialog, bareDialog]);
+  expect(messages("views/DialogHelpers.ts")).toEqual([]);
   expect(messages("sections/evals/components/CodeEditor.jsx")).toEqual([
     bareDialog,
   ]);
