@@ -445,7 +445,7 @@ class OTelContextMiddleware:
     def _get_client_ip(self, request: HttpRequest) -> str | None:
         """Get client IP, handling proxies."""
         if trusted_proxies_configured():
-            return resolve_client_ip(request)[0]
+            return str(resolve_client_ip(request)[0])
         x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
         if x_forwarded:
             return x_forwarded.split(",")[0].strip()

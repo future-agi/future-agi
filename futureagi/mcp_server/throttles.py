@@ -56,7 +56,7 @@ def client_ident(request: Request) -> str:
     # With AUTH_TRUSTED_PROXY_CIDRS set, the shared resolver reads
     # X-Forwarded-For through the listed proxies only.
     if trusted_proxies_configured():
-        return get_client_ip(request)[0]
+        return str(get_client_ip(request)[0])
     # DRF trusts the full X-Forwarded-For header when NUM_PROXIES is unset.
     # Use forwarded addresses only when deployment config explicitly declares
     # the trusted proxy depth; otherwise callers could choose their identity.

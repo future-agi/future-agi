@@ -104,7 +104,7 @@ def _address(value):
 
 @lru_cache(maxsize=32)
 def _trusted_networks(values):
-    networks = []
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     for value in values:
         if not value.strip():
             continue
