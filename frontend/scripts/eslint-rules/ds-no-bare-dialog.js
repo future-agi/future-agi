@@ -1,27 +1,21 @@
-// Match the component binding: a value import such as Button can share a
-// declaration with a type-only Dialog. Style opt-outs don't apply to this rule.
-const dialogSelector = (source, name) => {
-  const from = `[source.value='${source}']`;
-  const imports = `ImportDeclaration${from}[importKind!='type']`;
-  const exports = `ExportNamedDeclaration${from}[exportKind!='type']`;
-  const named = (field) =>
-    `:matches([${field}.name='${name}'], [${field}.value='${name}'])`;
-  // A plain export * omits default; export * as ns exposes ns.default.
-  const star = `ExportAllDeclaration${from}[exportKind!='type']`;
-  const selectors = [
-    `${imports} > ImportSpecifier[importKind!='type']${named("imported")}`,
-    `${imports} > ImportNamespaceSpecifier`,
-    `${exports} > ExportSpecifier[exportKind!='type']${named("local")}`,
-    name === "default" ? `${star}[exported]` : star,
-  ];
-  if (name === "default") selectors.push(`${imports} > ImportDefaultSpecifier`);
-  return selectors.join(", ");
-};
+// Vite and tsconfig resolve ~package to node_modules/package.
+const packageSource = ({ source }) =>
+  typeof source?.value === "string" ? source.value.replace(/^~/, "") : null;
 
 const componentName = (source) => {
   if (source === "@mui/material/Dialog") return "default";
   if (source === "@mui/material") return "Dialog";
   return null;
+};
+
+// Style opt-outs don't apply to this rule. Match component bindings, not the
+// whole declaration: a value import can share a declaration with a type import.
+const exposesComponent = (spec, name) => {
+  if (spec.importKind === "type" || spec.exportKind === "type") return false;
+  if (spec.type === "ImportNamespaceSpecifier") return true;
+  if (spec.type === "ImportDefaultSpecifier") return name === "default";
+  const binding = spec.imported ?? spec.local;
+  return (binding.name ?? binding.value) === name;
 };
 
 const propertyName = (key, computed) =>
@@ -85,20 +79,29 @@ module.exports = {
     },
   },
   create(context) {
-    const restrict = (source, name) => ({
-      [dialogSelector(source, name)]: (node) =>
-        context.report({ node, messageId: "bare", data: { source } }),
-    });
+    const report = (node, source) => context.report({ node, messageId: "bare", data: { source } });
     return {
-      ...restrict("@mui/material", "Dialog"),
-      ...restrict("@mui/material/Dialog", "default"),
+      "ImportDeclaration, ExportNamedDeclaration"(node) {
+        const source = packageSource(node);
+        const name = componentName(source);
+        if (!name || node.importKind === "type" || node.exportKind === "type") return;
+        for (const spec of node.specifiers) {
+          if (exposesComponent(spec, name)) report(spec, source);
+        }
+      },
+      ExportAllDeclaration(node) {
+        const source = packageSource(node);
+        const name = componentName(source);
+        // A plain export * omits default; export * as ns exposes ns.default.
+        if (name && node.exportKind !== "type" && (name !== "default" || node.exported)) {
+          report(node, source);
+        }
+      },
       // TypeScript's import(...) type queries are TSImportType, not ImportExpression.
       ImportExpression(node) {
-        const source = node.source.value;
+        const source = packageSource(node);
         const name = componentName(source);
-        if (name && suppliesComponent(context, node, name)) {
-          context.report({ node, messageId: "bare", data: { source } });
-        }
+        if (name && suppliesComponent(context, node, name)) report(node, source);
       },
     };
   },

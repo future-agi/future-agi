@@ -142,6 +142,17 @@ beforeAll(() => {
     ].join("\n"),
   );
   write(
+    "views/PackageAlias.tsx",
+    [
+      'import { lazy } from "react";',
+      'import DirectDialog from "~@mui/material/Dialog";',
+      'import { Dialog as BarrelDialog } from "~@mui/material";',
+      'import { dialogClasses } from "~@mui/material/Dialog";',
+      'export type { DialogProps } from "~@mui/material/Dialog";',
+      'export const Lazy = lazy(() => import("~@mui/material/Dialog"));',
+    ].join("\n"),
+  );
+  write(
     "views/LazyDialog.tsx",
     [
       'import { lazy } from "react";',
@@ -206,7 +217,10 @@ it("reports new restricted imports but not ones already linted before a rename",
     expect(stdout).toMatch(new RegExp(`LazyDialog\\.tsx:${line}:.*error.*bare MUI Dialog`));
   }
   expect(stdout).not.toContain("DialogHelpers.ts:");
-  expect(stdout).toContain("16 design-system error(s) and 1 warning(s)");
+  for (const line of [2, 3, 6]) {
+    expect(stdout).toMatch(new RegExp(`PackageAlias\\.tsx:${line}:.*error.*bare MUI Dialog`));
+  }
+  expect(stdout).toContain("19 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {
@@ -238,6 +252,7 @@ it("includes typed source files in the full design-system lint", () => {
   expect(messages("views/MixedValue.ts")).toEqual([bareDialog]);
   expect(messages("views/LazyDialog.tsx")).toEqual([bareDialog, bareDialog, bareDialog]);
   expect(messages("views/DialogHelpers.ts")).toEqual([]);
+  expect(messages("views/PackageAlias.tsx")).toEqual([bareDialog, bareDialog, bareDialog]);
   expect(messages("sections/evals/components/CodeEditor.jsx")).toEqual([
     bareDialog,
   ]);
