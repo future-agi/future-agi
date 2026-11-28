@@ -1044,7 +1044,7 @@ def _logical_session_message_values_sql(
                 argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
                 argMax(tuple(trace_session_id), _version).1
                     AS latest_trace_session_id,
-                argMax(tuple(input, payload_encoding, payload_envelope), _version).1
+                argMax(tuple(input, payload_encoding, payload_envelope), _version)
                     AS latest_message
             FROM spans
             PREWHERE project_id = toUUID(%(project_id)s)

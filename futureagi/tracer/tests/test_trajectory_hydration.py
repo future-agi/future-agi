@@ -1364,8 +1364,12 @@ def test_disabled_mode_sql_has_zero_trajectory_columns(settings, monkeypatch):
 
 
 @pytest.mark.unit
-def test_activity_by_trace_ids_retains_sql_limit_by_when_enabled(settings):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
+def test_activity_by_trace_ids_caps_after_media_is_known_when_enabled():
+    """With pointers, a compacted step's media count is not in its preview,
+    so the per-trace cap cannot run in SQL before it is known (RD-12): the
+    statement reads the candidates once and the cap is applied after the
+    counts, in the inline read's order (live proof in
+    test_trajectory_surfaces_ch25)."""
     seen_sql: list[tuple[str, dict]] = []
 
     class _RecordingClient:
@@ -1375,12 +1379,28 @@ def test_activity_by_trace_ids_retains_sql_limit_by_when_enabled(settings):
 
     reader = span_reader.CHSpanReader.__new__(span_reader.CHSpanReader)
     reader._client = _RecordingClient()
-    reader.activity_by_trace_ids(
-        [TRACE_ID], project_id=PROJECT_ID, media_patterns=("img", "aud"), per_trace=42
-    )
+    with trajectory_hydration.pinned_read_state(READY):
+        assert (
+            reader.activity_by_trace_ids(
+                [TRACE_ID],
+                project_id=PROJECT_ID,
+                media_patterns=("img", "aud"),
+                per_trace=42,
+            )
+            == []
+        )
     assert len(seen_sql) == 1
-    assert "LIMIT %(per)s BY trace_id" in seen_sql[0][0]
-    assert seen_sql[0][1]["per"] == 42
+    assert "LIMIT %(per)s BY trace_id" not in seen_sql[0][0]
+    assert "in_compact = 1" in seen_sql[0][0]
+    with trajectory_hydration.pinned_read_state(NOT_READY):
+        reader.activity_by_trace_ids(
+            [TRACE_ID],
+            project_id=PROJECT_ID,
+            media_patterns=("img", "aud"),
+            per_trace=42,
+        )
+    assert "LIMIT %(per)s BY trace_id" in seen_sql[1][0]
+    assert seen_sql[1][1]["per"] == 42
 
 
 @pytest.mark.unit
@@ -1488,6 +1508,12 @@ def test_rca_reads_project_created_at_with_pointers_and_strip_it(monkeypatch):
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read",
+        lambda q, _p: sent.append(q) or [],
+    )
+    # In a compacted scope the search runs on the raising executor.
+    monkeypatch.setattr(
+        cluster_rca_spans,
+        "_execute_read_raising",
         lambda q, _p: sent.append(q) or [],
     )
     with trajectory_hydration.pinned_read_state(READY):

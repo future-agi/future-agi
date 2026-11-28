@@ -11,6 +11,7 @@ have no legacy counterpart for the boolean map — are declared here.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
@@ -40,6 +41,11 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 # (only while the page selects content refs); consumed and removed by
 # ``hydrate_session_page_rows``.
 SESSION_ATTRIBUTE_REF_LIST = "session_attribute_ref_list"
+# Per-builder trajectory decisions, kept off the builder's own attributes
+# (callers compare a builder's bindings before and after a render).
+_TRAJECTORY_DECISIONS: weakref.WeakKeyDictionary[Any, dict[str, bool]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
@@ -125,8 +131,6 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         if read is not None and not isinstance(read, CurrentFactsRead):
             raise TypeError("expected a qualified current-fact read")
         self._current_facts = read
-        self._current_facts_decision = None
-        self._page_message_refs_decision = None
 
     def _current_facts_available(self):
         """Whether the qualified current-fact relation answers this read.
@@ -136,12 +140,11 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         compacted span it holds a preview and the sentinel keys. A project
         that can hold compacted rows (``scope_has_compacted_content``) is
         therefore always read natively, where the page carries content refs
-        and is hydrated. Decided once per builder, so every statement of one
-        request reads the same source.
+        and is hydrated. That answer is decided once per builder (kept off
+        the builder's own attributes), so every statement of one request
+        reads the same source; the pin's own conditions are checked on every
+        call, as before.
         """
-        decided = getattr(self, "_current_facts_decision", None)
-        if decided is not None:
-            return decided
         read = getattr(self, "_current_facts", None)
         available = bool(
             read is not None
@@ -150,37 +153,41 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
             and self._is_default_date_only_shape()
             and read.permits(self.project_id)
         )
-        if available:
+        return available and not self._compacted_scope()
+
+    def _compacted_scope(self) -> bool:
+        """Whether this builder's project can hold compacted rows while the
+        store projects pointers. Decided once per builder."""
+        decisions = _TRAJECTORY_DECISIONS.setdefault(self, {})
+        if "compacted" not in decisions:
             from tracer.services.clickhouse.v2 import trajectory_sql
 
             state = trajectory_sql.trajectory_read_state()
-            available = not (
+            decisions["compacted"] = bool(
                 state.projects_pointers
                 and trajectory_sql.scope_has_compacted_content(
                     self.project_id, state=state
                 )
             )
-        self._current_facts_decision = available
-        return available
+        return decisions["compacted"]
 
     def _page_message_refs(self) -> bool:
         """Whether the page hydration selects content refs for messages.
 
         Only while the read state projects pointers, and only on the native
         source (the current-fact relation has no pointers). Decided once per
-        builder."""
-        decided = getattr(self, "_page_message_refs_decision", None)
-        if decided is None:
+        builder, when the page hydration is built."""
+        decisions = _TRAJECTORY_DECISIONS.setdefault(self, {})
+        if "refs" not in decisions:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 trajectory_read_state,
             )
 
-            decided = (
+            decisions["refs"] = bool(
                 trajectory_read_state().projects_pointers
                 and not self._current_facts_available()
             )
-            self._page_message_refs_decision = decided
-        return decided
+        return decisions["refs"]
 
     def _page_attribute_output_columns(self) -> tuple[str, ...]:
         columns = super()._page_attribute_output_columns()

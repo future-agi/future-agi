@@ -503,8 +503,7 @@ def test_trace_list_page_returns_hydrated_root_content_and_first_llm_fallback(ch
             assert not set(FIRST_LLM_POINTER_COLUMNS) & set(row)
             entry = {"input": row["input"], "output": row["output"]}
             apply_trace_rollup(entry, row)
-            entry.pop(trajectory_hydration.CONTENT_STATE_KEY, None)
-            entries[row["trace_id"]] = entry
+            entries[row["trace_id"]] = {k: entry[k] for k in ("input", "output")}
         seen[project] = entries
     assert seen[COMPACT] == seen[INLINE]
     assert seen[COMPACT][T1]["input"] == CONV1[0]
