@@ -1542,7 +1542,9 @@ def _environment_agent_maker(
             for alias, ref in secret_refs.items()
             if not is_names_only_ref(ref)
         }
-    secret_submitted = submitted_credentials(organization, secret_refs, secret_values)
+    secret_submitted = submitted_credentials(
+        organization, secret_refs, secret_values, workspace
+    )
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
