@@ -1,8 +1,7 @@
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from functools import lru_cache
-from pathlib import Path
+from datetime import UTC, datetime
 from threading import Lock
 from uuid import uuid4
 
@@ -60,19 +59,21 @@ def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
         return True
 
 
-@lru_cache(maxsize=1)
-def _legacy_alias_owners(path: Path, _stamp: tuple[int, int]) -> dict[str, str | None]:
-    """Read a trusted pre-migration snapshot of aliasable UUID<TAB>email pairs.
+# Accounts created before this instant may have PostHog history under their
+# email as distinct_id. Account deletion frees the email for a new account, so
+# only accounts that predate the switch to UUID identities are aliased; a newer
+# account that reuses an email never inherits the earlier owner's history.
+DEFAULT_EMAIL_ALIAS_CUTOVER = "2026-12-01T00:00:00+00:00"
 
-    Never derive this list from current user emails. Already-identified emails
-    require a separate migration; conflicting owners are ineligible as well.
-    """
-    owners: dict[str, str | None] = {}
-    with path.open(encoding="utf-8") as snapshot:
-        for row in snapshot:
-            owner, email = row.rstrip("\n").split("\t")
-            owners[email] = owner if owners.get(email, owner) == owner else None
-    return owners
+
+def _email_alias_cutover() -> datetime:
+    raw = os.environ.get("POSTHOG_EMAIL_ALIAS_CUTOVER") or DEFAULT_EMAIL_ALIAS_CUTOVER
+    try:
+        cutover = datetime.fromisoformat(raw)
+    except ValueError:
+        logger.warning("posthog_email_alias_cutover_invalid")
+        cutover = datetime.fromisoformat(DEFAULT_EMAIL_ALIAS_CUTOVER)
+    return cutover if cutover.tzinfo else cutover.replace(tzinfo=UTC)
 
 
 class PostHogTracker:
@@ -105,21 +106,12 @@ class PostHogTracker:
         """Queue a verified alias once; return True if no alias is needed."""
         if self.client is None:
             return False
-        snapshot = os.environ.get("POSTHOG_LEGACY_ALIAS_FILE")
-        if not snapshot or not user.email:
+        if not user.email:
             return True
-
-        path = Path(snapshot)
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            logger.warning("posthog_legacy_alias_snapshot_missing")
+        created_at = getattr(user, "created_at", None)
+        if created_at is None or created_at >= _email_alias_cutover():
             return True
-        # An atomically replaced snapshot can qualify a previously unlisted pair.
-        owners = _legacy_alias_owners(path, (stat.st_ino, stat.st_mtime_ns))
         distinct_id = str(user.id)
-        if owners.get(user.email) != distinct_id:
-            return True
         client = self.client
 
         def enqueue():

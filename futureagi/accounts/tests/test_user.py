@@ -236,18 +236,11 @@ class TestPostHogLoginIdentity:
             assert properties["organization_id"] == org_id
             assert "workspace_id" not in properties
 
-    @pytest.mark.parametrize(
-        "initial_snapshot", ["unset", "missing_file", "missing_pair"]
-    )
-    def test_late_snapshot_queues_only_the_alias(
-        self, api_client, user, monkeypatch, posthog_legacy_snapshot, initial_snapshot
+    def test_later_cutover_queues_only_the_alias(
+        self, api_client, user, posthog_legacy_snapshot
     ):
-        if initial_snapshot == "unset":
-            monkeypatch.delenv("POSTHOG_LEGACY_ALIAS_FILE", raising=False)
-        else:
-            path = posthog_legacy_snapshot()
-            if initial_snapshot == "missing_file":
-                path.unlink()
+        # With the cutover before this account existed, login sets the profile only.
+        posthog_legacy_snapshot()
 
         with patch("analytics.posthog_util.posthog_tracker.client") as client:
             assert self.login(api_client, user).status_code == 200

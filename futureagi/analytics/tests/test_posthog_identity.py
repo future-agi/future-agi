@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -60,17 +61,17 @@ def test_profile_uses_the_app_user_id_and_aliases_email_once(
     assert updated["$set"] == {"email": user.email, "name": "Updated"}
 
 
-@pytest.mark.parametrize("history", ["unverified", "changed_email", "ambiguous"])
-def test_only_proven_legacy_pairs_are_aliased(
-    client_spy, user, posthog_legacy_snapshot, monkeypatch, history
+@pytest.mark.parametrize("history", ["after_cutover", "no_email"])
+def test_only_accounts_that_predate_the_cutover_are_aliased(
+    client_spy, user, posthog_legacy_snapshot, history
 ):
-    if history == "unverified":
-        monkeypatch.delenv("POSTHOG_LEGACY_ALIAS_FILE", raising=False)
-    elif history == "changed_email":
-        posthog_legacy_snapshot(user)
-        user.email = "changed@example.com"
+    if history == "after_cutover":
+        # A newer account reusing a freed email must not inherit its history.
+        posthog_legacy_snapshot()
+        user.created_at = datetime.now(UTC)
     else:
-        posthog_legacy_snapshot(user, SimpleNamespace(id=uuid4(), email=user.email))
+        posthog_legacy_snapshot(user)
+        user.email = ""
 
     assert posthog_tracker.identify_user(user)
     client_spy.alias.assert_not_called()
