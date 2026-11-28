@@ -2084,6 +2084,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -2153,6 +2156,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AccountsErrorResponse",
           },
           500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/AccountsErrorResponse",
           },
           default: {
@@ -53617,6 +53623,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           readOnly: true,
         },
+        held_back_verified_min: {
+          title: "Held back verified min",
+          type: "integer",
+          readOnly: true,
+        },
         issue: {
           $ref: "#/definitions/AgentFixEpochIssue",
         },
@@ -53796,6 +53807,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         limited_validation: {
           title: "Limited validation",
           type: "boolean",
+          readOnly: true,
+        },
+        held_back_verified_min: {
+          title: "Held back verified min",
+          type: "integer",
           readOnly: true,
         },
         issue: {

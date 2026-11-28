@@ -38,6 +38,7 @@ from accounts.serializers.contracts import (
     AcceptInvitationRequestSerializer,
     AccountsBulkUserMutationItemSerializer,
     AccountsDirectMessageResponseSerializer,
+    AccountsErrorResponseSerializer,
     AccountsMessageResponseSerializer,
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
@@ -87,6 +88,11 @@ except ImportError:
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
+
+_THROTTLED_ERROR_RESPONSES = {
+    **ACCOUNTS_ERROR_RESPONSES,
+    503: AccountsErrorResponseSerializer,
+}
 
 
 def oss_reset_unavailable_message() -> str:
@@ -193,12 +199,12 @@ def _login_payload(user):
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
 )
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
     document=False,
 )
 def user_signup(request):
@@ -466,7 +472,7 @@ def activate_account(request, uidb64, token):
     request_body=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
 )
 @api_view(["POST"])
@@ -474,7 +480,7 @@ def activate_account(request, uidb64, token):
     request_serializer=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
     document=False,
     reject_unknown_fields=True,
@@ -492,9 +498,10 @@ def initiate_password_reset(request):
                 if SAMLMetadataModel.objects.filter(
                     organization=user.organization, deleted=False
                 ).exists():
-                    return _gm.bad_request(
-                        "Single sign-on (SSO) is enabled for your organization. Please log in using your organization's SSO provider."
-                    )
+                    # Accounts that sign in through their organization's SSO
+                    # have no password to reset. They get the same response
+                    # as any other address, and no email is sent.
+                    raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
                 track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)

@@ -32,15 +32,17 @@ export const AccountsErrorResponseApiType = {
 /**
  * String error message or structured account/login error metadata.
  */
-export type AccountsErrorResponseApiResult = {
-  error?: string;
-  error_code?: string;
-  message?: string;
-  blocked?: boolean;
-  remaining_attempts?: number;
-  block_time?: number;
-  block_time_remaining?: number;
-};
+export type AccountsErrorResponseApiResult =
+  | string
+  | {
+      error?: string;
+      error_code?: string;
+      message?: string;
+      blocked?: boolean;
+      remaining_attempts?: number;
+      block_time?: number;
+      block_time_remaining?: number;
+    };
 
 export type AccountsErrorResponseApiDetails = { [key: string]: string[] };
 
@@ -19549,6 +19551,7 @@ export interface AgentFixRunApi {
   attempt_of_id: string | null;
   counted?: boolean | null;
   readonly limited_validation?: boolean;
+  readonly held_back_verified_min?: number;
   issue?: AgentFixEpochIssueApi | null;
   /** Run from an Error Feed issue, even once the issue is gone. */
   readonly from_issue?: boolean;
@@ -19865,6 +19868,7 @@ export interface AgentFixRunDetailApi {
   attempt_of_id: string | null;
   counted?: boolean | null;
   readonly limited_validation?: boolean;
+  readonly held_back_verified_min?: number;
   issue?: AgentFixEpochIssueApi | null;
   /** Run from an Error Feed issue, even once the issue is gone. */
   readonly from_issue?: boolean;
