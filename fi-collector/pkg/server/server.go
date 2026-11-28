@@ -1305,7 +1305,10 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		return true, false
 	}
 	if s.trajSeen != nil {
-		s.trajSeen.MarkCommitted(ctx, traj.Items())
+		// Record the commit in the generation of the persisted_at stamp the
+		// rows carry (ToRows(stamp)), not the time the insert returned, so the
+		// reuse bound is measured from the stored copy's own time.
+		s.trajSeen.MarkCommittedAt(ctx, traj.Items(), stamp)
 	}
 	return false, true
 }
