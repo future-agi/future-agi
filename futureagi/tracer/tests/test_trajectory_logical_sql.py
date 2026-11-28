@@ -8,7 +8,11 @@ Each case pins the read state, so nothing here probes ClickHouse:
   exact logical SQL (session message filters, content sorts, promoted
   attribute values) instead of comparing previews;
 - KILLED refuses content but still reads lengths from the envelope;
-- the promoted-attribute readers restore and hide only the exact sentinels.
+- the promoted-attribute readers restore and hide only the exact sentinels;
+- a project scope with no compacted row keeps the dev SQL in every state.
+
+The scope probe is pinned too (``pinned_compacted_scope``): compacted unless
+a case pins it otherwise or drives the probe itself.
 """
 
 from __future__ import annotations
@@ -39,6 +43,15 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _compacted_scope():
+    trajectory_sql.reset_compacted_scope_cache()
+    with trajectory_sql.pinned_compacted_scope(True):
+        yield
+    trajectory_sql.reset_compacted_scope_cache()
+
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 READY = TrajectoryReadState.READY
@@ -116,12 +129,51 @@ def test_ready_content_filter_reads_logical_relation():
     assert params == {"col_1": "abc", "col_2": "abc"}
     assert "FROM trajectory_items" in where
     assert "argMax(content, persisted_at)" in where
-    assert "PREWHERE project_id = %(project_id)s" in where
+    assert (
+        "PREWHERE (project_id = %(project_id)s) AND payload_encoding = 'items_v1'"
+        in where
+    )
     assert trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE in where
     assert trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE in where
     # The key is the row's own pointer data, never its span id or version.
-    assert "JSONExtractString(payload_envelope, 'in', 'x'))" in where
+    assert (
+        "(project_id, JSONExtractString(payload_envelope, 'in', 'x'), toUInt8(0))"
+        in (where)
+    )
     assert "_version" not in where
+
+
+def test_ready_content_filter_fails_per_row_not_per_scope():
+    """The relation labels keys and never throws; the two markers are raised
+    by ``throwIf`` terms on the outer row, so a compacted row outside the
+    statement's scan cannot fail it. Every membership test reuses one
+    identical subquery (one set)."""
+    where, _params = _translate(READY, _filter("input", "contains", "abc"))
+    assert where.count("throwIf(") == 2
+    codes = where[where.index(" IN (SELECT ") + 4 :]
+    subquery = codes[: codes.index(")) + throwIf(")]
+    assert "throwIf(" not in subquery
+    assert where.count(subquery) == 5
+    # A non-v2 or otherwise unrebuildable key is code 3; a key the set does
+    # not hold is unavailable too, never a silent non-match.
+    assert "lc_status = 1, 2, 3)) AS lc_code" in where
+    assert where.endswith(f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}')) != 0)")
+
+
+def test_relation_status_only_lag_is_not_yet_visible():
+    """Only a valid template that misses items on a fresh span is "not yet
+    visible"; an invalid template or a checksum mismatch is unavailable at
+    once, as the Python hydrator decides. The length ``il`` is not part of
+    the check (``reconstruct_payload`` does not check it either)."""
+    sql = trajectory_sql.logical_content_relation_sql(
+        trajectory_sql.INPUT_SIDE, project_sql="project_id = %(project_id)s"
+    )
+    assert "max(lc_pending) = 1, 1, 2) AS lc_status" in sql
+    assert (
+        "toUInt8(lc_valid = 1 AND lc_missing > 0 AND lc_fresh = 1) AS lc_pending" in sql
+    )
+    assert "lengthUTF8(lc_rebuilt)" not in sql
+    assert "max(lc_fresh) = 1, 1, 2" not in sql
 
 
 def test_ready_output_filter_uses_output_template_without_tools():
@@ -213,6 +265,79 @@ def test_query_service_maps_logical_content_marker_to_typed_503(marker, code):
 
 def test_other_clickhouse_errors_are_not_reinterpreted():
     assert trajectory_sql.logical_content_error(ClickHouseError("boom")) is None
+
+
+def test_non_throwif_error_printing_both_markers_is_not_a_marker():
+    """An analyzer error (UNKNOWN_IDENTIFIER, code 47) prints the scope's SQL,
+    which holds both marker literals; it must stay a plain error."""
+    nyv = trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
+    unavailable = trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE
+    text = (
+        "DB::Exception: Unknown expression identifier `lc_bogus` in scope "
+        f"SELECT ... throwIf(a, '{nyv}') + throwIf(b, '{unavailable}')"
+    )
+    assert trajectory_sql.logical_content_error(ServerException(text, code=47)) is None
+    assert (
+        trajectory_sql.logical_content_error(ClickHouseError(f"Code: 47. {text}"))
+        is None
+    )
+
+
+def test_marker_is_the_thrown_message_not_a_quoted_literal():
+    nyv = trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
+    unavailable = trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE
+    text = (
+        f"DB::Exception: {unavailable}: while executing 'FUNCTION "
+        f"throwIf(and(x, y) :: 3, '{nyv}'_String :: 5) -> throwIf(...)'"
+    )
+    typed = trajectory_sql.logical_content_error(ServerException(text, code=395))
+    assert typed is not None and typed.code == "logical_content_unavailable"
+    typed = trajectory_sql.logical_content_error(ClickHouseError(f"Code: 395. {text}"))
+    assert typed is not None and typed.code == "logical_content_unavailable"
+    # A throwIf error that is not one of ours (only a quoted literal).
+    assert (
+        trajectory_sql.logical_content_error(
+            ServerException(f"DB::Exception: other: '{nyv}'", code=395)
+        )
+        is None
+    )
+
+
+def test_query_service_reports_marker_failures_with_their_scope(monkeypatch):
+    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+    from tracer.services.clickhouse.v2 import trajectory_hydration
+
+    reports = []
+    monkeypatch.setattr(
+        trajectory_hydration,
+        "_report_content_unavailable",
+        lambda reason, **kw: reports.append((reason, kw)),
+    )
+
+    class _Client:
+        server_enforced_readonly = False
+        server_profile_locked = False
+
+        def execute_read_with_progress(self, *_args, **_kwargs):
+            raise ServerException(
+                f"{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing",
+                code=395,
+            )
+
+    service = AnalyticsQueryService(ch_client=_Client())
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        service.execute_ch_query("SELECT 1", {"project_id": PROJECT_ID})
+    assert reports == [
+        (
+            "logical_content_unavailable",
+            {
+                "surface": "analytics_query",
+                "project_id": PROJECT_ID,
+                "span_id": "",
+                "side": "",
+            },
+        )
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -442,10 +567,16 @@ def _refusal_sites():
         "users_attribute_columns": lambda key: _users_attr_enrichment_query(
             project_id=PROJECT_ID, attribute_keys=[key]
         ),
-        "eval_task_sampling": lambda key: SamplingQuery.__new__(
-            SamplingQuery
-        ).attribute({"key": key, "source": "span"}),
+        "eval_task_sampling": lambda key: _sampling_query(SamplingQuery).attribute(
+            {"key": key, "source": "span"}
+        ),
     }
+
+
+def _sampling_query(cls):
+    query = cls.__new__(cls)
+    query.task = SimpleNamespace(project_id=PROJECT_ID)
+    return query
 
 
 @pytest.mark.parametrize(
@@ -471,16 +602,64 @@ def test_promoted_attribute_refusal_sites(site, key):
     executor.execute.assert_not_called()
 
 
-def test_trajectory_read_unavailable_is_a_typed_503():
+@pytest.mark.parametrize(
+    "site",
+    [
+        "attribute_values",
+        "attribute_value_cursor",
+        "exact_attribute_detail",
+        "trace_attribute_columns",
+        "users_attribute_columns",
+        "eval_task_sampling",
+    ],
+)
+def test_promoted_attribute_refusal_sites_ask_about_their_own_scope(site, monkeypatch):
+    """Each site passes its project scope to the gate, so a project without
+    compacted rows is not refused because another project has some."""
+    asked = []
+
+    def _gate(project_ids, *, state=None, probe=None):
+        asked.append(trajectory_sql.scope_project_ids(project_ids))
+        return True
+
+    monkeypatch.setattr(trajectory_sql, "scope_has_compacted_content", _gate)
+    _executor, sites = _refusal_sites()
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable),
+    ):
+        sites[site]("input.value")
+    assert asked == [frozenset({PROJECT_ID})]
+
+
+@pytest.mark.parametrize(
+    ("code", "api_code", "retry_after"),
+    [
+        ("logical_content_not_yet_visible", "service_unavailable", "5"),
+        ("items_not_yet_visible", "service_unavailable", "5"),
+        ("items_query_failed", "service_unavailable", "30"),
+        ("kill_switch", "service_unavailable", "30"),
+        ("read_state_probe_failed", "service_unavailable", "30"),
+        ("logical_content_unavailable", "trace_content_unsupported", None),
+        ("logical_sort_unsupported", "trace_content_unsupported", None),
+        ("logical_attribute_unsupported:x", "trace_content_unsupported", None),
+        ("logical_content_unscoped", "trace_content_unsupported", None),
+        ("items_query_row_cap", "trace_content_unsupported", None),
+    ],
+)
+def test_trajectory_read_unavailable_is_a_typed_503(code, api_code, retry_after):
+    """Retryable failures carry Retry-After; deterministic refusals carry a
+    code of their own and none, so clients do not retry them."""
     from rest_framework import status
 
     from accounts.authentication import custom_exception_handler
 
     response = custom_exception_handler(
-        TrajectoryHydrationUnavailable("logical_content_unavailable"), context={}
+        TrajectoryHydrationUnavailable(code), context={}
     )
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.data["code"] == "service_unavailable"
+    assert response.data["code"] == api_code
+    assert response.headers.get("Retry-After") == retry_after
 
 
 def test_dashboard_maps_trajectory_refusals_to_read_unavailable():
@@ -505,3 +684,187 @@ def test_graph_session_message_filter_refuses_while_ready(op):
         assert _session_having_clause([empty], {}) == (
             "(first_message IS NOT NULL AND first_message != '')"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Scope gate: a project without compacted rows keeps the dev SQL
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("state", [READY, KILLED])
+def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
+    """READY is one state for the whole endpoint; a project with no item
+    (inline rows only) gets exactly the dev SQL for content filters, sorts
+    and session messages, the kill switch included, and no refusal."""
+    with trajectory_sql.pinned_compacted_scope(False):
+        where, params = _translate(state, _filter("input", "contains", "abc"))
+        assert where == "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
+        assert params == {"col_1": "abc"}
+        where, _params = _translate(state, _filter("first_message", "contains", "a"))
+        assert where == (
+            "positionUTF8(toString(first_message), toString(%(col_1)s)) > 0"
+        )
+        assert _sort(state, "input") == "ORDER BY input DESC"
+        trajectory_sql.refuse_promoted_attribute_sql(
+            "input.value", surface="t", state=state, project_ids=[PROJECT_ID]
+        )
+
+
+def test_killed_compacted_scope_still_refuses_content():
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _translate(KILLED, _filter("input", "contains", "abc"))
+    assert caught.value.code == "kill_switch"
+
+
+def test_filter_builder_gates_on_its_own_project_ids(monkeypatch):
+    asked = []
+
+    def _gate(project_ids, *, state=None, probe=None):
+        asked.append(trajectory_sql.scope_project_ids(project_ids))
+        return False
+
+    monkeypatch.setattr(trajectory_sql, "scope_has_compacted_content", _gate)
+    with pinned_read_state(READY):
+        builder = ClickHouseFilterBuilderV2(
+            project_ids=[PROJECT_ID, "22222222-2222-4222-8222-222222222222"],
+            query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+        )
+        where, _params = builder.translate([_filter("output", "equals", "x")])
+    assert where == "output = %(col_1)s"
+    assert asked == [frozenset({PROJECT_ID, "22222222-2222-4222-8222-222222222222"})]
+
+
+def test_graph_session_message_filter_gates_on_its_project():
+    from tracer.services.clickhouse.exact_graph_reads import _session_having_clause
+
+    item = _filter("first_message", "contains", "abc")
+    with pinned_read_state(READY), trajectory_sql.pinned_compacted_scope(False):
+        assert "first_message" in _session_having_clause(
+            [item], {"project_id": PROJECT_ID}
+        )
+
+
+def _probe(rows=None, error=None):
+    from tracer.services.clickhouse.v2.trajectory_hydration import ReadStateProbe
+
+    calls = []
+
+    def run(sql, params, names):
+        calls.append((sql, params, names))
+        if error is not None:
+            raise error
+        return list(rows or [])
+
+    return ReadStateProbe("unit", run), calls
+
+
+def test_scope_probe_never_runs_while_not_ready():
+    probe, calls = _probe(error=AssertionError("probed while NOT_READY"))
+    token = trajectory_sql._pinned_compacted.set(None)
+    try:
+        assert not trajectory_sql.scope_has_compacted_content(
+            [PROJECT_ID], state=NOT_READY, probe=probe
+        )
+        assert not trajectory_sql.require_logical_reads_for(
+            [PROJECT_ID], state=NOT_READY
+        )
+    finally:
+        trajectory_sql._pinned_compacted.reset(token)
+    assert calls == []
+
+
+def test_scope_probe_reads_trajectory_items_and_caches_positives_only():
+    token = trajectory_sql._pinned_compacted.set(None)
+    try:
+        empty, empty_calls = _probe(rows=[])
+        for _ in range(2):
+            assert not trajectory_sql.scope_has_compacted_content(
+                [PROJECT_ID], state=READY, probe=empty
+            )
+        assert len(empty_calls) == 2  # negatives are never cached
+        sql, params, _names = empty_calls[0]
+        assert "FROM trajectory_items" in sql and "LIMIT 1" in sql
+        assert params == {"traj_scope_project_ids": (PROJECT_ID,)}
+
+        present, present_calls = _probe(rows=[(1,)])
+        for _ in range(2):
+            assert trajectory_sql.scope_has_compacted_content(
+                PROJECT_ID, state=KILLED, probe=present
+            )
+        assert len(present_calls) == 1  # positives are cached
+
+        failing, _calls = _probe(error=RuntimeError("down"))
+        assert trajectory_sql.scope_has_compacted_content(
+            ["33333333-3333-4333-8333-333333333333"], state=READY, probe=failing
+        )
+        # No scope at all counts as compacted (refuse rather than guess).
+        assert trajectory_sql.scope_has_compacted_content(
+            None, state=READY, probe=failing
+        )
+        assert trajectory_sql.scope_has_compacted_content(
+            [], state=READY, probe=failing
+        )
+    finally:
+        trajectory_sql._pinned_compacted.reset(token)
+
+
+# --------------------------------------------------------------------------- #
+# Insights evidence: the stored attributes of a compacted span are charged
+# --------------------------------------------------------------------------- #
+def test_evidence_identity_extra_bytes_add_back_the_promoted_value():
+    from ee.agenthub.insights.evidence import EvidenceQueryBuilder
+
+    builder = EvidenceQueryBuilder(project_id=PROJECT_ID)
+    with pinned_read_state(NOT_READY):
+        dev, _ = builder.identity_query(["t1"], limit=10)
+    assert "argMax(length(attributes_extra), _version) AS extra_bytes" in dev
+    with pinned_read_state(READY):
+        sql, _ = builder.identity_query(["t1"], limit=10)
+    assert "argMax(length(attributes_extra) + if(" in sql
+    assert f"""+ {len('"input.value":"",')}, 0) + if(""" in sql
+
+
+def test_evidence_cost_of_compacted_span_keeps_its_stored_attributes():
+    """The identity query adds the promoted value back to ``extra_bytes``;
+    ``_cost_parts`` takes it out again and charges what is stored."""
+    from ee.agenthub.insights.evidence import _cost_parts
+
+    stored, value = 900, 5000
+    overhead = len('"input.value":"",')
+    compacted = {
+        "input_chars": value,
+        "input_value_chars": value,
+        "output_chars": 10,
+        "extra_bytes": stored + value + overhead,
+    }
+    _fixed, columns, _status, sizes = _cost_parts(compacted)
+    assert columns[0] == value
+    assert stored in columns
+    assert sizes["attributes"] >= stored
+    # Before the fix the stored row length alone was sent: nothing charged.
+    _fixed, before, _status, before_sizes = _cost_parts(
+        {**compacted, "extra_bytes": stored}
+    )
+    assert 0 in before and stored not in before
+
+
+def test_evidence_heavy_sql_replacements_fail_loudly_on_drift():
+    from ee.agenthub.insights import evidence
+
+    with pytest.raises(RuntimeError):
+        evidence._replace_once("SELECT 1", "absent anchor", "x")
+    assert "latest_payload_encoding = 'items_v1'" in (
+        evidence._CONTENT_HEAVY_DERIVED_TRAJ
+    )
+
+
+def test_voice_call_list_keeps_dev_expression_when_state_unknown(monkeypatch):
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        _VoiceTraceReplayBuilder,
+    )
+
+    def _unknown(*_args, **_kwargs):
+        raise TrajectoryHydrationUnavailable("read_state_probe_failed")
+
+    monkeypatch.setattr(trajectory_sql, "logical_lengths_readable", _unknown)
+    builder = _VoiceTraceReplayBuilder.__new__(_VoiceTraceReplayBuilder)
+    fields = {alias: expr for expr, alias in builder._root_replay_content_fields()}
+    assert "arrayFilter(kv -> kv.1 != 'call_logs', " in fields["span_attributes"]

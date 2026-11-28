@@ -1953,6 +1953,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "and trajectory_items alike"
             ),
         ),
+        "_referenced_items_sql": filed(
+            PROJECT_SET,
+            why=(
+                "lists the item hashes the compacted spans of the same project "
+                "predicate (project_sql) reference, to bound the items read of "
+                "the logical-content relation"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.validate": {
         "_DEFAULT_QUERIES": _MIGRATION_PARITY_CHECK,

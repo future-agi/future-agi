@@ -2280,13 +2280,18 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         if not normalized_trace_ids or not requested_keys:
             return "", {}
         from tracer.services.clickhouse.v2.trajectory_sql import (
+            builder_project_ids,
             refuse_promoted_attribute_sql,
         )
 
         # A promoted content key left attributes_extra on items_v1 rows (its
         # value is in trajectory items) and the sentinels are not span data:
         # refuse those columns while the store is readable.
-        refuse_promoted_attribute_sql(requested_keys, surface="trace_attribute_columns")
+        refuse_promoted_attribute_sql(
+            requested_keys,
+            surface="trace_attribute_columns",
+            project_ids=builder_project_ids(self),
+        )
 
         if trace_identities is None:
             if self.project_ids is not None:

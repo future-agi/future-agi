@@ -4,8 +4,10 @@
 SQL that filters, measures or reads attributes cannot wait for that: a
 filter on ``input`` must match what the inline row would have held, or the
 counts and pages it drives are wrong. This module emits that SQL. It is
-used only in the READY read state; NOT_READY callers keep the dev SQL
-byte for byte and KILLED callers refuse (``require_logical_reads``).
+used only in the READY read state and only for a scope that holds
+compacted rows (see "Scope gate"); NOT_READY callers keep the dev SQL byte
+for byte, and KILLED callers refuse in a compacted scope
+(``require_logical_reads_for``).
 
 Logical content
     ``logical_text_predicate`` turns one row predicate over ``input`` or
@@ -15,24 +17,44 @@ Logical content
     column. A compacted side is matched by its own pointer data: its key is
     ``(project_id, x)``, where ``x`` is the side's checksum, and
     ``logical_content_relation_sql`` rebuilds the text of every compacted
-    side in the project once and keeps only the keys whose text satisfies
-    the predicate. The key does not depend on the span id or ``_version``,
+    side in the scope once; one IN set labels each key (matches, does not
+    match, not yet visible, unavailable). The key does not depend on the span id or ``_version``,
     so every physical version and every enclosing relation (raw rows,
     latest-state collapses, trace-membership scans) matches the same way.
 
-    The relation mirrors ``trajectory_hydration`` exactly: v2 envelopes only,
+    The relation mirrors ``trajectory_hydration``: v2 envelopes only,
     ``len(g) == len(r) + 1``, slot counts equal to the hash arrays, ``s``
     only with ``sh``, ``p:`` refs in the ``__project__`` scope, refreshed
     item copies collapsed per ``(project, scope, hash)`` with
     ``argMax(content, persisted_at)`` (never a raw join, which would repeat
-    an unmerged copy), and the rebuilt text checked against ``x`` and
-    ``il``. A key whose text cannot be rebuilt fails the whole statement
-    with a marker (``throwIf``), never an empty or partial match: a span
-    written in the last ``FRESH_MISSING_WINDOW`` raises
-    ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (replica lag, retry), an older one
-    ``LOGICAL_CONTENT_UNAVAILABLE`` (the content is gone).
-    ``logical_content_error`` maps either marker to
-    ``TrajectoryHydrationUnavailable``, which the views answer with 503.
+    an unmerged copy), and the rebuilt text checked against ``x``. The
+    relation itself never fails: it labels each key. A compacted row the
+    statement evaluates fails it with a marker (``throwIf`` on that row,
+    never an empty or partial match) when its key did not rebuild: items
+    missing on a span written in the last ``FRESH_MISSING_WINDOW`` raise
+    ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (replica lag, retry), every other
+    failure (items gone, an unreadable or non-v2 envelope, an invalid
+    template, a checksum mismatch) ``LOGICAL_CONTENT_UNAVAILABLE``, as does
+    a key the relation does not hold at all (``project_sql`` did not admit
+    the row's project). Only rows that reach
+    the predicate can raise: a compacted row outside the statement's scan
+    (another time range, trace set or project) never does.
+    ``logical_content_error`` maps either marker (only from a ``throwIf``
+    error, code 395) to ``TrajectoryHydrationUnavailable``.
+
+Scope gate
+    Everything above is needed only where compacted rows can exist.
+    ``scope_has_compacted_content(project_ids)`` asks ``trajectory_items``
+    (ordered by ``project_id``, so one ``LIMIT 1`` lookup) whether any
+    project in scope has items. The collector commits items before the span
+    rows that point at them and never compacts a side without an item, GC
+    keeps every copy newer than the project's oldest span, and erasure
+    deletes items only after the spans: a project without items has no
+    compacted span. In such a scope the dev SQL is exact, so filters, sorts
+    and attribute reads keep it (also under the kill switch) instead of
+    rebuilding or refusing. Positive answers are cached; a probe error
+    counts as compacted. The residual window is a project's very first
+    compacted span, visible on a replica before its items are.
 
 Logical lengths
     ``logical_length_sql`` is row-local: the envelope carries ``il`` (the
@@ -45,16 +67,23 @@ Promoted attributes
     ``attributes_extra`` and writes the four sentinel keys only on items_v1
     rows. ``logical_extra_keys_sql`` lists the keys an inline row would have
     had. Readers that would need a promoted key's raw JSON value refuse it
-    while READY (``refuse_promoted_attribute_sql``): its exact JSON text
-    depends on the collector's encoder and cannot be rebuilt in SQL.
+    while READY in a compacted scope (``refuse_promoted_attribute_sql``): its
+    exact JSON text depends on the collector's encoder and cannot be
+    rebuilt in SQL.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+import re
+import threading
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
+from tracer.services.clickhouse.v2 import trajectory_hydration
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
     ENVELOPE_VERSION,
@@ -69,6 +98,8 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
     trajectory_read_state,
 )
+
+logger = logging.getLogger(__name__)
 
 LOGICAL_CONTENT_NOT_YET_VISIBLE = "TRAJECTORY_LOGICAL_CONTENT_NOT_YET_VISIBLE"
 LOGICAL_CONTENT_UNAVAILABLE = "TRAJECTORY_LOGICAL_CONTENT_UNAVAILABLE"
@@ -139,8 +170,107 @@ LENGTH_SIDES = {
 }
 
 
+COMPACTED_SCOPE_POSITIVE_TTL_S = 600.0
+_COMPACTED_SCOPE_SQL = (
+    "SELECT 1 AS present FROM trajectory_items "
+    "WHERE project_id IN %(traj_scope_project_ids)s LIMIT 1"
+)
+_compacted_lock = threading.Lock()
+# (endpoint, project ids) -> expiry (monotonic). Positive answers only: a
+# project that has items keeps them for days, one without may get some at
+# any time.
+_compacted_cache: dict[tuple[str, frozenset[str]], float] = {}
+_pinned_compacted: ContextVar[bool | None] = ContextVar(
+    "trajectory_compacted_scope_pinned", default=None
+)
+
+
+@contextmanager
+def pinned_compacted_scope(value: bool) -> Iterator[bool]:
+    """Answer ``scope_has_compacted_content`` with ``value`` (no probe) in
+    this context, the way ``pinned_read_state`` pins the read state."""
+    token = _pinned_compacted.set(value)
+    try:
+        yield value
+    finally:
+        _pinned_compacted.reset(token)
+
+
+def reset_compacted_scope_cache() -> None:
+    with _compacted_lock:
+        _compacted_cache.clear()
+
+
+def scope_project_ids(project_ids: Any) -> frozenset[str] | None:
+    """The scope's project ids as strings, or None when there are none."""
+    if project_ids is None:
+        return None
+    if isinstance(project_ids, str) or not isinstance(project_ids, Iterable):
+        project_ids = (project_ids,)
+    ids = frozenset(str(p) for p in project_ids if p not in (None, ""))
+    return ids or None
+
+
+def builder_project_ids(builder: Any) -> frozenset[str] | None:
+    """The scope of a query builder: ``project_ids`` or ``project_id``."""
+    return scope_project_ids(
+        getattr(builder, "project_ids", None) or getattr(builder, "project_id", None)
+    )
+
+
+def scope_has_compacted_content(
+    project_ids: Any,
+    *,
+    state: TrajectoryReadState | None = None,
+    probe: Any = None,
+) -> bool:
+    """Whether any project in scope can hold a compacted (items_v1) side.
+
+    False while NOT_READY (no probe). Otherwise True unless
+    ``trajectory_items`` holds no row for any of ``project_ids`` (see the
+    module's "Scope gate" for why that is a sound witness). An empty or
+    missing scope, and a probe error, count as compacted: the callers then
+    rebuild or refuse, never answer from previews.
+    """
+    state = trajectory_read_state() if state is None else state
+    if state is TrajectoryReadState.NOT_READY:
+        return False
+    pinned = _pinned_compacted.get()
+    if pinned is not None:
+        return pinned
+    ids = scope_project_ids(project_ids)
+    if ids is None:
+        return True
+    resolved = trajectory_hydration._resolve_probe(probe)
+    key = (resolved.endpoint, ids)
+    now = trajectory_hydration._monotonic()
+    with _compacted_lock:
+        expires = _compacted_cache.get(key)
+    if expires is not None and expires > now:
+        return True
+    try:
+        rows = resolved.run(
+            _COMPACTED_SCOPE_SQL,
+            {"traj_scope_project_ids": tuple(sorted(ids))},
+            ("present",),
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure counts as compacted
+        logger.warning(
+            "trajectory_compacted_scope_probe_failed endpoint=%s error=%s",
+            resolved.endpoint,
+            type(exc).__name__,
+        )
+        return True
+    if not rows:
+        return False
+    with _compacted_lock:
+        _compacted_cache[key] = now + COMPACTED_SCOPE_POSITIVE_TTL_S
+    return True
+
+
 def require_logical_reads(state: TrajectoryReadState | None = None) -> bool:
-    """Whether SQL over content must use the logical helpers.
+    """Whether SQL over content must use the logical helpers, for a caller
+    that cannot name its project scope (treated as compacted).
 
     False while NOT_READY (emit the dev SQL), True while READY. KILLED
     raises: the kill switch serves no item, so a content predicate could
@@ -152,6 +282,20 @@ def require_logical_reads(state: TrajectoryReadState | None = None) -> bool:
     if state is TrajectoryReadState.KILLED:
         raise TrajectoryHydrationUnavailable("kill_switch")
     return True
+
+
+def require_logical_reads_for(
+    project_ids: Any, state: TrajectoryReadState | None = None
+) -> bool:
+    """``require_logical_reads`` for one project scope.
+
+    A scope without compacted rows keeps the dev SQL (False) in every read
+    state, the kill switch included: its stored columns are the content.
+    """
+    state = trajectory_read_state() if state is None else state
+    if not scope_has_compacted_content(project_ids, state=state):
+        return False
+    return require_logical_reads(state)
 
 
 def logical_lengths_readable(state: TrajectoryReadState | None = None) -> bool:
@@ -232,9 +376,8 @@ def _compacted_envelopes_sql(side: LogicalSide, *, project_sql: str, table: str)
                 max(toUInt8(created_at >= now64(6, 'UTC')
                     - INTERVAL {_FRESH_SECONDS} SECOND)) AS lc_fresh
             FROM {table}
-            PREWHERE {project_sql}
+            PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
             WHERE is_deleted = 0
-              AND payload_encoding = '{ENCODING_ITEMS_V1}'
               AND NOT {side_is_inline_sql(side)}
             GROUP BY lc_project_id, lc_scope, lc_hashes, lc_tools, lc_gaps,
                      lc_slots, lc_sh, lc_key, lc_il, lc_v2"""
@@ -277,6 +420,29 @@ def _slot_rows_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
         LEFT ARRAY JOIN arrayEnumerate(lc_refs) AS lc_pos, lc_refs AS lc_ref"""
 
 
+def _referenced_items_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
+    """Every ``(project, scope, hash)`` a compacted ``side`` in scope can
+    reference: its hash arrays and its ``sh``, ``p:`` refs in the
+    ``__project__`` scope. A superset of the slots' refs (it reads no
+    template), used only to bound the items read."""
+    s = side.envelope_key
+    tools = side.tools_column or "emptyArrayString()"
+    prefix = len(PROJECT_HASH_PREFIX)
+    return f"""SELECT
+                        project_id,
+                        if(startsWith(lc_ref_hash, '{PROJECT_HASH_PREFIX}'),
+                           '{PROJECT_SCOPE_ID}', item_scope_id),
+                        if(startsWith(lc_ref_hash, '{PROJECT_HASH_PREFIX}'),
+                           substring(lc_ref_hash, {prefix + 1}), lc_ref_hash)
+                    FROM {table}
+                    ARRAY JOIN arrayConcat({side.hashes_column}, {tools},
+                        [JSONExtractString(payload_envelope, '{s}', 'sh')]) AS lc_ref_hash
+                    PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
+                    WHERE is_deleted = 0
+                      AND lc_ref_hash != ''
+                      AND NOT {side_is_inline_sql(side)}"""
+
+
 def logical_content_relation_sql(
     side: LogicalSide,
     *,
@@ -288,9 +454,12 @@ def logical_content_relation_sql(
     ``side`` key in scope.
 
     ``lc_status`` is 0 when some template with that key rebuilds into text
-    whose checksum and length match the envelope, 1 when none does and one
-    of them was written within ``FRESH_MISSING_WINDOW``, else 2. ``lc_text``
-    is the rebuilt text (empty unless ``lc_status`` is 0).
+    whose checksum matches the envelope's ``x``; 1 when none does and one of
+    them is a valid template that only misses items on a span written
+    within ``FRESH_MISSING_WINDOW`` (replica lag); else 2 (items gone, an
+    unreadable or non-v2 envelope, an invalid template, a checksum
+    mismatch), as ``trajectory_hydration`` decides per side. ``lc_text`` is
+    the rebuilt text (empty unless ``lc_status`` is 0).
 
     ``project_sql`` must restrict ``project_id`` on its own (it is applied to
     both ``spans`` and ``trajectory_items``) and must admit every project
@@ -301,16 +470,16 @@ def logical_content_relation_sql(
     SELECT
         lc_project_id,
         lc_key,
-        multiIf(max(lc_complete) = 1, 0, max(lc_fresh) = 1, 1, 2) AS lc_status,
+        multiIf(max(lc_complete) = 1, 0, max(lc_pending) = 1, 1, 2) AS lc_status,
         anyIf(lc_rebuilt, lc_complete = 1) AS lc_text
     FROM (
         SELECT
-            lc_project_id, lc_key, lc_fresh, lc_rebuilt,
+            lc_project_id, lc_key, lc_rebuilt,
             toUInt8(lc_valid = 1
                 AND lc_missing = 0
-                AND lengthUTF8(lc_rebuilt) = lc_il
                 AND lower(hex(substring(SHA256(lc_rebuilt), 1, 16))) = lc_key)
-                AS lc_complete
+                AS lc_complete,
+            toUInt8(lc_valid = 1 AND lc_missing > 0 AND lc_fresh = 1) AS lc_pending
         FROM (
             SELECT
                 lc_project_id, lc_key, lc_fresh, lc_valid, lc_il, lc_gaps,
@@ -336,10 +505,7 @@ def logical_content_relation_sql(
                 FROM {items_table}
                 PREWHERE {project_sql}
                 WHERE (project_id, scope_id, toString(item_hash)) IN (
-                    SELECT lc_project_id, lc_item_scope, lc_item_hash
-                    FROM ({slots}
-                    )
-                    WHERE lc_pos > 0 AND lc_item_hash != ''
+                    {_referenced_items_sql(side, project_sql=project_sql, table=table)}
                 )
                 GROUP BY project_id, scope_id, item_hash
             ) AS lc_items
@@ -366,8 +532,18 @@ def logical_text_predicate(
     ``compile_predicate(expression)`` returns the predicate for one text
     expression; it is called for the inline column and for the relation's
     rebuilt text, so both sides of the ``if`` apply the identical operation
-    (one SQL predicate per row: counts and pages stay exact). The statement
-    fails with a marker when any compacted key in scope cannot be rebuilt.
+    (one SQL predicate per row: counts and pages stay exact).
+
+    The relation runs as one IN set of ``(project, key, code)``: 0 the
+    rebuilt text satisfies the predicate, 1 it does not, 2 not yet visible,
+    3 unavailable. Every membership test below uses the identical subquery
+    text (whitespace collapsed to keep the statement small), which
+    ClickHouse builds into one set. The failure is row-local: a compacted
+    row whose key is 2 raises ``LOGICAL_CONTENT_NOT_YET_VISIBLE``, one whose
+    key is 3 or absent ``LOGICAL_CONTENT_UNAVAILABLE``, through a
+    ``throwIf`` added to the row's value (no short-circuit is relied on), so
+    only a row the statement evaluates can fail it. (A key is absent only
+    when ``project_sql`` does not admit the row's project, a caller bug.)
     """
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         # Without a project bound the relation would rebuild every tenant.
@@ -378,14 +554,32 @@ def logical_text_predicate(
     logical_predicate = compile_predicate("lc_text")
     if logical_predicate is None:
         return None
-    relation = logical_content_relation_sql(side, project_sql=project_sql, table=table)
+    # The relation is this module's own SQL (no string literal holds a run
+    # of whitespace), so collapsing whitespace does not change it.
+    relation = " ".join(
+        logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
+    )
+    codes = (
+        "SELECT lc_project_id, lc_key, "
+        f"toUInt8(multiIf(lc_status = 0 AND ({logical_predicate}), 0, "
+        "lc_status = 0, 1, lc_status = 1, 2, 3)) AS lc_code "
+        f"FROM ({relation})"
+    )
+    a = _q(alias)
+    project = f"{a}project_id"
+    key = f"JSONExtractString({a}payload_envelope, '{side.envelope_key}', 'x')"
+
+    def member(code: int) -> str:
+        return f"(({project}, {key}, toUInt8({code})) IN ({codes}))"
+
+    inline = side_is_inline_sql(side, alias)
+    compacted = f"(NOT {inline})"
+    known = " OR ".join(member(code) for code in range(3))
     return (
-        f"if({side_is_inline_sql(side, alias)}, ({inline_predicate}), "
-        f"{side_key_sql(side, alias)} IN ("
-        f"SELECT lc_project_id, lc_key FROM ({relation}\n    ) "
-        f"WHERE throwIf(lc_status = 1, '{LOGICAL_CONTENT_NOT_YET_VISIBLE}') "
-        f"+ throwIf(lc_status = 2, '{LOGICAL_CONTENT_UNAVAILABLE}') = 0 "
-        f"AND ({logical_predicate})))"
+        f"((if({inline}, ({inline_predicate}), {member(0)})"
+        f" + throwIf({compacted} AND {member(2)}, '{LOGICAL_CONTENT_NOT_YET_VISIBLE}')"
+        f" + throwIf({compacted} AND NOT ({known}), '{LOGICAL_CONTENT_UNAVAILABLE}'))"
+        " != 0)"
     )
 
 
@@ -418,16 +612,23 @@ def is_promoted_or_sentinel_key(key: Any) -> bool:
 
 
 def refuse_promoted_attribute_sql(
-    keys: Any, *, surface: str, state: TrajectoryReadState | None = None
+    keys: Any,
+    *,
+    surface: str,
+    state: TrajectoryReadState | None = None,
+    project_ids: Any = None,
 ) -> None:
     """Refuse an ``attributes_extra`` value read of a promoted or sentinel
-    key while the store is readable.
+    key while the store is readable and the scope can hold compacted rows.
 
     On items_v1 rows the promoted key's value lives in the side's items and
     the sentinels are not customer data; an SQL reader of the raw JSON value
     would miss the first and expose the second. Raises
     ``TrajectoryHydrationUnavailable`` (503) instead of answering from the
-    stored JSON. NOT_READY never refuses; other keys never refuse.
+    stored JSON. NOT_READY never refuses; other keys never refuse; a scope
+    named by ``project_ids`` that has no compacted row keeps the dev SQL
+    (``scope_has_compacted_content``). Without ``project_ids`` the scope is
+    treated as compacted.
     """
     if isinstance(keys, str) or keys is None:
         keys = (keys,)
@@ -437,16 +638,73 @@ def refuse_promoted_attribute_sql(
     current = trajectory_read_state() if state is None else state
     if current is TrajectoryReadState.NOT_READY:
         return
+    if project_ids is not None and not scope_has_compacted_content(
+        project_ids, state=current
+    ):
+        return
     raise TrajectoryHydrationUnavailable(f"logical_attribute_unsupported:{surface}")
 
 
+# ClickHouse FUNCTION_THROW_IF_VALUE_IS_NON_ZERO: the only error a marker can
+# come from. Other errors (UNKNOWN_IDENTIFIER and the like) may print the
+# statement, and with it both marker literals, but are not markers.
+THROW_IF_ERROR_CODE = 395
+# A thrown marker is printed bare; the statement and the failing expression
+# print it as a quoted literal ('TRAJECTORY_...').
+_MARKER_RE = re.compile(
+    r"(?<![\w'])("
+    + "|".join(re.escape(m) for m in LOGICAL_CONTENT_ERROR_CODES)
+    + r")(?![\w'])"
+)
+_ERROR_CODE_RE = re.compile(r"\bCode:\s*(\d+)")
+
+
 def logical_content_error(exc: BaseException) -> TrajectoryHydrationUnavailable | None:
-    """The typed failure for a statement a logical-content marker failed."""
+    """The typed failure for a statement a logical-content marker failed.
+
+    Only a ``throwIf`` error (code 395) qualifies; the marker is the first
+    bare occurrence in the message, never a quoted literal of the SQL."""
     text = str(exc)
-    for marker, code in LOGICAL_CONTENT_ERROR_CODES.items():
-        if marker in text:
-            return TrajectoryHydrationUnavailable(code)
-    return None
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int):
+        found = _ERROR_CODE_RE.search(text)
+        code = int(found.group(1)) if found else None
+    if code != THROW_IF_ERROR_CODE:
+        return None
+    marker = _MARKER_RE.search(text)
+    if marker is None:
+        return None
+    return TrajectoryHydrationUnavailable(LOGICAL_CONTENT_ERROR_CODES[marker.group(1)])
+
+
+def _scope_from_params(params: Any) -> str:
+    if not isinstance(params, dict):
+        return ""
+    for name in ("project_id", "project_ids", "evidence_project_id"):
+        value = params.get(name)
+        if value:
+            ids = scope_project_ids(value)
+            return ",".join(sorted(ids)) if ids else ""
+    return ""
+
+
+def report_logical_content_failure(
+    typed: TrajectoryHydrationUnavailable, params: Any, *, surface: str
+) -> None:
+    """Log and report (rate-limited Sentry, as the Python hydrator does) a
+    statement a marker failed, with the project scope it ran in. The marker
+    cannot carry the span (``throwIf`` takes a constant message); the scope
+    and code are what an operator starts from."""
+    scope = _scope_from_params(params)
+    logger.warning(
+        "trajectory_logical_content_failed code=%s surface=%s project_scope=%s",
+        typed.code,
+        surface,
+        scope,
+    )
+    trajectory_hydration._report_content_unavailable(
+        typed.code, surface=surface, project_id=scope, span_id="", side=""
+    )
 
 
 __all__ = [
@@ -455,12 +713,15 @@ __all__ = [
     "LENGTH_SIDES",
     "LOGICAL_CONTENT_NOT_YET_VISIBLE",
     "LOGICAL_CONTENT_UNAVAILABLE",
+    "COMPACTED_SCOPE_POSITIVE_TTL_S",
     "LogicalSide",
     "OUTPUT_SIDE",
     "PROMOTED_INPUT_KEYS",
     "PROMOTED_KEYS",
     "PROMOTED_OUTPUT_KEYS",
     "SENTINEL_KEYS",
+    "THROW_IF_ERROR_CODE",
+    "builder_project_ids",
     "is_promoted_or_sentinel_key",
     "logical_content_error",
     "logical_content_relation_sql",
@@ -468,8 +729,14 @@ __all__ = [
     "logical_length_sql",
     "logical_lengths_readable",
     "logical_text_predicate",
+    "pinned_compacted_scope",
     "refuse_promoted_attribute_sql",
+    "report_logical_content_failure",
     "require_logical_reads",
+    "require_logical_reads_for",
+    "reset_compacted_scope_cache",
+    "scope_has_compacted_content",
+    "scope_project_ids",
     "side_is_inline_sql",
     "side_key_sql",
 ]

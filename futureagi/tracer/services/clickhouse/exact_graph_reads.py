@@ -2971,8 +2971,9 @@ def _session_having_clause(
             )
 
             # argMin/argMax of a root's stored input is a preview on a
-            # compacted side; no logical rewrite yet, so refuse while READY.
-            if trajectory_sql.require_logical_reads():
+            # compacted side; no logical rewrite yet, so refuse while READY
+            # in a project scope that holds compacted rows.
+            if trajectory_sql.require_logical_reads_for(params.get("project_id")):
                 raise TrajectoryHydrationUnavailable(
                     "logical_session_message_unsupported"
                 )

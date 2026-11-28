@@ -55,12 +55,22 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
         # String overflow is already JSON text; toJSONString would quote it again.
         # toString also serializes native JSON, preserving nested call metadata.
         keep = "kv.1 != 'call_logs'"
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
         from tracer.services.clickhouse.v2.trajectory_sql import (
             SENTINEL_KEYS,
             logical_lengths_readable,
         )
 
-        if logical_lengths_readable():
+        try:
+            hide_sentinels = logical_lengths_readable()
+        except TrajectoryHydrationUnavailable:
+            # The read state is unknown: keep the dev expression (at worst a
+            # compacted row shows its sentinel keys) rather than fail the
+            # call list.
+            hide_sentinels = False
+        if hide_sentinels:
             # Once 040 exists, an items_v1 row's compaction sentinels are not
             # call attributes; every other row keeps its keys as stored.
             sentinels = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)

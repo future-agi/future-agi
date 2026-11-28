@@ -299,7 +299,11 @@ def _users_attr_enrichment_query(
 
     # Promoted content keys and sentinels have no exact SQL value on items_v1
     # rows; refuse them (503) while the store is readable.
-    refuse_promoted_attribute_sql(requested_keys, surface="users_attribute_columns")
+    refuse_promoted_attribute_sql(
+        requested_keys,
+        surface="users_attribute_columns",
+        project_ids=project_ids or project_id,
+    )
 
     params: dict = {"requested_attribute_keys": list(requested_keys)}
     project_clause = ""

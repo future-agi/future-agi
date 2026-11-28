@@ -597,7 +597,7 @@ def validate_attribute_key(value: Any) -> str:
         raise InvalidAttributeKey(str(exc)) from exc
 
 
-def _refuse_promoted_attribute(key: str, *, surface: str) -> None:
+def _refuse_promoted_attribute(key: str, *, surface: str, project_ids: Any) -> None:
     """A value read of a promoted content key or a compaction sentinel.
 
     On items_v1 rows the promoted key's value lives in trajectory items and
@@ -608,7 +608,7 @@ def _refuse_promoted_attribute(key: str, *, surface: str) -> None:
         refuse_promoted_attribute_sql,
     )
 
-    refuse_promoted_attribute_sql(key, surface=surface)
+    refuse_promoted_attribute_sql(key, surface=surface, project_ids=project_ids)
 
 
 def validate_attribute_search(value: Any) -> str:
@@ -3149,7 +3149,9 @@ class AttributeReadSelector:
         self._begin_operation()
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
-        _refuse_promoted_attribute(key, surface="attribute_values")
+        _refuse_promoted_attribute(
+            key, surface="attribute_values", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -4841,7 +4843,9 @@ class AttributeReadSelector:
             self._begin_operation()
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
-        _refuse_promoted_attribute(key, surface="attribute_value_cursor")
+        _refuse_promoted_attribute(
+            key, surface="attribute_value_cursor", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")

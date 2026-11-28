@@ -420,9 +420,11 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
 
     # Trajectory store (RD-7/RD-11): while the read state is READY a filter or
     # sort over a span's content or length reads the logical (dedup-off)
-    # value; NOT_READY emits exactly the dev SQL; KILLED refuses. Emptiness
-    # predicates stay on the stored column (a compacted side keeps a
-    # non-empty preview exactly when its content is non-empty).
+    # value; NOT_READY emits exactly the dev SQL; KILLED refuses. A project
+    # scope without compacted rows keeps the dev SQL in every state
+    # (``trajectory_sql.require_logical_reads_for``). Emptiness predicates
+    # stay on the stored column (a compacted side keeps a non-empty preview
+    # exactly when its content is non-empty).
     _CONTENT_EMPTINESS_OPS = frozenset({"is_null", "is_not_null"})
     # Session aggregates over a span's input. Their filters and sorts have no
     # logical rewrite yet, so they refuse while READY rather than compare a
@@ -457,7 +459,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 filter_op,
                 filter_value,
             )
-        if not trajectory_sql.require_logical_reads():
+        if not trajectory_sql.require_logical_reads_for(self.project_ids):
             return base(column, filter_type, filter_op, filter_value)
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -756,7 +758,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         sanitized column names, so each term is one identifier. A length term
         becomes the logical length; a content term (``input``, ``output``,
         session messages) has no per-row logical value in SQL and refuses
-        rather than order by previews. NOT_READY returns ``order_by`` as is.
+        rather than order by previews, unless the project scope has no
+        compacted row. NOT_READY returns ``order_by`` as is.
         """
         if not order_by:
             return order_by
@@ -768,7 +771,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             set(trajectory_sql.CONTENT_SIDES) | self._SESSION_MESSAGE_COLUMNS
         )
         lengths = columns & set(trajectory_sql.LENGTH_SIDES)
-        if content and trajectory_sql.require_logical_reads():
+        if content and trajectory_sql.require_logical_reads_for(self.project_ids):
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
             )

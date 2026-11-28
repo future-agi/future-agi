@@ -68,7 +68,8 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ``input``, which is a preview on a compacted side. They have no logical
         rewrite yet, so a non-emptiness filter or a sort on them refuses while
         the trajectory store is readable (503) instead of comparing previews.
-        NOT_READY keeps the dev SQL."""
+        NOT_READY, and a project scope without compacted rows, keep the dev
+        SQL."""
         from tracer.services.clickhouse.v2 import trajectory_sql
         from tracer.services.clickhouse.v2.trajectory_hydration import (
             TrajectoryHydrationUnavailable,
@@ -84,9 +85,11 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
             (s.get("column_id") or s.get("columnId")) in self.MESSAGE_FILTER_MAP
             for s in self.sort_params
         )
-        if (
-            content_ops or sorted_on_message
-        ) and trajectory_sql.require_logical_reads():
+        if (content_ops or sorted_on_message) and (
+            trajectory_sql.require_logical_reads_for(
+                trajectory_sql.builder_project_ids(self)
+            )
+        ):
             raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
 
     def _has_message_filters(self) -> bool:

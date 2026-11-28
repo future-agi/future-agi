@@ -1429,11 +1429,28 @@ class CacheUnavailable(APIException):
 
 class TraceContentUnavailable(APIException):
     """A trajectory-store read that cannot be answered exactly right now
-    (``TrajectoryHydrationUnavailable``): never a preview, never a 500."""
+    (a retryable ``TrajectoryHydrationUnavailable``): never a preview, never
+    a 500. Sent with ``Retry-After``."""
 
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     default_detail = "Trace data is temporarily unavailable. Please retry."
     default_code = "service_unavailable"
+    # Seconds; DRF's handler sends it as ``Retry-After``.
+    wait: int | None = None
+
+
+class TraceContentUnsupported(APIException):
+    """A trajectory-store read that cannot be answered exactly at all (a
+    deterministic ``TrajectoryHydrationUnavailable``: a filter, sort or
+    attribute with no exact form over compacted trace content, or content
+    that is gone). No ``Retry-After``: the same request fails the same way."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = (
+        "This request cannot be answered exactly for this trace data. "
+        "Retrying will not help."
+    )
+    default_code = "trace_content_unsupported"
 
 
 def _database_unavailable_metadata(exc):
@@ -1493,8 +1510,18 @@ def custom_exception_handler(exc, context):
     )
 
     if isinstance(exc, TrajectoryHydrationUnavailable):
-        logger.warning("api_trajectory_read_unavailable", error_code=exc.code)
-        exc = TraceContentUnavailable()
+        logger.warning(
+            "api_trajectory_read_unavailable",
+            error_code=exc.code,
+            retryable=exc.retryable,
+        )
+        retry_after = exc.retry_after_s
+        if retry_after is not None:
+            exc = TraceContentUnavailable()
+            # DRF sends ``wait`` as the Retry-After header.
+            exc.wait = retry_after
+        else:
+            exc = TraceContentUnsupported()
     elif isinstance(exc, (OperationalError, InterfaceError)):
         logger.warning(
             "api_database_unavailable", **_database_unavailable_metadata(exc)

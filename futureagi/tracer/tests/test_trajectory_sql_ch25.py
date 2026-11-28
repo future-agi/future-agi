@@ -13,6 +13,11 @@ copied into three projects:
 
 Every content filter compiled for COMPACT must select exactly the span ids
 the same filter selects in INLINE.
+
+The scope gate is pinned to "compacted" (the builders' probe would ask the
+default endpoint, not this private database), so INLINE runs the logical
+predicate too; ``test_compacted_scope_probe_reads_trajectory_items`` drives
+the probe itself against this database.
 """
 
 from __future__ import annotations
@@ -108,8 +113,11 @@ def _inline_copy(payload: dict, project_id: str) -> dict:
 @pytest.fixture(autouse=True)
 def _fresh_state_cache():
     trajectory_hydration.reset_read_state_cache()
-    yield
+    trajectory_sql.reset_compacted_scope_cache()
+    with trajectory_sql.pinned_compacted_scope(True):
+        yield
     trajectory_hydration.reset_read_state_cache()
+    trajectory_sql.reset_compacted_scope_cache()
 
 
 @pytest.fixture(scope="module")
@@ -260,6 +268,93 @@ def test_logical_content_missing_item_raises_not_empty_match(
     typed = trajectory_sql.logical_content_error(caught.value)
     assert typed is not None
     assert typed.code == trajectory_sql.LOGICAL_CONTENT_ERROR_CODES[marker]
+
+
+def _broken_copy(payload: dict, project_id: str, how: str) -> dict:
+    """A compacted copy whose input side cannot be rebuilt: its checksum does
+    not match, or its envelope is a version this reader does not know."""
+    row = _compact_copy(payload, project_id)
+    row.pop("created_at")  # fresh: a deterministic failure is not lag
+    env = _envelope(row)
+    if how == "checksum":
+        env["in"]["x"] = "0" * 32
+    else:
+        # Its own key: a valid template with the same checksum elsewhere in
+        # the project would (rightly) supply the content.
+        env["v"] = 3
+        env["in"]["x"] = "1" * 32
+    row["payload_envelope"] = json.dumps(env, separators=(",", ":"))
+    row["id"] = f"b{how[:4]}{payload['span_id'][5:]}"
+    row["trace_id"] = str(uuid.uuid4())
+    return row
+
+
+@pytest.mark.parametrize("how", ["checksum", "envelope_v3"])
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_unrebuildable_row_fails_only_statements_that_read_it(ch, how, op):
+    """One broken compacted span in a project fails a statement that reads
+    it, at once and with the non-retryable marker (an invalid side is not
+    lag, even when fresh), and never a statement over other rows of the
+    same project."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    good = _compact_copy(payload, project_id)
+    bad = _broken_copy(payload, project_id, how)
+    _insert(http, "spans", [good, bad])
+    _insert(
+        http, "trajectory_items", [{**item, "project_id": project_id} for item in ITEMS]
+    )
+    text = payload["input"]
+    needle = text[len(text) // 2 : len(text) // 2 + 10]
+    with pinned_read_state(TrajectoryReadState.READY):
+        where, params = ClickHouseFilterBuilderV2(
+            project_id=project_id, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+        ).translate([_content_filter("input", op, needle)])
+    bound = {**params, "project_id": project_id}
+    rows = native.execute(
+        "SELECT id FROM spans PREWHERE project_id = %(project_id)s "
+        f"AND id = %(good)s WHERE {where}",
+        {**bound, "good": good["id"]},
+    )
+    assert {r[0] for r in rows} == ({good["id"]} if op == "contains" else set())
+    with pytest.raises(Exception) as caught:
+        native.execute(
+            f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
+            bound,
+        )
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+    assert not typed.retryable
+
+
+def test_compacted_scope_probe_reads_trajectory_items(ch):
+    _database, _http, native = ch
+    probe = trajectory_hydration.ReadStateProbe(
+        f"live:{_database}",
+        lambda sql, params, _names: [tuple(r) for r in native.execute(sql, params)],
+    )
+    token = trajectory_sql._pinned_compacted.set(None)
+    try:
+        ready = TrajectoryReadState.READY
+        for scope, expected in (
+            ([COMPACT], True),
+            ([PROJECT_ID], True),
+            ([INLINE], False),
+            ([str(uuid.uuid4())], False),
+            ([INLINE, COMPACT], True),
+        ):
+            assert (
+                trajectory_sql.scope_has_compacted_content(
+                    scope, state=ready, probe=probe
+                )
+                is expected
+            ), scope
+    finally:
+        trajectory_sql._pinned_compacted.reset(token)
 
 
 def test_logical_extra_keys_only_on_items_v1_rows(ch):
@@ -547,6 +642,33 @@ def test_evidence_identity_chars_items_v1_equal_inline(ch):
         ):
             # The promoted input.value is charged at its logical length.
             assert row["input_value_chars"] == len(by_id[span_id]["input"])
+
+
+def test_evidence_identity_charges_stored_attributes_of_compacted_spans(ch):
+    """``_cost_parts`` takes a promoted value back out of ``extra_bytes``; on
+    a compacted span the identity query adds it first, so what is charged
+    for its attributes is the stored ``attributes_extra`` (the same bytes an
+    inline copy of the row stores), never 0."""
+    from ee.agenthub.insights.evidence import _cost_parts
+
+    _database, _http, native = ch
+    stored = dict(
+        native.execute(
+            "SELECT id, length(attributes_extra) FROM spans WHERE project_id = %(p)s",
+            {"p": COMPACT},
+        )
+    )
+    compact = _evidence_identity(native, COMPACT)
+    inline = _evidence_identity(native, INLINE)
+    promoted = 0
+    for span_id, row in compact.items():
+        _fixed, columns, _status, sizes = _cost_parts(row)
+        _ifixed, inline_columns, _istatus, inline_sizes = _cost_parts(inline[span_id])
+        # columns = [input, (value), output, (value), extra, attrs, events, metadata]
+        assert columns[-4] == inline_columns[-4] == stored[span_id], span_id
+        assert sizes["attributes"] == inline_sizes["attributes"], span_id
+        promoted += row["input_value_chars"] > 0 or row["output_value_chars"] > 0
+    assert promoted > 0, "no compacted span carries a promoted value"
 
 
 def test_evidence_content_extra_rest_hides_sentinels_on_items_v1_rows(ch):

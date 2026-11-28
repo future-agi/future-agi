@@ -161,13 +161,38 @@ class TrajectoryReadState(StrEnum):
 
 class TrajectoryHydrationUnavailable(RuntimeError):
     """Trajectory content cannot be read right now (probe or items query
-    failure, items not yet visible on this replica). Retryable: views answer
-    503 ``service_unavailable`` and background consumers retry. Never turned
-    into a preview."""
+    failure, items not yet visible on this replica), or cannot be answered
+    exactly at all (``retryable`` is False). Views answer 503, with
+    ``Retry-After`` only when retrying can help; background consumers retry.
+    Never turned into a preview."""
 
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+    @property
+    def retryable(self) -> bool:
+        """False for a deterministic refusal: the same request fails the
+        same way until the data or the code changes (a read with no exact
+        logical SQL, content that is gone, a request too large for one
+        items query). True for lag, transport failures and the kill switch.
+        """
+        return self.code not in _DETERMINISTIC_CODES and not (
+            self.code.startswith("logical_")
+            and self.code != "logical_content_not_yet_visible"
+        )
+
+    @property
+    def retry_after_s(self) -> int | None:
+        """The ``Retry-After`` a view sends, or None when retrying cannot help."""
+        if not self.retryable:
+            return None
+        if self.code in ("items_not_yet_visible", "logical_content_not_yet_visible"):
+            return 5
+        return 30
+
+
+_DETERMINISTIC_CODES = frozenset({"items_query_row_cap", "items_query_unrequested_row"})
 
 
 # Per-side content states recorded by the hydrators.

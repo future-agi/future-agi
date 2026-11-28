@@ -1985,6 +1985,7 @@ class EvidenceQueryBuilder:
             for key in ("input.value", "output.value")
         )
         input_chars, output_chars = "input_length", "output_length"
+        extra_bytes = "length(attributes_extra)"
         try:
             projects_pointers = trajectory_read_state().projects_pointers
         except TrajectoryHydrationUnavailable as exc:
@@ -1995,13 +1996,33 @@ class EvidenceQueryBuilder:
             # length the envelope records, as an inline row would be charged.
             input_chars = logical_length_sql(INPUT_SIDE)
             output_chars = logical_length_sql(OUTPUT_SIDE)
+            promoted = {
+                key: (
+                    f"payload_encoding = '{ENCODING_ITEMS_V1}' "
+                    f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
+                    f"= '{key}'"
+                )
+                for side, key in (
+                    (INPUT_SIDE, "input.value"),
+                    (OUTPUT_SIDE, "output.value"),
+                )
+            }
             input_value, output_value = (
-                f"if(payload_encoding = '{ENCODING_ITEMS_V1}' "
-                f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
-                f"= '{key}', {logical_length_sql(side)}, {plain})"
+                f"if({promoted[key]}, {logical_length_sql(side)}, {plain})"
                 for side, key, plain in (
                     (INPUT_SIDE, "input.value", input_value),
                     (OUTPUT_SIDE, "output.value", output_value),
+                )
+            )
+            # ``_cost_parts`` takes a promoted value (and its key) back out of
+            # ``extra_bytes``, which on such a row no longer holds them: add
+            # exactly that much, so the remainder is the stored attributes.
+            extra_bytes = "length(attributes_extra) + " + " + ".join(
+                f"if({promoted[key]}, {logical_length_sql(side)} + "
+                f"{_promoted_value_overhead(key)}, 0)"
+                for side, key in (
+                    (INPUT_SIDE, "input.value"),
+                    (OUTPUT_SIDE, "output.value"),
                 )
             )
         key_bytes = " + ".join(
@@ -2029,7 +2050,7 @@ class EvidenceQueryBuilder:
                 argMax(status, _version) AS status,
                 argMax({input_chars}, _version) AS input_chars,
                 argMax({output_chars}, _version) AS output_chars,
-                argMax(length(attributes_extra), _version) AS extra_bytes,
+                argMax({extra_bytes}, _version) AS extra_bytes,
                 argMax({input_value}, _version) AS input_value_chars,
                 argMax({output_value}, _version) AS output_value_chars,
                 argMax(length(span_events), _version) AS events_bytes,
@@ -2269,20 +2290,30 @@ _CONTENT_HEAVY_DERIVED = f""",
 # ``extra_rest`` (they are not span data); every other row keeps its keys as
 # stored, a customer key that merely shares a sentinel's name included.
 _TRAJ_SENTINELS_SQL = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)
-_CONTENT_HEAVY_DERIVED_TRAJ = _CONTENT_HEAVY_DERIVED.replace(
-    """                        (position(latest_attributes_extra, '"input.value"') > 0
+
+
+def _replace_once(text: str, old: str, new: str) -> str:
+    """``text`` with its single ``old`` replaced; raises at import when the
+    base SQL drifted, so the sentinel filter can never silently vanish."""
+    if text.count(old) != 1:
+        raise RuntimeError(f"evidence SQL anchor not found exactly once: {old!r}")
+    return text.replace(old, new, 1)
+
+
+_CONTENT_HEAVY_DERIVED_TRAJ = _replace_once(
+    _replace_once(
+        _CONTENT_HEAVY_DERIVED,
+        """                        (position(latest_attributes_extra, '"input.value"') > 0
                          OR position(latest_attributes_extra, '"output.value"') > 0)""",
-    f"""                        (position(latest_attributes_extra, '"input.value"') > 0
+        f"""                        (position(latest_attributes_extra, '"input.value"') > 0
                          OR position(latest_attributes_extra, '"output.value"') > 0
                          OR (latest_payload_encoding = '{ENCODING_ITEMS_V1}'
                              AND position(latest_attributes_extra, '"__fi_promoted_') > 0))""",
-    1,
-).replace(
+    ),
     "kv -> kv.1 NOT IN ('input.value', 'output.value'),",
     "kv -> kv.1 NOT IN ('input.value', 'output.value')\n"
     f"                                    AND NOT (latest_payload_encoding = '{ENCODING_ITEMS_V1}'\n"
     f"                                        AND kv.1 IN ({_TRAJ_SENTINELS_SQL})),",
-    1,
 )
 
 _CONTENT_HEAVY_TRAJ_OUTER = """
@@ -2756,6 +2787,11 @@ def _read_costs(
     return cost, status, sizes
 
 
+def _promoted_value_overhead(key: str) -> int:
+    """The bytes a ``"<key>":"<value>",`` member adds beyond the value."""
+    return len(f'"{key}":"",')
+
+
 def _cost_parts(
     row: Mapping[str, Any],
 ) -> tuple[int, tuple[int, ...], int, dict[str, int]]:
@@ -2780,7 +2816,7 @@ def _cost_parts(
         column, value = size(f"{name}_chars"), size(f"{name}_value_chars")
         columns.append(column)
         if value:
-            extra -= value + len(f'"{name}.value":"",')
+            extra -= value + _promoted_value_overhead(f"{name}.value")
             if value != column:
                 columns.append(value)
         sizes[name] = column or value
