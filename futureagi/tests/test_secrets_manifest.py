@@ -19,7 +19,9 @@ from unittest import mock
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("secrets_manifest", ROOT / "scripts" / "secrets_manifest.py")
+_spec = importlib.util.spec_from_file_location(
+    "secrets_manifest", ROOT / "scripts" / "secrets_manifest.py"
+)
 sm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sm)
 
@@ -38,9 +40,21 @@ def test_the_repository_manifest_has_no_problems(data: dict) -> None:
 
 
 def test_keys_are_unique_and_never_hold_a_value(data: dict) -> None:
-    keys = [e["key"] for e in data["credential"]] + [e["key"] for e in data["not_credential"]]
+    keys = [e["key"] for e in data["credential"]] + [
+        e["key"] for e in data["not_credential"]
+    ]
     assert len(keys) == len(set(keys))
-    allowed = {"key", "kind", "generator", "lifecycle", "group", "generated_by", "required_when", "read_outside", "note"}
+    allowed = {
+        "key",
+        "kind",
+        "generator",
+        "lifecycle",
+        "group",
+        "generated_by",
+        "required_when",
+        "read_outside",
+        "note",
+    }
     for e in data["credential"]:
         assert set(e) <= allowed, e["key"]
 
@@ -66,10 +80,14 @@ def test_settings_about_a_credential_are_not_credentials() -> None:
         ("generated_by", ["robot"], "generated_by must list installers"),
     ],
 )
-def test_malformed_entries_are_reported(data: dict, field: str, value, message: str) -> None:
+def test_malformed_entries_are_reported(
+    data: dict, field: str, value, message: str
+) -> None:
     broken = copy.deepcopy(data)
     entry(broken, "SECRET_KEY")[field] = value
-    assert any(p.startswith("SECRET_KEY:") and message in p for p in sm.problems(broken))
+    assert any(
+        p.startswith("SECRET_KEY:") and message in p for p in sm.problems(broken)
+    )
 
 
 def test_a_not_credential_needs_a_reason(data: dict) -> None:
@@ -90,14 +108,24 @@ def test_an_installer_that_disagrees_with_the_manifest_is_reported(data: dict) -
 def test_the_chart_generates_only_what_the_manifest_says(data: dict) -> None:
     broken = copy.deepcopy(data)
     entry(broken, "PROPERTY_CATALOG_API_PASSWORD")["generated_by"] = []
-    assert any(p.startswith("PROPERTY_CATALOG_API_PASSWORD:") and "chart generates it" in p for p in sm.problems(broken))
+    assert any(
+        p.startswith("PROPERTY_CATALOG_API_PASSWORD:") and "chart generates it" in p
+        for p in sm.problems(broken)
+    )
 
 
 def test_the_bash_include_lists_what_bin_install_generates(data: dict) -> None:
     text = sm.shell_include(data)
-    assert (ROOT / "bin" / "lib" / "secrets-manifest.sh").read_text(encoding="utf-8") == text
-    fresh = {e["key"] for e in data["credential"]
-             if e.get("kind") == "generated" and "compose" in e.get("generated_by", []) and e["lifecycle"] == "fresh_only"}
+    assert (ROOT / "bin" / "lib" / "secrets-manifest.sh").read_text(
+        encoding="utf-8"
+    ) == text
+    fresh = {
+        e["key"]
+        for e in data["credential"]
+        if e.get("kind") == "generated"
+        and "compose" in e.get("generated_by", [])
+        and e["lifecycle"] == "fresh_only"
+    }
     for key in fresh:
         assert f"  {key}\n" in text.split("MANIFEST_KEEP_FERNET_SECRETS")[0]
 
@@ -106,3 +134,14 @@ def test_hosted_only_keys_say_where_they_are_read(data: dict) -> None:
     for e in data["credential"]:
         if "read_outside" in e:
             assert e["read_outside"].strip(), e["key"]
+
+
+def test_dead_is_the_only_lifecycle_an_external_credential_takes(data: dict) -> None:
+    broken = copy.deepcopy(data)
+    entry(broken, "OPENAI_API_KEY")["lifecycle"] = "fresh_only"
+    assert any(
+        p.startswith("OPENAI_API_KEY:") and 'only lifecycle = "dead"' in p
+        for p in sm.problems(broken)
+    )
+    dead = [e["key"] for e in data["credential"] if e.get("lifecycle") == "dead"]
+    assert dead and all(entry(data, k)["kind"] == "external" for k in dead)

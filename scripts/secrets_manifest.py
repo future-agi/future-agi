@@ -62,7 +62,9 @@ def credential_like(name: str) -> bool:
 
 
 def _env_reference_keys() -> set[str]:
-    ref = tomllib.loads((ROOT / "deploy" / "env-reference.toml").read_text(encoding="utf-8"))
+    ref = tomllib.loads(
+        (ROOT / "deploy" / "env-reference.toml").read_text(encoding="utf-8")
+    )
     keys: set[str] = set()
 
     def walk(node):
@@ -81,8 +83,12 @@ def _env_reference_keys() -> set[str]:
 
 def _compose_keys() -> set[str]:
     names: set[str] = set()
-    for path in list(ROOT.glob("docker-compose*.yml")) + list((ROOT / "deploy").glob("docker-compose*.yml")):
-        names.update(re.findall(r"\$\{([A-Z][A-Z0-9_]+)", path.read_text(encoding="utf-8")))
+    for path in list(ROOT.glob("docker-compose*.yml")) + list(
+        (ROOT / "deploy").glob("docker-compose*.yml")
+    ):
+        names.update(
+            re.findall(r"\$\{([A-Z][A-Z0-9_]+)", path.read_text(encoding="utf-8"))
+        )
     return names
 
 
@@ -98,11 +104,20 @@ def _env_example_keys() -> set[str]:
 def chart_generated_keys() -> set[str]:
     """Keys the chart's Secret creates with a random value when none is stored."""
     text = CHART_SECRET.read_text(encoding="utf-8")
-    return set(re.findall(r'set \$data "([A-Z][A-Z0-9_]+)" \(get \$old "[A-Z0-9_]+" \| default \(rand', text))
+    return set(
+        re.findall(
+            r'set \$data "([A-Z][A-Z0-9_]+)" \(get \$old "[A-Z0-9_]+" \| default \(rand',
+            text,
+        )
+    )
 
 
 def chart_keys() -> set[str]:
-    return set(re.findall(r'set \$data "([A-Z][A-Z0-9_]+)"', CHART_SECRET.read_text(encoding="utf-8")))
+    return set(
+        re.findall(
+            r'set \$data "([A-Z][A-Z0-9_]+)"', CHART_SECRET.read_text(encoding="utf-8")
+        )
+    )
 
 
 def _code_mentions(names: set[str]) -> set[str]:
@@ -119,7 +134,10 @@ def _code_mentions_cached(names: frozenset[str]) -> frozenset[str]:
         if not base.exists():
             continue
         for path in base.rglob("*"):
-            if path.suffix not in {".py", ".go", ".tpl", ".yaml", ".yml"} or "node_modules" in path.parts:
+            if (
+                path.suffix not in {".py", ".go", ".tpl", ".yaml", ".yml"}
+                or "node_modules" in path.parts
+            ):
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
@@ -160,11 +178,21 @@ def problems(data: dict | None = None) -> list[str]:
                 out.append(f"{key}: lifecycle must be one of {sorted(LIFECYCLES)}")
             by = entry.get("generated_by")
             if not isinstance(by, list) or any(i not in INSTALLERS for i in by):
-                out.append(f"{key}: generated_by must list installers from {sorted(INSTALLERS)}")
+                out.append(
+                    f"{key}: generated_by must list installers from {sorted(INSTALLERS)}"
+                )
         if "read_outside" in entry and not str(entry["read_outside"]).strip():
             out.append(f"{key}: read_outside must say where")
-        if kind != "generated" and any(f in entry for f in ("generator", "lifecycle", "generated_by")):
-            out.append(f"{key}: only generated credentials take generator, lifecycle, generated_by")
+        if kind != "generated" and any(
+            f in entry for f in ("generator", "generated_by")
+        ):
+            out.append(
+                f"{key}: only generated credentials take generator, generated_by"
+            )
+        if kind != "generated" and entry.get("lifecycle", "dead") != "dead":
+            out.append(
+                f'{key}: an external or derived credential takes only lifecycle = "dead"'
+            )
     for key, entry in notcred.items():
         if not entry.get("reason"):
             out.append(f"{key}: a not_credential needs a reason")
@@ -178,60 +206,108 @@ def problems(data: dict | None = None) -> list[str]:
     }
     for where, names in sources.items():
         for name in sorted(n for n in names if credential_like(n) and n not in listed):
-            out.append(f"{name}: credential-like name in {where} is not in deploy/secrets-manifest.toml")
+            out.append(
+                f"{name}: credential-like name in {where} is not in deploy/secrets-manifest.toml"
+            )
 
     mentioned = set().union(*sources.values())
     unread = _code_mentions(seen - mentioned) | mentioned
-    outside = {e["key"] for e in creds if e.get("read_outside")}
+    # Read by another image, or deliberately dead (deployed, read by nothing).
+    outside = {
+        e["key"] for e in creds if e.get("read_outside") or e.get("lifecycle") == "dead"
+    }
     for name in sorted(seen - unread - outside):
-        out.append(f"{name}: in the manifest but read nowhere (compose, chart, reference or code)")
+        out.append(
+            f"{name}: in the manifest but read nowhere (compose, chart, reference or code)"
+        )
 
-    by_helm = {e["key"] for e in creds if e.get("kind") == "generated" and "helm" in e.get("generated_by", [])}
+    by_helm = {
+        e["key"]
+        for e in creds
+        if e.get("kind") == "generated" and "helm" in e.get("generated_by", [])
+    }
     for name in sorted(chart_generated_keys() - by_helm):
-        out.append(f"{name}: the chart generates it but the manifest does not say generated_by helm")
+        out.append(
+            f"{name}: the chart generates it but the manifest does not say generated_by helm"
+        )
 
     def generated(installer: str, lifecycle: str | None = None) -> set[str]:
         return {
-            e["key"] for e in creds
-            if e.get("kind") == "generated" and installer in e.get("generated_by", [])
+            e["key"]
+            for e in creds
+            if e.get("kind") == "generated"
+            and installer in e.get("generated_by", [])
             and (lifecycle is None or e.get("lifecycle") == lifecycle)
         }
 
     ps = (ROOT / "bin" / "lib" / "secrets.ps1").read_text(encoding="utf-8")
     ps_fresh = re.search(r"\$installSecrets = @\(([^)]*)\)", ps)
-    ps_set = set(re.findall(r"'([A-Z][A-Z0-9_]+)'", ps_fresh.group(1))) if ps_fresh else set()
+    ps_set = (
+        set(re.findall(r"'([A-Z][A-Z0-9_]+)'", ps_fresh.group(1)))
+        if ps_fresh
+        else set()
+    )
     if ps_set != generated("compose", "fresh_only"):
-        out.append("bin/lib/secrets.ps1 $installSecrets differs from the manifest's fresh_only keys generated_by compose")
+        out.append(
+            "bin/lib/secrets.ps1 $installSecrets differs from the manifest's fresh_only keys generated_by compose"
+        )
     ps_keep = set(re.findall(r"if \(Test-SecretUnset '([A-Z][A-Z0-9_]+)'\)", ps))
-    if not generated("compose", "keep_once_set") <= ps_keep | {"REDIS_PASSWORD"} or "REDIS_PASSWORD" not in ps:
-        out.append("bin/lib/secrets.ps1 does not fill every keep_once_set key generated_by compose")
+    if (
+        not generated("compose", "keep_once_set") <= ps_keep | {"REDIS_PASSWORD"}
+        or "REDIS_PASSWORD" not in ps
+    ):
+        out.append(
+            "bin/lib/secrets.ps1 does not fill every keep_once_set key generated_by compose"
+        )
     setup = (ROOT / "deploy" / "setup.sh").read_text(encoding="utf-8")
-    setup_set = set(re.findall(r"^\s*([A-Z][A-Z0-9_]+)=\$\{\1:-\$\(openssl rand", setup, re.M))
+    setup_set = set(
+        re.findall(
+            r"^\s*([A-Z][A-Z0-9_]+)=\$\{\1:-\$\(openssl rand", setup, re.MULTILINE
+        )
+    )
     if setup_set != generated("compose-production"):
-        out.append("deploy/setup.sh generates a different set than the manifest's generated_by compose-production")
+        out.append(
+            "deploy/setup.sh generates a different set than the manifest's generated_by compose-production"
+        )
 
-    registry = json.loads((ROOT / "deploy" / "update" / "env-generators.json").read_text(encoding="utf-8"))
+    registry = json.loads(
+        (ROOT / "deploy" / "update" / "env-generators.json").read_text(encoding="utf-8")
+    )
     reg = {"fresh_install": set(), "every_install": set()}
     for row in registry.get("generators", []):
         if row.get("path") == "bin/lib/secrets.sh":
-            reg.setdefault(row.get("availability"), set()).update(row.get("variables", []))
-    if reg["fresh_install"] != generated("compose", "fresh_only") or reg["every_install"] != generated("compose", "keep_once_set"):
-        out.append("deploy/update/env-generators.json (bin/lib/secrets.sh rows) differs from the manifest's compose generators")
+            reg.setdefault(row.get("availability"), set()).update(
+                row.get("variables", [])
+            )
+    if reg["fresh_install"] != generated("compose", "fresh_only") or reg[
+        "every_install"
+    ] != generated("compose", "keep_once_set"):
+        out.append(
+            "deploy/update/env-generators.json (bin/lib/secrets.sh rows) differs from the manifest's compose generators"
+        )
 
     if not SHELL.exists() or SHELL.read_text(encoding="utf-8") != shell_include(data):
-        out.append("bin/lib/secrets-manifest.sh is stale: run python3 scripts/secrets_manifest.py --write-shell")
+        out.append(
+            "bin/lib/secrets-manifest.sh is stale: run python3 scripts/secrets_manifest.py --write-shell"
+        )
     return out
 
 
 def shell_include(data: dict | None = None) -> str:
     """The bash arrays bin/lib/secrets.sh reads: what bin/install generates."""
     data = load() if data is None else data
-    compose = [e for e in data["credential"] if e.get("kind") == "generated" and "compose" in e.get("generated_by", [])]
+    compose = [
+        e
+        for e in data["credential"]
+        if e.get("kind") == "generated" and "compose" in e.get("generated_by", [])
+    ]
 
     def names(lifecycle: str, generator: str | None = None) -> list[str]:
         return sorted(
-            e["key"] for e in compose
-            if e["lifecycle"] == lifecycle and (generator is None or e["generator"] == generator)
+            e["key"]
+            for e in compose
+            if e["lifecycle"] == lifecycle
+            and (generator is None or e["generator"] == generator)
         )
 
     def array(name: str, keys: list[str]) -> str:
@@ -269,8 +345,14 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     if not found:
         data = load()
-        gaps = sorted(e["key"] for e in data["credential"] if e.get("kind") == "generated" and not e.get("generated_by"))
-        print(f"ok: {len(data['credential'])} credentials; generated by no installer yet: {', '.join(gaps) or 'none'}")
+        gaps = sorted(
+            e["key"]
+            for e in data["credential"]
+            if e.get("kind") == "generated" and not e.get("generated_by")
+        )
+        print(
+            f"ok: {len(data['credential'])} credentials; generated by no installer yet: {', '.join(gaps) or 'none'}"
+        )
     return 1 if found else 0
 
 
