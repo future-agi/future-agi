@@ -459,8 +459,18 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 filter_op,
                 filter_value,
             )
-        if not trajectory_sql.require_logical_reads_for(self.project_ids):
-            return base(column, filter_type, filter_op, filter_value)
+        state = trajectory_sql.trajectory_read_state()
+        if not trajectory_sql.require_logical_reads_for(self.project_ids, state):
+            plain = base(column, filter_type, filter_op, filter_value)
+            if (
+                side is None
+                or plain is None
+                or state is trajectory_sql.TrajectoryReadState.NOT_READY
+            ):
+                return plain
+            # The scope has no item: the stored column is the content, but a
+            # compacted row the gate could not see fails rather than match.
+            return trajectory_sql.inline_scope_guard_sql(side, plain)
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,

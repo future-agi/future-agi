@@ -52,9 +52,13 @@ Scope gate
     deletes items only after the spans: a project without items has no
     compacted span. In such a scope the dev SQL is exact, so filters, sorts
     and attribute reads keep it (also under the kill switch) instead of
-    rebuilding or refusing. Positive answers are cached; a probe error
-    counts as compacted. The residual window is a project's very first
-    compacted span, visible on a replica before its items are.
+    rebuilding or refusing. A content filter there still carries a row-local
+    guard (``inline_scope_guard_sql``): a compacted row the gate could not
+    see (a project's very first compacted span on a replica that does not
+    have its items yet, or items lost outright) fails the statement rather
+    than match its preview. Sorts, session messages and attribute reads have
+    no such guard. Positive answers are cached; a probe error counts as
+    compacted.
 
 Logical lengths
     ``logical_length_sql`` is row-local: the envelope carries ``il`` (the
@@ -583,6 +587,18 @@ def logical_text_predicate(
     )
 
 
+def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -> str:
+    """``predicate`` (the dev SQL) for a scope the gate found without items,
+    failing a row that is compacted all the same (its items gone, or not yet
+    visible on this replica) with ``LOGICAL_CONTENT_UNAVAILABLE`` instead of
+    matching its preview. Row-local and added arithmetically, like the
+    logical predicate's own markers."""
+    return (
+        f"((({predicate}) + throwIf(NOT {side_is_inline_sql(side, alias)}, "
+        f"'{LOGICAL_CONTENT_UNAVAILABLE}')) != 0)"
+    )
+
+
 def logical_extra_keys_sql(alias: str = "") -> str:
     """The ``attributes_extra`` keys an inline row would have had.
 
@@ -728,6 +744,7 @@ __all__ = [
     "logical_extra_keys_sql",
     "logical_length_sql",
     "logical_lengths_readable",
+    "inline_scope_guard_sql",
     "logical_text_predicate",
     "pinned_compacted_scope",
     "refuse_promoted_attribute_sql",

@@ -123,7 +123,7 @@ def test_ready_content_filter_reads_logical_relation():
     where, params = _translate(READY, _filter("input", "contains", "abc"))
     # One predicate: the inline column for inline rows, the rebuilt text for
     # compacted rows, both with the same literal operation.
-    assert where.startswith("if(")
+    assert where.startswith("((if(")
     assert "positionUTF8(toString(input), toString(%(col_1)s)) > 0" in where
     assert "positionUTF8(toString(lc_text), toString(%(col_2)s)) > 0" in where
     assert params == {"col_1": "abc", "col_2": "abc"}
@@ -696,7 +696,14 @@ def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
     and session messages, the kill switch included, and no refusal."""
     with trajectory_sql.pinned_compacted_scope(False):
         where, params = _translate(state, _filter("input", "contains", "abc"))
-        assert where == "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
+        # The dev predicate, plus a row-local guard that fails a compacted row
+        # the gate could not see instead of matching its preview.
+        assert where == (
+            "(((positionUTF8(toString(input), toString(%(col_1)s)) > 0) + "
+            f"throwIf(NOT {trajectory_sql.side_is_inline_sql(trajectory_sql.INPUT_SIDE)}, "
+            f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}')) != 0)"
+        )
+        assert "trajectory_items" not in where
         assert params == {"col_1": "abc"}
         where, _params = _translate(state, _filter("first_message", "contains", "a"))
         assert where == (
@@ -728,7 +735,8 @@ def test_filter_builder_gates_on_its_own_project_ids(monkeypatch):
             query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
         )
         where, _params = builder.translate([_filter("output", "equals", "x")])
-    assert where == "output = %(col_1)s"
+    assert where.startswith("(((output = %(col_1)s) + throwIf(NOT ")
+    assert "trajectory_items" not in where
     assert asked == [frozenset({PROJECT_ID, "22222222-2222-4222-8222-222222222222"})]
 
 

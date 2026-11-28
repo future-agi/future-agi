@@ -270,6 +270,44 @@ def test_logical_content_missing_item_raises_not_empty_match(
     assert typed.code == trajectory_sql.LOGICAL_CONTENT_ERROR_CODES[marker]
 
 
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_compacted_row_in_scope_without_items_fails_not_preview_match(ch, op):
+    """The scope gate finds no item for a project whose compacted span lost
+    them all (or whose first items this replica does not have yet); the
+    dev predicate it keeps still fails on that row instead of matching the
+    preview, and passes on the project's inline rows."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    inline = {**_inline_copy(payload, project_id), "id": "i" + payload["span_id"][1:]}
+    _insert(http, "spans", [_compact_copy(payload, project_id), inline])
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        where, params = ClickHouseFilterBuilderV2(
+            project_id=project_id, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+        ).translate([_content_filter("input", op, PREVIEW)])
+    assert "trajectory_items" not in where
+    bound = {**params, "project_id": project_id}
+    rows = native.execute(
+        "SELECT id FROM spans PREWHERE project_id = %(project_id)s "
+        f"AND id = %(inline)s WHERE {where}",
+        {**bound, "inline": inline["id"]},
+    )
+    assert {r[0] for r in rows} == (set() if op == "contains" else {inline["id"]})
+    with pytest.raises(Exception) as caught:
+        native.execute(
+            f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
+            bound,
+        )
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+
+
 def _broken_copy(payload: dict, project_id: str, how: str) -> dict:
     """A compacted copy whose input side cannot be rebuilt: its checksum does
     not match, or its envelope is a version this reader does not know."""
