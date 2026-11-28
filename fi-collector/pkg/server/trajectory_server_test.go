@@ -225,6 +225,13 @@ func (f *fakeTrajectoryCH) snapshot() []recordedCHInsert {
 	return out
 }
 
+// makeAgentHTTPReq builds one agent turn: an LLM span of a session, exported
+// on its own. Each (traceByte, spanByte) pair is its own trace, as each turn
+// of an agent session is its own trace (and its own usage event key); the
+// same pair again is an identical re-poll. The span has a parent, as an LLM
+// call inside an agent trace does, so it is not the root whose input/output
+// is also copied into the curated traces table (a root earns no storage
+// credit; see TestConvertRootSpanCuratedCopyNotCredited).
 func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByte, spanByte byte, msgs []map[string]any, reply string) []byte {
 	t.Helper()
 	td := ptrace.NewTraces()
@@ -238,12 +245,14 @@ func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByt
 	sp := ss.Spans().AppendEmpty()
 	var tid [16]byte
 	tid[0] = traceByte
+	tid[1] = spanByte
 	tid[15] = 0x11
 	var sid [8]byte
 	sid[0] = spanByte
 	sid[7] = 0x22
 	sp.SetTraceID(pcommon.TraceID(tid))
 	sp.SetSpanID(pcommon.SpanID(sid))
+	sp.SetParentSpanID(pcommon.SpanID([8]byte{0xa0, 7: spanByte}))
 	sp.SetName("llm.turn")
 	now := time.Now().UTC()
 	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(now))
@@ -738,13 +747,18 @@ func requireNoPointerKeys(t *testing.T, rows []map[string]any) {
 	}
 }
 
-// recordingTrajUsage records which emission path each request took.
+// recordingTrajUsage records which emission path each request took. It is a
+// StorageUsageEmitter, so deduplicated storage requests reach
+// EmitStorageBatch.
 type recordingTrajUsage struct {
 	mu     sync.Mutex
 	legacy int
-	dedup  []bool // billDeduped per dedup event
+	dedup  []bool // deduped_storage per storage event
 	raw    []int64
 	stored []int64
+	recs   []auth.StorageUsageRecord
+	// fail makes EmitStorageBatch report every record as not written.
+	fail bool
 }
 
 func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
@@ -753,12 +767,22 @@ func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
 	u.legacy++
 }
 
-func (u *recordingTrajUsage) EmitIngestionDedup(_ string, _, _ int, raw, stored, _, _ int64, _, _ int, bill bool, _ string) {
+func (u *recordingTrajUsage) EmitStorageBatch(_ context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.dedup = append(u.dedup, bill)
-	u.raw = append(u.raw, raw)
-	u.stored = append(u.stored, stored)
+	out := make([]auth.StorageEmitResult, len(recs))
+	for i, r := range recs {
+		if u.fail {
+			out[i].Err = fmt.Errorf("simulated XADD failure")
+			continue
+		}
+		u.dedup = append(u.dedup, r.Properties.BillingBasis == auth.BasisDedupedStorage)
+		u.raw = append(u.raw, r.Properties.RawBytes)
+		u.stored = append(u.stored, r.Properties.StoredBytes)
+		u.recs = append(u.recs, r)
+		out[i].FirstBilled = true
+	}
+	return out
 }
 
 func (u *recordingTrajUsage) counts() (legacy, dedup int) {

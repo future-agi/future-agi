@@ -102,57 +102,124 @@ func (fb SpanFallback) compacted() bool {
 	return fb.PromotedInput != nil || fb.PromotedOutput != nil
 }
 
-// UsageReport tracks exact byte & item counts for dedup-aware billing and
-// observability telemetry (`observe_add.properties`).
+// UsageReport is the storage accounting of one request whose spans were
+// deduplicated. The unit is bytes of the raw request (its OTLP protobuf
+// size, RawBytes, measured where dev measures it) minus a credit:
 //
-// Accounting invariants (for every batch with RawBytes > 0):
-//   - 0 < StoredTotalBytes() <= RawBytes (monotonic: dedup never bills MORE
-//     than raw OTLP bytes, and non-deduped spans incur zero JSON-key inflation).
-//   - Turn 1 (100% new items) bills RawBytes; Turn 2..N bill only metadata +
-//     preview/hash pointer overhead + genuinely new items.
+//	billed = RawBytes - credit
+//	credit = OrigExtractedBytes - (KeptSpanOverheadBytes + BilledItemBytes())
+//	         clamped to [0, RawBytes - floor]
+//	floor  = min(RawBytes, max(1, KeptSpanOverheadBytes + BilledItemBytes() + CuratedCopyBytes))
+//
+// OrigExtractedBytes is, for each extracted side whose attributes_extra copy
+// left the span, that side counted once as raw carries it (a non-string
+// value counts no more than its OTLP encoding). A root span whose full
+// input/output is also stored in the curated traces table earns no credit:
+// that copy is still stored. Every other byte of the raw request (all other
+// attributes, including the flattened message keys, and the span envelope)
+// is never credited, so the bill never falls below what the span still
+// stores. Billed items are New and ReuseSelf content plus their row metadata;
+// ReuseOther, Refresh and in-request duplicates are credited.
 type UsageReport struct {
-	RawBytes              int64
-	OrigExtractedBytes    int64
+	RawBytes int64
+	// OrigExtractedBytes is the credited side bytes (see above).
+	OrigExtractedBytes int64
+	// KeptSpanOverheadBytes is what the pointer rows keep: previews,
+	// envelope, scope id and hash lists.
 	KeptSpanOverheadBytes int64
-	NewItemBytes          int64
-	ReusedItemBytes       int64
-	NewItems              int
-	ReusedItems           int
-	DedupApplied          bool
+	// NewItemBytes is the content of items classed New.
+	NewItemBytes int64
+	// SelfReusedBytes is the content of items classed ReuseSelf: committed
+	// earlier by the same billing key (a re-poll), so billed again.
+	SelfReusedBytes int64
+	// ReusedItemBytes is the content of credited items: ReuseOther and
+	// in-request duplicates.
+	ReusedItemBytes int64
+	// RefreshItemBytes is the content of items classed Refresh (a fresh
+	// copy is written, the item is credited).
+	RefreshItemBytes int64
+	// ItemMetaBytes is the row metadata of billed items (ItemRowMetaBytes).
+	ItemMetaBytes int64
+	// CuratedCopyBytes is the full root input/output copied into the curated
+	// traces table by this request; it only raises the floor.
+	CuratedCopyBytes int64
+	// PromotedCopyBytes is every removed attributes_extra copy, root spans
+	// included (telemetry; the credited part is OrigExtractedBytes).
+	PromotedCopyBytes int64
+	NewItems          int
+	SelfReusedItems   int
+	// ReusedItems counts items not written: ReuseOther, ReuseSelf and
+	// in-request duplicates.
+	ReusedItems  int
+	RefreshItems int
+	DedupApplied bool
+	// ProjectIDs are the request's distinct span project ids, sorted and
+	// capped at MaxUsageProjectIDs.
+	ProjectIDs []string
 }
 
-// DedupSavedBytes returns the net bytes eliminated from storage for this batch.
+// MaxUsageProjectIDs caps UsageReport.ProjectIDs.
+const MaxUsageProjectIDs = 16
+
+// itemRowFixedBytes is the fixed part of a trajectory_items row besides its
+// content and strings: the 32-char item hash plus the project UUID (16 B)
+// and persisted_at DateTime64 (8 B).
+const itemRowFixedBytes = 32 + 16 + 8
+
+// ItemRowMetaBytes is the row metadata billed for one stored item:
+// len(scope_id) + 32 + len(item_type) + len(role) + 24.
+func ItemRowMetaBytes(it Item) int64 {
+	return int64(len(it.ScopeID)+len(it.ItemType)+len(it.Role)) + itemRowFixedBytes
+}
+
+// BilledItemBytes is the item content and row metadata billed to the request.
+func (r UsageReport) BilledItemBytes() int64 {
+	return r.NewItemBytes + r.SelfReusedBytes + r.ItemMetaBytes
+}
+
+// floorBytes is the least the request is billed while dedup applied.
+func (r UsageReport) floorBytes() int64 {
+	floor := r.KeptSpanOverheadBytes + r.BilledItemBytes() + r.CuratedCopyBytes
+	if floor < 1 {
+		floor = 1
+	}
+	if floor > r.RawBytes {
+		floor = r.RawBytes
+	}
+	return floor
+}
+
+// DedupSavedBytes returns the credit (see UsageReport).
 func (r UsageReport) DedupSavedBytes() int64 {
 	if !r.DedupApplied {
 		return 0
 	}
-	saved := r.OrigExtractedBytes - (r.KeptSpanOverheadBytes + r.NewItemBytes)
+	saved := r.OrigExtractedBytes - (r.KeptSpanOverheadBytes + r.BilledItemBytes())
 	if saved <= 0 {
 		return 0
 	}
 	if r.RawBytes > 0 {
-		minStored := r.KeptSpanOverheadBytes + r.NewItemBytes
-		if minStored < 1 {
-			minStored = 1
-		}
-		if minStored > r.RawBytes {
-			minStored = r.RawBytes
-		}
-		maxSaved := r.RawBytes - minStored
-		if saved > maxSaved {
+		if maxSaved := r.RawBytes - r.floorBytes(); saved > maxSaved {
 			saved = maxSaved
 		}
 	}
 	return saved
 }
 
-// StoredTotalBytes returns the dedup-adjusted storage bytes for this batch:
-// RawBytes minus net deduplicated bytes (always in [minStored, RawBytes]).
+// StoredTotalBytes returns the bytes billed on a deduped_storage basis:
+// RawBytes minus the credit, always in [floor, RawBytes].
 func (r UsageReport) StoredTotalBytes() int64 {
 	if r.RawBytes <= 0 {
-		return r.KeptSpanOverheadBytes + r.NewItemBytes
+		return r.KeptSpanOverheadBytes + r.BilledItemBytes()
 	}
 	return r.RawBytes - r.DedupSavedBytes()
+}
+
+// WithoutCredit returns the report of a request that is billed raw (its
+// spans were stored inline, or its billing mode is unknown): every credit
+// and item figure is zero, so stored == raw.
+func (r UsageReport) WithoutCredit() UsageReport {
+	return UsageReport{RawBytes: r.RawBytes, ProjectIDs: r.ProjectIDs}
 }
 
 // Batch collects distinct new trajectory_items and inline fallback snapshots

@@ -14,16 +14,24 @@ const tracingBillingModeTTL = 5 * time.Minute
 // tracingBillingMode resolves the org's tracing billing mode ("storage" or
 // "events"): Redis cache first, Postgres fallback, "storage" default.
 func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) string {
+	mode, _ := u.tracingBillingModeKnown(ctx, orgID)
+	return mode
+}
+
+// tracingBillingModeKnown is tracingBillingMode, and reports known false
+// when the mode fell back to "storage" because Postgres failed with no cached
+// value (a missing row, or no Postgres at all, is a known storage default).
+func (u *UsageEmitter) tracingBillingModeKnown(ctx context.Context, orgID string) (string, bool) {
 	cacheKey := "tracing_billing_mode:" + orgID
 
 	if u.rdb != nil {
 		if cached, err := u.rdb.Get(ctx, cacheKey).Result(); err == nil && cached != "" {
-			return cached
+			return cached, true
 		}
 	}
 
 	if u.pg == nil {
-		return "storage"
+		return "storage", true
 	}
 
 	const q = `SELECT tracing_billing_mode FROM usage_organizationsubscription
@@ -46,5 +54,5 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		_ = u.rdb.SetEx(ctx, cacheKey, mode, tracingBillingModeTTL).Err()
 	}
 
-	return mode
+	return mode, cacheable
 }

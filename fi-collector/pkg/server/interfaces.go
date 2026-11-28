@@ -12,19 +12,27 @@ type UsageEmitter interface {
 	EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string)
 }
 
-// DedupUsageEmitter is an optional extension implemented by *auth.UsageEmitter
-// when trajectory dedup or dedup-aware storage billing is active. Kept optional
-// so existing UsageEmitter test doubles continue to compile unchanged.
-type DedupUsageEmitter interface {
+// StorageUsageEmitter is implemented by *auth.UsageEmitter. A server whose
+// emitter lacks it bills a deduplicated request with EmitIngestion (raw bytes)
+// in the drain. Kept optional so UsageEmitter test doubles compile unchanged.
+type StorageUsageEmitter interface {
 	UsageEmitter
-	EmitIngestionDedup(
-		orgID string,
-		numTraces, numSpans int,
-		rawBytes, storedBytes, newItemBytes, savedBytes int64,
-		newItems, reusedItems int,
-		billDeduped bool,
-		dedupKey string,
-	)
+	// EmitStorageBatch writes storage-mode observe_add events; results are
+	// in record order.
+	EmitStorageBatch(ctx context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult
+}
+
+// BillingModeResolver resolves an org's tracing billing mode at request time
+// (implemented by *auth.UsageEmitter). known is false when the mode could
+// not be read.
+type BillingModeResolver interface {
+	ResolveTracingBillingMode(orgID string) (mode string, known bool)
+}
+
+// BillRawSwitch reports whether an operator forced raw storage billing
+// (auth.BillRawKey).
+type BillRawSwitch interface {
+	BillRawForced(ctx context.Context) bool
 }
 
 // Metering is the quota enforcement contract the server depends on.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
@@ -18,89 +19,172 @@ func (s *Server) emitUsage(ctx context.Context, traces ptrace.Traces) {
 	s.emitUsageWithReport(ctx, traces, trajectory.UsageReport{})
 }
 
-// pendingUsage captures a request's billing inputs at enqueue time so that when
-// Phase 1 trajectory deduplication is active, emission is deferred until
-// drainNow knows whether `trajectory_items` committed or fell back to inline.
+// usageKind says when a deduplicated request is billed and when its items
+// are recorded in the seen store.
+type usageKind uint8
+
+const (
+	// usageUnbilled: no authenticated org, nothing to emit. Items are
+	// recorded once trajectory_items committed.
+	usageUnbilled usageKind = iota
+	// usageRequestTime: an events-mode org. Its event was emitted at
+	// request time on dev's exact path (EmitIngestion); items are recorded
+	// once trajectory_items committed.
+	usageRequestTime
+	// usageDeferred: a storage-mode (or unknown-mode) org. Its event is
+	// emitted after the drain knows how its spans were stored; items are
+	// recorded only after that event was written to the stream.
+	usageDeferred
+)
+
+// pendingUsage captures a deduplicated request's billing inputs at accept
+// time. It rides with the request's rows to the drain.
 type pendingUsage struct {
+	kind       usageKind
 	orgID      string
 	traceCount int
 	spanCount  int
 	rawBytes   int64
 	dedupKey   string
 	report     trajectory.UsageReport
+	acceptedAt time.Time
+	// modeUnknown: the billing mode could not be read; billed raw.
+	modeUnknown bool
+	// items are the request's items written to trajectory_items (with their
+	// seen-store commit records), recorded once the request is settled.
+	items []trajectory.Item
 }
 
-func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) *pendingUsage {
+// billingKeyFor is the request's usage event key: its single trace id in hex,
+// or "" for a request with several traces (random event id). It is computed
+// before conversion so items can be classified for it; the event uses the
+// same string.
+func billingKeyFor(traces ptrace.Traces) string {
+	ids := distinctTraceIDs(traces)
+	if len(ids) == 1 {
+		return hex.EncodeToString(ids[0][:])
+	}
+	return ""
+}
+
+// buildPendingUsage measures the request as dev does: raw bytes are the OTLP
+// protobuf size of the converted (normalized) traces. dedupKey is the key the
+// items were classified for (billingKeyFor before conversion).
+func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, dedupKey string) *pendingUsage {
 	result := auth.FromContext(ctx)
 	if result == nil || traces.SpanCount() == 0 {
 		return nil
 	}
-	ids := distinctTraceIDs(traces)
-	dedupKey := ""
-	if len(ids) == 1 {
-		dedupKey = hex.EncodeToString(ids[0][:])
-	}
 	rawBytes := int64((&ptrace.ProtoMarshaler{}).TracesSize(traces))
 	report.RawBytes = rawBytes
 	return &pendingUsage{
+		kind:       usageDeferred,
 		orgID:      result.OrgID,
-		traceCount: len(ids),
+		traceCount: countDistinctTraces(traces),
 		spanCount:  traces.SpanCount(),
 		rawBytes:   rawBytes,
 		dedupKey:   dedupKey,
 		report:     report,
+		acceptedAt: time.Now().UTC(),
 	}
 }
 
-func (s *Server) emitPendingUsage(u *pendingUsage, fallbackInline bool) {
+// prepareUsage returns the deduplicated request's usage record, or nil when
+// no span of the request was deduplicated (dev's path: emitRequestUsage
+// emits at once). The billing mode is resolved here, at accept time, only for
+// deduplicated requests, so dormant traffic makes no extra call.
+func (s *Server) prepareUsage(ctx context.Context, traces ptrace.Traces, res trajectoryResult, dedupKey string) *pendingUsage {
+	if !res.usage.DedupApplied {
+		return nil
+	}
+	var items []trajectory.Item
+	if res.batch != nil {
+		items = res.batch.Items()
+	}
+	u := s.buildPendingUsage(ctx, traces, res.usage, dedupKey)
 	if u == nil {
+		return &pendingUsage{kind: usageUnbilled, items: items}
+	}
+	u.items = items
+	if r, ok := s.usage.(BillingModeResolver); ok {
+		mode, known := r.ResolveTracingBillingMode(u.orgID)
+		switch {
+		case !known:
+			u.modeUnknown = true
+		case mode != "storage":
+			u.kind = usageRequestTime
+		}
+	}
+	return u
+}
+
+// trajectoryResult is what prepareUsage needs from a conversion.
+type trajectoryResult struct {
+	usage trajectory.UsageReport
+	batch *trajectory.Batch
+}
+
+// emitRequestUsage emits the usage due at request time, right after the
+// request's rows were accepted, where dev emits: every request that was not
+// deduplicated (dev's EmitIngestion, byte for byte) and every deduplicated
+// request of an events-mode org (also EmitIngestion: traces + spans).
+func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, u *pendingUsage) {
+	if u == nil {
+		s.emitUsageWithReport(ctx, traces, report)
 		return
 	}
-	report := u.report
-	if fallbackInline {
-		// trajectory_items failed and spans were written inline: never bill a
-		// deduped byte count when full inline payloads were persisted instead.
-		report.DedupApplied = false
-		report.OrigExtractedBytes = 0
-		report.KeptSpanOverheadBytes = 0
-		report.NewItemBytes = 0
-		report.ReusedItemBytes = 0
-		report.NewItems = 0
-		report.ReusedItems = 0
+	if u.kind == usageRequestTime {
+		s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
 	}
-	// Only a request whose spans were deduplicated (or restored inline after a
-	// failed items insert) emits the dedup event; every other request emits
-	// dev's legacy event, whatever the billing flag says.
-	if report.DedupApplied || fallbackInline {
-		if du, ok := s.usage.(DedupUsageEmitter); ok {
-			du.EmitIngestionDedup(
-				u.orgID,
-				u.traceCount,
-				u.spanCount,
-				u.rawBytes,
-				report.StoredTotalBytes(),
-				report.NewItemBytes,
-				report.DedupSavedBytes(),
-				report.NewItems,
-				report.ReusedItems,
-				s.trajCfg.BillsDedupedBytes(),
-				u.dedupKey,
-			)
-			return
-		}
+}
+
+// emitUsageWithReport emits dev's legacy EmitIngestion for a request none of
+// whose spans was deduplicated.
+func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
+	u := s.buildPendingUsage(ctx, traces, report, billingKeyFor(traces))
+	if u == nil {
+		return
 	}
 	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
 }
 
-// emitUsageWithReport emits either legacy EmitIngestion (byte-identical to
-// dev whenever no span of the request was deduplicated) or
-// EmitIngestionDedup with raw/stored/saved/item telemetry.
-func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
-	u := s.buildPendingUsage(ctx, traces, report)
-	if u == nil {
-		return
+// storageProperties is the observe_add properties of a deferred request.
+// fallback: its spans were stored inline. billDeduped: bill_deduped_bytes.
+// forceRaw: BillRawKey is set.
+func storageProperties(u *pendingUsage, fallback, billDeduped, forceRaw bool) auth.StorageUsageProperties {
+	report := u.report
+	basis := auth.BasisRawShadow
+	switch {
+	case fallback:
+		// Full inline payloads were persisted: never bill a deduped amount.
+		report, basis = report.WithoutCredit(), auth.BasisRawFallback
+	case u.modeUnknown:
+		report, basis = report.WithoutCredit(), auth.BasisRawModeUnknown
+	case forceRaw:
+		basis = auth.BasisRaw
+	case billDeduped:
+		basis = auth.BasisDedupedStorage
 	}
-	s.emitPendingUsage(u, false)
+	report.RawBytes = u.rawBytes
+	report.DedupApplied = basis != auth.BasisRawFallback && basis != auth.BasisRawModeUnknown
+	return auth.StorageUsageProperties{
+		Spans:             u.spanCount,
+		Source:            "fi-collector",
+		BillingBasis:      basis,
+		RawBytes:          u.rawBytes,
+		StoredBytes:       report.StoredTotalBytes(),
+		NewItemBytes:      report.NewItemBytes,
+		DedupSavedBytes:   report.DedupSavedBytes(),
+		NewItems:          report.NewItems,
+		ReusedItems:       report.ReusedItems,
+		SelfReusedBytes:   report.SelfReusedBytes,
+		RefreshItems:      report.RefreshItems,
+		RefreshItemBytes:  report.RefreshItemBytes,
+		CuratedCopyBytes:  report.CuratedCopyBytes,
+		ItemMetaBytes:     report.ItemMetaBytes,
+		PromotedCopyBytes: report.PromotedCopyBytes,
+		ProjectIDs:        append([]string{}, report.ProjectIDs...),
+	}
 }
 
 func (s *Server) checkUsage(ctx context.Context) (auth.CheckResult, bool) {

@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +33,10 @@ type UsageEmitter struct {
 	pg     *pgxpool.Pool
 	log    *slog.Logger
 	maxLen int64
+
+	billRawMu sync.Mutex
+	billRaw   bool
+	billRawAt time.Time
 }
 
 // NewUsageEmitter creates an emitter. Returns nil if rdb is nil (disabled).
@@ -100,63 +107,217 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 	}
 }
 
-// EmitIngestionDedup emits dedup-aware storage billing events alongside full
-// raw/stored/saved/item telemetry in `properties`. When billDeduped is true,
-// `amount` is storedBytes (lean spans + genuinely new unique trajectory items);
-// when false, `amount` remains rawBytes ("raw_shadow") so operators can audit
-// savings before enabling live dedup-adjusted billing. Events-mode orgs are
-// unaffected.
-func (u *UsageEmitter) EmitIngestionDedup(
-	orgID string,
-	numTraces, numSpans int,
-	rawBytes, storedBytes, newItemBytes, savedBytes int64,
-	newItems, reusedItems int,
-	billDeduped bool,
-	dedupKey string,
-) {
-	if u == nil {
-		return
-	}
+// Storage billing bases (observe_add properties.billing_basis). The amount is
+// stored_bytes for BasisDedupedStorage and raw_bytes for every other basis.
+const (
+	// BasisRaw: an operator forced raw billing (BillRawKey).
+	BasisRaw = "raw"
+	// BasisRawFallback: the request's spans were stored inline (the items
+	// insert failed, the gate closed, a pointer batch was refused and resent
+	// inline, or a pointer row was dead-lettered as its inline copy).
+	BasisRawFallback = "raw_fallback"
+	// BasisRawShadow: dedup applied, bill_deduped_bytes is off; stored_bytes
+	// is what the deduped bill would have been.
+	BasisRawShadow = "raw_shadow"
+	// BasisDedupedStorage: dedup applied and billed on stored bytes.
+	BasisDedupedStorage = "deduped_storage"
+	// BasisRawModeUnknown: the org's billing mode could not be read (no
+	// cached value and a Postgres error); billed raw as observe_add, as dev
+	// does, with no credit.
+	BasisRawModeUnknown = "raw_mode_unknown"
+)
 
+// BillRawKey is the Redis key that forces raw storage billing while it
+// exists, without a deploy (the trajectory_store_gate command sets it). The
+// collector reads it at most every billRawCacheTTL.
+const BillRawKey = "fi:trajectory:bill_raw"
+
+const billRawCacheTTL = 10 * time.Second
+
+// StorageUsageProperties is the observe_add properties of a storage-mode
+// request whose spans were deduplicated. Field order is the wire order.
+type StorageUsageProperties struct {
+	Spans             int      `json:"spans"`
+	Source            string   `json:"source"`
+	BillingBasis      string   `json:"billing_basis"`
+	RawBytes          int64    `json:"raw_bytes"`
+	StoredBytes       int64    `json:"stored_bytes"`
+	NewItemBytes      int64    `json:"new_item_bytes"`
+	DedupSavedBytes   int64    `json:"dedup_saved_bytes"`
+	NewItems          int      `json:"new_items"`
+	ReusedItems       int      `json:"reused_items"`
+	SelfReusedBytes   int64    `json:"self_reused_bytes"`
+	RefreshItems      int      `json:"refresh_items"`
+	RefreshItemBytes  int64    `json:"refresh_item_bytes"`
+	CuratedCopyBytes  int64    `json:"curated_copy_bytes"`
+	ItemMetaBytes     int64    `json:"item_meta_bytes"`
+	PromotedCopyBytes int64    `json:"promoted_copy_bytes"`
+	ProjectIDs        []string `json:"project_ids"`
+}
+
+// Amount is the billed amount for the properties' basis.
+func (p StorageUsageProperties) Amount() int64 {
+	if p.BillingBasis == BasisDedupedStorage {
+		return p.StoredBytes
+	}
+	return p.RawBytes
+}
+
+// BilledClaim makes a storage event claim "first billed" for its event_id in
+// the same MULTI/EXEC as its XADD: the claim succeeds when no key of
+// ReadKeys holds the event_id and HSETNX WriteKey event_id succeeds.
+// WriteKey expires at ExpireAt.
+type BilledClaim struct {
+	WriteKey string
+	ReadKeys []string
+	ExpireAt time.Time
+}
+
+// StorageUsageRecord is one storage-mode observe_add event.
+type StorageUsageRecord struct {
+	OrgID string
+	// DedupKey is the event key (see billingEventID).
+	DedupKey string
+	// AcceptedAt is when the request was accepted; it is the event timestamp.
+	AcceptedAt time.Time
+	Properties StorageUsageProperties
+	// Claim, when set, records whether this event is the first for its
+	// event_id (StorageEmitResult.FirstBilled).
+	Claim *BilledClaim
+}
+
+// StorageEmitResult is the outcome of one StorageUsageRecord.
+type StorageEmitResult struct {
+	// Err is non-nil when the event was not written to the stream.
+	Err error
+	// FirstBilled reports that the event is the first for its event_id (no
+	// claim: always true). A later duplicate is dropped by the consumer, so
+	// its bytes are never billed.
+	FirstBilled bool
+}
+
+var errNoUsageEmitter = errors.New("usage emitter disabled")
+
+// EmitStorageBatch writes storage-mode observe_add events in one MULTI/EXEC
+// (claims and XADDs together, so the stream order is the claim order) under
+// the caller's ctx deadline. The records' billing mode was resolved when the
+// request was accepted. A record with a zero amount writes nothing and
+// succeeds. Results are in record order.
+func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsageRecord) []StorageEmitResult {
+	res := make([]StorageEmitResult, len(recs))
+	if u == nil || u.rdb == nil {
+		for i := range res {
+			res[i].Err = errNoUsageEmitter
+		}
+		return res
+	}
+	type recCmds struct {
+		reads []*redis.BoolCmd
+		claim *redis.BoolCmd
+		xadd  *redis.StringCmd
+	}
+	cmds := make([]recCmds, len(recs))
+	pipe := u.rdb.TxPipeline()
+	queued := 0
+	for i, r := range recs {
+		amount := r.Properties.Amount()
+		if amount <= 0 {
+			res[i].FirstBilled = true
+			continue
+		}
+		props := r.Properties
+		if props.ProjectIDs == nil {
+			props.ProjectIDs = []string{}
+		}
+		body, err := json.Marshal(props)
+		if err != nil {
+			res[i].Err = err
+			continue
+		}
+		id := billingEventID(r.DedupKey)
+		if r.Claim != nil {
+			for _, k := range r.Claim.ReadKeys {
+				cmds[i].reads = append(cmds[i].reads, pipe.HExists(ctx, k, id))
+			}
+			cmds[i].claim = pipe.HSetNX(ctx, r.Claim.WriteKey, id, "1")
+			pipe.ExpireAt(ctx, r.Claim.WriteKey, r.Claim.ExpireAt)
+		}
+		cmds[i].xadd = pipe.XAdd(ctx, &redis.XAddArgs{
+			Stream: usageStreamKey,
+			MaxLen: u.maxLen,
+			Approx: true,
+			Values: map[string]any{
+				"event_id":   id,
+				"org_id":     r.OrgID,
+				"event_type": "observe_add",
+				"timestamp":  r.AcceptedAt.UTC().Format(time.RFC3339),
+				"amount":     strconv.FormatInt(amount, 10),
+				"properties": string(body),
+			},
+		})
+		queued++
+	}
+	if queued == 0 {
+		return res
+	}
+	_, execErr := pipe.Exec(ctx)
+	for i := range recs {
+		c := cmds[i]
+		if c.xadd == nil {
+			continue
+		}
+		if err := c.xadd.Err(); err != nil {
+			res[i].Err = err
+			continue
+		}
+		first := true
+		if c.claim != nil {
+			first = c.claim.Err() == nil && c.claim.Val()
+			for _, r := range c.reads {
+				if r.Err() != nil || r.Val() {
+					first = false
+				}
+			}
+		}
+		res[i].FirstBilled = first
+	}
+	if execErr != nil {
+		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
+	}
+	return res
+}
+
+// ResolveTracingBillingMode resolves the org's tracing billing mode as
+// EmitIngestion does. known is false only when no cached value exists and
+// Postgres failed (EmitIngestion then bills storage, and does not cache it).
+func (u *UsageEmitter) ResolveTracingBillingMode(orgID string) (mode string, known bool) {
+	if u == nil {
+		return "storage", true
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	return u.tracingBillingModeKnown(ctx, orgID)
+}
 
-	now := time.Now().UTC().Format(time.RFC3339)
-
-	if u.tracingBillingMode(ctx, orgID) == "storage" {
-		amount := rawBytes
-		basis := "raw_shadow"
-		if billDeduped {
-			amount = storedBytes
-			basis = "deduped_storage"
-		}
-		if amount > 0 {
-			u.xadd(ctx, map[string]any{
-				"event_id":   billingEventID(dedupKey),
-				"org_id":     orgID,
-				"event_type": "observe_add",
-				"timestamp":  now,
-				"amount":     strconv.FormatInt(amount, 10),
-				"properties": fmt.Sprintf(
-					`{"spans":%d,"source":"fi-collector","billing_basis":%q,"raw_bytes":%d,"stored_bytes":%d,"new_item_bytes":%d,"dedup_saved_bytes":%d,"new_items":%d,"reused_items":%d}`,
-					numSpans, basis, rawBytes, storedBytes, newItemBytes, savedBytes, newItems, reusedItems,
-				),
-			})
-		}
-		return
+// BillRawForced reports whether BillRawKey exists. The answer is cached for
+// billRawCacheTTL; a Redis error keeps the last answer.
+func (u *UsageEmitter) BillRawForced(ctx context.Context) bool {
+	if u == nil || u.rdb == nil {
+		return false
 	}
-
-	tracingUnits := numTraces + numSpans
-	if tracingUnits > 0 {
-		u.xadd(ctx, map[string]any{
-			"event_id":   billingEventID(dedupKey),
-			"org_id":     orgID,
-			"event_type": "tracing_event",
-			"timestamp":  now,
-			"amount":     strconv.Itoa(tracingUnits),
-			"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-		})
+	u.billRawMu.Lock()
+	defer u.billRawMu.Unlock()
+	now := time.Now()
+	if !u.billRawAt.IsZero() && now.Sub(u.billRawAt) < billRawCacheTTL {
+		return u.billRaw
 	}
+	n, err := u.rdb.Exists(ctx, BillRawKey).Result()
+	if err != nil {
+		u.log.Warn("bill_raw key read failed", "err", err)
+		return u.billRaw
+	}
+	u.billRaw, u.billRawAt = n > 0, now
+	return u.billRaw
 }
 
 func (u *UsageEmitter) xadd(ctx context.Context, fields map[string]any) {

@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -238,6 +239,11 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
+	// BillingKey is the request's usage event key (its single trace id in
+	// hex, or "" for a request with several traces). Items are classified
+	// for its committer token (trajectory.SeenCommitterToken), so an item
+	// earns credit only when a different billing key committed it.
+	BillingKey string
 }
 
 // ConvertResult bundles the converted span rows with their curated dimension
@@ -287,6 +293,7 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 
 	var report trajectory.UsageReport
 	sentinelNameSpans := 0
+	projectSet := make(map[string]struct{}, 1)
 
 	rss := traces.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
@@ -322,7 +329,10 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 				// collectTrace runs against the original lossless input/output
 				// BEFORE Phase 1 replaces spans.input/output with 512B previews,
 				// because trace-level evals read traces.input/output directly.
-				collectTraceWithIO(ids, row, projectID, origInput, origOutput)
+				curatedRoot := collectTraceWithIO(ids, row, projectID, origInput, origOutput)
+				if pid, _ := row["project_id"].(string); pid != "" {
+					projectSet[pid] = struct{}{}
+				}
 
 				if dedupProject && hasSentinelNamedAttr(row) {
 					// A producer attribute named like a compaction sentinel
@@ -356,17 +366,19 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						trajBatch.AddFallback(fb)
 
 						// Storage credit: the bytes of the raw request that
-						// are no longer stored on the span. That is an
-						// extracted side whose attribute copy was removed,
-						// counted once (raw carries the attribute once; the
-						// spans.input column copy was never billed). A side
-						// whose content stays in attrs_string, or that was not
-						// extracted, is still stored and earns nothing.
-						if fb.PromotedInput != nil {
-							report.OrigExtractedBytes += int64(len(origInput))
-						}
-						if fb.PromotedOutput != nil {
-							report.OrigExtractedBytes += int64(len(origOutput))
+						// are no longer stored. That is an extracted side
+						// whose attribute copy was removed, counted once as
+						// raw carries it (the spans.input column copy was
+						// never billed). A side whose content stays in
+						// attrs_string, or that was not extracted, is still
+						// stored and earns nothing. Neither does a root span
+						// whose full input/output is copied into the curated
+						// traces table: that copy is stored.
+						inCredit := promotedCredit(span, fb.PromotedInput, origInput)
+						outCredit := promotedCredit(span, fb.PromotedOutput, origOutput)
+						report.PromotedCopyBytes += inCredit + outCredit
+						if !curatedRoot {
+							report.OrigExtractedBytes += inCredit + outCredit
 						}
 						if ext.InputApplied {
 							report.KeptSpanOverheadBytes += int64(len(ext.InputPreview))
@@ -380,6 +392,9 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 					}
 				}
 
+				if curatedRoot {
+					report.CuratedCopyBytes += int64(len(origInput) + len(origOutput))
+				}
 				rows = append(rows, row)
 				identity.addTo(ids)
 			}
@@ -387,30 +402,33 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 	}
 
 	report.DedupApplied = dedupApplied
+	if dedupApplied {
+		report.ProjectIDs = sortedCapped(projectSet, trajectory.MaxUsageProjectIDs)
+	}
 	if len(allTrajItems) > 0 {
-		var newItems []trajectory.Item
-		if opts.Seen != nil {
-			// Read-only check at convert time: items are only marked committed
-			// in SeenStore AFTER ClickHouse commits `trajectory_items` in drainNow.
-			newItems, report.ReusedItems, report.ReusedItemBytes = opts.Seen.CheckNew(ctx, allTrajItems)
-		} else {
-			// Still deduplicate within the batch when no SeenStore is wired.
-			seen := make(map[trajectory.ItemKey]struct{}, len(allTrajItems))
-			for _, it := range allTrajItems {
-				k := it.Key()
-				if _, dup := seen[k]; dup {
-					report.ReusedItems++
-					report.ReusedItemBytes += int64(len(it.Content))
-					continue
-				}
-				seen[k] = struct{}{}
-				newItems = append(newItems, it)
+		check := classifyItems(ctx, opts.Seen, allTrajItems, opts.BillingKey)
+		for _, d := range check.Decisions {
+			n := int64(len(d.Item.Content))
+			switch d.Class {
+			case trajectory.SeenNew:
+				report.NewItems++
+				report.NewItemBytes += n
+				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
+			case trajectory.SeenReuseSelf:
+				report.SelfReusedItems++
+				report.ReusedItems++
+				report.SelfReusedBytes += n
+				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
+			case trajectory.SeenRefresh:
+				report.RefreshItems++
+				report.RefreshItemBytes += n
+			default: // ReuseOther, Duplicate
+				report.ReusedItems++
+				report.ReusedItemBytes += n
 			}
 		}
-		for _, it := range newItems {
+		for _, it := range check.CommitItems() {
 			trajBatch.AddItem(it)
-			report.NewItems++
-			report.NewItemBytes += int64(len(it.Content))
 		}
 	}
 
@@ -435,22 +453,24 @@ func collectTrace(ids *curatedwriter.Batch, row map[string]any, rawProjectID str
 	collectTraceWithIO(ids, row, rawProjectID, input, output)
 }
 
-func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProjectID, input, output string) {
+// collectTraceWithIO adds the root span's traces row, with input and output
+// as given, and reports whether it did.
+func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProjectID, input, output string) bool {
 	if parent, _ := row["parent_span_id"].(string); parent != "" {
-		return // not the root — the root span of this trace writes the row
+		return false // not the root — the root span of this trace writes the row
 	}
 	// Key on the CANONICAL project (lowercase-dashed, as end_users / the app mirror
 	// use) so a noncanonical producer id can't drift project_id for a co-owned
 	// trace; also rejects an orphan span whose project coalesceUUID randomized.
 	pid, ok := canonicalUUID(rawProjectID)
 	if !ok {
-		return // orphan span (no real project) — nothing to resolve to
+		return false // orphan span (no real project) — nothing to resolve to
 	}
 	traceID, _ := row["trace_id"].(string)
 	// A zero trace id formats to all-zeros (never ""); skip it, else every
 	// malformed trace collapses onto one trace_dict entry → last-writer's project.
 	if traceID == "" || traceID == zeroUUIDString {
-		return
+		return false
 	}
 	// No/zero StartTimestamp yields _version 0 and a 1970 created_at. `traces` is
 	// PARTITION BY toYYYYMM(created_at) with partition-local RMT dedup, so a 1970
@@ -458,7 +478,7 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	// merge. Skip the poisoned trace.
 	version, ok := row["_version"].(uint64)
 	if !ok || version == 0 {
-		return
+		return false
 	}
 	name, _ := row["name"].(string)
 	createdAt, _ := row["start_time"].(string)
@@ -478,6 +498,60 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 		t.SessionID = sid // nil (no session) stays "" → NULL
 	}
 	ids.AddTrace(t)
+	return true
+}
+
+// promotedCredit is the credit for one compacted side: its bytes as the raw
+// request carries them, once. A string side is its value; a non-string side
+// (the column holds its JSON encoding) is no more than the OTLP encoding of
+// the attribute, so the credit never exceeds what raw carried. nil p (the
+// side's attribute copy was not removed) earns nothing.
+func promotedCredit(span ptrace.Span, p *trajectory.PromotedAttr, content string) int64 {
+	if p == nil {
+		return 0
+	}
+	n := int64(len(content))
+	v, ok := span.Attributes().Get(p.Key)
+	if !ok {
+		return 0
+	}
+	if v.Type() == pcommon.ValueTypeStr {
+		return min(n, int64(len(v.Str())))
+	}
+	return min(n, attrProtoBytes(p.Key, v))
+}
+
+// attrProtoBytes is the OTLP protobuf size of one span attribute (its
+// KeyValue entry, key included).
+func attrProtoBytes(key string, v pcommon.Value) int64 {
+	td := ptrace.NewTraces()
+	sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	m := &ptrace.ProtoMarshaler{}
+	base := m.TracesSize(td)
+	v.CopyTo(sp.Attributes().PutEmpty(key))
+	return int64(m.TracesSize(td) - base)
+}
+
+// classifyItems classifies a request's items for its billing key. Without a
+// seen store, only repeats within the request are reused.
+func classifyItems(ctx context.Context, seen *trajectory.SeenStore, items []trajectory.Item, billingKey string) trajectory.SeenCheck {
+	if seen != nil {
+		return seen.Check(ctx, items, trajectory.SeenCommitterToken(billingKey))
+	}
+	return trajectory.CheckWithinRequest(items, trajectory.SeenCommitterToken(billingKey))
+}
+
+// sortedCapped returns the set's members sorted, at most n of them.
+func sortedCapped(set map[string]struct{}, n int) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
 }
 
 // spanToRow does the per-span conversion. Keeping this in one function
