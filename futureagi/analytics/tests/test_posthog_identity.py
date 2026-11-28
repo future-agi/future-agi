@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -226,3 +226,44 @@ def test_anonymous_capture_requires_a_resolved_auth_view(client_spy, rf):
     client_spy.capture.assert_called_once()
     properties = client_spy.capture.call_args.kwargs["properties"]
     assert properties["path"] == "/accounts/token/"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, datetime(2026, 12, 1, tzinfo=UTC)),
+        ("2026-11-30T12:00:00Z", datetime(2026, 11, 30, 12, tzinfo=UTC)),
+        (" 2026-11-30T12:00:00 \n", datetime(2026, 11, 30, 12, tzinfo=UTC)),
+        ("2026-11-30T17:30:00+05:30", datetime(2026, 11, 30, 12, tzinfo=UTC)),
+        ("not-a-date", None),
+    ],
+)
+def test_cutover_is_parsed_and_an_invalid_value_disables_aliasing(
+    monkeypatch, raw, expected
+):
+    from analytics.posthog_util import _email_alias_cutover
+
+    if raw is None:
+        monkeypatch.delenv("POSTHOG_EMAIL_ALIAS_CUTOVER", raising=False)
+    else:
+        monkeypatch.setenv("POSTHOG_EMAIL_ALIAS_CUTOVER", raw)
+    assert _email_alias_cutover() == expected
+
+
+@pytest.mark.parametrize("case", ["no_created_at", "at_cutover", "invalid_cutover"])
+def test_no_alias_without_a_created_at_before_a_valid_cutover(
+    client_spy, user, monkeypatch, case
+):
+    cutover = datetime(2026, 11, 30, 12, tzinfo=UTC)
+    monkeypatch.setenv("POSTHOG_EMAIL_ALIAS_CUTOVER", cutover.isoformat())
+    if case == "no_created_at":
+        user.created_at = None
+    elif case == "at_cutover":
+        user.created_at = cutover
+    else:
+        user.created_at = cutover - timedelta(days=1)
+        monkeypatch.setenv("POSTHOG_EMAIL_ALIAS_CUTOVER", "not-a-date")
+
+    assert posthog_tracker.identify_user(user)
+    client_spy.alias.assert_not_called()
+    client_spy.set.assert_called_once()

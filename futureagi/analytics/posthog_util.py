@@ -66,13 +66,20 @@ def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
 DEFAULT_EMAIL_ALIAS_CUTOVER = "2026-12-01T00:00:00+00:00"
 
 
-def _email_alias_cutover() -> datetime:
-    raw = os.environ.get("POSTHOG_EMAIL_ALIAS_CUTOVER") or DEFAULT_EMAIL_ALIAS_CUTOVER
+_invalid_cutover_logged = False
+
+
+def _email_alias_cutover() -> datetime | None:
+    """Return the configured cutover, or None (no aliasing) if it is invalid."""
+    global _invalid_cutover_logged
+    raw = (os.environ.get("POSTHOG_EMAIL_ALIAS_CUTOVER") or "").strip()
     try:
-        cutover = datetime.fromisoformat(raw)
+        cutover = datetime.fromisoformat(raw or DEFAULT_EMAIL_ALIAS_CUTOVER)
     except ValueError:
-        logger.warning("posthog_email_alias_cutover_invalid")
-        cutover = datetime.fromisoformat(DEFAULT_EMAIL_ALIAS_CUTOVER)
+        if not _invalid_cutover_logged:
+            logger.warning("posthog_email_alias_cutover_invalid")
+            _invalid_cutover_logged = True
+        return None
     return cutover if cutover.tzinfo else cutover.replace(tzinfo=UTC)
 
 
@@ -103,13 +110,14 @@ class PostHogTracker:
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 
     def alias_legacy_email(self, user) -> bool:
-        """Queue a verified alias once; return True if no alias is needed."""
+        """Queue the email alias once; return True if no alias is needed."""
         if self.client is None:
             return False
         if not user.email:
             return True
         created_at = getattr(user, "created_at", None)
-        if created_at is None or created_at >= _email_alias_cutover():
+        cutover = _email_alias_cutover()
+        if created_at is None or cutover is None or created_at >= cutover:
             return True
         distinct_id = str(user.id)
         client = self.client

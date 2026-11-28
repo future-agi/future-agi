@@ -53,7 +53,7 @@ def identify_login_user(user, *, org=_SESSION_ORG):
             )
 
         if queue_identity_once(f"posthog:identified:{user.id}", enqueue) is None:
-            # A snapshot installed after the profile update may now verify this pair.
+            # The profile is done; queue the alias if it is still owed.
             posthog_tracker.alias_legacy_email(user)
     except Exception:
         logger.warning("posthog_login_identification_failed", exc_info=True)
