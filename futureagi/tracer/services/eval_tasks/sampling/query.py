@@ -101,6 +101,15 @@ class SamplingQuery:
         return f"%({key})s"
 
     def attribute(self, item: dict) -> tuple[str, str]:
+        if item.get("source", "span") == "span":
+            from tracer.services.clickhouse.v2.trajectory_sql import (
+                refuse_promoted_attribute_sql,
+            )
+
+            # A promoted content key left attributes_extra on items_v1 rows
+            # and the sentinels are not span data: no exact SQL while the
+            # trajectory store is readable.
+            refuse_promoted_attribute_sql(item["key"], surface="eval_task_sampling")
         key = self.bind(item["key"])
         if item.get("source", "span") == "span":
             exists = f"(mapContains(s.attrs_string, {key}) OR mapContains(s.attrs_number, {key}) OR mapContains(s.attrs_bool, {key}) OR JSONHas(toJSONString(s.attributes_extra), {key}))"

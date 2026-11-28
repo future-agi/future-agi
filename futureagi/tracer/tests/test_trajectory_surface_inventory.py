@@ -1,0 +1,183 @@
+"""Every SQL reader of ``attributes_extra`` is registered with its READY-mode
+handling.
+
+On an items_v1 span the collector removes the promoted content attribute
+from ``attributes_extra`` and writes four sentinel keys. Any SQL that reads
+``attributes_extra`` (or its legacy name ``span_attributes_raw``) by key can
+therefore miss a value or expose a sentinel once the trajectory store is
+readable. The scan finds every non-test module whose string literals (f-string
+text included) name the column next to SQL; each must appear below with how
+it behaves while READY. A new reader fails this test until someone decides.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+FUTUREAGI = Path(__file__).resolve().parents[2]
+_TOKEN = re.compile(r"\b(attributes_extra|span_attributes_raw)\b")
+_SQL = re.compile(
+    r"\b(SELECT|FROM|WHERE|PREWHERE|JSONExtract\w*|JSONHas|JSONType|argMax|"
+    r"mapKeys|JSONExtractKeys\w*)\b"
+)
+_SKIPPED_DIRS = {"node_modules", "__pycache__", "venv", "site-packages"}
+
+HYDRATED = "full rows; Python hydration restores or hides sentinels (RD-4/RD-13)"
+LEGACY = (
+    "legacy-schema compiler; on CH25 it runs only through a v2 subclass or the "
+    "v2 rewrite, which this inventory lists separately"
+)
+
+READY_HANDLING: dict[str, str] = {
+    "ee/agenthub/insights/evidence.py": (
+        "identity chars read the envelope il; extra_rest drops the four "
+        "sentinels on items_v1 rows; content is hydrated in Python"
+    ),
+    "tracer/services/clickhouse/attribute_reads.py": (
+        "value reads of a promoted key or sentinel refuse (503); key browse "
+        "still lists stored keys (gap: sentinels shown, promoted key absent)"
+    ),
+    "tracer/services/clickhouse/exact_attribute_detail.py": (
+        "a promoted key or sentinel refuses (503)"
+    ),
+    "tracer/services/clickhouse/filter_value_reads.py": (
+        "voice value lanes read fixed provider keys, never a promoted key"
+    ),
+    "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
+        "JSON array/map filters on a promoted key or sentinel refuse (503); "
+        "scalar plans read typed maps, which are never compacted"
+    ),
+    "tracer/services/clickhouse/query_builders/session_list.py": LEGACY,
+    "tracer/services/clickhouse/query_builders/span_list.py": LEGACY,
+    "tracer/services/clickhouse/query_builders/trace_list.py": LEGACY,
+    "tracer/services/clickhouse/query_builders/voice_call_list.py": LEGACY,
+    "tracer/services/clickhouse/query_builders/voice_filter_expressions.py": (
+        "reads the fixed raw_log / metadata voice keys, never a promoted key"
+    ),
+    "tracer/services/clickhouse/schema.py": "legacy schema DDL text, no reader",
+    "tracer/services/clickhouse/span_attribute_lookups.py": (
+        "reads the fixed fi.simulator call-execution key, never a promoted key"
+    ),
+    "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATED,
+    "tracer/services/clickhouse/v2/query_builders/filters.py": (
+        "content and length filters read the logical text and il "
+        "(trajectory_sql); JSON attribute shapes go through "
+        "latest_filter_predicates"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/session_list.py": (
+        "message filters and sorts refuse (503); session attribute "
+        "aggregation is a known gap (sentinels shown on items_v1 roots)"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/trace_list.py": (
+        "custom attribute columns refuse a promoted key or sentinel (503); "
+        "content rows are hydrated in Python"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/voice_call_list.py": (
+        "the four sentinels are dropped on items_v1 rows"
+    ),
+    "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
+    "tracer/services/clickhouse/v2/trajectory_sql.py": (
+        "the logical-content helpers themselves"
+    ),
+    "tracer/services/derived_metrics/base_list_current_clickhouse.py": (
+        "copies whole rows into the derived current-list relation; no key read"
+    ),
+    "tracer/services/eval_tasks/sampling/query.py": (
+        "a promoted key or sentinel refuses (503) in span attribute filters"
+    ),
+    "tracer/services/users_list_manager.py": (
+        "a promoted key or sentinel refuses (503) in attribute columns"
+    ),
+}
+
+
+def _docstring_ids(tree: ast.AST) -> set[int]:
+    ids = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            )
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+        ):
+            ids.add(id(node.body[0].value))
+    return ids
+
+
+def _literals(tree: ast.AST):
+    docstrings = _docstring_ids(tree)
+    inside: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            parts = []
+            for value in node.values:
+                inside.add(id(value))
+                parts.append(value.value if isinstance(value, ast.Constant) else "{}")
+            yield "".join(parts)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            and id(node) not in inside
+        ):
+            yield node.value
+
+
+def _sql_readers() -> set[str]:
+    found = set()
+    for directory, subdirectories, names in os.walk(FUTUREAGI):
+        subdirectories[:] = sorted(
+            name
+            for name in subdirectories
+            if name not in _SKIPPED_DIRS and not name.startswith(".")
+        )
+        relative_dir = Path(directory).relative_to(FUTUREAGI)
+        # The private cloud checkout is optional in CI; it is not scanned.
+        if {"tests", "migrations"} & set(relative_dir.parts) or relative_dir.parts[
+            :2
+        ] == ("ee", "cloud"):
+            continue
+        for name in names:
+            if (
+                not name.endswith(".py")
+                or name.startswith("test_")
+                or name == "conftest.py"
+            ):
+                continue
+            path = Path(directory) / name
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            if any(
+                _TOKEN.search(text) and _SQL.search(text) for text in _literals(tree)
+            ):
+                found.add(path.relative_to(FUTUREAGI).as_posix())
+    return found
+
+
+def test_every_attributes_extra_sql_reader_is_registered():
+    readers = _sql_readers()
+    assert "tracer/services/clickhouse/v2/trajectory_sql.py" in readers, (
+        "the scan did not reach the code it is meant to cover"
+    )
+    unregistered = sorted(readers - set(READY_HANDLING))
+    stale = sorted(set(READY_HANDLING) - readers)
+    assert not unregistered, (
+        "these modules read attributes_extra in SQL and nobody said how they "
+        "behave once the trajectory store is readable; add each to "
+        "READY_HANDLING:\n" + "\n".join(unregistered)
+    )
+    assert not stale, "these entries no longer read attributes_extra:\n" + "\n".join(
+        stale
+    )

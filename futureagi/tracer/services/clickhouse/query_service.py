@@ -278,6 +278,15 @@ class AnalyticsQueryService:
                 raise ReadDeadlineExceeded(
                     "ClickHouse statement exceeded its execution cap"
                 ) from exc
+            # A logical-content predicate failed closed on a trajectory item
+            # it could not read: the typed, retryable 503 the views map.
+            from tracer.services.clickhouse.v2.trajectory_sql import (
+                logical_content_error,
+            )
+
+            typed = logical_content_error(exc)
+            if typed is not None:
+                raise typed from exc
             raise
         elapsed = (time.monotonic() - start) * 1000
 

@@ -322,6 +322,13 @@ def read_exact_attribute_detail(
 
     started = monotonic()
     key = validate_attribute_key(attribute_key)
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # The promoted content keys and the sentinels have no exact SQL value on
+    # items_v1 rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(key, surface="exact_attribute_detail")
     end = _utc(window_end or datetime.now(UTC))
     start = end - timedelta(days=max(1, min(int(horizon_days), 365)))
     query_executor = executor or V2AttributeQueryExecutor()

@@ -1,0 +1,416 @@
+"""Live ClickHouse 25.3 proof of the logical-content SQL (RD-6, RD-7, RD-11).
+
+A private database gets the full v2 schema and the Go contract fixtures,
+copied into three projects:
+
+- COMPACT: every items_v1 row keeps its pointers and items, but its stored
+  ``input`` / ``output`` of each extracted side is replaced by a short
+  preview that contains none of the content. Only SQL that rebuilds the
+  logical text can match it.
+- INLINE: the same span ids as plain dev rows: ``payload_encoding`` inline,
+  no pointers, and the original payloads in ``input`` / ``output``.
+- The fixture project itself (stored payloads, used by the relation tests).
+
+Every content filter compiled for COMPACT must select exactly the span ids
+the same filter selects in INLINE.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from contextlib import ExitStack
+from pathlib import Path
+
+import pytest
+
+from conftest import (
+    _ch_test_apply_v2_schema,
+    _ch_test_native_client,
+    _ch_test_owned_database,
+    _open_ch_test_http_client,
+)
+from tracer.services.clickhouse.v2 import trajectory_hydration, trajectory_sql
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    payload_checksum,
+    pinned_read_state,
+)
+
+pytestmark = pytest.mark.integration
+
+CONTRACT_DIR = Path(__file__).parent / "fixtures" / "trajectory_contract"
+OLD = "2026-11-01 00:00:00.000000"
+PREVIEW = "[preview]"
+
+
+def _jsonl(name: str) -> list[dict]:
+    with (CONTRACT_DIR / name).open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+PAYLOADS = _jsonl("payloads.jsonl")
+SPANS = {row["id"]: row for row in _jsonl("spans.jsonl")}
+ITEMS = _jsonl("items.jsonl")
+PROJECT_ID = PAYLOADS[0]["project_id"]
+COMPACT = "7a000000-0000-4000-8000-00000000c0de"
+INLINE = "7a000000-0000-4000-8000-0000000011e0"
+SIDES = (("in", "input"), ("out", "output"))
+
+
+def _envelope(row: dict) -> dict:
+    raw = row.get("payload_envelope") or ""
+    return json.loads(raw) if raw else {}
+
+
+def _compacted(payload: dict, side: str) -> bool:
+    return side in _envelope(SPANS[payload["span_id"]])
+
+
+def _insert(http, table: str, rows: list[dict]) -> None:
+    http.raw_insert(
+        table,
+        insert_block="".join(json.dumps(r) + "\n" for r in rows).encode("utf-8"),
+        fmt="JSONEachRow",
+    )
+
+
+def _compact_copy(payload: dict, project_id: str) -> dict:
+    row = {**SPANS[payload["span_id"]], "project_id": project_id, "created_at": OLD}
+    env = _envelope(row)
+    for side, column in SIDES:
+        if side in env:
+            row[column] = PREVIEW
+    return row
+
+
+def _inline_copy(payload: dict, project_id: str) -> dict:
+    row = {
+        **SPANS[payload["span_id"]],
+        "project_id": project_id,
+        "created_at": OLD,
+        "input": payload["input"],
+        "output": payload["output"],
+        "payload_encoding": "inline",
+        "payload_envelope": "",
+        "input_item_hashes": [],
+        "output_item_hashes": [],
+        "tool_def_hashes": [],
+        "item_scope_id": "",
+    }
+    return row
+
+
+@pytest.fixture(autouse=True)
+def _fresh_state_cache():
+    trajectory_hydration.reset_read_state_cache()
+    yield
+    trajectory_hydration.reset_read_state_cache()
+
+
+@pytest.fixture(scope="module")
+def ch():
+    with ExitStack() as stack:
+        try:
+            database = stack.enter_context(_ch_test_owned_database("test_traj_sql_"))
+            _ch_test_apply_v2_schema(database)
+            http = _open_ch_test_http_client(database=database)
+            stack.callback(http.close)
+            native = stack.enter_context(_ch_test_native_client(database=database))
+        except pytest.skip.Exception as exc:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                pytest.fail(
+                    f"the logical SQL tests must run in CI: {exc}", pytrace=False
+                )
+            raise
+        assert native.execute("SELECT version()")[0][0].startswith("25.3.")
+        _insert(http, "trajectory_items", ITEMS)
+        _insert(http, "spans", list(SPANS.values()))
+        _insert(
+            http,
+            "trajectory_items",
+            [{**item, "project_id": COMPACT} for item in ITEMS],
+        )
+        _insert(http, "spans", [_compact_copy(p, COMPACT) for p in PAYLOADS])
+        _insert(http, "spans", [_inline_copy(p, INLINE) for p in PAYLOADS])
+        yield database, http, native
+
+
+def _relation(native, side, project_id: str) -> dict[str, tuple[int, str]]:
+    sql = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(project_id)s"
+    )
+    rows = native.execute(
+        f"SELECT lc_key, lc_status, lc_text FROM ({sql})", {"project_id": project_id}
+    )
+    return {key: (status, text) for key, status, text in rows}
+
+
+# --------------------------------------------------------------------------- #
+# RD-6: the SQL rebuild equals the dedup-off bytes
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    "side", [trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE]
+)
+def test_logical_content_equals_contract_payloads(ch, side):
+    _database, _http, native = ch
+    column = side.column
+    expected = {
+        payload_checksum(p[column]): (0, p[column])
+        for p in PAYLOADS
+        if _compacted(p, side.envelope_key)
+    }
+    assert expected, "the fixtures compact no such side"
+    for project_id in (PROJECT_ID, COMPACT):
+        got = _relation(native, side, project_id)
+        assert got == expected
+        for _status, text in got.values():
+            # Byte-exact, not merely equal after decoding.
+            assert text.encode("utf-8") in {
+                v.encode("utf-8") for _s, v in expected.values()
+            }
+
+
+def test_logical_length_equals_lengthUTF8_of_original(ch):
+    _database, _http, native = ch
+    rows = native.execute(
+        f"SELECT id, {trajectory_sql.logical_length_sql(trajectory_sql.INPUT_SIDE)}, "
+        f"{trajectory_sql.logical_length_sql(trajectory_sql.OUTPUT_SIDE)}, "
+        "input_length, output_length "
+        "FROM spans WHERE project_id = %(project_id)s",
+        {"project_id": COMPACT},
+    )
+    by_id = {p["span_id"]: p for p in PAYLOADS}
+    assert len(rows) == len(PAYLOADS)
+    stale = 0
+    for span_id, logical_in, logical_out, stored_in, stored_out in rows:
+        payload = by_id[span_id]
+        assert (logical_in, logical_out) == (
+            len(payload["input"]),
+            len(payload["output"]),
+        ), payload["case"]
+        stale += (stored_in, stored_out) != (logical_in, logical_out)
+    # The stored lengths measure previews: without the envelope they differ.
+    assert stale > 0
+
+
+def test_logical_content_with_refreshed_duplicate_item_rows(ch):
+    """A refreshed key has two physical rows until a merge. A raw join would
+    emit the item twice; the relation collapses them first."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    _insert(http, "spans", [_compact_copy(payload, project_id)])
+    copies = [{**item, "project_id": project_id} for item in ITEMS]
+    _insert(http, "trajectory_items", copies)
+    _insert(
+        http,
+        "trajectory_items",
+        [{**item, "persisted_at": "2026-11-21 00:00:00.000000"} for item in copies],
+    )
+    duplicated = native.execute(
+        "SELECT count() FROM trajectory_items WHERE project_id = %(p)s",
+        {"p": project_id},
+    )[0][0]
+    assert duplicated == 2 * len(ITEMS)
+    got = _relation(native, trajectory_sql.INPUT_SIDE, project_id)
+    assert got == {payload_checksum(payload["input"]): (0, payload["input"])}
+
+
+@pytest.mark.parametrize(
+    ("created_at", "marker"),
+    [
+        (OLD, trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE),
+        (None, trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE),
+    ],
+    ids=["old_span_gone", "fresh_span_lag"],
+)
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_logical_content_missing_item_raises_not_empty_match(
+    ch, created_at, marker, op
+):
+    """A span whose items were never written fails the statement, for a
+    positive and a negated predicate alike; it never matches as ''."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    row = _compact_copy(payload, project_id)
+    if created_at is None:
+        row.pop("created_at")
+    _insert(http, "spans", [row])
+    with pinned_read_state(TrajectoryReadState.READY):
+        builder = ClickHouseFilterBuilderV2(
+            project_id=project_id, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+        )
+        where, params = builder.translate([_content_filter("input", op, "anything")])
+    with pytest.raises(Exception) as caught:
+        native.execute(
+            f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
+            {**params, "project_id": project_id},
+        )
+    assert marker in str(caught.value)
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None
+    assert typed.code == trajectory_sql.LOGICAL_CONTENT_ERROR_CODES[marker]
+
+
+def test_logical_extra_keys_only_on_items_v1_rows(ch):
+    """items_v1: the four sentinels go and the key they name comes back. A
+    legacy row whose customer key is named like a sentinel keeps it."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    customer = {
+        trajectory_hydration.SENTINEL_PROMOTED_INPUT_KEY: "customer value",
+        "custom.key": "v",
+    }
+    legacy = {
+        **_inline_copy(PAYLOADS[0], project_id),
+        "id": "legacy00000000001",
+        "attributes_extra": customer,
+    }
+    json_case = next(p for p in PAYLOADS if p["case"] == "map_valued_input_attribute")
+    compact = _compact_copy(json_case, project_id)
+    _insert(http, "spans", [legacy, compact])
+    rows = dict(
+        native.execute(
+            f"SELECT id, arraySort({trajectory_sql.logical_extra_keys_sql()}) "
+            "FROM spans WHERE project_id = %(p)s",
+            {"p": project_id},
+        )
+    )
+    assert rows[legacy["id"]] == sorted(customer)
+    stored = SPANS[json_case["span_id"]]["attributes_extra"]
+    expected = sorted(
+        {k for k in stored if k not in trajectory_sql.SENTINEL_KEYS}
+        | {
+            stored[k]
+            for k in (
+                trajectory_hydration.SENTINEL_PROMOTED_INPUT_KEY,
+                trajectory_hydration.SENTINEL_PROMOTED_OUTPUT_KEY,
+            )
+            if k in stored
+        }
+    )
+    assert rows[compact["id"]] == expected
+    assert "input.value" in expected
+
+
+# --------------------------------------------------------------------------- #
+# RD-7 / RD-11: compiled filters select exactly the inline rows
+# --------------------------------------------------------------------------- #
+def _content_filter(column: str, op: str, value) -> dict:
+    return {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "number" if column.endswith("_length") else "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def _matching_ids(native, project_id: str, item: dict) -> set[str]:
+    with pinned_read_state(TrajectoryReadState.READY):
+        builder = ClickHouseFilterBuilderV2(
+            project_id=project_id, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+        )
+        where, params = builder.translate([item])
+    rows = native.execute(
+        "SELECT id FROM spans WHERE project_id = %(project_id)s AND is_deleted = 0 "
+        f"AND {where}",
+        {**params, "project_id": project_id},
+    )
+    return {span_id for (span_id,) in rows}
+
+
+def _needles(column: str) -> list[tuple[str, str]]:
+    """(op, value) pairs taken from content a preview does not hold: the
+    middle of the text, a span across a gap/item boundary, the whole text,
+    its prefix and suffix, and envelope tokens that are not content."""
+    side = "in" if column == "input" else "out"
+    cases: list[tuple[str, str]] = []
+    for payload in PAYLOADS:
+        if not _compacted(payload, side):
+            continue
+        text = payload[column]
+        middle = text[len(text) // 3 : len(text) // 3 + 8]
+        gap0 = _envelope(SPANS[payload["span_id"]])[side]["g"][0]
+        cases += [("contains", middle), ("not_contains", middle)]
+        if 3 <= len(gap0) < len(text) - 3:
+            cases.append(("contains", text[len(gap0) - 3 : len(gap0) + 3]))
+        cases += [
+            ("equals", text),
+            ("not_equals", text),
+            ("starts_with", text[:12]),
+            ("ends_with", text[-12:]),
+        ]
+        x = _envelope(SPANS[payload["span_id"]])[side]["x"]
+        for token in ('"r":"', x[:12], '"il":'):
+            if token not in text:
+                cases.append(("contains", token))
+    return list(dict.fromkeys(cases))
+
+
+@pytest.mark.parametrize("column", ["input", "output"])
+def test_content_filters_items_v1_equal_inline(ch, column):
+    _database, _http, native = ch
+    needles = _needles(column)
+    assert {op for op, _v in needles} >= {
+        "contains",
+        "not_contains",
+        "equals",
+        "not_equals",
+        "starts_with",
+        "ends_with",
+    }
+    beyond_preview = 0
+    for op, value in needles:
+        item = _content_filter(column, op, value)
+        inline = _matching_ids(native, INLINE, item)
+        assert _matching_ids(native, COMPACT, item) == inline, (op, value)
+        beyond_preview += op == "contains" and bool(inline)
+    # The proof is not vacuous: content-only needles do match.
+    assert beyond_preview > 0
+
+
+def test_in_filter_items_v1_equals_inline(ch):
+    _database, _http, native = ch
+    values = [p["input"] for p in PAYLOADS[:3]] + ["absent"]
+    item = _content_filter("input", "in", values)
+    inline = _matching_ids(native, INLINE, item)
+    assert inline
+    assert _matching_ids(native, COMPACT, item) == inline
+
+
+@pytest.mark.parametrize("column", ["input_length", "output_length"])
+@pytest.mark.parametrize("op", ["greater_than", "less_than_or_equal", "between"])
+def test_input_length_filter_items_v1_equals_inline(ch, column, op):
+    _database, _http, native = ch
+    value = [40, 200] if op == "between" else 100
+    item = _content_filter(column, op, value)
+    inline = _matching_ids(native, INLINE, item)
+    assert _matching_ids(native, COMPACT, item) == inline
+
+
+def test_emptiness_filters_unchanged_and_equal_inline(ch):
+    _database, _http, native = ch
+    for op in ("is_null", "is_not_null"):
+        item = _content_filter("input", op, None)
+        with pinned_read_state(TrajectoryReadState.READY):
+            where, _params = ClickHouseFilterBuilderV2(
+                project_id=COMPACT,
+                query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+            ).translate([item])
+        assert "payload_envelope" not in where
+        assert _matching_ids(native, COMPACT, item) == _matching_ids(
+            native, INLINE, item
+        )

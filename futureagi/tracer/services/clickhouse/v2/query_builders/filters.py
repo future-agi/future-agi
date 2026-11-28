@@ -418,6 +418,61 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
+    # Trajectory store (RD-7/RD-11): while the read state is READY a filter or
+    # sort over a span's content or length reads the logical (dedup-off)
+    # value; NOT_READY emits exactly the dev SQL; KILLED refuses. Emptiness
+    # predicates stay on the stored column (a compacted side keeps a
+    # non-empty preview exactly when its content is non-empty).
+    _CONTENT_EMPTINESS_OPS = frozenset({"is_null", "is_not_null"})
+    # Session aggregates over a span's input. Their filters and sorts have no
+    # logical rewrite yet, so they refuse while READY rather than compare a
+    # preview.
+    _SESSION_MESSAGE_COLUMNS = frozenset({"first_message", "last_message"})
+
+    def _build_column_condition(
+        self,
+        column: str,
+        filter_type: str | None,
+        filter_op: str | None,
+        filter_value: Any,
+    ) -> str | None:
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        base = super()._build_column_condition
+        side = trajectory_sql.CONTENT_SIDES.get(column)
+        length_side = trajectory_sql.LENGTH_SIDES.get(column)
+        message = column in self._SESSION_MESSAGE_COLUMNS
+        if (side is None and length_side is None and not message) or (
+            (side is not None or message) and filter_op in self._CONTENT_EMPTINESS_OPS
+        ):
+            return base(column, filter_type, filter_op, filter_value)
+        if length_side is not None:
+            # The envelope carries the logical length, so lengths need no
+            # item and stay exact under the kill switch too.
+            if not trajectory_sql.logical_lengths_readable():
+                return base(column, filter_type, filter_op, filter_value)
+            return base(
+                trajectory_sql.logical_length_sql(length_side),
+                filter_type,
+                filter_op,
+                filter_value,
+            )
+        if not trajectory_sql.require_logical_reads():
+            return base(column, filter_type, filter_op, filter_value)
+        if message:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryHydrationUnavailable,
+            )
+
+            raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
+        assert side is not None
+        return trajectory_sql.logical_text_predicate(
+            side,
+            lambda expression: base(expression, filter_type, filter_op, filter_value),
+            project_sql=self._project_scope_predicate(),
+            table=self.table,
+        )
+
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"
 
@@ -687,8 +742,48 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         result = super().translate_sort(sort_params, *args, **kwargs)
         if isinstance(result, tuple):
             sql, *rest = result
-            return (rewrite_v1_sql_to_v2(sql), *rest)
-        return rewrite_v1_sql_to_v2(result)
+            return (self._logical_sort_sql(rewrite_v1_sql_to_v2(sql)), *rest)
+        return self._logical_sort_sql(rewrite_v1_sql_to_v2(result))
+
+    _SORT_TERM_RE = re.compile(r"(?:^ORDER BY |, )([A-Za-z_][A-Za-z0-9_.]*) (ASC|DESC)")
+
+    def _logical_sort_sql(self, order_by: str) -> str:
+        """Sort on logical lengths while READY; refuse a sort on content.
+
+        ``translate_sort`` emits ``ORDER BY <column> <dir>, ...`` with
+        sanitized column names, so each term is one identifier. A length term
+        becomes the logical length; a content term (``input``, ``output``,
+        session messages) has no per-row logical value in SQL and refuses
+        rather than order by previews. NOT_READY returns ``order_by`` as is.
+        """
+        if not order_by:
+            return order_by
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        terms = self._SORT_TERM_RE.findall(order_by)
+        columns = {column for column, _direction in terms}
+        content = columns & (
+            set(trajectory_sql.CONTENT_SIDES) | self._SESSION_MESSAGE_COLUMNS
+        )
+        lengths = columns & set(trajectory_sql.LENGTH_SIDES)
+        if content and trajectory_sql.require_logical_reads():
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryHydrationUnavailable,
+            )
+
+            raise TrajectoryHydrationUnavailable("logical_sort_unsupported")
+        if not lengths or not trajectory_sql.logical_lengths_readable():
+            return order_by
+
+        def _term(match: re.Match[str]) -> str:
+            prefix = match.group(0)[: match.start(1) - match.start(0)]
+            column, direction = match.group(1), match.group(2)
+            if column not in lengths:
+                return match.group(0)
+            side = trajectory_sql.LENGTH_SIDES[column]
+            return f"{prefix}{trajectory_sql.logical_length_sql(side)} {direction}"
+
+        return self._SORT_TERM_RE.sub(_term, order_by)
 
 
 __all__ = [

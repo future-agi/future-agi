@@ -293,6 +293,13 @@ def _users_attr_enrichment_query(
     )
     if not requested_keys:
         return "", {}
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # Promoted content keys and sentinels have no exact SQL value on items_v1
+    # rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(requested_keys, surface="users_attribute_columns")
 
     params: dict = {"requested_attribute_keys": list(requested_keys)}
     project_clause = ""

@@ -586,6 +586,7 @@ def test_merge_span_attributes_and_chspan_restore_phase0_sentinels(settings):
         extra,
         span_input='{"messages":[{"role":"user","content":"hi"}]}',
         span_output="plain answer",
+        payload_encoding="items_v1",
     )
     assert SENTINEL_PROMOTED_INPUT_KEY not in merged
     assert SENTINEL_PROMOTED_INPUT_JSON not in merged
@@ -602,7 +603,13 @@ def test_merge_span_attributes_and_chspan_restore_phase0_sentinels(settings):
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
     assert restore_promoted_in_attributes_extra(extra, span_input="x") is extra
     off = span_reader.merge_span_attributes(
-        {}, {}, {}, extra, span_input="in", span_output="out"
+        {},
+        {},
+        {},
+        extra,
+        span_input="in",
+        span_output="out",
+        payload_encoding="items_v1",
     )
     assert off[SENTINEL_PROMOTED_INPUT_KEY] == "input.value"
     assert "output.value" not in off
