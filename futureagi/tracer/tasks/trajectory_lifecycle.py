@@ -30,6 +30,20 @@ def trajectory_items_gc() -> dict:
 
 
 @temporal_activity(
+    name="tracer.trajectory_canary_report",
+    queue="tasks_s",
+    time_limit=30 * 60,
+    max_retries=0,
+)
+def trajectory_canary_report() -> dict:
+    """Hourly canary report; a no-op while FI_TRAJECTORY_CANARY_PROJECTS is
+    empty (the default)."""
+    from tracer.services.clickhouse.v2.trajectory_canary import run_scheduled
+
+    return run_scheduled()
+
+
+@temporal_activity(
     name="tracer.trajectory_erasure_gate", queue="tasks_l", time_limit=600
 )
 def trajectory_erasure_gate(project_id: str) -> dict:

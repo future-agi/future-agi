@@ -1869,6 +1869,22 @@ FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
 FI_TRAJECTORY_GC_DELETES_ENABLED = os.getenv(
     "FI_TRAJECTORY_GC_DELETES_ENABLED", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
 # Cluster used to count a project's rows on every replica during erasure. Empty
 # means discover it from system.clusters (the single-shard cluster whose
 # replica count matches system.replicas); lifecycle jobs refuse if that fails.

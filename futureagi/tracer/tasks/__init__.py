@@ -46,6 +46,7 @@ from tracer.tasks.external_eval import (
 
 # Trajectory store lifecycle (GC schedule and erasure workflow steps)
 from tracer.tasks.trajectory_lifecycle import (
+    trajectory_canary_report,
     trajectory_erasure_clear_seen,
     trajectory_erasure_delete_items,
     trajectory_erasure_gate,
@@ -73,6 +74,7 @@ __all__ = [
     "compute_derived_metric",
     "dispatch_derived_metrics",
     "refresh_derived_metric_project",
+    "trajectory_canary_report",
     "trajectory_erasure_clear_seen",
     "trajectory_erasure_delete_items",
     "trajectory_erasure_gate",

@@ -110,7 +110,9 @@ class Report:
         }
 
 
-def open_readonly_executor() -> tuple[Execute, Callable[[], None]]:
+def open_readonly_executor(
+    *, log_comment: str = "trajectory_store_preflight"
+) -> tuple[Execute, Callable[[], None]]:
     """``(execute, close)`` on the v2 ClickHouse; every query runs with
     ``readonly=2``, so ClickHouse itself refuses anything but a read."""
     from clickhouse_driver import Client
@@ -127,7 +129,12 @@ def open_readonly_executor() -> tuple[Execute, Callable[[], None]]:
         connect_timeout=10,
         send_receive_timeout=600,
     )
-    settings = {"readonly": 2, "max_execution_time": 300, "use_query_cache": 0}
+    settings = {
+        "readonly": 2,
+        "max_execution_time": 300,
+        "use_query_cache": 0,
+        "log_comment": log_comment,
+    }
 
     def execute(sql: str, params: dict | None = None) -> list:
         return list(client.execute(sql, params or {}, settings=settings))

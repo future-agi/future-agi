@@ -1,0 +1,400 @@
+"""``trajectory_canary_report`` and its hourly schedule.
+
+Live ClickHouse 25.3 (private database with 040 and the Go contract
+fixtures, re-timed into the report window), every statement sent with
+``readonly=2`` and recorded:
+
+- a planted reference to a missing item is reported (and one in a span
+  younger than the readers' fresh-miss window is not);
+- the contract fixtures alone report zero: every reference resolves and
+  every sampled side hydrates with a matching checksum;
+- every statement is a SELECT.
+
+Without ClickHouse: the collector /healthz counters read from a real HTTP
+server (rates, deltas between scrapes, memory, dead-letter), unavailable
+sections alert, the scheduled report does no I/O while unconfigured, the
+schedule is registered, and alerts are routed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.test import override_settings
+
+from tracer.services.clickhouse.v2 import trajectory_canary as canary
+from tracer.tests.trajectory_ops_support import owned_schema_database
+
+CONTRACT_DIR = Path(__file__).parent / "fixtures" / "trajectory_contract"
+SELECT_ONLY = re.compile(r"^\s*SELECT\b", re.I)
+MISSING_HASH = "deadbeef" * 4
+
+
+class Recorder:
+    def __init__(self, native):
+        self.native = native
+        self.statements: list[str] = []
+
+    def __call__(self, sql, params=None):
+        self.statements.append(sql)
+        return list(self.native.execute(sql, params or {}, settings={"readonly": 2}))
+
+
+def _jsonl(name: str) -> list[dict]:
+    with (CONTRACT_DIR / name).open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def _ts(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def _retimed(rows: list[dict], at: datetime) -> list[dict]:
+    out = []
+    for row in rows:
+        row = dict(row)
+        row["start_time"] = row["end_time"] = row["created_at"] = _ts(at)
+        out.append(row)
+    return out
+
+
+def _insert(http, table: str, rows: list[dict]) -> None:
+    http.raw_insert(
+        table,
+        insert_block="\n".join(json.dumps(r) for r in rows).encode(),
+        fmt="JSONEachRow",
+    )
+
+
+def _load_contract(http, at: datetime) -> tuple[str, list[dict]]:
+    spans = _retimed(_jsonl("spans.jsonl"), at)
+    _insert(http, "trajectory_items", _jsonl("items.jsonl"))
+    _insert(http, "spans", spans)
+    project = spans[0]["project_id"]
+    return project, [s for s in spans if s.get("payload_encoding") == "items_v1"]
+
+
+def _planted(template: dict, at: datetime, missing_hash: str = MISSING_HASH) -> dict:
+    row = dict(template)
+    row["id"] = uuid.uuid4().hex[:16]
+    hashes = list(row["input_item_hashes"])
+    hashes[-1] = missing_hash
+    row["input_item_hashes"] = hashes
+    row["start_time"] = row["end_time"] = row["created_at"] = _ts(at)
+    return row
+
+
+def _clean_healthz(_address, _port):
+    return {
+        "trajectory": {
+            "stats": {
+                "mode": "canary",
+                "gate": "open",
+                "extracted_spans": 1000,
+                "inline_fallback_spans": {"gate_closed": 0, "items_failed": 0},
+                "seen": {"redis_ops": 500, "redis_errors": 0},
+            },
+            "process_start_unix": 1,
+            "go_memory_total_bytes": 100,
+            "go_memory_limit_bytes": 1000,
+            "dead_letter_bytes": 0,
+        }
+    }
+
+
+def _build(execute, project):
+    return canary.build_report(
+        execute=execute,
+        projects=[project],
+        healthz_targets=[("127.0.0.1", 9464)],
+        fetch=_clean_healthz,
+        include_billing=False,
+    )[0]
+
+
+def _flush_logs(native):
+    # The report reads system.query_log, which ClickHouse creates on its first
+    # flush.
+    native.execute("SYSTEM FLUSH LOGS")
+
+
+@pytest.mark.integration
+def test_planted_unresolved_ref_is_reported():
+    with owned_schema_database("test_traj_canary_", with_040=True) as (
+        _db,
+        http,
+        native,
+    ):
+        now = datetime.now(UTC)
+        project, extracted = _load_contract(http, now - timedelta(minutes=30))
+        template = extracted[0]
+        _insert(
+            http,
+            "spans",
+            [
+                _planted(template, now - timedelta(minutes=30)),
+                # Inside the fresh-miss window (replica lag to a reader), with
+                # a different missing key: not counted.
+                _planted(template, now - timedelta(minutes=2), "feedface" * 4),
+            ],
+        )
+        _flush_logs(native)
+        report = _build(Recorder(native), project)
+        refs = report.sections["projects"][project]["unresolved_refs"]
+        assert refs["unresolved"] == 1, refs
+        codes = [a.code for a in report.alerts]
+        assert "unresolved_refs" in codes
+        assert "checksum_mismatch" not in codes  # the miss is a missing item
+        assert not report.clean
+
+
+@pytest.mark.integration
+def test_clean_db_reports_zero():
+    with owned_schema_database("test_traj_canary_", with_040=True) as (
+        _db,
+        http,
+        native,
+    ):
+        project, extracted = _load_contract(
+            http, datetime.now(UTC) - timedelta(minutes=30)
+        )
+        _flush_logs(native)
+        report = _build(Recorder(native), project)
+        row = report.sections["projects"][project]
+        assert row["unresolved_refs"]["unresolved"] == 0
+        assert row["unresolved_refs"]["references"] > 0
+        sample = row["hydration_sample"]
+        assert sample["spans"] == len(extracted)
+        assert sample["sides_unavailable"] == 0
+        assert sample["spans_checksum_or_envelope_failed"] == 0
+        assert sample["sides_hydrated"] > 0
+        assert row["encoding_counts"]["items_v1"] == len(extracted)
+        assert report.clean, report.as_dict()["alerts"]
+
+
+@pytest.mark.integration
+def test_command_is_select_only():
+    with owned_schema_database("test_traj_canary_", with_040=True) as (
+        _db,
+        http,
+        native,
+    ):
+        now = datetime.now(UTC)
+        project, extracted = _load_contract(http, now - timedelta(minutes=30))
+        _insert(http, "spans", [_planted(extracted[0], now - timedelta(minutes=30))])
+        _flush_logs(native)
+        execute = Recorder(native)
+        report = _build(execute, project)
+        offending = [s for s in execute.statements if not SELECT_ONLY.match(s)]
+        assert execute.statements and not offending, offending
+        unavailable = [
+            name
+            for name, value in report.sections.items()
+            if isinstance(value, dict) and value.get("status") == "unavailable"
+        ]
+        assert not unavailable, unavailable
+
+
+# --------------------------------------------------------------------------- #
+# Collectors, sections, schedule, routing
+# --------------------------------------------------------------------------- #
+
+
+class _Healthz(BaseHTTPRequestHandler):
+    body: dict = {}
+    status = 200
+
+    def do_GET(self):  # noqa: N802
+        payload = json.dumps(type(self).body).encode()
+        self.send_response(type(self).status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def healthz_server():
+    server = HTTPServer(("127.0.0.1", 0), _Healthz)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def _section(
+    extracted, inline, ops, errors, *, start=100, memory=100, limit=1000, dead=0
+):
+    return {
+        "status": "ok",
+        "trajectory": {
+            "stats": {
+                "mode": "canary",
+                "gate": "open",
+                "extracted_spans": extracted,
+                "inline_fallback_spans": {"gate_closed": inline, "items_failed": 0},
+                "items_insert_failures": 0,
+                "seen": {"redis_ops": ops, "redis_errors": errors},
+            },
+            "process_start_unix": start,
+            "go_memory_total_bytes": memory,
+            "go_memory_limit_bytes": limit,
+            "dead_letter_bytes": dead,
+        },
+    }
+
+
+def test_report_reads_collector_healthz_counters(healthz_server):
+    port = healthz_server.server_address[1]
+    targets = [("127.0.0.1", port)]
+    _Healthz.status = 503  # /healthz keeps its body while writes fail
+    _Healthz.body = _section(1000, 20, 1000, 20, memory=900, dead=42)
+    first, state = canary.collectors(targets, None)
+    (pod,) = first["pods"]
+    assert pod["basis"] == "lifetime"
+    assert pod["inline_fallback_rate"] == 0.02
+    assert pod["seen_redis_error_rate"] == 0.02
+    assert pod["memory_fraction"] == 0.9
+    assert pod["dead_letter_bytes"] == 42
+
+    # The next scrape of the same process: rates over the interval only.
+    _Healthz.status = 200
+    _Healthz.body = _section(2000, 20, 2000, 20)
+    second, _ = canary.collectors(targets, state)
+    (pod,) = second["pods"]
+    assert pod["basis"] == "since_last_report"
+    assert pod["extracted_spans"] == 1000
+    assert pod["inline_fallback_rate"] == 0.0
+    assert pod["seen_redis_error_rate"] == 0.0
+
+    # A restarted pod (new process start) falls back to its lifetime.
+    _Healthz.body = _section(10, 0, 10, 0, start=200)
+    third, _ = canary.collectors(targets, state)
+    assert third["pods"][0]["basis"] == "lifetime"
+
+    # Alerts from the collector section.
+    _Healthz.body = _section(1000, 20, 1000, 20, memory=900, dead=42)
+    execute = MagicMock(side_effect=_empty_ch)
+    report, _ = canary.build_report(
+        execute=execute, projects=[], healthz_targets=targets, include_billing=False
+    )
+    codes = {a.code for a in report.alerts}
+    assert {
+        "inline_fallback_rate",
+        "seen_redis_error_rate",
+        "collector_memory",
+        "dead_letter_not_empty",
+    } <= codes
+
+
+def _empty_ch(sql, params=None):
+    if "now64" in sql:
+        return [(int(datetime.now(UTC).timestamp() * 1_000_000),)]
+    if "quantileIf" in sql:
+        return [(0, 0, float("nan"))]
+    return []
+
+
+def test_collector_without_trajectory_section_alerts(healthz_server):
+    _Healthz.status = 200
+    _Healthz.body = {"status": "ok"}
+    report, _ = canary.build_report(
+        execute=MagicMock(side_effect=_empty_ch),
+        projects=[],
+        healthz_targets=[("127.0.0.1", healthz_server.server_address[1])],
+        include_billing=False,
+    )
+    assert "collector_not_wired" in {a.code for a in report.alerts}
+
+
+def test_unavailable_sections_alert_and_are_never_zero():
+    def broken(sql, params=None):
+        if "system.parts" in sql:
+            raise RuntimeError("no grant")
+        return _empty_ch(sql, params)
+
+    report, _ = canary.build_report(execute=broken, projects=[], include_billing=False)
+    unavailable = {
+        a.detail.get("section")
+        for a in report.alerts
+        if a.code == "section_unavailable"
+    }
+    assert {"items_storage", "collectors"} <= unavailable
+    assert report.sections["items_storage"]["status"] == "unavailable"
+    assert not report.clean
+
+
+def test_scheduled_report_is_noop_without_projects():
+    def no_io(*args, **kwargs):
+        raise AssertionError("the unconfigured report must not open a connection")
+
+    with (
+        override_settings(FI_TRAJECTORY_CANARY_PROJECTS=""),
+        patch.object(canary, "open_readonly_executor", no_io),
+        patch("tracer.services.trajectory_seen_contract.open_seen_redis", no_io),
+        patch.object(canary, "fetch_healthz", no_io),
+    ):
+        assert canary.run_scheduled() == {"status": "disabled"}
+
+    from tracer.tasks.trajectory_lifecycle import trajectory_canary_report
+
+    with (
+        override_settings(FI_TRAJECTORY_CANARY_PROJECTS=""),
+        patch.object(canary, "open_readonly_executor", no_io),
+    ):
+        assert trajectory_canary_report._original_func() == {"status": "disabled"}
+
+
+def test_canary_schedule_is_registered_hourly():
+    import tracer.tasks  # noqa: F401  registers the drop-in activities
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tfc.temporal.schedules import ALL_SCHEDULES, TRACER_SCHEDULES
+
+    (schedule,) = [
+        s for s in ALL_SCHEDULES if s.schedule_id == "trajectory-canary-report"
+    ]
+    assert schedule in TRACER_SCHEDULES
+    assert schedule.activity_name == "tracer.trajectory_canary_report"
+    assert schedule.interval_seconds == 3600
+    assert schedule.queue == "tasks_s"
+    assert _ACTIVITY_REGISTRY["tracer.trajectory_canary_report"]["queue"] == "tasks_s"
+
+
+def test_parse_projects_and_targets():
+    pid = str(uuid.uuid4())
+    assert canary.parse_projects(f" {pid.upper()} ,, {pid}") == [pid]
+    with pytest.raises(ValueError):
+        canary.parse_projects("not-a-uuid")
+    assert canary.parse_targets("fi-collector-admin:9464, [::1]:9500") == [
+        ("fi-collector-admin", 9464),
+        ("::1", 9500),
+    ]
+    with pytest.raises(ValueError):
+        canary.parse_targets("fi-collector-admin")
+
+
+def test_alerts_are_routed_with_the_stop_button():
+    report = canary.CanaryReport(window_s=3600, projects=["p"])
+    assert canary.route_alerts(report) is False  # clean: nothing posted
+    report.alerts.append(canary.Alert("unresolved_refs", {"count": 2}))
+    text = canary.alert_text(report)
+    assert "unresolved_refs (count=2)" in text
+    assert canary.ALERT_RESPONSE in text
+    with patch("slack_sdk.webhook.WebhookClient") as client:
+        assert canary.route_alerts(report, webhook="https://hooks.example.invalid/x")
+    client.return_value.send.assert_called_once()
+    with patch("analytics.utils.mixpanel_slack_notfy") as notify:
+        assert canary.route_alerts(report)
+    notify.assert_called_once()
