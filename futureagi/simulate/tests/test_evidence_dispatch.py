@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from django.db import OperationalError
+from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -732,6 +734,42 @@ class TestSettleAndForget:
         assert evidence_drafts.sweep() == {"timed_out": 0, "forgotten": 1}
         assert [call.args[0] for call in provider.get.call_args_list] == [ref, ref]
         assert not any(_gone(conversation).values())
+
+    def test_database_outage_after_create_still_deletes_the_returned_sandbox(
+        self, starting_sandbox, cases, user, scheduled
+    ):
+        conversation = _start(cases, user)
+        lease = _lease(conversation, state="starting")
+        lease.provider_ref = "pending:first"
+        lease.save(update_fields=["provider_ref"])
+        provider = starting_sandbox
+        ref = "sandbox-created-before-outage"
+        provider.create.return_value = SimpleNamespace(id=ref)
+        provider.delete.return_value = True
+
+        with (
+            patch.object(
+                QuerySet,
+                "update",
+                side_effect=[
+                    OperationalError("claim failed"),
+                    OperationalError("offline"),
+                ],
+            ) as update,
+            pytest.raises(OperationalError, match="claim failed"),
+        ):
+            HostedHarnessGateway()._start_chat_sandbox(
+                conversation.job,
+                conversation=conversation,
+                endpoint_base_url=BASE_URL,
+                claim_ref=lease.provider_ref,
+            )
+
+        assert update.call_count == 2
+        assert provider.get.call_args.args[0] == ref
+        provider.delete.assert_called_once_with(
+            provider.get.return_value, timeout=120, wait=True
+        )
 
     def test_sweep_releases_an_abandoned_start_after_its_deadline(
         self, cases, user, scheduled

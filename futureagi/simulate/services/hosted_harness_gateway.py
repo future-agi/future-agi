@@ -32,7 +32,7 @@ from urllib.parse import quote, unquote, urlparse
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, InterfaceError, transaction
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -4019,15 +4019,20 @@ class HostedHarnessGateway:
         provider_ref: str,
     ) -> None:
         """Hand a late sandbox back to cleanup without changing a newer claim."""
-        retired = HostedHarnessConversationLease._base_manager.filter(
-            conversation_id=conversation.id,
-            conversation__deleted=True,
-            state=HostedHarnessConversationLease.State.EXPIRED,
-        )
         if claim_ref is not None:
-            handed_back = retired.filter(provider_ref=claim_ref).update(
-                provider_ref=provider_ref
+            retired = HostedHarnessConversationLease._base_manager.filter(
+                conversation_id=conversation.id,
+                conversation__deleted=True,
+                state=HostedHarnessConversationLease.State.EXPIRED,
             )
+            try:
+                handed_back = retired.filter(provider_ref=claim_ref).update(
+                    provider_ref=provider_ref
+                )
+            except (DatabaseError, InterfaceError):
+                # The lease may be unavailable; cleanup by provider ID needs no DB.
+                logger.exception("Could not return sandbox to its retired lease")
+                handed_back = 0
             if handed_back:
                 if self._delete_chat_sandbox(provider_ref, conversation.id):
                     retired.filter(provider_ref=provider_ref).update(provider_ref="")
