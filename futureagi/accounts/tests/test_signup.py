@@ -1620,16 +1620,27 @@ class TestInitiatePasswordResetSSO:
             organization=user.organization,
             identity_type=SAMLMetadataModel.IDENTITY_OKTA,
             relay_state="test-saml-relay",
+            is_enabled=True,
         )
 
+        unknown = "reset-nobody@futureagi.com"
         with patch("accounts.views.signup.email_helper") as mail:
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
                 {"email": user.email},
                 format="json",
             )
-        assert response.status_code == status.HTTP_200_OK
-        assert "sso" not in str(response.json()).lower()
+            nobody = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": unknown},
+                format="json",
+            )
+        # Whatever the install's reset mode, the answer matches an address
+        # with no account.
+        assert response.status_code == nobody.status_code
+        assert str(response.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(unknown, "<address>")
         mail.assert_not_called()
 
 
