@@ -8,8 +8,9 @@ Covers TH-4335:
 """
 
 import builtins
+import gzip
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -354,6 +355,31 @@ def _assert_log_download(call_execution, expected_key, *, call_id="call-1", **kw
 @pytest.mark.django_db
 @requires_ee_voice
 class TestCallLogCredentials:
+    def test_default_task_verifies_authenticated_download(
+        self, call_execution, log_version, monkeypatch
+    ):
+        monkeypatch.setenv("VAPI_API_KEY", "service-key")
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        legacy_url = "https://example.com/call.log.gz"
+        responses = [Mock(status_code=401), Mock(content=gzip.compress(b"{}\n"))]
+        with patch(
+            "tracer.utils.vapi_recording.requests.get", side_effect=responses
+        ) as get:
+            assert ingest_call_logs_task(
+                str(call_execution.pk), legacy_url, call_id="call-1"
+            )
+
+        authenticated, legacy = get.call_args_list
+        assert authenticated.args == ("https://api.vapi.ai/call/call-1/call-logs",)
+        assert authenticated.kwargs["headers"] == {"Authorization": "Bearer definition"}
+        assert authenticated.kwargs["verify"] is True
+        assert legacy.args == (legacy_url,)
+        assert "headers" not in legacy.kwargs
+        assert legacy.kwargs["verify"] is False
+
     def test_keyless_task_reads_execution_pin(self, call_execution, log_version):
         agent = log_version.agent_definition
         agent.provider = "retell"
