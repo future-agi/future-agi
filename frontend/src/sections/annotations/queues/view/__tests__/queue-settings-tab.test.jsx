@@ -8,6 +8,12 @@ import QueueSettingsTab from "../queue-settings-tab";
 vi.mock("src/utils/axios", () => ({
   default: { patch: vi.fn(), post: vi.fn() },
 }));
+// The queue update's success toast must not throw here: a throw skips the
+// label requests that follow it in the save.
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("../../components/annotator-picker", () => ({ default: () => null }));
 vi.mock("../../components/label-picker", () => ({
   default: ({ onChange, selectedIds }) => (
