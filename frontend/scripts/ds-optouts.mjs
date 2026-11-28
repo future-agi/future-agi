@@ -6,7 +6,7 @@
 // This check fails when:
 //   - an opt-out has no `-- ds: <reason>`, or a reason outside ALLOWED_REASONS;
 //   - a file turns the rule off for the whole file and isn't in WHOLE_FILE_EXCEPTIONS;
-//   - a directive disables the Dialog rule outside the shared wrappers;
+//   - a directive disables or reconfigures the Dialog rule outside the shared wrappers;
 //   - the number of opt-outs grows past MAX_DS_OPTOUTS.
 // Lower MAX_DS_OPTOUTS (and trim WHOLE_FILE_EXCEPTIONS) when you remove opt-outs.
 import fs from "node:fs";
@@ -82,19 +82,27 @@ let optouts = 0;
 
 for (const file of walk(srcRoot)) {
   const source = fs.readFileSync(file, "utf8");
-  if (!source.includes("eslint-disable")) continue;
+  if (!source.includes("eslint")) continue;
   const rel = path.relative(srcRoot, file).split(path.sep).join("/");
   const wrapper = dialogWrappers.some((glob) => path.matchesGlob(`src/${rel}`, glob));
   // Read actual comments so multiline rule lists count, but examples in strings don't.
   const { comments } = tsParser.parse(source, { filePath: file, jsx: true, comment: true, loc: true });
   for (const comment of comments) {
-    const match = comment.value.trim().match(DISABLE);
+    const text = comment.value.trim();
+    const where = `src/${rel}:${comment.loc.start.line}`;
+    if (
+      !wrapper && comment.type === "Block" &&
+      /^eslint\s/.test(text) && text.includes(DIALOG_RULE)
+    ) {
+      problems.push(`${where}  cannot configure ${DIALOG_RULE} outside a shared dialog wrapper`);
+      continue;
+    }
+    const match = text.match(DISABLE);
     if (!match) continue;
     const [, kind, rest = ""] = match;
     if (!kind && comment.type !== "Block") continue;
     const ruleList = rest.split(/(?:^|\s)--+(?:\s|$)/, 1)[0];
     const rules = ruleList.split(",").map((s) => s.trim()).filter(Boolean);
-    const where = `src/${rel}:${comment.loc.start.line}`;
     if (!wrapper && (!rules.length || rules.includes(DIALOG_RULE))) {
       problems.push(`${where}  cannot disable ${DIALOG_RULE} outside a shared dialog wrapper`);
     }

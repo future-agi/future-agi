@@ -267,6 +267,31 @@ it("counts TS and TSX opt-outs against the same budget", () => {
   expect(stdout).toContain("2 opt-out(s)");
 });
 
+it("rejects inline Dialog rule configuration outside shared wrappers", () => {
+  const screens = {
+    "views/Off.tsx": 'ds-no-bare-dialog: "off"',
+    "views/Zero.tsx": "ds-no-bare-dialog: 0",
+    "views/Warn.tsx": 'ds-no-bare-dialog: "warn"',
+    "views/Array.tsx": '\n  "ds-no-bare-dialog": ["warn"]',
+  };
+  const wrapper = "components/custom-dialog/Inline.tsx";
+  const files = { ...screens, [wrapper]: screens["views/Off.tsx"] };
+  try {
+    for (const [file, config] of Object.entries(files)) {
+      write(file, `/* eslint ${config} */\nimport Dialog from "@mui/material/Dialog";`);
+    }
+    const { status, stdout, stderr } = run(process.execPath, "scripts/ds-optouts.mjs");
+    expect(status, stderr).toBe(1);
+    for (const file of Object.keys(screens)) {
+      expect(stdout).toContain(`src/${file}:1  cannot configure ds-no-bare-dialog`);
+    }
+    expect(stdout).not.toContain(wrapper);
+    expect(stdout).toContain("2 opt-out(s), limit 81, 4 problem(s)");
+  } finally {
+    for (const file of Object.keys(files)) rmSync(join(root, "src", file), { force: true });
+  }
+});
+
 it("rejects Dialog disables outside shared wrappers, even in colour exceptions", () => {
   const rule = "ds-no-bare-dialog";
   const dialog = 'import Dialog from "@mui/material/Dialog";';
