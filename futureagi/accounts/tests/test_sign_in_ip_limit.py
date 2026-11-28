@@ -1,11 +1,14 @@
-"""The per-IP sign-in limit counts only failed sign-ins.
+"""The per-IP sign-in limit counts only failed sign-ins, and holds under concurrency.
 
-A team behind one address can sign in as often as it needs; ten failed
-sign-ins in an hour still block the address for an hour, and the message says
-why. Sign-up keeps counting every attempt.
+Each sign-in reserves a slot before the view runs and gets it back unless the
+sign-in failed. A team behind one address can sign in as often as it needs;
+ten failed sign-ins in the window block the address for an hour, concurrent
+requests cannot overrun that, and the message says why. Sign-up keeps counting
+every attempt.
 """
 
 import json
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +22,7 @@ from accounts.authentication import (
 )
 
 ADDRESS = "203.0.113.40"
+FAILURES = f"sign_in_failures_{ADDRESS}"
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +52,7 @@ def test_successful_sign_ins_never_block_the_address():
     succeeding = _middleware(200)
     for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR * 2):
         assert succeeding(_post()).status_code == 200
-    assert cache.get(f"ip_requests_{ADDRESS}") is None
+    assert not cache.get(FAILURES)
     assert cache.get(f"blocked_ip_{ADDRESS}") is None
 
 
@@ -84,11 +88,59 @@ def test_successful_sign_ins_do_not_use_the_failure_budget():
 
 
 @pytest.mark.unit
-def test_server_errors_are_not_counted_as_failed_sign_ins():
+def test_server_errors_are_refunded():
     erroring = _middleware(503)
     for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR + 1):
         assert erroring(_post()).status_code == 503
-    assert cache.get(f"ip_requests_{ADDRESS}") is None
+    assert not cache.get(FAILURES)
+
+
+@pytest.mark.unit
+def test_requests_in_flight_together_cannot_exceed_the_budget():
+    # No response has come back yet, so nothing has been refunded or recorded:
+    # each request has only its reservation.
+    middleware = _middleware(400)
+    outcomes = [middleware._refuse_throttled(_post()) for _ in range(15)]
+
+    admitted = [o for o in outcomes if o is None]
+    assert len(admitted) == MAX_LOGIN_ATTEMPTS_PER_HOUR
+    assert all(o.status_code == 403 for o in outcomes if o is not None)
+
+
+@pytest.mark.unit
+def test_a_concurrent_burst_of_failed_sign_ins_reaches_the_view_at_most_budget_times():
+    reached = []
+    lock = threading.Lock()
+    release = threading.Event()
+
+    def slow_failing_view(request):
+        with lock:
+            reached.append(1)
+        release.wait(timeout=5)
+        return HttpResponse("Invalid credentials", status=400)
+
+    middleware = AuthMonitoringMiddleware(slow_failing_view)
+    statuses = []
+    threads = [
+        threading.Thread(
+            target=lambda: statuses.append(middleware(_post()).status_code)
+        )
+        for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR + 5)
+    ]
+    for thread in threads:
+        thread.start()
+    # Let every request take or be refused its slot before any view returns.
+    for _ in range(100):
+        with lock:
+            if len(reached) + statuses.count(403) >= len(threads):
+                break
+        threading.Event().wait(0.02)
+    release.set()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert len(reached) <= MAX_LOGIN_ATTEMPTS_PER_HOUR
+    assert statuses.count(403) == len(threads) - len(reached)
 
 
 @pytest.mark.unit
@@ -104,14 +156,14 @@ def test_sign_up_still_counts_every_attempt():
 
 
 @pytest.mark.unit
-def test_an_unreachable_cache_while_recording_still_returns_the_response():
+def test_an_unreachable_cache_while_refunding_still_returns_the_response():
     from redis.exceptions import ConnectionError as RedisConnectionError
 
-    failing = _middleware(400)
+    succeeding = _middleware(200)
     with patch(
-        "accounts.authentication.AuthMonitoringMiddleware._record_failed_sign_in",
+        "accounts.authentication.AuthMonitoringMiddleware._refund",
         side_effect=RedisConnectionError("unreachable"),
     ):
-        response = failing(_post())
+        response = succeeding(_post())
 
-    assert response.status_code == 400
+    assert response.status_code == 200

@@ -1025,20 +1025,19 @@ class AuthMonitoringMiddleware:
         if refused is not None:
             return refused
         response = self.get_response(request)
-        if (
-            request.method == "POST"
-            and self._is_sign_in(request)
-            and 400 <= response.status_code < 500
-        ):
+        reserved = getattr(request, "_sign_in_reservation", None)
+        if reserved and not 400 <= response.status_code < 500:
+            # Only failed sign-ins count: refund the reservation for a success, a
+            # sign-in that continues to two-factor, or a server error.
             try:
-                self._record_failed_sign_in(request)
+                self._refund(reserved)
             except _CACHE_UNAVAILABLE_ERRORS as exc:
                 if _cache_transport_category(exc) is None:
                     raise
                 logger.warning(
                     "auth_rate_limit_cache_unavailable",
                     component="auth_rate_limit",
-                    fallback="not_recorded",
+                    fallback="not_refunded",
                     **_cache_unavailable_metadata(exc),
                 )
         return response
@@ -1054,13 +1053,24 @@ class AuthMonitoringMiddleware:
             at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
         ]
 
-    def _record_failed_sign_in(self, request):
-        """Count one failed sign-in against the client address."""
-        client_ip, _ = get_client_ip(request)
-        key = f"ip_requests_{client_ip}"
-        now, failures = self._recent(key)
-        failures.append(now)
-        cache.set(key, failures, RATE_LIMIT_WINDOW_SECONDS)
+    @staticmethod
+    def _reserve(key):
+        """Atomically take one slot in the address's window; returns the count."""
+        cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+        try:
+            return cache.incr(key)
+        except ValueError:
+            # The window expired between add and incr: start a new one.
+            cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+            return cache.incr(key)
+
+    @staticmethod
+    def _refund(key):
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
@@ -1103,17 +1113,20 @@ class AuthMonitoringMiddleware:
                     blocked=True,
                 )
 
-        if self._is_sign_in(request):
-            # Only failed sign-ins count (recorded after the response), so a
-            # team behind one address is not limited by its successful ones.
-            _, failures = self._recent(f"ip_requests_{client_ip}")
-            if len(failures) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request) and request.method == "POST":
+            # Each sign-in reserves a slot before the view runs, so concurrent
+            # requests cannot overrun the limit; the slot is refunded afterwards
+            # unless the sign-in failed. Only failed sign-ins stay counted.
+            key = f"sign_in_failures_{client_ip}"
+            if self._reserve(key) > MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                self._refund(key)
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
                     "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
+            request._sign_in_reservation = key
         elif request.path.endswith("signup/"):
             # Every sign-up attempt counts, as before.
             key = f"signup_requests_{client_ip}"
