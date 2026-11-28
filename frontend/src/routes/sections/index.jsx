@@ -54,56 +54,56 @@ export default function Router() {
   // route tree actually changes.
   const routes = useMemo(
     () => [
-    {
-      path: "/",
-      element: <Navigate to={rootTarget} replace />,
-    },
-    {
-      path: paths.ossSetup,
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <OssSetupView />
-        </Suspense>
-      ),
-    },
-    {
-      path: "/sos",
-      element: <SOSLoginPage />,
-    },
-
-    // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-    {
-      path: "/mcp/authorize",
-      element: (
-        <AuthGuard>
+      {
+        path: "/",
+        element: <Navigate to={rootTarget} replace />,
+      },
+      {
+        path: paths.ossSetup,
+        element: (
           <Suspense fallback={<SplashScreen />}>
-            <OAuthConsent />
+            <OssSetupView />
           </Suspense>
-        </AuthGuard>
-      ),
-    },
+        ),
+      },
+      {
+        path: "/sos",
+        element: <SOSLoginPage />,
+      },
 
-    // Auth routes
-    ...authRoutes,
+      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
+      {
+        path: "/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
 
-    // Dashboard routes
-    ...dashboardRoutesArray,
+      // Auth routes
+      ...authRoutes,
 
-    // Shared resource viewer (public — no dashboard layout, no auth guard)
-    {
-      path: "/shared/:token",
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <SharedView />
-        </Suspense>
-      ),
-    },
+      // Dashboard routes
+      ...dashboardRoutesArray,
 
-    // Main routes
-    ...mainRoutes,
+      // Shared resource viewer (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedView />
+          </Suspense>
+        ),
+      },
 
-    // No match 404
-    { path: "*", element: <Navigate to="/404" replace /> },
+      // Main routes
+      ...mainRoutes,
+
+      // No match 404
+      { path: "*", element: <Navigate to="/404" replace /> },
     ],
     [rootTarget, dashboardRoutesArray],
   );
