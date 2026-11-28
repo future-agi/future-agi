@@ -21,7 +21,10 @@ _PREFIX = "harness-conversations/pending-stops/"
 
 
 def _stop_key(
-    conversation_id: UUID | str, provider_ref: str, *, signing_key: str | None = None
+    conversation_id: UUID | str,
+    provider_ref: str,
+    *,
+    signing_key: str | bytes | None = None,
 ) -> str:
     signer = Signer(key=signing_key, salt=_PREFIX)
     return _PREFIX + signer.sign_object([str(conversation_id), provider_ref])
