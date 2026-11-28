@@ -419,6 +419,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json({"type": "error", "message": "Unsupported message type."})
 
     async def disconnect(self, close_code):
+        self._membership.stop()
         self._guard.stop()
         if self.user_group_name:
             await self.channel_layer.group_discard(

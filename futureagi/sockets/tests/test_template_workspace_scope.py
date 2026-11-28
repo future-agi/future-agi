@@ -71,7 +71,9 @@ def test_deleted_template_cannot_rejoin_as_an_ordinary_uuid(
 
     PromptTemplate._base_manager.filter(pk=template.pk).delete()
     assert not PromptTemplate._base_manager.filter(pk=template.pk).exists()
-    async_to_sync(consumer.membership_changed)({"organization_id": str(organization.pk)})
+    async_to_sync(consumer.membership_changed)(
+        {"organization_id": str(organization.pk)}
+    )
     assert consumer.send_json.await_args.args[0]["type"] == "subscription_denied"
     assert consumer.current_subscription is None
 
@@ -128,6 +130,8 @@ def test_workspace_loss_preserves_organization_notifications(consumer, access, t
             await consumer.membership_changed(
                 {"organization_id": consumer.organization_id}
             )
+        else:
+            clock.monotonic.return_value += 1
         await consumer.send_data(notification)
         await consumer.send_data(chunk)  # Already queued for the discarded group.
         assert consumer.current_subscription is None
@@ -148,8 +152,89 @@ def test_workspace_loss_preserves_organization_notifications(consumer, access, t
             AsyncMock(side_effect=[True, access]),
         ),
         patch("sockets.membership.database_sync_to_async", return_value=org_check),
+        patch("sockets.membership.time") as clock,
     ):
+        clock.monotonic.return_value = 100.0
         asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_template_stream_query_budget_and_forced_org_revocation(
+    consumer, user, organization, workspace, django_assert_num_queries
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from model_hub.models.run_prompt import PromptTemplate
+
+    consumer.user = user
+    consumer.organization_id = str(organization.pk)
+    template = PromptTemplate.no_workspace_objects.create(
+        name="Stream template", organization=organization, workspace=workspace
+    )
+    target = str(template.pk)
+    chunk = event("subscription", target, "chunk")
+
+    async def stream():
+        for _ in range(1000):
+            await consumer.send_data(chunk)
+
+    # Count actual SQL, not calls to an async wrapper. Freeze time to measure
+    # the high-throughput path: one SQL query per 64 frames, starting at 1.
+    with patch("sockets.membership.time") as clock:
+        clock.monotonic.return_value = 100.0
+        with django_assert_num_queries(1):
+            async_to_sync(consumer.handle_subscribe)({"uuid": target})
+        consumer.send_json.reset_mock()
+        with django_assert_num_queries(16):
+            async_to_sync(stream)()
+        assert consumer.send_json.await_count == 1000
+        consumer.send_json.reset_mock()
+
+        # The workspace grant is still active, but cannot authorize a socket
+        # after org removal. Even within the budget the event must check now.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+        async_to_sync(consumer.membership_changed)(
+            {"organization_id": str(organization.pk)}
+        )
+        consumer.close.assert_awaited_once_with(code=MEMBERSHIP_CLOSE_CODE)
+        consumer.send_json.assert_not_awaited()
+
+
+def test_disconnect_during_template_check_stops_followup_checks(consumer):
+    target = uuid4()
+
+    async def run():
+        await subscribe(consumer, target)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def recheck(*args):
+            entered.set()
+            await release.wait()
+            return False
+
+        chunk = event("subscription", target, "queued")
+        with (
+            patch(
+                "sockets.membership.template_workspace_access", side_effect=recheck
+            ) as check,
+            patch("sockets.membership.database_sync_to_async") as org_check,
+        ):
+            delivery = asyncio.create_task(consumer.send_data(chunk))
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            await consumer.disconnect(1000)
+            release.set()
+            await delivery
+            await consumer.membership_changed(
+                {"organization_id": consumer.organization_id}
+            )
+            await consumer.send_data(chunk)
+            check.assert_awaited_once()
+            org_check.assert_not_called()
+        consumer.send_json.assert_not_awaited()
+        consumer.close.assert_not_awaited()
+
+    asyncio.run(run())
 
 
 def test_template_and_org_loss_closes_without_delivering(consumer):

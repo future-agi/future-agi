@@ -32,6 +32,8 @@ logger = structlog.get_logger(__name__)
 MEMBERSHIP_CLOSE_CODE = 4002
 MEMBERSHIP_CHANGED_EVENT = "membership.changed"
 DEFAULT_REVALIDATE_SECONDS = 10
+TEMPLATE_REVALIDATE_SECONDS = 1
+TEMPLATE_REVALIDATE_FRAMES = 64
 
 
 def user_socket_group(user_id) -> str:
@@ -91,6 +93,7 @@ class MembershipSocketGuard:
         self.closed = False
         self.template_id: UUID | None = None
         self._subscription_revision = 0
+        self._cached_template_frames = 0
         self._last_validated_at: float | None = None
         self._revalidation_pending = False
         # Advanced by every forced check. Only a check that started at the
@@ -110,6 +113,7 @@ class MembershipSocketGuard:
 
     def set_template(self, template_id: UUID | None) -> None:
         self.template_id = template_id
+        self._cached_template_frames = 0
         # Even resubscribing to the same UUID invalidates an in-flight lookup.
         self._subscription_revision += 1
 
@@ -136,19 +140,8 @@ class MembershipSocketGuard:
             # check cannot fall back to a cached result.
             self._revalidation_pending = True
             self._generation += 1
-        elif not self._revalidation_pending and self.template_id is None:
-            if self.consumer.scope.get("auth_scope") is not None:
-                return True
-            interval = getattr(
-                settings,
-                "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS",
-                DEFAULT_REVALIDATE_SECONDS,
-            )
-            if (
-                self._last_validated_at is not None
-                and now - self._last_validated_at < interval
-            ):
-                return True
+        elif not self._revalidation_pending and self._can_reuse_validation(now):
+            return True
 
         version = self.check_version
         template_id = self.template_id
@@ -162,6 +155,8 @@ class MembershipSocketGuard:
             )
             member = template_allowed
             if not member:
+                if self.closed or version != self.check_version:
+                    return False
                 member = await database_sync_to_async(
                     organization_membership_is_active
                 )(user.id, organization_id)
@@ -182,9 +177,34 @@ class MembershipSocketGuard:
         if template_id is not None and not template_allowed:
             if not await self.consumer._deny_subscription(template_id, version=version):
                 return False
+        if template_allowed:
+            self._cached_template_frames = TEMPLATE_REVALIDATE_FRAMES - 1
         self._last_validated_at = now
         self._revalidation_pending = False
         return True
+
+    def _can_reuse_validation(self, now: float) -> bool:
+        if self.template_id is not None:
+            if (
+                self._last_validated_at is None
+                or now - self._last_validated_at >= TEMPLATE_REVALIDATE_SECONDS
+                or not self._cached_template_frames
+            ):
+                return False
+            self._cached_template_frames -= 1
+            return True
+        if self.consumer.scope.get("auth_scope") is not None:
+            return True
+        interval = getattr(
+            settings, "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS", DEFAULT_REVALIDATE_SECONDS
+        )
+        return (
+            self._last_validated_at is not None
+            and now - self._last_validated_at < interval
+        )
+
+    def stop(self) -> None:
+        self.closed = True
 
     async def _close(self) -> None:
         if self.closed:
