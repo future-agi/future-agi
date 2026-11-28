@@ -46,7 +46,6 @@
         Object.defineProperty(window, "__analyticsAllowedAtLoad", {
           value: !window.__authHandoffScrubFailed && !window.__authLateMarkerScrubFailed && !arrival
         });
-        Object.defineProperty(window, "__analyticsConsentHandoffAtLoad", { value: arrival === "consent" });
         Object.defineProperty(window, "__analyticsUrlAllowed", { value: allowed });
         Object.defineProperty(window, "__analyticsNeedsFreshDocument", {
           value: function (url) {
@@ -57,16 +56,7 @@
         });
         Object.defineProperty(window, "__analyticsNavigateDocument", {
           value: function (method, href) {
-            var cancel;
-            try {
-              if (restriction(href, 0) === "consent") cancel = window.__prepareConsentIdentityHandoff?.();
-            } catch (error) { /* Analytics is optional. */ }
-            try {
-              return method === "reload" ? window.location.reload() : window.location.replace(href);
-            } catch (error) {
-              try { if (typeof cancel === "function") cancel(); } catch (ignored) { /* Preserve the navigation error. */ }
-              throw error;
-            }
+            return method === "reload" ? window.location.reload() : window.location.replace(href);
           }
         });
       })();
@@ -166,7 +156,7 @@
               }
               if (target.href !== current.href && needsFreshDocument && needsFreshDocument(target.href)) {
                 // Let History serialize for storage and enforce its own limits
-                // before starting a handoff. Push creates the slot; replace reuses
+                // before starting the new document. Push creates the slot; replace reuses
                 // it. Never put the protected URL into this document's history.
                 var previousState = history.state;
                 args[2] = current.href;

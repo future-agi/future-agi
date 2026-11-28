@@ -160,35 +160,6 @@ describe("index.html third-party requests", () => {
     expect(googleUrlsIn(document)).toEqual([]);
   });
 
-  it.each([
-    [consent, true],
-    ["/mcp/oauth/authorize", true],
-    [loginReturningTo(encodeURIComponent(consent)), true],
-    [loginReturningTo(loginReturningTo(consent)), true],
-    ["/dashboard", false],
-    ["/auth/jwt/register?onboarding_token=fixture", false],
-    [loginReturningTo("/shared/fixture"), false],
-    [loginReturningTo(`https://other.example.test${consent}`), false],
-    [loginReturningTo("%2Fexample%"), false],
-  ])(
-    "records an immutable consent-only arrival decision for %s",
-    (path, expected) => {
-      const { window } = runHead(path);
-      expect(
-        Object.getOwnPropertyDescriptor(
-          window,
-          "__analyticsConsentHandoffAtLoad",
-        ),
-      ).toMatchObject({
-        value: expected,
-        writable: false,
-        configurable: false,
-      });
-      window.history.replaceState(null, "", "/after-arrival");
-      expect(window.__analyticsConsentHandoffAtLoad).toBe(expected);
-    },
-  );
-
   it("loads Tag Manager for ordinary registration and safe return destinations", () => {
     expect(
       googleUrls(
@@ -229,15 +200,13 @@ describe("index.html third-party requests", () => {
   );
 
   it.each(["pushState", "replaceState"])(
-    "uses a new document without a consent handoff for registration via %s",
+    "uses a new document for registration via %s",
     (method) => {
       const { window } = runHead("/auth/jwt/login");
-      window.__prepareConsentIdentityHandoff = vi.fn();
       const target = "/auth/jwt/register?onboarding_token=example";
       window.history[method](null, "", target);
       expect(window.location.replace).toHaveBeenCalledWith(origin + target);
       expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
-      expect(window.__prepareConsentIdentityHandoff).not.toHaveBeenCalled();
     },
   );
 
@@ -285,34 +254,17 @@ describe("index.html third-party requests", () => {
     expect(googleUrlsIn(arrival.document)).toEqual([]);
   });
 
-  it("restores the previous replace state and cancels the handoff if navigation throws", () => {
+  it("restores the previous replace state if navigation throws", () => {
     const { window } = runHead("/");
     window.history.replaceState({ previous: true }, "", "/");
-    const cancel = vi.fn(() => {
-      throw new Error("Cleanup unavailable");
-    });
-    window.__prepareConsentIdentityHandoff = vi.fn(() => cancel);
     window.location.replace.mockImplementationOnce(() => {
-      expect(window.__prepareConsentIdentityHandoff).toHaveBeenCalledOnce();
       throw new Error("Navigation unavailable");
     });
     expect(() =>
       window.history.replaceState({ next: true }, "", consent),
     ).toThrow("Navigation unavailable");
-    expect(cancel.mock.calls).toEqual([[]]);
     expect(window.history.state).toEqual({ previous: true });
     expect(window.location.href).toBe(`${origin}/`);
-  });
-
-  it("does not let a failed analytics handoff block navigation", () => {
-    const { window } = runHead("/");
-    window.__prepareConsentIdentityHandoff = () => {
-      throw new Error("Unavailable");
-    };
-    window.history.replaceState(null, "", loginReturningTo(consent));
-    expect(window.location.replace).toHaveBeenCalledWith(
-      origin + loginReturningTo(consent),
-    );
   });
 
   it.each(["pushState", "replaceState"])(
@@ -341,7 +293,7 @@ describe("index.html third-party requests", () => {
   );
 
   it.each(["pushState", "replaceState"])(
-    "validates storage state before any handoff via %s",
+    "validates storage state before a fresh document via %s",
     async (method) => {
       const { window } = runHead(
         "/before",
@@ -354,11 +306,9 @@ describe("index.html third-party requests", () => {
       history.pushState({ forward: true }, "", "/forward");
       history.back();
       await vi.waitFor(() => expect(history.state).toEqual({ old: true }));
-      window.__prepareConsentIdentityHandoff = vi.fn();
       expect(() =>
         history[method]({ nested: [() => {}] }, "", new URL(consent, origin)),
       ).toThrow(expect.objectContaining({ name: "DataCloneError" }));
-      expect(window.__prepareConsentIdentityHandoff).not.toHaveBeenCalled();
       expect(window.location.replace).not.toHaveBeenCalled();
       expect(window.location.assign).not.toHaveBeenCalled();
       expect(window.location.href).toBe(`${origin}/before`);
@@ -391,9 +341,6 @@ describe("index.html third-party requests", () => {
           return 1;
         },
       };
-      window.__prepareConsentIdentityHandoff = () => {
-        calls.push("prepare");
-      };
       window.location.replace.mockImplementation(() => {
         calls.push("navigate");
       });
@@ -402,7 +349,6 @@ describe("index.html third-party requests", () => {
         "title:string",
         "url:string",
         "state",
-        "prepare",
         "navigate",
       ]);
       expect(window.location.href).toBe(`${origin}/dashboard`);
@@ -459,13 +405,11 @@ describe("index.html third-party requests", () => {
 
   it("starts a fresh document on traversal into guarded registration", () => {
     const { window, dom } = runHead("/dashboard");
-    window.__prepareConsentIdentityHandoff = vi.fn();
     dom.reconfigure({
       url: `${origin}/auth/jwt/register?onboarding_token=example`,
     });
     dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
     expect(window.location.reload).toHaveBeenCalledOnce();
-    expect(window.__prepareConsentIdentityHandoff).not.toHaveBeenCalled();
   });
 
   it.each([consent, loginReturningTo(encodeURIComponent(consent))])(
@@ -477,7 +421,6 @@ describe("index.html third-party requests", () => {
         history.pushState({ step: 2 }, "", "/last");
       });
       const laterListener = vi.fn();
-      window.__prepareConsentIdentityHandoff = vi.fn();
       dom.window.addEventListener("popstate", laterListener);
       window.history.back();
       await vi.waitFor(() =>
@@ -496,10 +439,6 @@ describe("index.html third-party requests", () => {
       );
       expect(window.location.href).toBe(origin + target);
       expect(laterListener).toHaveBeenCalledTimes(1);
-      expect(window.__prepareConsentIdentityHandoff.mock.calls).toEqual([
-        [],
-        [],
-      ]);
     },
   );
 
