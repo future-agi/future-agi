@@ -1,12 +1,15 @@
-import { matchRoutes } from "react-router-dom";
+import { matchRoutes, type RouteObject } from "react-router-dom";
 
 // Use the same branch ranking as useRoutes. Render only route definitions:
 // match.pathname, match.pathnameBase and param *values* contain local IDs.
-export function analyticsRoutePath(routes, pathname) {
+export function analyticsRoutePath(
+  routes: RouteObject[] | null | undefined,
+  pathname: string,
+): string {
   const matches = matchRoutes(routes ?? [], { pathname });
   if (!matches) return "/:id";
 
-  let segments = [];
+  let segments: string[] = [];
   for (const { route, params } of matches) {
     if (!route.path) continue; // Index routes and pathless layouts add no path.
     if (route.path.startsWith("/")) segments = []; // Absolute child template.
