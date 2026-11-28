@@ -67,32 +67,15 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
-# Addresses on these exact domains sign in without reCAPTCHA.
-_RECAPTCHA_EXEMPT_DOMAINS = frozenset({"futureagi.com"})
-# Hosted regions: a request there never counts as local, whatever its Host.
-_HOSTED_REGIONS = frozenset({"US", "EU"})
-
-
 def _local_host_request(request):
     """A request to a local install (Host contains "localhost").
 
-    Never true on a hosted region, so the Host header alone cannot turn the
-    check off there.
+    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
+    header cannot turn reCAPTCHA off there.
     """
-    region = str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip().upper()
-    if region in _HOSTED_REGIONS:
+    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
         return False
     return "localhost" in request.get_host()
-
-
-def _recaptcha_skip_reason(request, email):
-    """Why login skips reCAPTCHA for this request, or None to verify it."""
-    domain = email.rpartition("@")[2].lower()
-    if email.count("@") == 1 and domain in _RECAPTCHA_EXEMPT_DOMAINS:
-        return "company_domain"
-    if _local_host_request(request):
-        return "local_host"
-    return None
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -138,9 +121,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            skip_reason = _recaptcha_skip_reason(request, email)
-
-            if skip_reason is None:
+            if not _local_host_request(request):
                 if not verify_recaptcha(recaptcha_token):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
@@ -152,7 +133,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 else:
                     logger.debug("recaptcha verification passed")
             else:
-                logger.info("login_recaptcha_skipped", reason=skip_reason)
+                logger.info("login_recaptcha_skipped", reason="local_host")
 
             try:
                 # Query without is_active filter so we can distinguish

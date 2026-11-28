@@ -1,8 +1,9 @@
 """Which login requests skip reCAPTCHA.
 
-Only addresses on an exact company domain, and requests to a local install
-(Host contains "localhost", never on a hosted region), skip it. Every skip is
-logged with its reason and nothing else.
+No email address skips it. Only a request to a local install (Host contains
+"localhost") does, and never on a hosted deployment (CLOUD_DEPLOYMENT set).
+A skip is logged with its reason and nothing else. Installs without
+reCAPTCHA keys keep working: verification is disabled there and passes.
 """
 
 from unittest.mock import patch
@@ -30,7 +31,7 @@ def _account(organization, email):
     return User.objects.create_user(
         email=email,
         password=PASSWORD,
-        name="Exemption Check",
+        name="Verification Check",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
@@ -50,37 +51,52 @@ def _login(api_client, email, host="app.example.com"):
 @pytest.mark.parametrize(
     "email",
     [
+        "member@futureagi.com",
         "member@futureagi-mail.example",
-        "member@getfutureagi.example",
         "futureagi.member@gmail.com",
         "oodles.member@example.com",
-        "member@sub.futureagi.com",
-        "member@futureagi.com.example",
+        "member@oodles.io",
     ],
 )
-def test_lookalike_addresses_are_verified(api_client, organization, settings, email):
+def test_no_email_address_skips_verification(api_client, organization, settings, email):
     settings.CLOUD_DEPLOYMENT = "US"
     _account(organization, email)
     with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = _login(api_client, email)
 
-    verify.assert_called_once()
+    verify.assert_called_once_with("token")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["result"]["error_code"] == "LOGIN_RECAPTCHA_FAILED"
 
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_company_domain_skips_and_logs_only_the_reason(
-    api_client, organization, settings
+@pytest.mark.parametrize("deployment", ["US", "eu", "DEV", "staging"])
+def test_localhost_host_is_verified_on_hosted_deployments(
+    api_client, organization, settings, deployment
 ):
-    settings.CLOUD_DEPLOYMENT = "US"
-    _account(organization, "member@futureagi.com")
+    settings.CLOUD_DEPLOYMENT = deployment
+    _account(organization, "member@example.com")
+    with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
+        response = _login(api_client, "member@example.com", host="localhost:8000")
+
+    verify.assert_called_once()
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("deployment", ["", "  "])
+def test_localhost_host_skips_on_local_installs_and_logs_only_the_reason(
+    api_client, organization, settings, deployment
+):
+    settings.CLOUD_DEPLOYMENT = deployment
+    _account(organization, "member@example.com")
     with (
         patch("accounts.views.user.verify_recaptcha") as verify,
         capture_logs() as logs,
     ):
-        response = _login(api_client, "Member@FutureAGI.com")
+        response = _login(api_client, "member@example.com", host="localhost:8000")
 
     verify.assert_not_called()
     assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
@@ -88,7 +104,7 @@ def test_company_domain_skips_and_logs_only_the_reason(
     assert skipped == [
         {
             "event": "login_recaptcha_skipped",
-            "reason": "company_domain",
+            "reason": "local_host",
             "log_level": "info",
         }
     ]
@@ -96,35 +112,31 @@ def test_company_domain_skips_and_logs_only_the_reason(
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("region", ["US", "eu", " EU "])
-def test_localhost_host_is_verified_on_hosted_regions(
-    api_client, organization, settings, region
+def test_install_without_recaptcha_keys_still_signs_in(
+    api_client, organization, settings
 ):
-    settings.CLOUD_DEPLOYMENT = region
+    settings.CLOUD_DEPLOYMENT = ""
     _account(organization, "member@example.com")
-    with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
-        response = _login(api_client, "member@example.com", host="localhost:8000")
+    with patch("accounts.views.signup.RECAPTCHA_ENABLED", False):
+        response = _login(api_client, "member@example.com")
 
-    verify.assert_called_once()
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
 
 
 @pytest.mark.integration
 @pytest.mark.api
-@pytest.mark.parametrize("region", ["", "DEV"])
-def test_localhost_host_skips_on_local_installs(
-    api_client, organization, settings, region
+@pytest.mark.parametrize("deployment", ["US", "DEV"])
+def test_token_refresh_does_not_skip_on_hosted_localhost(
+    api_client, settings, deployment
 ):
-    settings.CLOUD_DEPLOYMENT = region
-    _account(organization, "member@example.com")
-    with (
-        patch("accounts.views.user.verify_recaptcha") as verify,
-        capture_logs() as logs,
-    ):
-        response = _login(api_client, "member@example.com", host="localhost:8000")
+    settings.CLOUD_DEPLOYMENT = deployment
+    with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
+        response = api_client.post(
+            "/accounts/token/refresh/",
+            {"refresh": "not-a-token", "recaptcha_response": "token"},
+            format="json",
+            HTTP_HOST="localhost:8000",
+        )
 
-    verify.assert_not_called()
-    assert "LOGIN_RECAPTCHA_FAILED" not in response.content.decode()
-    assert [
-        e.get("reason") for e in logs if e["event"] == "login_recaptcha_skipped"
-    ] == ["local_host"]
+    verify.assert_called_once()
+    assert response.status_code == status.HTTP_400_BAD_REQUEST

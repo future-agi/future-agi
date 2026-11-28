@@ -1071,7 +1071,7 @@ def organization(db):
 def user(db, organization):
     """Create a test user with organization.
 
-    Uses @futureagi.com email to bypass recaptcha verification in tests.
+    reCAPTCHA is disabled in tests (no RECAPTCHA_SECRET_KEY), so login passes it.
     Also creates a default workspace and sets up thread-local context.
     """
     clear_workspace_context()
