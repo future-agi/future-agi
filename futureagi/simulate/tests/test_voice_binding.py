@@ -146,6 +146,29 @@ def test_version_copy_activate_restore_and_projection(auth_client, agent, versio
     assert_marker(bland, "bland", "pathway")
 
 
+@pytest.mark.parametrize("provider", ["vapi", "bland"])
+def test_restore_keeps_current_definition_key_only_for_same_assistant(
+    auth_client, agent, version, provider
+):
+    response = edit(
+        auth_client, agent, provider=provider, assistant_id="target", api_key="row-example"
+    )
+    assert response.status_code == 200
+    # Imports read the current definition key, not the version row's key.
+    AgentDefinition.objects.filter(pk=agent.pk).update(api_key="current-example")
+    url = f"/simulate/agent-definitions/{agent.pk}/versions/{version.pk}/restore/"
+    assert auth_client.post(url, {}, format="json").status_code == 200
+    agent.refresh_from_db()
+    assert agent.api_key == "current-example"
+
+    AgentDefinition.objects.filter(pk=agent.pk).update(assistant_id="different-target")
+    assert auth_client.post(url, {}, format="json").status_code == 200
+    agent.refresh_from_db()
+    assert agent.assistant_id == "target"
+    assert not agent.api_key
+    assert_marker(version, provider, "target")
+
+
 def test_lock_and_row_rollback_on_snapshot_failure(auth_client, agent, version, monkeypatch):
     fresh(auth_client, agent)
     before = assert_marker(version, "vapi", "assistant-a")

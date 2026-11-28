@@ -254,7 +254,7 @@ class AgentVersion(BaseModel):
     def restore_from_snapshot(self, *, workspace=None):
         """Restore configuration, never historical secrets, ownership or status."""
         from simulate.models.agent_definition import AgentDefinition
-        from simulate.services.voice_binding import lock_source, scope_matches
+        from simulate.services.voice_binding import lock_source, logical, scope_matches
 
         agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
             pk=self.agent_definition_id
@@ -268,11 +268,15 @@ class AgentVersion(BaseModel):
         snapshot = version.configuration_snapshot
         if not snapshot:
             raise ValueError("No configuration snapshot available")
-        # The definition key has no independent write provenance. A restore never
-        # re-authorizes it, even when the mutable provider labels happen to agree.
-        agent.api_key = ""
-        agent.assistant_id = snapshot.get("assistant_id")
-        agent.provider = snapshot.get("provider")
+        # Import readers still use the definition key. Keep the current key for
+        # the same destination; never move it or copy a key from history.
+        provider = snapshot.get("provider")
+        assistant = snapshot.get("assistant_id")
+        current = (logical(agent.provider), agent.assistant_id or "")
+        if current != (logical(provider), assistant or ""):
+            agent.api_key = ""
+        agent.assistant_id = assistant
+        agent.provider = provider
         fields = {
             "agent_name", "agent_type", "contact_number", "inbound", "target_speaks_first",
             "description", "assistant_id", "provider", "language", "languages", "model",
