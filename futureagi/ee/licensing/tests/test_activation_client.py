@@ -270,7 +270,18 @@ class TestActivationBackoff:
         post.return_value = success
         assert get_service_token() is not None
 
-    def test_failed_refresh_uses_old_token_only_until_expiry(self, activation):
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            httpx.Response(503),
+            httpx.Response(302),
+            httpx.Response(400),
+            httpx.Response(200, content=b"not json"),
+            httpx.Response(200, json={}),
+        ],
+        ids=["server-error", "redirect", "bad-request", "invalid-json", "no-token"],
+    )
+    def test_failed_refresh_uses_old_token_only_until_expiry(self, activation, failure):
         post, clock = activation
         clock.time.return_value = 1000
         post.return_value = httpx.Response(
@@ -278,15 +289,23 @@ class TestActivationBackoff:
         )
         token = get_service_token()
         assert token is not None
-        post.return_value = httpx.Response(503)
+        post.return_value = failure
         assert get_service_token() is token
         clock.time.return_value += 10
         clock.monotonic.return_value += 10
         assert get_service_token() is None
         assert post.call_count == 2
 
+    @pytest.mark.parametrize(
+        ("failure", "seconds_left"),
+        [
+            (httpx.Response(503), 10),
+            (httpx.Response(429, headers={"Retry-After": "120"}), 90),
+        ],
+        ids=["server-error", "rate-limited"],
+    )
     def test_gateway_uses_token_until_expiry_during_backoff(
-        self, activation, gateway_factory
+        self, activation, gateway_factory, failure, seconds_left
     ):
         post, clock = activation
         clock.time.return_value = 1000
@@ -296,14 +315,14 @@ class TestActivationBackoff:
         client = gateway_factory()
         assert client.api_key == "original"
 
-        clock.time.return_value += 350
-        clock.monotonic.return_value += 350
-        post.return_value = httpx.Response(503)
+        clock.time.return_value += 360 - seconds_left
+        clock.monotonic.return_value += 360 - seconds_left
+        post.return_value = failure
         assert gateway_factory() is client
         assert post.call_count == 2
 
-        clock.time.return_value += 9
-        clock.monotonic.return_value += 9
+        clock.time.return_value += seconds_left - 1
+        clock.monotonic.return_value += seconds_left - 1
         assert gateway_factory(force_new=True).api_key == "original"
         clock.time.return_value += 1
         clock.monotonic.return_value += 1
@@ -327,7 +346,45 @@ class TestActivationBackoff:
         assert gateway_factory().api_key == "renewed"
         assert post.call_count == 2
 
-    @pytest.mark.parametrize("status", [401, 403, 429])
+    @pytest.mark.asyncio
+    async def test_rate_limited_refresh_preserves_managed_calls(self, activation):
+        post, clock = activation
+        clock.time.return_value = 1000
+        post.side_effect = [
+            httpx.Response(200, json={"access_token": "original", "expires_in": 90}),
+            httpx.Response(429, headers={"Retry-After": "120"}),
+            httpx.Response(200, json={"answer": "ok"}),  # Gateway, not activation.
+            httpx.Response(200, json={"access_token": "renewed"}),
+        ]
+        assert get_service_token() is not None
+        assert call_managed_service(json_body={}) == {"answer": "ok"}
+        assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer original"
+
+        clock.time.return_value += 89
+        clock.monotonic.return_value += 89
+        client = _StreamClient(_StreamResponse(['data: {"answer":"ok"}']))
+        with patch("httpx.AsyncClient", return_value=client):
+            chunks = [chunk async for chunk in stream_managed_service(json_body={})]
+        assert chunks == [{"answer": "ok"}]
+        assert client.call[2]["headers"]["Authorization"] == "Bearer original"
+
+        clock.time.return_value += 1
+        clock.monotonic.return_value += 1
+        with pytest.raises(ManagedServiceError) as exc:
+            call_managed_service(json_body={})
+        assert exc.value.code == "ACTIVATION_FAILED"
+        assert "rate limited" in exc.value.detail
+        clock.time.return_value += 29
+        clock.monotonic.return_value += 29
+        assert get_service_token() is None
+        assert post.call_count == 3
+        clock.time.return_value += 1
+        clock.monotonic.return_value += 1
+        renewed = get_service_token()
+        assert renewed is not None and renewed.access_token == "renewed"
+        assert post.call_count == 4
+
+    @pytest.mark.parametrize("status", [401, 403])
     def test_refused_refresh_does_not_reuse_cached_token(self, activation, status):
         post, _ = activation
         post.return_value = httpx.Response(

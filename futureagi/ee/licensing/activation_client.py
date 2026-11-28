@@ -189,10 +189,10 @@ def _activate() -> ServiceToken | None:
     logger.error(
         "activation_failed", status_code=status, detail=detail, retry_after=delay
     )
-    # A transient outage need not interrupt a still-valid token. A refusal must.
-    if status is None or status >= 500:
-        return _unexpired_cached_token()
-    return None
+    # Only an explicit license refusal invalidates a still-valid token.
+    if status in (401, 403):
+        return None
+    return _unexpired_cached_token()
 
 
 def _parse_service_token(data: dict) -> ServiceToken | None:
