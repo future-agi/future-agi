@@ -329,6 +329,14 @@ def _scoped_job(request, pk):
     )
 
 
+def _per_case_readable(job):
+    """``job`` for a read that shows its cases, or None for a verify run: its
+    held-back cases are read as counts only, through the job read."""
+    if job is not None and job.verify_of_id is not None:
+        return None
+    return job
+
+
 def _validate_secret_refs_hosted(secret_refs: dict) -> None:
     """Reject secret references that the managed gateway cannot materialize.
 
@@ -2048,7 +2056,17 @@ class HostedHarnessProvider:
         return Response(body)
 
     def retrieve(self, request, pk) -> Response:
+        from simulate.selectors.held_back import coding_agent_key, verify_result
+
         job = self._job(request, pk)
+        if job is not None and job.verify_of_id is not None:
+            # A verify run reads as its counts only, as the environment's verify read
+            # gives them; a coding agent key does not read it at all.
+            if coding_agent_key(request) is None:
+                counts = Response(verify_result(job))
+                setattr(counts, "counts_only", True)  # noqa: B010 - read by the view
+                return counts
+            job = None
         if job is None:
             return Response(
                 {"detail": "Hosted harness job not found"},
@@ -2064,7 +2082,7 @@ class HostedHarnessProvider:
             conversation_history,
         )
 
-        job = self._job(request, pk)
+        job = _per_case_readable(self._job(request, pk))
         conversation = (
             HostedHarnessConversation.no_workspace_objects.filter(job=job).first()
             if job is not None
@@ -2669,7 +2687,7 @@ class HostedHarnessProvider:
         """One page of a run's authored scenarios, in the order they were written."""
         from tfc.utils.pagination import ExtendedPageNumberPagination
 
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2806,7 +2824,7 @@ class HostedHarnessProvider:
 
     def scenario_coverage(self, request, pk) -> Response:
         """The suite's coverage grid, over the filtered suite rather than a page."""
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 

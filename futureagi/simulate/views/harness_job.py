@@ -322,8 +322,11 @@ class HarnessJobViewSet(viewsets.ViewSet):
         message), `receipts`, `consumption`, `platform`, and `job` with its ids and
         five metadata keys. It never gets `events`, `stage_outputs`, `scenarios` or
         `job.source`, which name every case of the suite."""
+        # A verify run reads as its counts only, as the environment's verify read gives
+        # them, and a coding agent key does not find it.
         response = get_harness_provider().retrieve(request, pk)
-        if response.status_code != 200:
+        if response.status_code != 200 or getattr(response, "counts_only", False):
+            # Not found, or a verify run's counts-only result.
             return response
         if coding_agent_key(request) is not None:
             return Response(coding_agent_run(response.data))
