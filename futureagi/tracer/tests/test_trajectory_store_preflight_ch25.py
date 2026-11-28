@@ -50,7 +50,9 @@ def _add_spans(native, n: int = 3) -> None:
     project = str(uuid.uuid4())
     native.execute(
         "INSERT INTO spans (project_id, id, trace_id, name, start_time, created_at) "
-        "SELECT toUUID(%(p)s), toString(number), toString(number), 'span', "
+        # trace_id must parse as a UUID: the spans table derives from it.
+        "SELECT toUUID(%(p)s), toString(generateUUIDv4(number)), "
+        "toString(generateUUIDv4(number + %(n)s)), 'span', "
         "now64(6, 'UTC'), now64(6, 'UTC') FROM numbers(%(n)s)",
         {"p": project, "n": n},
     )

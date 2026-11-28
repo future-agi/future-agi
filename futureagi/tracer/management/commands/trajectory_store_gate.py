@@ -82,7 +82,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        if options["open"] and not options.get("expect_collectors"):
+        if options["open"] and options.get("expect_collectors") is None:
             raise CommandError(
                 "--open needs --expect-collectors N (the collector pods running now)"
             )

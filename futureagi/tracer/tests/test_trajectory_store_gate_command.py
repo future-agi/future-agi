@@ -35,8 +35,11 @@ GATE_KEY = "fi:trajectory:dedup_allowed"
 
 @pytest.fixture(autouse=True)
 def _clean_state():
+    # CI pins the read flag to false for the rest of the suite; these cases
+    # start from the default (auto) and set it themselves where it matters.
     reset_read_state_cache()
-    yield
+    with override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=None):
+        yield
     reset_read_state_cache()
 
 
