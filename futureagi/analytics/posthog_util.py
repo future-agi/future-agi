@@ -60,11 +60,14 @@ def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
         return True
 
 
-# Accounts created before this instant may have PostHog history under their
-# email as distinct_id. Account deletion frees the email for a new account, so
-# only accounts that predate the switch to UUID identities are aliased; a newer
-# account that reuses an email never inherits the earlier owner's history.
-DEFAULT_EMAIL_ALIAS_CUTOVER = "2026-12-01T00:00:00+00:00"
+# Accounts created before POSTHOG_EMAIL_ALIAS_CUTOVER may have PostHog history
+# under their email as distinct_id. Account deletion frees the email for a new
+# account, so only accounts that predate the switch to UUID identities are
+# aliased; a newer account that reuses an email never inherits the earlier
+# owner's history. The switch happens when a deployment rolls out, so there is
+# no default: unset means no aliasing. Set it to the moment the deployment
+# stopped sending email-keyed events; a value set later still links each
+# eligible account at its next login.
 
 
 @functools.cache
@@ -74,10 +77,12 @@ def _warn_invalid_cutover(raw: str) -> None:
 
 
 def _email_alias_cutover() -> datetime | None:
-    """Return the configured cutover, or None (no aliasing) if it is invalid."""
+    """Return the configured cutover, or None (no aliasing) if unset or invalid."""
     raw = (os.environ.get("POSTHOG_EMAIL_ALIAS_CUTOVER") or "").strip()
+    if not raw:
+        return None
     try:
-        cutover = datetime.fromisoformat(raw or DEFAULT_EMAIL_ALIAS_CUTOVER)
+        cutover = datetime.fromisoformat(raw)
     except ValueError:
         _warn_invalid_cutover(raw)
         return None

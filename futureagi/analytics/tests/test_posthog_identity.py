@@ -231,7 +231,9 @@ def test_anonymous_capture_requires_a_resolved_auth_view(client_spy, rf):
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (None, datetime(2026, 12, 1, tzinfo=UTC)),
+        (None, None),
+        ("", None),
+        ("  ", None),
         ("2026-11-30T12:00:00Z", datetime(2026, 11, 30, 12, tzinfo=UTC)),
         (" 2026-11-30T12:00:00 \n", datetime(2026, 11, 30, 12, tzinfo=UTC)),
         ("2026-11-30T17:30:00+05:30", datetime(2026, 11, 30, 12, tzinfo=UTC)),
@@ -267,3 +269,16 @@ def test_no_alias_without_a_created_at_before_a_valid_cutover(
     assert posthog_tracker.identify_user(user)
     client_spy.alias.assert_not_called()
     client_spy.set.assert_called_once()
+
+
+def test_no_alias_while_the_cutover_is_unset(client_spy, user, monkeypatch):
+    # Until a deployment records when it switched to UUID identities, no account
+    # can be told apart from one that reuses a deleted owner's email.
+    monkeypatch.delenv("POSTHOG_EMAIL_ALIAS_CUTOVER", raising=False)
+    user.created_at = datetime(2020, 1, 1, tzinfo=UTC)
+
+    with patch("analytics.posthog_util.logger") as log:
+        assert posthog_tracker.identify_user(user)
+    client_spy.alias.assert_not_called()
+    client_spy.set.assert_called_once()
+    log.warning.assert_not_called()
