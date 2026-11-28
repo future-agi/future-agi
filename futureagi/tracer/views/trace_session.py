@@ -3562,6 +3562,43 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         hydration_rows = list(
             hydration_result.data if hydration_result is not None else []
         )
+        messages_unavailable: dict[str, list[str]] = {}
+        if hydration_rows:
+            from tracer.services.clickhouse.v2.query_builders.session_list import (
+                SESSION_MESSAGES_UNAVAILABLE_KEY,
+                hydrate_session_page_rows,
+            )
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                trajectory_read_state,
+            )
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
+
+            # A page read with content refs (only while the store is
+            # readable) has its first/last messages and compacted roots'
+            # attributes hydrated here; a dev page has no refs and is left
+            # as it is. READY latches, so this state is never older than the
+            # one the hydration SQL was built under. A probe or items failure
+            # raises TrajectoryHydrationUnavailable (503).
+            read_state = trajectory_read_state()
+            if read_state.projects_pointers:
+                hydrate_session_page_rows(
+                    hydration_rows,
+                    analytics_items_query(
+                        analytics,
+                        timeout_ms=lambda: read_deadline.remaining_ms(
+                            SESSION_LIST_ENRICHMENT_TIMEOUT_MS
+                        ),
+                    ),
+                    state=read_state,
+                    surface="session_csv" if export else "session_list",
+                    csv=bool(export),
+                )
+                for row in hydration_rows:
+                    sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)
+                    if sides:
+                        messages_unavailable[str(row.get("session_id", ""))] = sides
         metrics_by_id = {str(row.get("session_id", "")): row for row in hydration_rows}
         # Preserve the candidate selector's deterministic order rather than
         # depending on GROUP BY output order from the hydration query.
@@ -3642,6 +3679,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     code="service_unavailable",
                 )
             entry["project_id"] = entry_project_id
+            if session_id in messages_unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry["content_unavailable"] = messages_unavailable[session_id]
             entry["session_name"] = name_map.get(session_id)
             entry["created_at"] = entry.get("start_time")
             end_user = end_user_map.get(session_id, {})

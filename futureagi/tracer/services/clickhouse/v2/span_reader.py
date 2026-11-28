@@ -34,7 +34,6 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import re
 import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
@@ -56,9 +55,9 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_STATE_KEY,
     CONTENT_UNAVAILABLE_KEY,
     ENCODING_INLINE,
-    ENCODING_ITEMS_V1,
     TRAJECTORY_HYDRATION_COLUMNS,
     TRAJECTORY_SPAN_COLUMNS,
+    TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
     TrajectoryReadState,
     content_unavailable_sides,
@@ -1815,24 +1814,76 @@ class CHSpanReader:
             out.sort(key=lambda s: (s["trace_id"], s["start_time"], s["id"]))
             return out
 
-        traj_cols = ", ".join(TRAJECTORY_SPAN_COLUMNS)
-        # Keep SQL LIMIT %(per)s BY trace_id so high-fan-out traces stay strictly
-        # bounded on the ClickHouse side; proven errors/tools/inline media rank
-        # ahead of speculative items_v1 candidates.
+        return self._activity_with_pointers(
+            trace_ids,
+            project_id=str(project_id),
+            params=params,
+            aliases=aliases,
+            shown=shown,
+            field_chars=int(field_chars),
+            per_trace=int(per_trace),
+        )
+
+    def _activity_with_pointers(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str,
+        params: dict[str, Any],
+        aliases: str,
+        shown: str,
+        field_chars: int,
+        per_trace: int,
+    ) -> list[dict[str, Any]]:
+        """``activity_by_trace_ids`` while the store is readable.
+
+        The same selection as the inline read, row for row: every live
+        non-root span that is shown or has media, failed steps first, then
+        by start and id, ``per_trace`` per trace, with ``in_trace`` counting
+        the trace's shown steps. A compacted span's media counts are not in
+        its preview, so they are summed from per-item ``countMatches`` over
+        ``trajectory_items`` (each item counted once per slot that names it)
+        plus the envelope's literal gaps, and the cut and limit are applied
+        once they are known. A media pattern cannot straddle a slot boundary:
+        slots are whole JSON values, and both patterns match inside one
+        object member. ``input_chars`` / ``output_chars`` are the logical
+        lengths, and the heads are hydrated prefixes of ``field_chars`` code
+        points (``hydrate_ref_prefixes``), so no step's whole conversation is
+        rebuilt. A step whose items are missing makes the read fail
+        (``TrajectoryContentUnavailable``; not yet visible:
+        ``TrajectoryHydrationUnavailable``), which the callers report as
+        activity that could not be read.
+        """
+        from tracer.services.clickhouse.v2 import trajectory_refs, trajectory_sql
+
+        inline_in = trajectory_sql.side_is_inline_sql(trajectory_sql.INPUT_SIDE)
+        inline_out = trajectory_sql.side_is_inline_sql(trajectory_sql.OUTPUT_SIDE)
+        in_ref = trajectory_refs.content_ref_sql("input", text_sql="''")
+        out_ref = trajectory_refs.content_ref_sql("output", text_sql="''")
+        gap_count = (
+            "arraySum(arrayMap(lc_gap -> countMatches(lc_gap, %({p})s), "
+            "JSONExtract(payload_envelope, 'in', 'g', 'Array(String)')))"
+        )
         sql = (
             "SELECT trace_id, id, name, observation_type, start_time, status,"
             " status_head, input_head, output_head, input_chars, output_chars,"
-            f" images, audio, countIf({shown}) OVER (PARTITION BY trace_id)"
-            f" AS in_trace, created_at, {traj_cols} FROM ("
+            " images, audio, created_at, in_compact, out_compact, in_ref, out_ref,"
+            " gap_images, gap_audio FROM ("
             " SELECT trace_id, id, name, observation_type, start_time, created_at, status,"
             " substringUTF8(status_message, 1, %(err)s) AS status_head,"
             " substringUTF8(input, 1, %(chars)s) AS input_head,"
             " substringUTF8(output, 1, %(chars)s) AS output_head,"
-            " lengthUTF8(input) AS input_chars,"
-            " lengthUTF8(output) AS output_chars,"
+            f" {trajectory_sql.logical_length_sql(trajectory_sql.INPUT_SIDE)}"
+            " AS input_chars,"
+            f" {trajectory_sql.logical_length_sql(trajectory_sql.OUTPUT_SIDE)}"
+            " AS output_chars,"
             " countMatches(input, %(image)s) AS images,"
             " countMatches(input, %(audio)s) AS audio,"
-            f" {traj_cols},"
+            f" toUInt8(NOT {inline_in}) AS in_compact,"
+            f" toUInt8(NOT {inline_out}) AS out_compact,"
+            f" {in_ref} AS in_ref, {out_ref} AS out_ref,"
+            f" if(in_compact = 1, {gap_count.format(p='image')}, 0) AS gap_images,"
+            f" if(in_compact = 1, {gap_count.format(p='audio')}, 0) AS gap_audio,"
             f" is_deleted, {aliases}"
             " FROM spans"
             " WHERE project_id = %(pid)s AND trace_id IN %(tids)s"
@@ -1840,87 +1891,217 @@ class CHSpanReader:
             " ORDER BY _version DESC"
             f" LIMIT 1 BY {_DEDUP_KEY}"
             ") WHERE is_deleted = 0"
-            f" AND ({shown} OR images > 0 OR audio > 0"
-            " OR (payload_encoding = 'items_v1' AND length(input_item_hashes) > 0))"
-            " ORDER BY trace_id, upper(status) = 'ERROR' DESC,"
-            " (observation_type = 'tool' OR images > 0 OR audio > 0) DESC,"
-            " start_time, id"
-            " LIMIT %(per)s BY trace_id"
+            f" AND ({shown} OR images > 0 OR audio > 0 OR in_compact = 1)"
         )
-        all_keys = self._ACTIVITY_KEYS + TRAJECTORY_SPAN_COLUMNS
-        raw_out: list[dict[str, Any]] = []
+        keys = (
+            "trace_id",
+            "id",
+            "name",
+            "observation_type",
+            "start_time",
+            "status",
+            "status_message",
+            "input",
+            "output",
+            "input_chars",
+            "output_chars",
+            "images",
+            "audio",
+            "created_at",
+            "in_compact",
+            "out_compact",
+            "in_ref",
+            "out_ref",
+            "gap_images",
+            "gap_audio",
+        )
+        rows: list[dict[str, Any]] = []
         ids = [str(t) for t in trace_ids]
         for start in range(0, len(ids), self._ACTIVITY_BATCH):
             batch = tuple(ids[start : start + self._ACTIVITY_BATCH])
-            rows = self._client.query(
+            result = self._client.query(
                 sql, parameters={**params, "tids": batch}, settings={}
             ).result_rows
-            raw_out.extend(dict(zip(all_keys, row, strict=True)) for row in rows)
+            rows.extend(dict(zip(keys, row, strict=True)) for row in result)
 
-        # Hydrate only items_v1 rows (ZERO queries against trajectory_items for inline spans).
-        v1_rows = [r for r in raw_out if r.get("payload_encoding") == ENCODING_ITEMS_V1]
-        if v1_rows:
-            pre_vals = [(r.get("input"), r.get("output")) for r in v1_rows]
-            self._hydrate_dict_rows(
-                v1_rows,
-                scope=_ReadScope.of(project_id=project_id),
-                project_id_fallback=str(project_id),
-                attr_key="_unused_activity_attr",
+        compacted = [r for r in rows if r["in_compact"]]
+        if compacted:
+            counts = self._item_media_counts(
+                [r["in_ref"] for r in compacted],
+                project_id=project_id,
+                image=params["image"],
+                audio=params["audio"],
             )
-            img_re = re.compile(image)
-            aud_re = re.compile(audio)
-            limit_chars = int(field_chars)
-            for r, (pre_in, pre_out) in zip(v1_rows, pre_vals, strict=True):
-                raw_env = r.get("payload_envelope")
-                try:
-                    env = (
-                        json.loads(raw_env)
-                        if isinstance(raw_env, str) and raw_env
-                        else (raw_env if isinstance(raw_env, dict) else {})
-                    )
-                except (ValueError, TypeError):
-                    env = {}
-                if env.get("in") is not None and r.get("input") != pre_in:
-                    full_in = str(r.get("input") or "")
-                    r["input_chars"] = len(full_in)
-                    r["input"] = full_in[:limit_chars]
-                    r["images"] = len(img_re.findall(full_in))
-                    r["audio"] = len(aud_re.findall(full_in))
-                if env.get("out") is not None and r.get("output") != pre_out:
-                    full_out = str(r.get("output") or "")
-                    r["output_chars"] = len(full_out)
-                    r["output"] = full_out[:limit_chars]
+            for r, (images, audio) in zip(compacted, counts, strict=True):
+                r["images"] = images + int(r["gap_images"] or 0)
+                r["audio"] = audio + int(r["gap_audio"] or 0)
 
-        # Re-apply shown/media filter and per_trace cap (failed first, then start_time, id).
-        per_limit = int(per_trace)
-        by_trace: dict[str, list[dict[str, Any]]] = {}
-        for r in raw_out:
-            is_shown = (
+        def _is_shown(r: dict[str, Any]) -> bool:
+            return (
                 r.get("observation_type") == "tool"
                 or str(r.get("status") or "").upper() == "ERROR"
             )
-            if not (
-                is_shown
-                or int(r.get("images") or 0) > 0
-                or int(r.get("audio") or 0) > 0
-            ):
-                continue
-            for col in TRAJECTORY_SPAN_COLUMNS:
-                r.pop(col, None)
-            by_trace.setdefault(str(r["trace_id"]), []).append(r)
 
-        result: list[dict[str, Any]] = []
+        by_trace: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            if _is_shown(r) or int(r["images"] or 0) > 0 or int(r["audio"] or 0) > 0:
+                by_trace.setdefault(str(r["trace_id"]), []).append(r)
+        selected: list[dict[str, Any]] = []
         for t_rows in by_trace.values():
+            in_trace = sum(1 for r in t_rows if _is_shown(r))
             t_rows.sort(
-                key=lambda s: (
-                    0 if str(s.get("status") or "").upper() == "ERROR" else 1,
-                    s["start_time"],
-                    s["id"],
+                key=lambda r: (
+                    0 if str(r.get("status") or "").upper() == "ERROR" else 1,
+                    r["start_time"],
+                    str(r["id"]),
                 )
             )
-            result.extend(t_rows[:per_limit])
-        result.sort(key=lambda s: (s["trace_id"], s["start_time"], s["id"]))
-        return result
+            for r in t_rows[:per_trace]:
+                r["in_trace"] = in_trace
+                selected.append(r)
+
+        state = self._traj_state()
+        query_fn = self._items_dict_query()
+        for column, flag in (("input", "in_compact"), ("output", "out_compact")):
+            heads = [r for r in selected if r[flag]]
+            if not heads:
+                continue
+            prefixes = trajectory_refs.hydrate_ref_prefixes(
+                [r["in_ref" if column == "input" else "out_ref"] for r in heads],
+                column=column,
+                limit=field_chars,
+                unit=trajectory_refs.UNIT_CHARS,
+                query_fn=query_fn,
+                state=state,
+                surface="span_activity",
+            )
+            if any(p.missing for p in prefixes):
+                raise TrajectoryContentUnavailable(
+                    "trajectory content unavailable for activity steps",
+                    span_ids=tuple(
+                        str(r["id"])
+                        for r, p in zip(heads, prefixes, strict=True)
+                        if p.missing
+                    ),
+                    surface="span_activity",
+                )
+            for r, p in zip(heads, prefixes, strict=True):
+                r["input" if column == "input" else "output"] = p.text
+
+        out = [{key: r[key] for key in self._ACTIVITY_KEYS} for r in selected]
+        out.sort(key=lambda s: (s["trace_id"], s["start_time"], s["id"]))
+        return out
+
+    def _items_dict_query(self):
+        """An items query callback returning dict rows, on this reader's
+        client with ``items_query_settings``."""
+
+        def _query(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+            res = self._client.query(
+                sql, parameters=params, settings=items_query_settings(params)
+            ).result_rows
+            return [
+                {"scope_id": r[0], "item_hash": r[1], "content": r[2]}
+                for r in res
+                if len(r) >= 3
+            ]
+
+        return _query
+
+    def _item_media_counts(
+        self,
+        refs: list[Any],
+        *,
+        project_id: str,
+        image: str,
+        audio: str,
+    ) -> list[tuple[int, int]]:
+        """Per compacted input side, its items' ``(images, audio)`` match
+        counts, each item counted once per slot that names it. Counted in
+        ClickHouse with the inline read's patterns; no content is read
+        back. Raises when an item is missing (see ``_activity_with_pointers``).
+        """
+        from tracer.services.clickhouse.v2 import trajectory_hydration as th
+
+        slots: list[list[tuple[str, str, str]] | None] = []
+        wanted: list[tuple[str, str, str]] = []
+        for ref in refs:
+            env = th._parse_envelope(ref[3])
+            shape = env.get("in") if env else None
+            slot_refs = th._side_slot_refs(shape, ref[5], ref[6]) if shape else None
+            if slot_refs is None:
+                slots.append(None)
+                continue
+            keys = []
+            for prefixed in slot_refs:
+                scope, raw = th._resolve_scope_and_hash(prefixed, str(ref[4] or ""))
+                keys.append((str(ref[1] or project_id), scope, raw))
+            slots.append(keys)
+            wanted.extend(keys)
+        found: dict[tuple[str, str, str], tuple[int, int]] = {}
+        for chunk_project, _scopes, pairs in th._chunk_project_refs(wanted):
+            inner, item_params = th.build_trajectory_items_query(
+                project_id=chunk_project, pairs=pairs
+            )
+            if not inner:
+                continue
+            sql = (
+                "SELECT scope_id, item_hash, "
+                "countMatches(content, %(traj_image)s) AS images, "
+                "countMatches(content, %(traj_audio)s) AS audio "
+                f"FROM ({inner})"
+            )
+            bound = {**item_params, "traj_image": image, "traj_audio": audio}
+            try:
+                rows = self._client.query(
+                    sql, parameters=bound, settings=items_query_settings(bound)
+                ).result_rows
+            except Exception as exc:
+                logger.error(
+                    "trajectory_item_media_counts_failed project_id=%s pairs=%s "
+                    "error=%s",
+                    chunk_project,
+                    len(pairs),
+                    type(exc).__name__,
+                )
+                raise th.TrajectoryHydrationUnavailable("items_query_failed") from exc
+            wanted_pairs = set(pairs)
+            if len(rows) > len(wanted_pairs):
+                raise th.TrajectoryHydrationUnavailable("items_query_row_cap")
+            for scope, item_hash, images, n_audio in rows:
+                key = (str(scope), th._normalize_hash(item_hash))
+                if key not in wanted_pairs:
+                    raise th.TrajectoryHydrationUnavailable(
+                        "items_query_unrequested_row"
+                    )
+                found[(chunk_project, *key)] = (int(images), int(n_audio))
+        now = datetime.now(UTC)
+        counts: list[tuple[int, int]] = []
+        gone: list[str] = []
+        for ref, keys in zip(refs, slots, strict=True):
+            if keys is None or any(k not in found for k in keys):
+                if keys is not None and th._is_fresh(ref[7], now):
+                    raise th.TrajectoryHydrationUnavailable("items_not_yet_visible")
+                gone.append(str(ref[1] or ""))
+                counts.append((0, 0))
+                continue
+            counts.append(
+                (
+                    sum(found[k][0] for k in keys),
+                    sum(found[k][1] for k in keys),
+                )
+            )
+        if gone:
+            logger.warning(
+                "trajectory_activity_media_unavailable spans=%s project_id=%s",
+                len(gone),
+                gone[0],
+            )
+            raise TrajectoryContentUnavailable(
+                "trajectory content unavailable for activity media counts",
+                surface="span_activity",
+            )
+        return counts
 
     # ─── Per-trace rollups (latency / tokens) ─────────────────────────────────
     def totals_by_trace_ids(

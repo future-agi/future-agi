@@ -74,8 +74,11 @@ READY_HANDLING: dict[str, str] = {
         "latest_filter_predicates"
     ),
     "tracer/services/clickhouse/v2/query_builders/session_list.py": (
-        "message filters and sorts refuse (503); session attribute "
-        "aggregation is a known gap (sentinels shown on items_v1 roots)"
+        "message filters and sorts refuse (503); the page hydration selects "
+        "content refs, so first/last messages are hydrated and a compacted "
+        "root's sentinels are replaced by its promoted attribute "
+        "(hydrate_session_page_rows); the current-fact source is skipped in a "
+        "compacted scope"
     ),
     "tracer/services/clickhouse/v2/query_builders/trace_list.py": (
         "custom attribute columns refuse a promoted key or sentinel (503); "
@@ -90,7 +93,10 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/derived_metrics/base_list_current_clickhouse.py": (
         "copies latest rows, input and attributes_extra included, into the "
-        "derived current-list relation; not reviewed for compacted rows (gap)"
+        "derived current-list relation; the session list never reads that "
+        "relation for a project that can hold compacted rows "
+        "(SessionListQueryBuilderV2._current_facts_available), and the user "
+        "list reads only its token and cost columns"
     ),
     "tracer/services/eval_tasks/sampling/query.py": (
         "a promoted key or sentinel refuses (503) in span attribute filters"

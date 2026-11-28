@@ -306,6 +306,13 @@ def _try_session_navigation_ch(
 
         if not nav_result.data:
             return None
+        _hydrate_navigation_messages(
+            nav_result.data,
+            service,
+            filters=filters,
+            sort_params=sort_params,
+            deadline=deadline,
+        )
 
         # Build result list matching PG format
         result = []
@@ -372,6 +379,63 @@ def _try_session_navigation_ch(
             project_id=str(project_id),
         )
         return None
+
+
+_NAVIGATION_MESSAGE_COLUMNS = ("first_message", "last_message")
+
+
+def _navigation_reads_messages(filters, sort_params) -> bool:
+    """Whether the navigation's own filters or sorts read a message."""
+    for item in [*(filters or []), *(sort_params or [])]:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("column_id") or item.get("columnId")) in (
+            _NAVIGATION_MESSAGE_COLUMNS
+        ):
+            return True
+    return False
+
+
+def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadline):
+    """Replace the navigation rows' message refs with text, in place.
+
+    The rows only order and filter sessions; their messages are never shown.
+    When a filter or sort reads a message, every ref is hydrated so the
+    navigation orders sessions by the content an inline row holds; otherwise
+    each ref is replaced by its stored text, which nothing reads. Plain
+    values (dev rows) are left as they are.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        analytics_items_query,
+        hydrate_refs,
+        is_content_ref,
+        ref_text,
+    )
+
+    slots = [
+        (row, column)
+        for row in rows
+        for column in _NAVIGATION_MESSAGE_COLUMNS
+        if is_content_ref(row.get(column))
+    ]
+    if not slots:
+        return
+    if not _navigation_reads_messages(filters, sort_params):
+        for row, column in slots:
+            row[column] = ref_text(row[column])
+        return
+    hydrated = hydrate_refs(
+        [row[column] for row, column in slots],
+        column="input",
+        query_fn=analytics_items_query(service, timeout_ms=deadline.remaining_ms),
+        state=trajectory_read_state(),
+        surface="session_navigation",
+    )
+    for (row, column), side in zip(slots, hydrated, strict=True):
+        row[column] = side.text if side.text is not None else ""
 
 
 def get_session_navigation(

@@ -302,6 +302,15 @@ class VoiceContentHydrationIncomplete(RuntimeError):
     """Exact selected voice-root content could not be reconstructed."""
 
 
+def _json_payload_bytes(rows) -> int:
+    """The bytes the page payload counter charges for ``rows``."""
+    return len(
+        json.dumps(rows, default=str, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    )
+
+
 def _format_trace_list_created_at(value: datetime) -> str:
     """Serialize a ClickHouse datetime as canonical RFC 3339 UTC."""
 
@@ -5290,8 +5299,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     # traces whose root carries neither (OpenRouter Broadcast).
                     "include_trace_rollup": True,
                 }
-                if bounded_export:
-                    content_kwargs["include_trajectory"] = True
+                # The page and the CSV both read the pointers (only while the
+                # store is readable; otherwise this is the dev statement).
+                content_kwargs["include_trajectory"] = True
                 content_query, content_params = builder.build_content_query(
                     chunk_trace_ids,
                     **content_kwargs,
@@ -5464,12 +5474,16 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "Trace data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        if bounded_export and content_rows:
+        if content_rows:
+            from tracer.services.clickhouse.v2.query_builders.trace_list import (
+                hydrate_trace_content_rows,
+            )
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
-                hydrate_span_dicts,
-                mark_csv_unavailable_previews,
                 trajectory_read_state,
+            )
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
             )
 
             try:
@@ -5477,26 +5491,24 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 # one the content SQL was built under.
                 read_state = trajectory_read_state()
                 if read_state.projects_pointers:
-                    hydrate_span_dicts(
+                    before = _json_payload_bytes(content_rows)
+                    hydrate_trace_content_rows(
                         content_rows,
-                        lambda traj_sql, traj_params: list(
-                            analytics.execute_ch_query(
-                                traj_sql,
-                                traj_params,
-                                timeout_ms=read_deadline.remaining_ms(
-                                    TRACE_LIST_ENRICHMENT_TIMEOUT_MS
-                                ),
-                                settings=page_read_settings,
-                            ).data
-                            or []
+                        analytics_items_query(
+                            analytics,
+                            timeout_ms=lambda: read_deadline.remaining_ms(
+                                TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+                            ),
+                            base_settings=page_read_settings,
                         ),
                         project_id_fallback=None if org_scope else str(project_id),
-                        attr_key="attributes_extra",
                         state=read_state,
-                        surface="trace_csv",
+                        surface="trace_csv" if bounded_export else "trace_list",
                     )
-                    # The CSV keeps a missing side's preview, marked as such.
-                    mark_csv_unavailable_previews(content_rows)
+                    # Hydrated content counts toward the page payload.
+                    query_result_payload_bytes += max(
+                        0, _json_payload_bytes(content_rows) - before
+                    )
             except TrajectoryHydrationUnavailable as exc:
                 logger.warning(
                     "trace_list_trajectory_hydration_unavailable",
@@ -5522,6 +5534,21 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "trace_tags",
             ),
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_STATE_KEY,
+            CONTENT_UNAVAILABLE_KEY,
+            content_unavailable_sides,
+            mark_csv_unavailable_previews,
+        )
+
+        if any(CONTENT_STATE_KEY in content_row for content_row in content_rows):
+            # Only hydrated rows carry a content state; dev rows never do.
+            merge_content_rows(
+                result.data,
+                content_rows,
+                id_key=("project_id", "trace_id"),
+                keys=(CONTENT_STATE_KEY,),
+            )
 
         # metadata needs JSON-parsing from the raw CH column
         for row in result.data:
@@ -5533,6 +5560,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 {},
             )
             apply_trace_rollup(row, content)
+            if bounded_export:
+                # The CSV keeps a missing side's preview, marked as such.
+                mark_csv_unavailable_previews((row,))
             raw_meta = content.get("metadata", "{}")
             if isinstance(raw_meta, str):
                 try:
@@ -5786,6 +5816,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 label_id = str(label.id)
                 if label_id in trace_annotations:
                     entry[label_id] = trace_annotations[label_id]
+
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
             flatten_span_attributes_into_entry(entry, row)
@@ -7065,9 +7100,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             builder, "resolve_user_ids_for_trace_identities", None
         )
         try:
+            # Reads the pointers only while the store is readable; otherwise
+            # this is the dev statement.
             content_query, content_params = builder.build_content_query(
                 trace_ids,
                 root_identities=builder.content_root_identities_for_rows(result.data),
+                include_trajectory=True,
             )
         except ValueError:
             return self._gm.custom_error_response(
@@ -7185,19 +7223,63 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "Trace data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_STATE_KEY,
+            CONTENT_UNAVAILABLE_KEY,
+            TrajectoryHydrationUnavailable,
+            content_unavailable_sides,
+            hydrate_span_dicts,
+            trajectory_read_state,
+        )
+        from tracer.services.clickhouse.v2.trajectory_refs import (
+            analytics_items_query,
+        )
+
+        content_keys: tuple[str, ...] = (
+            "input",
+            "output",
+            "trace_tags",
+            "attrs_string",
+            "attrs_number",
+            "attrs_bool",
+            "attributes_extra",
+        )
+        if content_rows:
+            try:
+                # READY latches: never older than the state the content SQL
+                # was built under.
+                read_state = trajectory_read_state()
+                if read_state.projects_pointers:
+                    hydrate_span_dicts(
+                        content_rows,
+                        analytics_items_query(
+                            analytics,
+                            timeout_ms=lambda: read_deadline.remaining_ms(1_200),
+                            base_settings=TRACE_LIST_READ_SETTINGS,
+                        ),
+                        project_id_fallback=str(project_id),
+                        attr_key="attributes_extra",
+                        state=read_state,
+                        surface="trace_list",
+                    )
+                    if any(CONTENT_STATE_KEY in r for r in content_rows):
+                        content_keys += (CONTENT_STATE_KEY,)
+            except TrajectoryHydrationUnavailable as exc:
+                logger.warning(
+                    "trace_list_trajectory_hydration_unavailable",
+                    error_code=exc.code,
+                    project_id=str(project_id) if project_id else None,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
         merge_content_rows(
             result.data,
             content_rows,
             id_key=("project_id", "trace_id"),
-            keys=(
-                "input",
-                "output",
-                "trace_tags",
-                "attrs_string",
-                "attrs_number",
-                "attrs_bool",
-                "attributes_extra",
-            ),
+            keys=content_keys,
         )
 
         eval_map = {}
@@ -7282,6 +7364,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     (str(row.get("project_id") or project_id), trace_id)
                 ),
             }
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Add eval metrics matching PG format
             trace_evals = eval_map.get(trace_id, {})

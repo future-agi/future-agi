@@ -1111,11 +1111,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.filter_value_reads": {
         "_latest_span_value_cte": _FILTER_VALUE_PICKER,
         "_latest_voice_value_cte": _FILTER_VALUE_PICKER,
-        "read_session_message_filter_values": filed(
+        "_session_message_values_sql": filed(
             PROJECT_SET,
             why=(
-                "session message filter values, run for the project ids the view "
-                "passes in"
+                "session message filter values (read_session_message_filter_values), "
+                "run for the project ids the view passes in"
+            ),
+        ),
+        "_logical_session_message_values_sql": filed(
+            PROJECT_SET,
+            why=(
+                "the same session message filter values over the logical text "
+                "while the trajectory store is readable, for the same project"
             ),
         ),
     },
@@ -1799,6 +1806,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the tool calls, failed steps and media steps of the traces it is "
                 "given (the built-in Insights engine, after roots_by_trace_ids or "
                 "roots_by_session_ids picked them); the project only narrows it"
+            ),
+        ),
+        "CHSpanReader._activity_with_pointers": filed(
+            BY_ID_ALONE,
+            why=(
+                "activity_by_trace_ids while the trajectory store is readable: "
+                "the same steps of the traces it is given, with compacted steps' "
+                "media counted from their items; the project only narrows it"
             ),
         ),
         "CHSpanReader.distinct_end_users_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,

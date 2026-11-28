@@ -2766,22 +2766,24 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 mark_csv_unavailable_previews,
                 read_state_snapshot,
             )
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
 
             if not span_identities:
                 return _stats([], [], False)
             is_bounded_export = bool(bounded_export)
             # One read-state snapshot: the content SQL and its hydration agree.
+            # The page and the CSV both read the pointers (only while the
+            # store is readable; otherwise this is the dev statement) and
+            # hydrate in this stage, so the hydrated bytes are what the
+            # payload counter below measures.
             with read_state_snapshot() as read_state:
-                if is_bounded_export:
-                    content_query, content_params = builder.build_content_query(
-                        span_ids,
-                        span_identities=span_identities,
-                        include_trajectory=True,
-                    )
-                else:
-                    content_query, content_params = builder.build_content_query(
-                        span_ids, span_identities=span_identities
-                    )
+                content_query, content_params = builder.build_content_query(
+                    span_ids,
+                    span_identities=span_identities,
+                    include_trajectory=True,
+                )
                 if not content_query:
                     return _stats([], [], False)
                 content_result = analytics.execute_ch_query(
@@ -2792,31 +2794,24 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     ),
                     settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
                 )
-                if (
-                    is_bounded_export
-                    and content_result.data
-                    and read_state.projects_pointers
-                ):
+                if content_result.data and read_state.projects_pointers:
                     hydrate_span_dicts(
                         content_result.data,
-                        lambda traj_sql, traj_params: list(
-                            analytics.execute_ch_query(
-                                traj_sql,
-                                traj_params,
-                                timeout_ms=read_deadline.remaining_ms(
-                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                                ),
-                                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-                            ).data
-                            or []
+                        analytics_items_query(
+                            analytics,
+                            timeout_ms=lambda: read_deadline.remaining_ms(
+                                SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                            ),
+                            base_settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
                         ),
                         project_id_fallback=None if org_scope else str(project_id),
                         attr_key="attributes_extra",
                         state=read_state,
-                        surface="span_csv",
+                        surface="span_csv" if is_bounded_export else "span_list",
                     )
-                    # The CSV keeps a missing side's preview, marked as such.
-                    mark_csv_unavailable_previews(content_result.data)
+                    if is_bounded_export:
+                        # The CSV keeps a missing side's preview, marked as such.
+                        mark_csv_unavailable_previews(content_result.data)
             return _stats(content_result.data, content_result.data, True)
 
         def _fetch_count():
@@ -3039,6 +3034,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span data changed during hydration. Please retry.",
                 code="service_unavailable",
             )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_STATE_KEY,
+            CONTENT_UNAVAILABLE_KEY,
+            content_unavailable_sides,
+        )
+
+        if any(CONTENT_STATE_KEY in content_row for content_row in content_rows):
+            # Only hydrated rows carry a content state; dev rows never do.
+            _merge_span_page_content(
+                result.data,
+                content_rows,
+                builder=builder,
+                keys=(CONTENT_STATE_KEY,),
+            )
 
         # Build column config (from PG config tables)
         column_config = get_default_span_config(include_user_fields=True)
@@ -3127,6 +3136,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 label_id = str(label.id)
                 if label_id in span_annotations:
                     entry[label_id] = span_annotations[label_id]
+
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Include span attributes (typed maps + attributes_extra) for custom columns
             flatten_span_attributes_into_entry(entry, row)
@@ -3449,29 +3463,61 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
         )
         if span_identities:
-            content_query, content_params = builder.build_content_query(
-                span_ids, span_identities=span_identities
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                CONTENT_STATE_KEY,
+                hydrate_span_dicts,
+                read_state_snapshot,
             )
-            if content_query:
-                content_result = analytics.execute_ch_query(
-                    content_query,
-                    content_params,
-                    timeout_ms=read_deadline.remaining_ms(
-                        SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                    ),
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
+
+            # One read-state snapshot: the content SQL and its hydration agree
+            # (the dev statement while the store is not readable).
+            with read_state_snapshot() as read_state:
+                content_query, content_params = builder.build_content_query(
+                    span_ids, span_identities=span_identities, include_trajectory=True
                 )
+                content_result = None
+                if content_query:
+                    content_result = analytics.execute_ch_query(
+                        content_query,
+                        content_params,
+                        timeout_ms=read_deadline.remaining_ms(
+                            SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                        ),
+                    )
+                    if content_result.data and read_state.projects_pointers:
+                        hydrate_span_dicts(
+                            content_result.data,
+                            analytics_items_query(
+                                analytics,
+                                timeout_ms=lambda: read_deadline.remaining_ms(
+                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                                ),
+                            ),
+                            project_id_fallback=str(project_id),
+                            attr_key="attributes_extra",
+                            state=read_state,
+                            surface="span_list",
+                        )
+            if content_result is not None:
+                merge_keys: tuple[str, ...] = (
+                    "input",
+                    "output",
+                    "attributes_extra",
+                    "attrs_string",
+                    "attrs_number",
+                    "attrs_bool",
+                )
+                if any(CONTENT_STATE_KEY in r for r in content_result.data or ()):
+                    # Only hydrated rows carry a content state.
+                    merge_keys += (CONTENT_STATE_KEY,)
                 if not _merge_span_page_content(
                     result.data,
                     content_result.data,
                     builder=builder,
-                    keys=(
-                        "input",
-                        "output",
-                        "attributes_extra",
-                        "attrs_string",
-                        "attrs_number",
-                        "attrs_bool",
-                    ),
+                    keys=merge_keys,
                 ):
                     return self._gm.custom_error_response(
                         status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -3567,6 +3613,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "start_time": row.get("start_time"),
                 "status": row.get("status"),
             }
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                CONTENT_UNAVAILABLE_KEY,
+                content_unavailable_sides,
+            )
+
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Add eval metrics
             span_evals = eval_map.get(span_entity, {})

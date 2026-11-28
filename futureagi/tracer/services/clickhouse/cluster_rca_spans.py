@@ -276,6 +276,63 @@ def list_spans_in_traces(
     return page, (int(total_rows[0][0]) if total_rows else 0)
 
 
+_RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
+_RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+_RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+
+
+def _rca_logical_text_preds(project_id: str) -> list[str] | None:
+    """The RCA text search over the logical input and output, or None to
+    keep the dev predicate.
+
+    None while NOT_READY and in a project the item gate found without
+    items (its stored columns are the content). Otherwise each side is
+    matched with ``logical_text_predicate``: an inline row on its column, a
+    compacted row on its rebuilt text, so a match is exactly the match an
+    inline row gives (envelope structure never matches, and a match across
+    two items or an item and a gap is found). The rebuild reads only the
+    searched trace set's spans, and a compacted row whose content is gone
+    or not yet visible fails the statement (``logical_content_error``)
+    rather than being skipped. The kill switch refuses (503).
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    if not trajectory_sql.require_logical_reads_for(project_id):
+        return None
+    preds = []
+    for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
+        pred = trajectory_sql.logical_text_predicate(
+            side,
+            lambda expression: f"positionCaseInsensitive({expression}, %(q)s) > 0",
+            project_sql="project_id = %(pid)s",
+            span_scope_sql=_RCA_TRACE_SCOPE,
+            row_scope_sql=_RCA_ROW_SCOPE,
+        )
+        if pred is None:
+            return None
+        preds.append(pred)
+    return preds
+
+
+def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
+    """``_execute_read`` for a statement with logical-content markers: a
+    marker failure is the typed ``TrajectoryHydrationUnavailable`` (a tool
+    error), never an empty result; other failures read as before."""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    try:
+        return _execute_read_raising(query, params)
+    except Exception as e:
+        typed = trajectory_sql.logical_content_error(e)
+        if typed is not None:
+            trajectory_sql.report_logical_content_failure(
+                typed, params, surface=surface
+            )
+            raise typed from e
+        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
+        return []
+
+
 def search_spans_in_traces(
     project_id: str,
     trace_ids: Iterable[str],
@@ -299,6 +356,30 @@ def search_spans_in_traces(
         _SPAN_COLS + TRAJECTORY_HYDRATION_COLUMNS if include_traj else _SPAN_COLS
     )
     cols = ", ".join(query_cols)
+    params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
+    logical = _rca_logical_text_preds(str(project_id)) if include_traj else None
+    if logical is not None:
+        text_pred = (
+            f"({logical[0]} OR {logical[1]} "
+            "OR positionCaseInsensitive(name, %(q)s) > 0 "
+            "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
+        )
+        query = f"""
+        {_RCA_TRACE_SCOPE_CTE}
+        SELECT {cols}
+        FROM spans
+        WHERE project_id = %(pid)s AND is_deleted = 0
+          AND {_RCA_TRACE_SCOPE}
+          AND {text_pred}
+        ORDER BY trace_id, start_time
+        LIMIT 1 BY id
+        LIMIT %(limit)s
+    """
+        rows = _rows_to_dicts(
+            _execute_logical_read(query, params, surface="cluster_rca_search"),
+            query_cols,
+        )
+        return _hydrate_rca_rows(project_id, rows, read_state)
     text_pred = (
         "(positionCaseInsensitive(input, %(q)s) > 0 "
         "OR positionCaseInsensitive(output, %(q)s) > 0 "
@@ -315,7 +396,6 @@ def search_spans_in_traces(
         LIMIT 1 BY id
         LIMIT %(limit)s
     """
-    params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
     rows = _rows_to_dicts(_execute_read(query, params), query_cols)
     return _hydrate_rca_rows(project_id, rows, read_state) if include_traj else rows
 
@@ -548,9 +628,32 @@ def search_trace_ids(
     project_id: str, trace_ids: Iterable[str], query_text: str, *, limit: int = 50
 ) -> list[str]:
     """Distinct trace_ids whose any span matches the text (input/output/name)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
         return []
+    params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
+    logical = (
+        _rca_logical_text_preds(str(project_id))
+        if trajectory_read_state().projects_pointers
+        else None
+    )
+    if logical is not None:
+        query = f"""
+        {_RCA_TRACE_SCOPE_CTE}
+        SELECT DISTINCT toString(trace_id)
+        FROM spans
+        WHERE project_id = %(pid)s AND is_deleted = 0
+          AND {_RCA_TRACE_SCOPE}
+          AND ({logical[0]} OR {logical[1]}
+            OR positionCaseInsensitive(name, %(q)s) > 0)
+        LIMIT %(limit)s
+    """
+        rows = _execute_logical_read(query, params, surface="cluster_rca_search")
+        return [r[0] for r in rows]
     query = """
         SELECT DISTINCT toString(trace_id)
         FROM spans
@@ -561,10 +664,7 @@ def search_trace_ids(
             OR positionCaseInsensitive(name, %(q)s) > 0)
         LIMIT %(limit)s
     """
-    rows = _execute_read(
-        query,
-        {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit},
-    )
+    rows = _execute_read(query, params)
     return [r[0] for r in rows]
 
 

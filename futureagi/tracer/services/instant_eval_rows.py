@@ -464,6 +464,75 @@ _FACET_SQL = {
 }
 
 
+# The excerpt source each facet read selects: the first bytes of a span's
+# ``input.value`` attribute, else of its input.
+_RAW_VALUE_SQL = (
+    "substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], "
+    "input), 1, %(raw)s)"
+)
+
+
+def _facet_sql(row_type: str) -> str:
+    """The facet read for ``row_type``.
+
+    While the trajectory store is readable the excerpt source is a content
+    ref (``trajectory_refs``) in the same aggregate, so it names the span the
+    dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
+    bytes of that span's full input. A value taken from the ``input.value``
+    attribute is marked inline: it is never compacted."""
+    sql = _FACET_SQL[row_type]
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+
+    if not trajectory_read_state().projects_pointers:
+        return sql
+    from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+    ref = content_ref_sql(
+        "input",
+        text_sql=_RAW_VALUE_SQL,
+        encoding_sql=(
+            "if(attrs_string['input.value'] != '', 'inline', "
+            "toString(payload_encoding))"
+        ),
+    )
+    if _RAW_VALUE_SQL not in sql:
+        raise RuntimeError(f"facet read for {row_type!r} no longer selects its excerpt")
+    return sql.replace(_RAW_VALUE_SQL, ref, 1)
+
+
+def _hydrate_excerpt_sources(rows: list[dict]) -> None:
+    """Replace each row's excerpt-source ref with the first
+    ``_RAW_INPUT_CHARS`` bytes of the span's full input, in place (one
+    batched items read; a side whose content is gone keeps its preview)."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        UNIT_BYTES,
+        analytics_items_query,
+        hydrate_ref_prefixes,
+        is_content_ref,
+    )
+
+    refs = [row for row in rows if is_content_ref(row.get("raw"))]
+    if not refs:
+        return
+    prefixes = hydrate_ref_prefixes(
+        [row["raw"] for row in refs],
+        column="input",
+        limit=_RAW_INPUT_CHARS,
+        unit=UNIT_BYTES,
+        query_fn=analytics_items_query(V2AnalyticsQueryService()),
+        state=trajectory_read_state(),
+        surface="instant_eval_excerpt",
+    )
+    for row, prefix in zip(refs, prefixes, strict=True):
+        row["raw"] = prefix.text
+
+
 # The column a row's spans are found by, as each facet read matches it.
 _FACET_KEY = {
     "sessions": "toString(trace_session_id)",
@@ -627,7 +696,8 @@ def read_facets(
     askers, aliases = _resolve(row_type, list(dict.fromkeys(str(i) for i in ids)))
     raw_ids = list(aliases)
     window, params_window = _facet_window(start, end)
-    sql = _FACET_SQL[row_type].format(window=window)
+    template = _facet_sql(row_type)
+    sql = template.format(window=window)
     batches: list[tuple[list[str], dict[str, Any]]] = [(raw_ids, {})] if raw_ids else []
     if len(raw_ids) > _FACET_BATCH:
         # Spans are read by the ids they carry, so batches are of those ids.
@@ -642,7 +712,7 @@ def read_facets(
             (i for i in raw_ids if known.get(i) is not None),
             key=lambda i: (known[i].first, i),
         )
-        sql = _FACET_SQL[row_type].format(
+        sql = template.format(
             window=f"{window} AND start_time >= %(b_start)s AND start_time <= %(b_end)s"
         )
         batches = [
@@ -667,6 +737,7 @@ def read_facets(
                 **bounds,
             },
         )
+        _hydrate_excerpt_sources(rows)
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
     out = FacetRows(source_generation=generation)

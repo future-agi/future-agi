@@ -357,7 +357,14 @@ def logical_length_sql(side: LogicalSide, alias: str = "") -> str:
     )
 
 
-def _compacted_envelopes_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
+def _span_scope_suffix(span_scope_sql: str) -> str:
+    """An extra row filter on the relation's span reads ('' keeps the SQL)."""
+    return f"\n              AND ({span_scope_sql})" if span_scope_sql else ""
+
+
+def _compacted_envelopes_sql(
+    side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
+) -> str:
     """Every distinct compacted template of ``side`` in scope, once."""
     s = side.envelope_key
     tools = side.tools_column or "emptyArrayString()"
@@ -382,12 +389,14 @@ def _compacted_envelopes_sql(side: LogicalSide, *, project_sql: str, table: str)
             FROM {table}
             PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
             WHERE is_deleted = 0
-              AND NOT {side_is_inline_sql(side)}
+              AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}
             GROUP BY lc_project_id, lc_scope, lc_hashes, lc_tools, lc_gaps,
                      lc_slots, lc_sh, lc_key, lc_il, lc_v2"""
 
 
-def _slot_rows_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
+def _slot_rows_sql(
+    side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
+) -> str:
     """One row per slot of every template (one row at position 0 for a
     template with no slot), with the slot's resolved (scope, hash)."""
     return f"""
@@ -418,13 +427,15 @@ def _slot_rows_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
                     AND countEqual(lc_chars, 't') = length(lc_tools)
                     AND arrayAll(lc_c -> has(['m', 't', 's'], lc_c), lc_chars)
                     AND (NOT has(lc_chars, 's') OR lc_sh != '')) AS lc_valid
-            FROM ({_compacted_envelopes_sql(side, project_sql=project_sql, table=table)}
+            FROM ({_compacted_envelopes_sql(side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql)}
             )
         )
         LEFT ARRAY JOIN arrayEnumerate(lc_refs) AS lc_pos, lc_refs AS lc_ref"""
 
 
-def _referenced_items_sql(side: LogicalSide, *, project_sql: str, table: str) -> str:
+def _referenced_items_sql(
+    side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
+) -> str:
     """Every ``(project, scope, hash)`` a compacted ``side`` in scope can
     reference: its hash arrays and its ``sh``, ``p:`` refs in the
     ``__project__`` scope. A superset of the slots' refs (it reads no
@@ -444,7 +455,7 @@ def _referenced_items_sql(side: LogicalSide, *, project_sql: str, table: str) ->
                     PREWHERE ({project_sql}) AND payload_encoding = '{ENCODING_ITEMS_V1}'
                     WHERE is_deleted = 0
                       AND lc_ref_hash != ''
-                      AND NOT {side_is_inline_sql(side)}"""
+                      AND NOT {side_is_inline_sql(side)}{_span_scope_suffix(span_scope_sql)}"""
 
 
 def logical_content_relation_sql(
@@ -453,6 +464,7 @@ def logical_content_relation_sql(
     project_sql: str,
     table: str = "spans",
     items_table: str = "trajectory_items",
+    span_scope_sql: str = "",
 ) -> str:
     """``(lc_project_id, lc_key, lc_status, lc_text)`` for every compacted
     ``side`` key in scope.
@@ -467,9 +479,14 @@ def logical_content_relation_sql(
 
     ``project_sql`` must restrict ``project_id`` on its own (it is applied to
     both ``spans`` and ``trajectory_items``) and must admit every project
-    the enclosing relation can hold.
+    the enclosing relation can hold. ``span_scope_sql`` (optional) narrows
+    the span rows read to the enclosing statement's own rows (a trace set),
+    so the rebuild is bounded by them; the enclosing predicate must then
+    pass the same rows as its ``row_scope_sql`` (``logical_text_predicate``).
     """
-    slots = _slot_rows_sql(side, project_sql=project_sql, table=table)
+    slots = _slot_rows_sql(
+        side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+    )
     return f"""
     SELECT
         lc_project_id,
@@ -509,7 +526,7 @@ def logical_content_relation_sql(
                 FROM {items_table}
                 PREWHERE {project_sql}
                 WHERE (project_id, scope_id, toString(item_hash)) IN (
-                    {_referenced_items_sql(side, project_sql=project_sql, table=table)}
+                    {_referenced_items_sql(side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql)}
                 )
                 GROUP BY project_id, scope_id, item_hash
             ) AS lc_items
@@ -530,6 +547,8 @@ def logical_text_predicate(
     project_sql: str,
     alias: str = "",
     table: str = "spans",
+    span_scope_sql: str = "",
+    row_scope_sql: str = "",
 ) -> str | None:
     """One row predicate over the side's logical text.
 
@@ -548,6 +567,13 @@ def logical_text_predicate(
     ``throwIf`` added to the row's value (no short-circuit is relied on), so
     only a row the statement evaluates can fail it. (A key is absent only
     when ``project_sql`` does not admit the row's project, a caller bug.)
+
+    ``span_scope_sql`` bounds the relation to the statement's own span rows
+    (see ``logical_content_relation_sql``); ``row_scope_sql`` is the same
+    filter on the enclosing row, ANDed into both failure markers, so a
+    compacted row outside the bound (whose key the relation does not hold)
+    can never fail the statement, whatever order the engine evaluates the
+    enclosing conjuncts in.
     """
     if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
         # Without a project bound the relation would rebuild every tenant.
@@ -560,8 +586,12 @@ def logical_text_predicate(
         return None
     # The relation is this module's own SQL (no string literal holds a run
     # of whitespace), so collapsing whitespace does not change it.
+    if bool(span_scope_sql) != bool(row_scope_sql):
+        raise ValueError("span_scope_sql and row_scope_sql go together")
     relation = " ".join(
-        logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
+        logical_content_relation_sql(
+            side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
+        ).split()
     )
     codes = (
         "SELECT lc_project_id, lc_key, "
@@ -578,6 +608,8 @@ def logical_text_predicate(
 
     inline = side_is_inline_sql(side, alias)
     compacted = f"(NOT {inline})"
+    if row_scope_sql:
+        compacted = f"({compacted} AND ({row_scope_sql}))"
     known = " OR ".join(member(code) for code in range(3))
     return (
         f"((if({inline}, ({inline_predicate}), {member(0)})"
@@ -585,6 +617,52 @@ def logical_text_predicate(
         f" + throwIf({compacted} AND NOT ({known}), '{LOGICAL_CONTENT_UNAVAILABLE}'))"
         " != 0)"
     )
+
+
+def logical_text_join_sql(
+    side: LogicalSide,
+    *,
+    project_sql: str,
+    alias: str,
+    join_alias: str = "lc_join",
+    table: str = "spans",
+) -> tuple[str, str]:
+    """``(join_clause, text_expression)``: the side's logical text as a value.
+
+    For a reader that must select the text itself (a picker that returns,
+    searches and orders distinct texts), not only test it.
+    ``join_clause`` LEFT ANY JOINs the relation onto the rows of ``alias``
+    (which must carry ``project_id``, ``payload_encoding``,
+    ``payload_envelope`` and the side's column); ``text_expression`` is the
+    column on an inline side and the rebuilt text on a compacted one. A
+    compacted row whose key did not rebuild fails the statement with the
+    same markers as ``logical_text_predicate`` (row-local: only a row the
+    statement evaluates can fail it), never an empty text.
+    """
+    if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
+        raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    relation = " ".join(
+        logical_content_relation_sql(side, project_sql=project_sql, table=table).split()
+    )
+    a = _q(alias)
+    j = join_alias
+    join = (
+        f"LEFT ANY JOIN (SELECT lc_project_id, lc_key, lc_status, lc_text, "
+        f"toUInt8(1) AS lc_found FROM ({relation})) AS {j} "
+        f"ON {j}.lc_project_id = {a}project_id "
+        f"AND {j}.lc_key = JSONExtractString({a}payload_envelope, "
+        f"'{side.envelope_key}', 'x')"
+    )
+    inline = side_is_inline_sql(side, alias)
+    compacted = f"(NOT {inline})"
+    failures = (
+        f"throwIf({compacted} AND {j}.lc_found = 1 AND {j}.lc_status = 1, "
+        f"'{LOGICAL_CONTENT_NOT_YET_VISIBLE}') + "
+        f"throwIf({compacted} AND ({j}.lc_found = 0 OR {j}.lc_status = 2), "
+        f"'{LOGICAL_CONTENT_UNAVAILABLE}')"
+    )
+    text = f"if(({failures}) = 0, if({inline}, {a}{side.column}, {j}.lc_text), '')"
+    return join, text
 
 
 def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -> str:
@@ -744,6 +822,7 @@ __all__ = [
     "logical_extra_keys_sql",
     "logical_length_sql",
     "logical_lengths_readable",
+    "logical_text_join_sql",
     "inline_scope_guard_sql",
     "logical_text_predicate",
     "pinned_compacted_scope",

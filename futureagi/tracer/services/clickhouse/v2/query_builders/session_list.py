@@ -36,6 +36,11 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
 
+# The page hydration's per-root content refs, parallel to the attribute arrays
+# (only while the page selects content refs); consumed and removed by
+# ``hydrate_session_page_rows``.
+SESSION_ATTRIBUTE_REF_LIST = "session_attribute_ref_list"
+
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
     """Drop-in v2 SessionList builder."""
@@ -120,16 +125,83 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         if read is not None and not isinstance(read, CurrentFactsRead):
             raise TypeError("expected a qualified current-fact read")
         self._current_facts = read
+        self._current_facts_decision = None
+        self._page_message_refs_decision = None
 
     def _current_facts_available(self):
+        """Whether the qualified current-fact relation answers this read.
+
+        The relation copies each span's stored ``input`` and
+        ``attributes_extra`` and none of the trajectory pointers, so on a
+        compacted span it holds a preview and the sentinel keys. A project
+        that can hold compacted rows (``scope_has_compacted_content``) is
+        therefore always read natively, where the page carries content refs
+        and is hydrated. Decided once per builder, so every statement of one
+        request reads the same source.
+        """
+        decided = getattr(self, "_current_facts_decision", None)
+        if decided is not None:
+            return decided
         read = getattr(self, "_current_facts", None)
-        return bool(
+        available = bool(
             read is not None
             and self.project_ids is None
             and not self.user_id
             and self._is_default_date_only_shape()
             and read.permits(self.project_id)
         )
+        if available:
+            from tracer.services.clickhouse.v2 import trajectory_sql
+
+            state = trajectory_sql.trajectory_read_state()
+            available = not (
+                state.projects_pointers
+                and trajectory_sql.scope_has_compacted_content(
+                    self.project_id, state=state
+                )
+            )
+        self._current_facts_decision = available
+        return available
+
+    def _page_message_refs(self) -> bool:
+        """Whether the page hydration selects content refs for messages.
+
+        Only while the read state projects pointers, and only on the native
+        source (the current-fact relation has no pointers). Decided once per
+        builder."""
+        decided = getattr(self, "_page_message_refs_decision", None)
+        if decided is None:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                trajectory_read_state,
+            )
+
+            decided = (
+                trajectory_read_state().projects_pointers
+                and not self._current_facts_available()
+            )
+            self._page_message_refs_decision = decided
+        return decided
+
+    def _page_attribute_output_columns(self) -> tuple[str, ...]:
+        columns = super()._page_attribute_output_columns()
+        if self._page_message_refs():
+            columns += (SESSION_ATTRIBUTE_REF_LIST,)
+        return columns
+
+    def _page_message_value_sql(self) -> str:
+        if not self._page_message_refs():
+            return super()._page_message_value_sql()
+        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+        return content_ref_sql("input")
+
+    def _page_message_present_sql(self, expression: str) -> str:
+        if not self._page_message_refs():
+            return super()._page_message_present_sql(expression)
+        # A ref's first element is the stored input. A compacted side's
+        # preview is empty exactly when its content is (the collector never
+        # compacts an empty side), so emptiness reads the same either way.
+        return f"tupleElement({expression}, 1) != ''"
 
     def _candidate_session_ctes(self, params, **kwargs):
         if self._current_facts_available() and not any(
@@ -384,7 +456,31 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
 
         These carry no legacy token, so the single rewrite boundary leaves
         them untouched while it still translates the rest of the statement.
+        With content refs, each attributed root also carries its input and
+        output refs (``session_attribute_ref_list``, parallel to the
+        attribute arrays), so a compacted root's sentinels are replaced by
+        the promoted attribute rebuilt from its content.
         """
+        fragments = self._native_page_attribute_fragments()
+        if not self._page_message_refs():
+            return fragments
+        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+        fragments["latest"] += (
+            f"\n                argMax(tuple({content_ref_sql('output')}), _version).1"
+            " AS latest_output_ref,"
+        )
+        fragments["projection"] += (
+            "\n                tuple(latest_input, latest_output_ref)"
+            " AS session_attribute_ref,"
+        )
+        fragments["arrays"] += (
+            ",\n            groupArrayIf(session_attribute_ref, has_span_attributes)"
+            f" AS {SESSION_ATTRIBUTE_REF_LIST}"
+        )
+        return fragments
+
+    def _native_page_attribute_fragments(self) -> dict[str, str]:
         return {
             "latest": """
                 argMax(tuple(attributes_extra), _version).1 AS latest_attributes_extra,
@@ -413,4 +509,106 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         }
 
 
-__all__ = ["SessionListQueryBuilderV2"]
+SESSION_MESSAGE_COLUMNS = ("first_message", "last_message")
+# Row key listing the page messages whose full content could not be read.
+SESSION_MESSAGES_UNAVAILABLE_KEY = "_messages_content_unavailable"
+
+
+def hydrate_session_page_rows(
+    rows: list[dict[str, Any]],
+    query_fn: Any,
+    *,
+    state: Any,
+    surface: str,
+    csv: bool = False,
+) -> list[dict[str, Any]]:
+    """Turn a page hydration's content refs back into content, in place.
+
+    ``first_message`` / ``last_message`` become the hydrated input of the
+    span they were selected from; a missing one keeps its preview (marked
+    for a CSV) and is listed under ``SESSION_MESSAGES_UNAVAILABLE_KEY``.
+    Each attributed root of ``SESSION_ATTRIBUTE_REF_LIST`` whose stored
+    attributes carry the promoted sentinels gets them replaced by the
+    promoted attribute rebuilt from its hydrated content (absent when that
+    content is missing), as the span detail does. Plain values are left as
+    they are, so a page read without refs is unchanged. At most two items
+    reads (inputs, then outputs).
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+        ENCODING_ITEMS_V1,
+        restore_promoted_in_attributes_extra,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        hydrate_refs,
+        is_content_ref,
+    )
+
+    inputs: list[Any] = []
+    outputs: list[Any] = []
+    message_slots: list[tuple[dict[str, Any], str, int]] = []
+    attribute_slots: list[tuple[list[Any], int, int, int]] = []
+    for row in rows:
+        for column in SESSION_MESSAGE_COLUMNS:
+            if is_content_ref(row.get(column)):
+                message_slots.append((row, column, len(inputs)))
+                inputs.append(row[column])
+        refs = row.pop(SESSION_ATTRIBUTE_REF_LIST, None) or []
+        attributes = row.get("session_attribute_json_list")
+        if not refs or not isinstance(attributes, list):
+            continue
+        attributes = list(attributes)
+        row["session_attribute_json_list"] = attributes
+        for index, pair in enumerate(refs[: len(attributes)]):
+            in_ref, out_ref = pair
+            stored = attributes[index]
+            if not (
+                is_content_ref(in_ref)
+                and in_ref[2] == ENCODING_ITEMS_V1
+                and isinstance(stored, str)
+                and "__fi_promoted_" in stored
+            ):
+                continue
+            attribute_slots.append((attributes, index, len(inputs), len(outputs)))
+            inputs.append(in_ref)
+            outputs.append(out_ref)
+    if not inputs:
+        return rows
+    hydrated_in = hydrate_refs(
+        inputs, column="input", query_fn=query_fn, state=state, surface=surface
+    )
+    hydrated_out = (
+        hydrate_refs(
+            outputs, column="output", query_fn=query_fn, state=state, surface=surface
+        )
+        if outputs
+        else []
+    )
+    for row, column, position in message_slots:
+        side = hydrated_in[position]
+        text = side.text if side.text is not None else ""
+        if side.missing:
+            row.setdefault(SESSION_MESSAGES_UNAVAILABLE_KEY, []).append(column)
+            if csv and not str(text).startswith(CSV_UNAVAILABLE_PREFIX):
+                text = CSV_UNAVAILABLE_PREFIX + str(text)
+        row[column] = text
+    for attributes, index, in_position, out_position in attribute_slots:
+        side_in = hydrated_in[in_position]
+        side_out = hydrated_out[out_position]
+        attributes[index] = restore_promoted_in_attributes_extra(
+            attributes[index],
+            span_input=None if side_in.missing else side_in.text,
+            span_output=None if side_out.missing else side_out.text,
+            enabled=True,
+            payload_encoding=ENCODING_ITEMS_V1,
+        )
+    return rows
+
+
+__all__ = [
+    "SESSION_ATTRIBUTE_REF_LIST",
+    "SESSION_MESSAGES_UNAVAILABLE_KEY",
+    "SESSION_MESSAGE_COLUMNS",
+    "SessionListQueryBuilderV2",
+    "hydrate_session_page_rows",
+]
