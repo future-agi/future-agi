@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -31,7 +32,7 @@ from urllib.parse import quote, unquote, urlparse
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, InterfaceError, transaction
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -54,6 +55,7 @@ from simulate.models import (
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services.agent_contracts import store_build_contract
+from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
     stored_commit_archive,
@@ -72,6 +74,7 @@ from simulate.services.hosted_harness import (
     executions_without_result,
     fail_lost_attempt,
     finish_deferred_delete,
+    hash_secret,
     keep_delivered_attempt,
     launched_attempt,
     platform_set_failure,
@@ -3711,7 +3714,9 @@ class HostedHarnessGateway:
         attempt: HostedHarnessAttempt,
         sandbox,
         endpoint_base_url: str,
-    ) -> HostedHarnessConversationLease:
+        claim_ref: str,
+        start_fence: str,
+    ) -> HostedHarnessConversationLease | None:
         """Start the conversation process beside the job's existing harness process."""
         simulator_env = _platform_simulator_material()
         capability = issue_conversation_capability(
@@ -3725,8 +3730,11 @@ class HostedHarnessGateway:
             control_only=True,
             runtime_name=self.client.runtime_name,
             runtime_digest=self.client.runtime_digest,
+            claim_ref=claim_ref,
+            start_fence=start_fence,
         )
-        assert capability is not None  # no claim_ref: never given up
+        if capability is None:
+            return None  # The attempt, not this chat, owns the shared sandbox.
         sandbox.fs.upload_file(
             json.dumps(
                 capability.document, sort_keys=True, separators=(",", ":")
@@ -3865,14 +3873,20 @@ class HostedHarnessGateway:
                 return None
         now = timezone.now()
         claim_ref = f"pending:{uuid.uuid4()}"
-        claim_hash = hashlib.sha256(claim_ref.encode()).hexdigest()
+        # The provider ref changes when the capability is issued; the fence still
+        # identifies this starter on either side of that handoff.
+        start_fence = secrets.token_urlsafe(32)
+        fence_hash = hash_secret(start_fence)
         retired_ref = ""
         with transaction.atomic():
-            conversation = (
-                HostedHarnessConversation.no_workspace_objects.select_for_update().get(
-                    id=conversation.id
-                )
+            locked_chat = (
+                HostedHarnessConversation.no_workspace_objects.select_for_update()
+                .filter(id=conversation.id)
+                .first()
             )
+            if locked_chat is None:
+                return None  # Cleanup retired the chat while its start was queued.
+            conversation = locked_chat
             lease = (
                 HostedHarnessConversationLease.no_workspace_objects.select_for_update()
                 .filter(conversation=conversation)
@@ -3914,8 +3928,8 @@ class HostedHarnessGateway:
                         "control_only": attempt is not None,
                         "provider_ref": claim_ref,
                         "state": HostedHarnessConversationLease.State.STARTING,
-                        "token_hash": claim_hash,
-                        "fence_hash": claim_hash,
+                        "token_hash": hash_secret(claim_ref),
+                        "fence_hash": fence_hash,
                         "expires_at": now + timedelta(minutes=10),
                         "heartbeat_at": now,
                         "command_watermark": conversation.command_acked_through,
@@ -3951,6 +3965,8 @@ class HostedHarnessGateway:
                         request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
                     ),
                     endpoint_base_url=endpoint_base_url,
+                    claim_ref=claim_ref,
+                    start_fence=start_fence,
                 )
             started = self._start_chat_sandbox(
                 job,
@@ -3958,20 +3974,14 @@ class HostedHarnessGateway:
                 endpoint_base_url=endpoint_base_url,
                 agent_version=wanted,
                 claim_ref=claim_ref,
+                start_fence=start_fence,
             )
         except Exception as exc:
-            HostedHarnessConversationLease.no_workspace_objects.filter(
-                conversation=conversation,
-                state=HostedHarnessConversationLease.State.STARTING,
-            ).update(state=HostedHarnessConversationLease.State.EXPIRED)
-            if getattr(exc, "code", None) == "authoring_artifacts_not_found":
-                retire_without_saved_workspace(conversation.id)
-                raise
-            HostedHarnessConversation.no_workspace_objects.filter(
-                id=conversation.id
-            ).update(
-                state=HostedHarnessConversation.State.DEGRADED,
-                updated_at=timezone.now(),
+            code = getattr(exc, "code", None)
+            self._fail_chat_start(
+                conversation.id,
+                fence_hash,
+                missing_workspace=code == "authoring_artifacts_not_found",
             )
             if isinstance(exc, HostedHarnessError):
                 raise
@@ -3991,9 +4001,66 @@ class HostedHarnessGateway:
             )
         return started
 
-    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> None:
+    @staticmethod
+    @transaction.atomic
+    def _fail_chat_start(
+        conversation_id: Any, fence_hash: str, *, missing_workspace: bool
+    ) -> None:
+        # Take the chat lock before its lease, just as a new starter does.
+        chat = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .filter(id=conversation_id)
+            .first()
+        )
+        if chat is None:
+            return
+        failed = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation=chat,
+            state=HostedHarnessConversationLease.State.STARTING,
+            fence_hash=fence_hash,
+        ).update(state=HostedHarnessConversationLease.State.EXPIRED)
+        if failed:
+            if missing_workspace:
+                retire_without_saved_workspace(chat.id)
+            else:
+                chat.state = HostedHarnessConversation.State.DEGRADED
+                chat.save(update_fields=["state", "updated_at"])
+
+    def _discard_unclaimed_sandbox(
+        self,
+        conversation: HostedHarnessConversation,
+        claim_ref: str | None,
+        provider_ref: str,
+    ) -> None:
+        """Hand a late sandbox back to cleanup without changing a newer claim."""
+        if claim_ref is not None:
+            retired = HostedHarnessConversationLease._base_manager.filter(
+                conversation_id=conversation.id,
+                conversation__deleted=True,
+                state=HostedHarnessConversationLease.State.EXPIRED,
+            )
+            try:
+                handed_back = retired.filter(provider_ref=claim_ref).update(
+                    provider_ref=provider_ref
+                )
+            except (DatabaseError, InterfaceError):
+                # The lease may be unavailable; cleanup by provider ID needs no DB.
+                logger.exception("Could not return sandbox to its retired lease")
+                handed_back = 0
+            if handed_back:
+                if self._delete_chat_sandbox(provider_ref, conversation.id):
+                    retired.filter(provider_ref=provider_ref).update(provider_ref="")
+                return  # Otherwise the draft sweep still owns this retired lease.
+        stop_detached_sandbox(
+            conversation.id,
+            provider_ref,
+            delete_now=lambda: self._delete_chat_sandbox(provider_ref, conversation.id),
+        )
+
+    def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
+        """True if the provider confirmed deletion or the sandbox was already gone."""
         try:
-            self.client.delete(
+            return self.client.delete(
                 self.client.get(
                     provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
                 ),
@@ -4001,12 +4068,29 @@ class HostedHarnessGateway:
                 wait=True,
             )
         except SandboxNotFoundError:
-            pass
+            return True
         except Exception:
             logger.exception(
                 "retired conversation sandbox deletion failed conversation=%s",
                 conversation_id,
             )
+            return False
+
+    def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
+        """Dispose of a sandbox that failed setup after taking the start claim."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+        except SandboxNotFoundError:
+            return
+        except Exception:
+            logger.exception(
+                "Failed chat sandbox cleanup conversation=%s", conversation_id
+            )
+        stop_detached_sandbox(conversation_id, ref)
 
     def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
         """Keep a chat sandbox for the idle window after the user's latest message."""
@@ -4038,6 +4122,7 @@ class HostedHarnessGateway:
         endpoint_base_url: str,
         agent_version: Any = None,
         claim_ref: str | None = None,
+        start_fence: str | None = None,
     ) -> HostedHarnessConversationLease | None:
         """Restore the latest workspace checkpoint into a sandbox of chat's own.
 
@@ -4098,12 +4183,13 @@ class HostedHarnessGateway:
             allowed_domains=tuple(sorted(allowed_domains)),
         )
 
-        sandbox = None
+        sandbox = self.client.create(
+            launch_spec,
+            timeout=self.client.create_timeout_seconds,
+        )
+        capability = None
+        started = False
         try:
-            sandbox = self.client.create(
-                launch_spec,
-                timeout=self.client.create_timeout_seconds,
-            )
             capability = issue_conversation_capability(
                 conversation,
                 endpoint_base_url=endpoint_base_url,
@@ -4115,9 +4201,9 @@ class HostedHarnessGateway:
                 runtime_digest=self.client.runtime_digest,
                 agent_version=agent_version,
                 claim_ref=claim_ref,
+                start_fence=start_fence,
             )
             if capability is None:
-                self._delete_chat_sandbox(str(sandbox.id), conversation.id)
                 return None
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
@@ -4226,17 +4312,16 @@ class HostedHarnessGateway:
             )
             sandbox.fs.upload_file(str(command.cmd_id).encode(), _CHAT_COMMAND_ID_FILE)
             record_runtime_started(conversation)
+            started = True
             return capability.lease
-        except Exception:
-            if sandbox is not None:
-                try:
-                    self.client.delete(sandbox, timeout=120, wait=True)
-                except Exception:
-                    logger.exception(
-                        "conversation sandbox cleanup failed conversation=%s",
-                        conversation.id,
+        finally:
+            if not started:
+                if capability is None:
+                    self._discard_unclaimed_sandbox(
+                        conversation, claim_ref, str(sandbox.id)
                     )
-            raise
+                else:
+                    self._discard_failed_chat_sandbox(sandbox, conversation.id)
 
     @staticmethod
     def _capture_diagnostics(
