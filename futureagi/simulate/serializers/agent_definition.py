@@ -20,6 +20,8 @@ from simulate.services.agent_definition import (
     locked_credential_version,
     merge_websocket_secrets,
     sync_provider_credentials,
+    vapi_display_fields,
+    version_for_display,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
@@ -189,7 +191,14 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         key into a VAPI-shaped field.
         """
         data = super().to_representation(instance)
-        version = instance.active_version or instance.latest_version
+        version = version_for_display(instance)
+        hide_keys = cached_is_read_only_user(self.context)
+        if instance.provider == "vapi":
+            data["api_key"], data["assistant_id"] = vapi_display_fields(
+                instance, version, hide_key=hide_keys
+            )
+            return data
+
         creds = None
         if version:
             try:
@@ -197,7 +206,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             except AgentVersion.credentials.RelatedObjectDoesNotExist:
                 pass
 
-        hide_keys = cached_is_read_only_user(self.context)
         if creds:
             if creds.provider_type == "livekit":
                 data["livekit_url"] = creds.server_url

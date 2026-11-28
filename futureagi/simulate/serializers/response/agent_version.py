@@ -5,7 +5,11 @@ from rest_framework import serializers
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentVersion
 from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    credential_provider,
+    resolve_api_key_for_version,
+    vapi_display_fields,
+)
 from simulate.services.agent_setup import agent_summary
 from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
@@ -147,11 +151,22 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
         data = super().to_representation(instance)
         snapshot = data.get("configuration_snapshot")
         if isinstance(snapshot, dict):
+            snapshot = snapshot.copy()
             for key in ["organization", "knowledge_base", "workspace", "id"]:
                 if key in snapshot and snapshot[key] is not None:
                     snapshot[key] = str(snapshot[key])
         snapshot = snapshot_as_shown(snapshot, instance.agent_definition)
         data["configuration_snapshot"] = snapshot
+        if credential_provider(instance.agent_definition, instance) == "vapi":
+            masked_key, assistant = vapi_display_fields(
+                instance.agent_definition,
+                instance,
+                hide_key=cached_is_read_only_user(self.context),
+            )
+            data["api_key"] = masked_key or None
+            if isinstance(snapshot, dict):
+                snapshot["assistant_id"] = assistant
+            return data
         try:
             creds = instance.credentials
             # The persisted snapshot omits secrets, so the edit form's LiveKit
@@ -163,12 +178,10 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
                 and creds.provider_type == "livekit"
                 and not cached_is_read_only_user(self.context)
             ):
-                snapshot = {**snapshot}
                 snapshot["livekit_api_key"] = (
                     creds.get_masked_api_key() if creds.api_key else ""
                 )
                 snapshot["livekit_api_secret"] = creds.get_masked_api_secret()
-                data["configuration_snapshot"] = snapshot
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
             pass
         return data
@@ -198,6 +211,9 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     )
     def get_api_key(self, obj) -> str | None:
         if cached_is_read_only_user(self.context):
+            return None
+        # Vapi is rendered together with the snapshot assistant in to_representation.
+        if credential_provider(obj.agent_definition, obj) == "vapi":
             return None
         api_key = resolve_api_key_for_version(obj)
         return mask_key(api_key) if api_key else None

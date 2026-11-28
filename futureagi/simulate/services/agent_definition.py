@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 
+from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -358,6 +359,10 @@ class VapiConfigurationError(ValueError):
     """The selected source cannot supply a Vapi import credential pair."""
 
 
+class VapiCredentialUnreadable(VapiConfigurationError):
+    """There is a stored key, but it cannot be used."""
+
+
 @dataclass(frozen=True)
 class VapiConfiguration:
     api_key: str = field(repr=False)
@@ -377,10 +382,10 @@ def _vapi_snapshot(agent: AgentDefinition, version: AgentVersion | None) -> dict
     return snapshot
 
 
-def resolve_vapi_configuration_for_version(
+def _read_vapi_configuration(
     agent: AgentDefinition, version: AgentVersion | None
 ) -> VapiConfiguration:
-    """Read a complete pair without changing the selected or legacy credential row."""
+    """Read both fields from one source, even on a partially configured agent."""
     vapi = ProviderCredentials.ProviderType.VAPI
     assistant = _vapi_snapshot(agent, version).get("assistant_id")
     row: ProviderCredentials | None = getattr(version, "credentials", None)
@@ -411,14 +416,58 @@ def resolve_vapi_configuration_for_version(
         try:
             key = row.get_api_key()
         except ValueError:
-            raise VapiConfigurationError("Vapi credential could not be read") from None
+            raise VapiCredentialUnreadable(
+                "Vapi credential could not be read"
+            ) from None
         assistant = row.assistant_id or assistant
 
-    if not isinstance(key, str) or not key.strip():
+    return VapiConfiguration(
+        key if isinstance(key, str) and key.strip() else "",
+        assistant if isinstance(assistant, str) and assistant.strip() else "",
+        source,
+    )
+
+
+def resolve_vapi_configuration_for_version(
+    agent: AgentDefinition, version: AgentVersion | None
+) -> VapiConfiguration:
+    pair = _read_vapi_configuration(agent, version)
+    if not pair.api_key:
         raise VapiConfigurationError("Vapi API key is not configured")
-    if not isinstance(assistant, str) or not assistant.strip():
+    if not pair.assistant_id:
         raise VapiConfigurationError("Vapi assistant ID is not configured")
-    return VapiConfiguration(key, assistant, source)
+    return pair
+
+
+def vapi_display_fields(
+    agent, version, *, hide_key: bool, for_run: bool = False
+) -> tuple[str, str]:
+    """Masked key and assistant for the editor, or only a usable pair for a run."""
+    try:
+        pair = (
+            resolve_vapi_configuration_for_version(agent, version)
+            if for_run
+            else _read_vapi_configuration(agent, version)
+        )
+    except VapiCredentialUnreadable:
+        return ("" if hide_key or for_run else MASKED_VALUE), ""
+    except VapiConfigurationError:
+        return "", ""
+    return ("" if hide_key else mask_key(pair.api_key)), pair.assistant_id
+
+
+def version_for_display(agent, *, prefer_active=True):
+    versions = getattr(agent, "_prefetched_versions", None)
+    if versions is None:
+        if prefer_active:
+            return agent.active_version or agent.latest_version
+        return agent.latest_version
+    # Run detail prefetches all versions in descending version-number order.
+    if prefer_active:
+        for version in versions:
+            if version.status == AgentVersion.StatusChoices.ACTIVE:
+                return version
+    return versions[0] if versions else None
 
 
 def resolve_api_key_for_version(version):
@@ -523,11 +572,8 @@ def resolve_stored_api_key(
     version = agent.active_version or agent.latest_version
     key = resolve_api_key_for_version(version) or None
 
-    if key and masked_value:
-        from agentcc.services.credential_manager import mask_key
-
-        if mask_key(key) != masked_value:
-            return None
+    if key and masked_value and mask_key(key) != masked_value:
+        return None
 
     return key
 

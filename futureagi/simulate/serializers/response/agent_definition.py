@@ -12,6 +12,7 @@ from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
 )
+from simulate.services.agent_definition import vapi_display_fields, version_for_display
 from tfc.permissions.utils import cached_is_read_only_user
 
 MASKED_CREDENTIAL_VALUE = "********"
@@ -75,33 +76,30 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.provider == "vapi":
+            data["api_key"], data["assistant_id"] = vapi_display_fields(
+                instance,
+                version_for_display(instance),
+                hide_key=cached_is_read_only_user(self.context),
+            )
+        return data
+
     @staticmethod
     def _get_latest_creds(obj):
         """Get ProviderCredentials from the active or latest version."""
-        prefetched_versions = getattr(obj, "_prefetched_versions", None)
-        if prefetched_versions is None:
-            active_version = obj.active_version
-            latest_version = obj.latest_version
-        else:
-            active_version = next(
-                (
-                    version
-                    for version in prefetched_versions
-                    if version.status == AgentVersion.StatusChoices.ACTIVE
-                ),
-                None,
-            )
-            latest_version = prefetched_versions[0] if prefetched_versions else None
-        version = active_version or latest_version
+        version = version_for_display(obj)
         if not version:
             return None
         try:
             return version.credentials
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
-            pass
+            if version.status != AgentVersion.StatusChoices.ACTIVE:
+                return None  # Already tried the latest version.
         # Active version may exist without credentials (e.g. legacy data
         # with multiple active versions). Fall back to latest version.
-        fallback = latest_version
+        fallback = version_for_display(obj, prefer_active=False)
         if fallback and fallback.pk != version.pk:
             try:
                 return fallback.credentials
@@ -111,6 +109,8 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def _get_livekit_creds(obj):
+        if obj.provider == "vapi":
+            return None
         creds = AgentDefinitionResponseSerializer._get_latest_creds(obj)
         if not creds or creds.provider_type != "livekit":
             return None
@@ -141,7 +141,8 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         )
 
     def get_api_key(self, obj):
-        if cached_is_read_only_user(self.context):
+        # Vapi is rendered together with assistant_id in to_representation.
+        if obj.provider == "vapi" or cached_is_read_only_user(self.context):
             return ""
         creds = self._get_latest_creds(obj)
         if creds and creds.provider_type != "livekit":

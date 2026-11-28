@@ -334,7 +334,7 @@ def _run_test_read_queryset(queryset):
         "eval_group", "eval_template"
     )
     return queryset.select_related(
-        "agent_definition",
+        "agent_definition__credentials_legacy__agent_version",
         "agent_version",
         "agent_version__credentials",
         "simulator_agent",
