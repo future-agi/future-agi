@@ -171,7 +171,7 @@ class TestPostHogLoginIdentity:
 
             assert self.login(api_client, user).status_code == 200
             client.alias.assert_called_once_with(
-                previous_id=user.email, distinct_id=str(user.id)
+                previous_id=str(user.id), distinct_id=user.email
             )
             client.set.assert_called_once_with(
                 distinct_id=str(user.id),

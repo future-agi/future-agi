@@ -36,7 +36,7 @@ def test_tenant_login_completes_while_the_switch_is_on(
 
     assert "sso_token=" in response["Location"]
     tracker_client.alias.assert_called_once_with(
-        previous_id=saml_tenants.a1.email, distinct_id=str(saml_tenants.a1.id)
+        previous_id=str(saml_tenants.a1.id), distinct_id=saml_tenants.a1.email
     )
     tracker_client.set.assert_called_once()
     properties = tracker_client.set.call_args.kwargs["properties"]

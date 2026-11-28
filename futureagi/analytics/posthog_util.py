@@ -59,7 +59,7 @@ class PostHogTracker:
                 if user.email and cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT):
                     try:
                         self.client.alias(
-                            previous_id=user.email, distinct_id=distinct_id
+                            previous_id=distinct_id, distinct_id=user.email
                         )
                     except Exception:
                         cache.delete(alias_key)

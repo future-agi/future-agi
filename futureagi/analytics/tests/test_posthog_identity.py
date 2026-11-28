@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse
 from django.urls import resolve
+from posthog import Posthog
 
 from analytics.posthog_util import posthog_tracker
 from tfc.middleware.posthog_middleware import PostHogMiddleware
@@ -30,24 +31,28 @@ def user():
     )
 
 
-def test_profile_uses_the_app_user_id_and_aliases_email_once(client_spy, user):
-    posthog_tracker.identify_user(user)
+def test_profile_uses_the_app_user_id_and_aliases_email_once(user):
+    events = []
 
-    client_spy.set.assert_called_once_with(
-        distinct_id=str(user.id), properties={"email": user.email, "name": user.name}
-    )
-    client_spy.alias.assert_called_once_with(
-        previous_id=user.email, distinct_id=str(user.id)
-    )
+    def record(event):
+        events.append(event)
+        return event
 
-    client_spy.reset_mock()
-    user.name = "Updated"
-    posthog_tracker.identify_user(user)
+    sdk = Posthog("test", send=False, before_send=record)
+    with patch.object(posthog_tracker, "client", sdk):
+        assert posthog_tracker.identify_user(user)
+        user.name = "Updated"
+        assert posthog_tracker.identify_user(user)
 
-    client_spy.alias.assert_not_called()
-    client_spy.set.assert_called_once_with(
-        distinct_id=str(user.id), properties={"email": user.email, "name": "Updated"}
-    )
+    # The browser has already identified this UUID. It must be the original
+    # person on the wire, not the alias PostHog would try to merge into it.
+    assert [event["event"] for event in events] == ["$create_alias", "$set", "$set"]
+    alias, first, updated = events
+    assert alias["distinct_id"] == alias["properties"]["distinct_id"] == str(user.id)
+    assert alias["properties"]["alias"] == user.email
+    assert first["distinct_id"] == updated["distinct_id"] == str(user.id)
+    assert first["$set"] == {"email": user.email, "name": "Example"}
+    assert updated["$set"] == {"email": user.email, "name": "Updated"}
 
 
 def test_alias_failure_allows_retry_and_still_updates_profile(client_spy, user):

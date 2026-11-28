@@ -284,7 +284,7 @@ def test_oauth_login_identifies_the_account(identity_server, google_user, route)
         response = APIClient().get(reverse(route), {"code": CODE})
         assert "sso_token=" in response["Location"]
         tracker_client.alias.assert_called_once_with(
-            previous_id=google_user.email, distinct_id=str(google_user.id)
+            previous_id=str(google_user.id), distinct_id=google_user.email
         )
         tracker_client.set.assert_called_once()
         assert tracker_client.set.call_args.kwargs["distinct_id"] == str(google_user.id)
