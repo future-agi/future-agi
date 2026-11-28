@@ -1,7 +1,7 @@
 import uuid
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 
 from accounts.models import Organization
 from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
@@ -221,8 +221,12 @@ class AgentVersion(BaseModel):
         snake = schema.model_dump(exclude_none=True)
         return snake
 
+    @transaction.atomic
     def restore_from_snapshot(self):
         """Restore agent definition from this version's snapshot"""
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.agent_definition import provider_family
+
         if not self.configuration_snapshot:
             raise ValueError("No configuration snapshot available")
 
@@ -234,14 +238,20 @@ class AgentVersion(BaseModel):
             "workspace": "workspace_id",
         }
 
-        skip = {"id", "created_at", "updated_at", "deleted", "deleted_at"}
+        locked = AgentDefinition.no_workspace_objects.select_for_update(of=("self",))
+        agent = locked.get(pk=self.agent_definition_id)
+        restored_provider = self.configuration_snapshot.get("provider", agent.provider)
+        if provider_family(restored_provider) != provider_family(agent.provider):
+            agent.api_key = ""
+        skip = {"id", "created_at", "updated_at", "deleted", "deleted_at", "api_key"}
 
         for field, value in self.configuration_snapshot.items():
             attr = _FK_REMAP.get(field, field)
             if attr in skip:
                 continue
-            if hasattr(self.agent_definition, attr):
-                setattr(self.agent_definition, attr, value)
+            if hasattr(agent, attr):
+                setattr(agent, attr, value)
 
-        self.agent_definition.save()
-        return self.agent_definition
+        agent.save()
+        self.agent_definition = agent
+        return agent
