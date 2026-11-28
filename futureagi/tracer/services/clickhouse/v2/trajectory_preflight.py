@@ -47,6 +47,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import structlog
+
 from tracer.services.clickhouse.v2.schema_topology import (
     SchemaTopology,
     SchemaTopologyError,
@@ -55,6 +57,8 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TRAJECTORY_SPAN_COLUMNS,
     _exact_040_columns,
 )
+
+logger = structlog.get_logger(__name__)
 
 Execute = Callable[[str, dict], list]
 
@@ -162,7 +166,9 @@ def _guard(name: str, fn: Callable[[], Check]) -> Check:
     try:
         return fn()
     except Exception as exc:
-        # Any executor failure is reported as a failed check, never skipped.
+        # Boundary into ClickHouse: any executor failure is logged and
+        # reported as a failed check, never skipped.
+        logger.exception("trajectory_preflight_check_failed", check=name)
         return Check(
             name, False, {"error": type(exc).__name__, "message": str(exc)[:300]}
         )
@@ -416,10 +422,11 @@ def run_preflight(
             )
         )
     if topology is not None:
+        applied_topology: SchemaTopology = topology
         checks.append(
             _guard(
                 "only_040_pending",
-                lambda: check_pending(execute, database, topology, schema_dir),
+                lambda: check_pending(execute, database, applied_topology, schema_dir),
             )
         )
     checks.append(
@@ -450,7 +457,7 @@ def run_preflight(
 
     def snapshot() -> Check:
         nonlocal written
-        body = {
+        body: dict[str, Any] = {
             "version": SNAPSHOT_VERSION,
             "database": database,
             "cluster": cluster,

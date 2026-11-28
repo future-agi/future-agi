@@ -578,10 +578,8 @@ backend:
     probeCluster: ""
     # -- [FI_TRAJECTORY_GC_DELETES_ENABLED] let the daily trajectory_items GC delete (rollout step S7). Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed.
     gcDeletes: false
-    # -- [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report. Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off.
+    # -- [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report. Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`.
     canaryReportProjects: ""
-    # -- [FI_TRAJECTORY_CANARY_ALERT_WEBHOOK] Slack webhook for the canary report's alerts. Empty: the internal alerts channel (ERROR_LOGS_WEBHOOK), if set.
-    canaryAlertWebhook: ""
   service:
     # -- Service type of the API.
     type: ClusterIP

@@ -1408,11 +1408,7 @@
             "canaryReportProjects": {
               "type": "string",
               "pattern": "^[0-9A-Fa-f, -]*$",
-              "description": "[FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report. Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off."
-            },
-            "canaryAlertWebhook": {
-              "type": "string",
-              "description": "[FI_TRAJECTORY_CANARY_ALERT_WEBHOOK] Slack webhook for the canary report's alerts. Empty: the internal alerts channel (ERROR_LOGS_WEBHOOK), if set."
+              "description": "[FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report. Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
             }
           }
         },

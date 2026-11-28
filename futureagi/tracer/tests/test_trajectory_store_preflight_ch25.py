@@ -45,13 +45,15 @@ class Recorder:
 
 
 def _add_spans(native, n: int = 3) -> None:
+    """``n`` rows in one insert: one part, which no background merge can
+    fold into another before the postflight compares it."""
     project = str(uuid.uuid4())
-    for _ in range(n):  # one part per insert
-        native.execute(
-            "INSERT INTO spans (project_id, id, trace_id, name, start_time, created_at) "
-            "SELECT toUUID(%(p)s), %(id)s, %(id)s, 'span', now64(6, 'UTC'), now64(6, 'UTC')",
-            {"p": project, "id": uuid.uuid4().hex},
-        )
+    native.execute(
+        "INSERT INTO spans (project_id, id, trace_id, name, start_time, created_at) "
+        "SELECT toUUID(%(p)s), toString(number), toString(number), 'span', "
+        "now64(6, 'UTC'), now64(6, 'UTC') FROM numbers(%(n)s)",
+        {"p": project, "n": n},
+    )
 
 
 def _check(report, name):
@@ -75,7 +77,7 @@ def test_preflight_reports_040_only_pending_and_writes_snapshot(tmp_path):
         assert _check(report, "no_unfinished_spans_mutations").ok is True
         assert _check(report, "distributed_ddl_queue_empty").ok is None
         body = json.loads(snapshot.read_text())
-        assert body["database"] == db and len(body["parts"]) >= 3
+        assert body["database"] == db and len(body["parts"]) >= 1
         assert report.snapshot_path == str(snapshot)
 
         apply_schema_files(db, [FILE_040])

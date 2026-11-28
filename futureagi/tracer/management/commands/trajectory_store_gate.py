@@ -45,7 +45,7 @@ def _hosted_production() -> bool:
 def _operator() -> str:
     try:
         return getpass.getuser()
-    except Exception:  # no passwd entry in a distroless pod
+    except (KeyError, OSError):  # no passwd entry in a distroless pod
         return ""
 
 

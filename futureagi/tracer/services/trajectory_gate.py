@@ -32,6 +32,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 from typing import Any
 
+import structlog
+
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     DEFAULT_PROBE_ENDPOINT,
     ReadStateProbe,
@@ -46,6 +48,8 @@ from tracer.services.trajectory_seen_contract import (
     MAX_REUSE_AGE_CAP,
     legacy_seen_keys_present,
 )
+
+logger = structlog.get_logger(__name__)
 
 # Go: trajectory.DefaultGateKey.
 GATE_KEY = "fi:trajectory:dedup_allowed"
@@ -142,7 +146,9 @@ def _schema_refusals(probe: ReadStateProbe, cluster: str) -> tuple[list[str], di
     try:
         facts = probe_trajectory_schema(probe, cluster=cluster)
     except Exception as exc:
-        # The probe is the precondition; any executor failure refuses.
+        # Boundary into ClickHouse: the probe is the precondition, so any
+        # executor failure is logged and refuses (fails closed).
+        logger.exception("trajectory_gate_read_probe_failed", endpoint=probe.endpoint)
         return ["read_probe_failed"], {"read_probe_error": type(exc).__name__}
     detail = {
         "read_endpoint": probe.endpoint,

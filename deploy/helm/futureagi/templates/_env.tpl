@@ -33,7 +33,6 @@ listener (rendered only while dedup is on). */}}
 {{- $report := dig "canaryReportProjects" "" $store | toString | trim -}}
 {{- if and (not $report) (eq $mode "canary") }}{{ $report = dig "canaryProjects" "" $collector | toString | trim }}{{ end -}}
 {{- with $report }}{{ $_ := set $out "FI_TRAJECTORY_CANARY_PROJECTS" . }}{{ end -}}
-{{- with (dig "canaryAlertWebhook" "" $store | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK" . }}{{ end -}}
 {{- if ne $mode "off" -}}
 {{- $_ := set $out "FI_TRAJECTORY_COLLECTOR_HEALTHZ" (printf "%s.%s.svc:%d" (include "futureagi.trajectory.healthzService" $root) $root.Release.Namespace (include "futureagi.collector.adminPort" $root | int)) -}}
 {{- end -}}

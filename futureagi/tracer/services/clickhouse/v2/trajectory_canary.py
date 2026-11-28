@@ -20,15 +20,19 @@ ClickHouse (SELECT only, ``readonly=2``):
 Collectors (``FI_TRAJECTORY_COLLECTOR_HEALTHZ``: ``host:port`` entries; each
 host is resolved to every address, so a headless Service names every pod):
 the ``/healthz`` trajectory section of each pod: inline fallback rate, seen
-Redis error rate, Go memory against GOMEMLIMIT, dead-letter bytes, gate
-state. Counters are cumulative per process; with the previous scrape of the
+Redis error rate, seen-store commits skipped over its Redis budget, Go memory
+against GOMEMLIMIT, dead-letter bytes, gate state. Counters are cumulative per process; with the previous scrape of the
 same pod and process start the rates cover the interval between them,
 otherwise the process lifetime (``basis`` says which).
+
+Redis: ``INFO memory`` of the collectors' Redis (which also holds billing
+streams and quota counters): used against ``maxmemory`` and the policy.
 
 Billing (Postgres, EE usage log; per organisation, because usage events carry
 no project id): stored and raw bytes of the canary organisations' dedup
 events, any event that stores more than it received, dedup billing for an
-organisation outside the canary, and events-billed counts against the 7-day
+organisation outside the canary (while every collector runs in canary
+mode), and events-billed counts against the 7-day
 hourly mean (informational: hourly traffic varies far more than 0.5%).
 
 An alert is raised for each threshold crossed; a section that cannot be read
@@ -82,6 +86,7 @@ MAX_HYDRATION_ERROR_RATE = 0.001
 MAX_INLINE_FALLBACK_RATE = 0.01
 MAX_SEEN_REDIS_ERROR_RATE = 0.01
 MAX_MEMORY_FRACTION = 0.85
+MAX_REDIS_MEMORY_FRACTION = 0.85
 MAX_REPLICA_DELAY_S = int(FRESH_MISSING_WINDOW.total_seconds())
 
 ALERT_RESPONSE = "python manage.py trajectory_store_gate --close"
@@ -378,6 +383,7 @@ def hydration_queries(
         "countIf(type IN ('ExceptionBeforeStart', 'ExceptionWhileProcessing')), "
         "quantileIf(0.95)(query_duration_ms, type = 'QueryFinish') "
         f"FROM {source} WHERE log_comment = %(comment)s "
+        "AND current_database = currentDatabase() "
         "AND event_date >= toDate(toDateTime(intDiv(%(since)s, 1000000), 'UTC')) "
         "AND event_time >= toDateTime(intDiv(%(since)s, 1000000), 'UTC')",
         {"comment": ITEMS_QUERY_LOG_COMMENT, "since": since_us, "cluster": cluster},
@@ -390,6 +396,20 @@ def hydration_queries(
         "errors": int(failed),
         "error_rate": (int(failed) / total) if total else 0.0,
         "p95_ms": 0.0 if math.isnan(p95_value) else round(p95_value, 1),
+    }
+
+
+def seen_redis_memory(info: dict[str, Any]) -> dict[str, Any]:
+    """``INFO memory`` of the Redis the seen store shares with billing
+    streams and quota counters."""
+    used = int(info.get("used_memory") or 0)
+    limit = int(info.get("maxmemory") or 0)
+    return {
+        "used_memory": used,
+        "maxmemory": limit,
+        "maxmemory_policy": str(info.get("maxmemory_policy") or ""),
+        # None: no maxmemory, so nothing is evicted and nothing is refused.
+        "fraction": round(used / limit, 4) if limit else None,
     }
 
 
@@ -429,10 +449,11 @@ def fetch_healthz(address: str, port: int) -> dict[str, Any]:
     request = urllib.request.Request(f"http://{host}:{port}/healthz", method="GET")
     try:
         with urllib.request.urlopen(request, timeout=HEALTHZ_TIMEOUT_S) as response:  # noqa: S310
-            return json.loads(response.read())
+            body: dict[str, Any] = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         # /healthz answers 503 with the same body while writes fail.
-        return json.loads(exc.read())
+        body = json.loads(exc.read())
+    return body
 
 
 def _rate(num: float, den: float) -> float:
@@ -453,6 +474,7 @@ def collector_pod(
         "inline": int(sum((stats.get("inline_fallback_spans") or {}).values())),
         "redis_ops": int(seen.get("redis_ops") or 0),
         "redis_errors": int(seen.get("redis_errors") or 0),
+        "budget_skips": int(seen.get("budget_skips") or 0),
     }
     start = int(section.get("process_start_unix") or 0)
     basis = "lifetime"
@@ -478,6 +500,9 @@ def collector_pod(
         "memory_fraction": round(_rate(memory, limit), 4) if limit else None,
         "dead_letter_bytes": int(section.get("dead_letter_bytes") or 0),
         "items_insert_failures": int(stats.get("items_insert_failures") or 0),
+        # Seen-store commits skipped because Redis was over the store's
+        # memory budget: no cross-pod reuse for those items.
+        "seen_budget_skips": delta["budget_skips"],
     }
     return row, {"process_start_unix": start, "counters": counters}
 
@@ -495,8 +520,9 @@ def collectors(
         key = f"{address}:{port}"
         try:
             body = fetch(address, port)
-        except Exception as exc:
-            # One unreachable pod is reported, not hidden.
+        except (OSError, ValueError) as exc:
+            # One unreachable pod (connection, timeout, a body that is not
+            # JSON) is reported, not hidden.
             errors.append(f"{key}: {type(exc).__name__}")
             continue
         row, keep = collector_pod(key, body, (previous or {}).get(key))
@@ -590,8 +616,9 @@ def _section(report: CanaryReport, name: str, fn: Callable[[], Any]) -> Any:
     try:
         value = fn()
     except Exception as exc:
-        # A section that cannot be read is reported and alerts; it is never
-        # read as zero.
+        # Boundary into ClickHouse, Redis and Postgres: a section that cannot
+        # be read is logged, reported and alerts; it is never read as zero.
+        logger.exception("trajectory_canary_section_unavailable", section=name)
         report.sections[name] = {"status": "unavailable", "error": type(exc).__name__}
         report.alerts.append(
             Alert("section_unavailable", {"section": name, "error": type(exc).__name__})
@@ -613,8 +640,10 @@ def build_report(
     kill_switch: bool = False,
     include_billing: bool = True,
     fetch: Callable[[str, int], dict[str, Any]] = fetch_healthz,
+    redis_info: Callable[[], dict[str, Any]] | None = None,
 ) -> tuple[CanaryReport, dict[str, Any]]:
-    """The report and the collector state to keep for the next run."""
+    """The report and the collector state to keep for the next run.
+    ``redis_info`` returns ``INFO memory`` of the collectors' Redis."""
     report = CanaryReport(window_s=int(window.total_seconds()), projects=list(projects))
     now_us = _section(report, "server_time", lambda: {"now_us": server_now_us(execute)})
     if now_us is None:
@@ -653,6 +682,8 @@ def build_report(
                 execute, project, since_us=since_us, until_us=until_us
             )
         except Exception as exc:
+            # Boundary into ClickHouse: reported and alerting, never zero.
+            logger.exception("trajectory_canary_section_unavailable", section="project")
             row = {"status": "unavailable", "error": type(exc).__name__}
             report.alerts.append(
                 Alert("section_unavailable", {"section": "project", "project": project})
@@ -764,6 +795,13 @@ def build_report(
                             {"pod": pod["pod"], "fraction": pod["memory_fraction"]},
                         )
                     )
+                if pod["seen_budget_skips"]:
+                    report.alerts.append(
+                        Alert(
+                            "seen_store_over_budget",
+                            {"pod": pod["pod"], "skips": pod["seen_budget_skips"]},
+                        )
+                    )
                 if pod["dead_letter_bytes"]:
                     report.alerts.append(
                         Alert(
@@ -772,6 +810,40 @@ def build_report(
                         )
                     )
 
+    if redis_info is None:
+        report.sections["seen_redis_memory"] = {
+            "status": "unavailable",
+            "error": "no Redis client",
+        }
+        report.alerts.append(
+            Alert("section_unavailable", {"section": "seen_redis_memory"})
+        )
+    else:
+        memory = _section(
+            report, "seen_redis_memory", lambda: seen_redis_memory(redis_info())
+        )
+        if (
+            memory
+            and memory["fraction"] is not None
+            and memory["fraction"] > MAX_REDIS_MEMORY_FRACTION
+        ):
+            report.alerts.append(
+                Alert(
+                    "seen_redis_memory",
+                    {
+                        "fraction": memory["fraction"],
+                        "policy": memory["maxmemory_policy"],
+                    },
+                )
+            )
+
+    # Dedup billing outside the canary projects' organisations is a fault
+    # only while every collector runs in canary mode.
+    scraped = report.sections.get("collectors") or {}
+    modes = {
+        p.get("mode") for p in scraped.get("pods") or () if p.get("status") == "ok"
+    }
+    canary_only = modes == {"canary"}
     if include_billing:
         since = datetime.fromtimestamp(since_us / 1_000_000, tz=UTC)
         bill = _section(report, "billing", lambda: billing(projects, since=since))
@@ -783,7 +855,7 @@ def build_report(
                         {"events": bill["events_storing_more_than_raw"]},
                     )
                 )
-            if bill["dedup_billing_outside_canary"]:
+            if bill["dedup_billing_outside_canary"] and canary_only:
                 report.alerts.append(
                     Alert(
                         "dedup_billing_outside_canary",
@@ -819,22 +891,27 @@ def configured_cluster() -> str:
 
 
 def _load_state(client) -> dict[str, Any] | None:
+    from redis.exceptions import RedisError
+
     try:
         raw = client.get(COLLECTOR_STATE_KEY)
-        return json.loads(raw) if raw else None
-    except Exception:
+        state: dict[str, Any] | None = json.loads(raw) if raw else None
+    except (RedisError, OSError, ValueError, TypeError):
         # No previous scrape: rates fall back to the process lifetime.
         return None
+    return state if isinstance(state, dict) else None
 
 
 def _store_state(client, state: dict[str, Any]) -> None:
+    from redis.exceptions import RedisError
+
     try:
         client.set(
             COLLECTOR_STATE_KEY,
             json.dumps(state, sort_keys=True),
             ex=int(COLLECTOR_STATE_TTL.total_seconds()),
         )
-    except Exception:
+    except (RedisError, OSError):
         logger.warning("trajectory_canary_state_not_saved")
 
 
@@ -859,24 +936,28 @@ def run(
         if healthz is not None
         else getattr(settings, "FI_TRAJECTORY_COLLECTOR_HEALTHZ", "")
     )
-    redis_client = open_seen_redis() if keep_state else None
-    execute, close = open_readonly_executor()
+    redis_client = open_seen_redis()
     try:
-        report, state = build_report(
-            execute=execute,
-            projects=projects,
-            window=window,
-            sample=sample,
-            cluster=configured_cluster() if cluster is None else cluster,
-            healthz_targets=targets,
-            previous_collectors=_load_state(redis_client) if redis_client else None,
-            kill_switch=bool(getattr(settings, "FI_TRAJECTORY_HYDRATION_KILL", False)),
-        )
-    finally:
-        close()
-    if redis_client is not None:
-        if state:
+        execute, close = open_readonly_executor()
+        try:
+            report, state = build_report(
+                execute=execute,
+                projects=projects,
+                window=window,
+                sample=sample,
+                cluster=configured_cluster() if cluster is None else cluster,
+                healthz_targets=targets,
+                previous_collectors=_load_state(redis_client) if keep_state else None,
+                redis_info=lambda: redis_client.info("memory"),
+                kill_switch=bool(
+                    getattr(settings, "FI_TRAJECTORY_HYDRATION_KILL", False)
+                ),
+            )
+        finally:
+            close()
+        if keep_state and state:
             _store_state(redis_client, state)
+    finally:
         redis_client.close()
     if alerts:
         route_alerts(
@@ -938,10 +1019,9 @@ def route_alerts(report: CanaryReport, *, webhook: str = "") -> bool:
             from slack_sdk.webhook import WebhookClient
 
             WebhookClient(webhook, timeout=10).send(text=text)
-        except Exception as exc:
-            logger.error(
-                "trajectory_canary_alert_post_failed", error=type(exc).__name__
-            )
+        except Exception:
+            # Boundary into Slack: the alerts are already logged above.
+            logger.exception("trajectory_canary_alert_post_failed")
     else:
         from analytics.utils import mixpanel_slack_notfy
 

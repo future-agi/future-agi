@@ -1811,7 +1811,7 @@ default renders and behaves as before. The enable steps are in
     keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]
     default = "empty"
     setups = ["H"]
-    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. Helm: `backend.trajectoryStore.canaryAlertWebhook`."
+    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. It is a secret: in Helm put it in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
 
   [[part.section]]
   heading = "Databases and storage"

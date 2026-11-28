@@ -69,7 +69,10 @@ def _retimed(rows: list[dict], at: datetime) -> list[dict]:
 def _insert(http, table: str, rows: list[dict]) -> None:
     http.raw_insert(
         table,
-        insert_block="\n".join(json.dumps(r) for r in rows).encode(),
+        # ensure_ascii=False: the hydrator checks the exact stored bytes.
+        insert_block="\n".join(
+            json.dumps(r, ensure_ascii=False) for r in rows
+        ).encode(),
         fmt="JSONEachRow",
     )
 
@@ -110,6 +113,14 @@ def _clean_healthz(_address, _port):
     }
 
 
+def _redis_info():
+    return {
+        "used_memory": 10 << 20,
+        "maxmemory": 384 << 20,
+        "maxmemory_policy": "volatile-lru",
+    }
+
+
 def _build(execute, project):
     return canary.build_report(
         execute=execute,
@@ -117,6 +128,7 @@ def _build(execute, project):
         healthz_targets=[("127.0.0.1", 9464)],
         fetch=_clean_healthz,
         include_billing=False,
+        redis_info=_redis_info,
     )[0]
 
 
@@ -398,3 +410,60 @@ def test_alerts_are_routed_with_the_stop_button():
     with patch("analytics.utils.mixpanel_slack_notfy") as notify:
         assert canary.route_alerts(report)
     notify.assert_called_once()
+
+
+def test_redis_memory_and_canary_only_billing_alerts():
+    """Redis over 85% of maxmemory alerts. Dedup billing for an organisation
+    outside the canary alerts only while every collector is in canary mode
+    (with dedup on everywhere it is expected)."""
+    bill = {
+        "status": "ok",
+        "events_storing_more_than_raw": 0,
+        "dedup_billing_outside_canary": ["org-x"],
+        "tracing_events_with_dedup_properties": 0,
+    }
+
+    def healthz(mode):
+        def fetch(_address, _port):
+            body = _clean_healthz(_address, _port)
+            body["trajectory"]["stats"]["mode"] = mode
+            return body
+
+        return fetch
+
+    def report_for(mode, info):
+        with patch.object(canary, "billing", lambda projects, since: bill):
+            return canary.build_report(
+                execute=MagicMock(side_effect=_empty_ch),
+                projects=[],
+                healthz_targets=[("127.0.0.1", 9464)],
+                fetch=healthz(mode),
+                redis_info=lambda: info,
+            )[0]
+
+    full = {"used_memory": 90, "maxmemory": 100, "maxmemory_policy": "volatile-lru"}
+    report = report_for("canary", full)
+    codes = {a.code for a in report.alerts}
+    assert {"seen_redis_memory", "dedup_billing_outside_canary"} <= codes
+    assert report.sections["seen_redis_memory"]["maxmemory_policy"] == "volatile-lru"
+    report = report_for("on", {"used_memory": 90, "maxmemory": 0})
+    codes = {a.code for a in report.alerts}
+    assert "dedup_billing_outside_canary" not in codes
+    assert "seen_redis_memory" not in codes  # no maxmemory: nothing refused
+    assert report.sections["seen_redis_memory"]["fraction"] is None
+
+
+def test_seen_store_budget_skips_alert(healthz_server):
+    _Healthz.status = 200
+    body = _section(1000, 0, 1000, 0)
+    body["trajectory"]["stats"]["seen"]["budget_skips"] = 7
+    _Healthz.body = body
+    report, _ = canary.build_report(
+        execute=MagicMock(side_effect=_empty_ch),
+        projects=[],
+        healthz_targets=[("127.0.0.1", healthz_server.server_address[1])],
+        include_billing=False,
+        redis_info=_redis_info,
+    )
+    (alert,) = [a for a in report.alerts if a.code == "seen_store_over_budget"]
+    assert alert.detail["skips"] == 7

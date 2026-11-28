@@ -396,7 +396,7 @@ The settings, all off by default (Helm values in brackets):
 | `FI_TRAJECTORY_GC_DELETES_ENABLED` (`backend.trajectoryStore.gcDeletes`) | workers (GC) | off |
 | `FI_TRAJECTORY_CANARY_PROJECTS` (`backend.trajectoryStore.canaryReportProjects`) | workers (report) | empty: report off |
 | `FI_TRAJECTORY_COLLECTOR_HEALTHZ` (set by Helm with dedup on) | workers (report) | empty |
-| `FI_TRAJECTORY_CANARY_ALERT_WEBHOOK` (`backend.trajectoryStore.canaryAlertWebhook`) | workers (report) | empty: `ERROR_LOGS_WEBHOOK` |
+| `FI_TRAJECTORY_CANARY_ALERT_WEBHOOK` (a secret: `secrets.extra`) | workers (report) | empty: `ERROR_LOGS_WEBHOOK` |
 
 The chart refuses to render dedup on with `readMode: false`, `canary` without
 projects, and `billDedupedBytes: true` with dedup off. Keep every
