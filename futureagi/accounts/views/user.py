@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 
 import structlog
+from django.conf import settings as django_settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.db.models import Q
@@ -81,6 +82,17 @@ def _check_unknown_account_password(password):
     check_password(password, _placeholder_login_hash())
 
 
+def _local_host_request(request):
+    """A request to a local install (Host contains "localhost").
+
+    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
+    header cannot turn reCAPTCHA off there.
+    """
+    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
+        return False
+    return "localhost" in request.get_host()
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -124,10 +136,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            is_special_email = "futureagi" in email or "oodles" in email
-
-            if not (is_localhost or is_special_email):
+            if not _local_host_request(request):
                 if not verify_recaptcha(recaptcha_token):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
@@ -139,9 +148,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 else:
                     logger.debug("recaptcha verification passed")
             else:
-                logger.debug(
-                    "recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("login_recaptcha_skipped", reason="local_host")
 
             try:
                 # Query without an is_active filter: a deactivated account is
@@ -464,8 +471,8 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            # Only allow localhost_bypass in DEBUG mode (security fix)
+            is_localhost = _local_host_request(request)
+            # Only allow localhost_bypass in DEBUG mode
             localhost_bypass = (
                 validated_data.get("localhost_bypass", False) and settings.DEBUG
             )
@@ -477,9 +484,7 @@ class CustomTokenRefreshView(APIView):
                 else:
                     logger.debug("Refresh recaptcha verification passed")
             else:
-                logger.debug(
-                    "Refresh recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("refresh_recaptcha_skipped", reason="local_host")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
