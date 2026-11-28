@@ -527,6 +527,29 @@ class TestCallLogCredentials:
         )
         _assert_log_download(call_execution, expected)
 
+    def test_migrated_owner_in_other_workspace_is_not_decrypted(
+        self, call_execution, log_version, workspace
+    ):
+        agent = log_version.agent_definition
+        owner = _log_version(agent, "vapi")
+        owner.workspace = Workspace.objects.create(
+            name="Other workspace",
+            organization=workspace.organization,
+            created_by=workspace.created_by,
+        )
+        owner.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=owner,
+            provider_type="vapi",
+            api_key="migrated",
+        )
+        with patch.object(
+            ProviderCredentials, "get_api_key", return_value=""
+        ) as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
+
 
 @requires_ee_voice
 def test_temporal_worker_imports_call_log_activity_module():

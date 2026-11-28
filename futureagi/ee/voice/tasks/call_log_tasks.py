@@ -82,7 +82,8 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
     agent = version.agent_definition
     if agent.deleted or execution.agent_definition_id not in (None, agent.pk):
         return None
-    if not _pin_in_run_scope(version, execution.run_test):
+    run = execution.run_test
+    if not _pin_in_run_scope(version, run):
         return None
     snapshot = version.configuration_snapshot
     vapi = ProviderCredentials.ProviderType.VAPI
@@ -118,6 +119,7 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
                 or owner.agent_definition_id != agent.pk
                 or not isinstance(owner_snapshot, dict)
                 or owner_snapshot.get("provider") != vapi
+                or (owner.pk != version.pk and not _pin_in_run_scope(owner, run))
             ):
                 return None
         if row.api_key:
