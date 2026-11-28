@@ -875,6 +875,8 @@ class TestSwitchWorkspaceAPIView:
         [
             (Level.ADMIN, OrganizationRoles.MEMBER, True),
             (Level.MEMBER, OrganizationRoles.ADMIN, False),
+            (None, OrganizationRoles.WORKSPACE_ADMIN, False),
+            (None, OrganizationRoles.ADMIN, True),
         ],
     )
     def test_list_and_switch_use_org_level(
@@ -904,6 +906,9 @@ class TestSwitchWorkspaceAPIView:
             assert result["user_role"] == OrganizationRoles.WORKSPACE_ADMIN
         else:
             assert switch.status_code == status.HTTP_403_FORBIDDEN
+
+        member_user.refresh_from_db()
+        assert (member_user.config.get("defaultWorkspaceId") == target_id) == allowed
 
     def test_switch_workspace_member_no_global_access(
         self, member_client, second_workspace
