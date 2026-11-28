@@ -1368,6 +1368,11 @@ class ControlTest(Workspace):
         bootstrap = (ROOT / "deploy/standalone/bin/bootstrap.py").read_text()
         self.assertIn('os.environ["NO_STARTUP_DB_MUTATIONS"] = "false"', bootstrap)
         self.assertIn('os.environ["SERVICE_TYPE"] = "bootstrap"', bootstrap)
+        # The standalone run above left its record in OUT: refused, and said.
+        result = self.control(E2E_STACK="distributed")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("The folder for a new record is not empty", result.stdout)
+        shutil.rmtree(self.out)
         result = self.control(E2E_STACK="error-feed")
         self.assertNotIn(result.returncode, (0, 3), result.stdout)
         self.assertIn("No scratch migrate is defined", result.stdout)
