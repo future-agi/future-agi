@@ -1487,8 +1487,8 @@ class TestGenericJobReadOfAVerifyRun:
 
 
 PER_CASE_ROUTES = [
-    "conversation/history/?kind=messages",
-    "conversation/history/?kind=events",
+    "conversation/history/?kind=messages&before=1000",
+    "conversation/history/?kind=events&before=1000",
     "scenarios/",
     "scenarios/coverage/",
 ]
@@ -1551,7 +1551,7 @@ class TestPerCaseReadsOfAVerifyRun:
             api_client,
             keys.user,
             "get",
-            f"{JOBS}/{run.id}/conversation/history/?kind=messages",
+            f"{JOBS}/{run.id}/conversation/history/?kind=messages&before=1000",
         )
 
         assert read.status_code == 200, read.content
