@@ -1,0 +1,385 @@
+"""Voice binding selection and transactional writes through the public edit surfaces."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from django.db import DatabaseError, connection, connections
+from django.test.utils import CaptureQueriesContext
+from rest_framework.test import APIClient
+
+from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup
+from simulate.models.agent_definition import ProviderCredentials
+# Assert the public write behavior on the base as well as the new code: the
+# failing-first endpoint cases must collect without importing the new resolver.
+MARKER = "_voice_binding"
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def agent(organization, workspace):
+    return AgentDefinition.objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="vapi",
+        agent_type="voice",
+        agent_name="Dispatch test",
+        description="Initial settings",
+        contact_number="+12025550123",
+        inbound=True,
+    )
+
+
+@pytest.fixture
+def version(agent):
+    return agent.create_version("Initial", "First version", status="active")
+
+
+def resolve(agent, **overrides):
+    from simulate.services.voice_binding import resolve_voice_binding
+
+    return resolve_voice_binding(
+        **{
+            "organization_id": agent.organization_id,
+            "workspace": agent.workspace,
+            "definition_id": agent.pk,
+            "expected_provider": "vapi",
+            "purpose": "import",
+            **overrides,
+        }
+    )
+
+
+def edit(client, agent, **values):
+    return client.put(f"/simulate/agent-definitions/{agent.pk}/edit/", values, format="json")
+
+
+def create_version(client, agent, **values):
+    return client.post(f"/simulate/agent-definitions/{agent.pk}/versions/create/", values, format="json")
+
+
+def fresh(client, agent):
+    assert edit(client, agent, provider="vapi", assistant_id="assistant-a", api_key="first-example-value").status_code == 200
+
+
+def assert_marker(version, provider, target):
+    version.refresh_from_db()
+    row = version.credentials
+    m = version.configuration_snapshot[MARKER]
+    assert (m["version"], m["row"]) == (str(version.pk), str(row.pk))
+    assert (m["provider"], m["target"]) == (provider, target)
+    assert (row.agent_name or version.configuration_snapshot.get("assistant_id") if provider == "livekit" else row.assistant_id) == target
+    return m
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, method):
+    from simulate.services.voice_binding import Reason, Refused
+
+    fresh(auth_client, agent)
+    before = assert_marker(version, "vapi", "assistant-a")
+    url = (
+        f"/simulate/agent-definitions/{agent.id}/edit/" if method == "put"
+        else f"/simulate/api/agent-definition-operations/{agent.id}/"
+    )
+    send = getattr(auth_client, method)
+    assert send(url, {"api_key": "rotated-example-key"}, format="json").status_code == 200
+    after = assert_marker(version, "vapi", "assistant-a")
+    assert after["row"] == before["row"]
+    assert after["revision"] != before["revision"]
+    assert version.credentials.get_api_key() == "rotated-example-key"
+    assert send(url, {"assistant_id": ""}, format="json").status_code == 200
+    assert_marker(version, "vapi", "")
+    agent.refresh_from_db()
+    assert not agent.assistant_id
+    assert resolve(agent) == Refused(Reason.TARGET)
+
+
+@pytest.mark.parametrize("values", [{"provider": "bland"}, {"assistant_id": "b"}, {"api_key": "nope...xxxx"}])
+def test_refuses_before_any_save(auth_client, agent, version, values):
+    fresh(auth_client, agent)
+    before = assert_marker(version, "vapi", "assistant-a")
+    with CaptureQueriesContext(connection) as queries:
+        response = edit(auth_client, agent, description="must not persist", **values)
+    assert response.status_code == 400
+    assert not any(q["sql"].lstrip().startswith(('UPDATE "simulate_', 'INSERT INTO "simulate_')) for q in queries)
+    assert assert_marker(version, "vapi", "assistant-a") == before
+    agent.refresh_from_db()
+    assert agent.description == "Initial settings"
+
+
+@pytest.mark.parametrize("values", [{MARKER: {}}, {"configuration_snapshot": {MARKER: {}}}])
+def test_marker_is_not_client_input(auth_client, agent, version, values):
+    assert edit(auth_client, agent, **values).status_code == 400
+    assert create_version(auth_client, agent, **values).status_code == 400
+    response = auth_client.patch(f"/simulate/api/agent-definition-operations/{agent.id}/", values, format="json")
+    assert response.status_code == 400
+    version.refresh_from_db()
+    assert MARKER not in version.configuration_snapshot
+
+
+def test_version_copy_activate_restore_and_projection(auth_client, agent, version):
+    fresh(auth_client, agent)
+    original = assert_marker(version, "vapi", "assistant-a")
+    result = create_version(auth_client, agent)
+    assert result.status_code == 201
+    assert MARKER not in result.json()["version"]["configuration_snapshot"]
+    clone = agent.active_version
+    assert clone.pk != version.pk
+    assert assert_marker(clone, "vapi", "assistant-a")["row"] != original["row"]
+    assert clone.credentials.get_api_key() == version.credentials.get_api_key()
+    result = create_version(auth_client, agent, source_version_id=str(version.id), provider="bland", api_key="bland-example-key", assistant_id="pathway")
+    assert result.status_code == 201
+    bland = agent.active_version
+    assert_marker(bland, "bland", "pathway")
+    root = f"/simulate/agent-definitions/{agent.id}/versions/{version.id}/"
+    assert auth_client.post(root + "restore/", {}, format="json").status_code == 200
+    agent.refresh_from_db()
+    assert not agent.api_key
+    assert agent.provider == "vapi"
+    assert agent.active_version.pk == bland.pk
+    assert auth_client.post(root + "activate/", {}, format="json").status_code == 200
+    assert agent.active_version.pk == version.pk
+    assert assert_marker(version, "vapi", "assistant-a") == original
+    assert_marker(bland, "bland", "pathway")
+
+
+def test_lock_and_row_rollback_on_snapshot_failure(auth_client, agent, version, monkeypatch):
+    fresh(auth_client, agent)
+    before = assert_marker(version, "vapi", "assistant-a")
+    original = AgentVersion.save
+
+    def fail_snapshot(self, *args, **kwargs):
+        if "configuration_snapshot" in (kwargs.get("update_fields") or ()):
+            raise DatabaseError("snapshot not saved")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgentVersion, "save", fail_snapshot)
+    assert edit(auth_client, agent, api_key="other-example-key").status_code == 500
+    assert assert_marker(version, "vapi", "assistant-a") == before
+    assert version.credentials.get_api_key() == "first-example-value"
+
+
+def test_stale_livekit_rotation_and_child_fallback_dispatch(auth_client, agent, version):
+    from simulate.services.voice_binding import Bound, Reason, Refused
+
+    agent.provider = "livekit"
+    agent.assistant_id = "dispatch-not-display-name"
+    agent.save(update_fields=["provider", "assistant_id"])
+    version.configuration_snapshot["assistant_id"] = "dispatch-not-display-name"
+    version.save(update_fields=["configuration_snapshot"])
+    ProviderCredentials.objects.create(
+        agent_version=version, provider_type="livekit", server_url="wss://room.example",
+        api_key="initial-example-key", api_secret="initial-example-secret",
+    )
+    assert resolve(agent, expected_provider="livekit") == Refused(Reason.AMBIGUOUS)
+    assert edit(auth_client, agent, livekit_api_key="rotated-example-key").status_code == 200
+    assert_marker(version, "livekit", "dispatch-not-display-name")
+    assert version.credentials.get_api_secret() == "initial-example-secret"
+    assert version.credentials.server_url == "wss://room.example"
+    for url in ("", "wss://different.example"):
+        assert edit(auth_client, agent, livekit_url=url).status_code == 400
+    result = create_version(auth_client, agent, provider="livekit_bridge", livekit_api_key="child-example-key")
+    assert result.status_code == 201
+    child = agent.active_version
+    assert_marker(child, "livekit", "dispatch-not-display-name")
+    assert child.credentials.assistant_id == ""
+    assert child.credentials.get_api_secret() == "initial-example-secret"
+    bound = resolve(agent, expected_provider="livekit_bridge", selection=child.pk, purpose="hosted")
+    assert isinstance(bound, Bound)
+    assert (bound.target, bound.server) == ("dispatch-not-display-name", "wss://room.example")
+
+
+@pytest.mark.parametrize("selection", [None, "not-a-uuid", uuid4()])
+def test_only_omission_defaults(agent, version, selection):
+    from simulate.services.voice_binding import Reason, Refused
+
+    assert resolve(agent, selection=selection) == Refused(Reason.SOURCE)
+    assert resolve(agent, purpose="call_logs") == Refused(Reason.SOURCE)
+    assert resolve(agent) == Refused(Reason.KEY)
+
+
+def test_wrong_scope_and_both_owner_links_checked_before_decrypt(agent, version, monkeypatch):
+    from simulate.services.voice_binding import Reason, Refused
+
+    other = AgentDefinition.objects.get(pk=agent.pk)
+    other.id = uuid4()
+    other.save(force_insert=True)
+    row = ProviderCredentials.objects.create(agent_version=version, agent_definition=other, provider_type="retell", api_key="test-key")
+    monkeypatch.setattr(ProviderCredentials, "get_api_key", lambda self: pytest.fail("unexpected decryption"))
+    assert resolve(agent, organization_id=uuid4()) == Refused(Reason.OWNER)
+    assert resolve(agent, workspace=None) == Refused(Reason.OWNER)
+    assert resolve(other, selection=version.id) == Refused(Reason.SOURCE)
+    assert resolve(agent) == Refused(Reason.OWNER)
+    row.delete()
+    assert resolve(agent) == Refused(Reason.SOURCE)
+    version.delete()
+    assert resolve(agent, selection=version.id) == Refused(Reason.SOURCE)
+
+
+@pytest.mark.parametrize("case", ["shared", "definition", "sibling", "empty", "unknown", "conflict"])
+def test_ambiguous_history_is_never_a_pair(agent, version, case):
+    from simulate.services.voice_binding import Reason, Refused
+
+    if case in {"empty", "definition"}:
+        agent.api_key = "definition-example"
+        agent.save()
+    if case != "definition":
+        owner = agent.create_version("Archived", "Second") if case == "sibling" else version
+        ProviderCredentials.objects.create(
+            agent_definition=agent, agent_version=owner,
+            provider_type="retell" if case in {"unknown", "conflict"} else "vapi",
+            assistant_id="row-target", api_key="" if case == "empty" else "row-example-key",
+        )
+    if case in {"unknown", "conflict"}:
+        version.configuration_snapshot.update(provider="" if case == "unknown" else "retell", assistant_id="other-target")
+        version.save(update_fields=["configuration_snapshot"])
+    assert resolve(agent) == Refused(Reason.AMBIGUOUS)
+
+
+def test_redaction_mask_target_and_revision(auth_client, agent, version):
+    from simulate.services.voice_binding import Bound, Reason, Refused
+
+    fresh(auth_client, agent)
+    bound = resolve(agent)
+    assert isinstance(bound, Bound) and bound.source == "version"
+    assert bound.api_key not in repr(bound)
+    shown = resolve(agent, purpose="display")
+    assert isinstance(shown, Bound) and shown.api_key == "firs...alue"
+    assert resolve(agent, expected_target="b") == Refused(Reason.MOVED)
+    assert resolve(agent, expected_provider="bland") == Refused(Reason.MOVED)
+    assert resolve(agent, masked_key="aaaa...bbbb") == Refused(Reason.MASK)
+    version.refresh_from_db()
+    row = version.credentials
+    row.save()
+    assert resolve(agent) == Refused(Reason.AMBIGUOUS)
+
+
+def test_proven_unowned_row_and_unreadable_owned_row(agent, version):
+    from simulate.services.voice_binding import Bound, Reason, Refused
+
+    version.configuration_snapshot.update(provider="retell", assistant_id="retell-a")
+    version.save(update_fields=["configuration_snapshot"])
+    ProviderCredentials.objects.create(agent_definition=agent, provider_type="retell", api_key="legacy-example", assistant_id="retell-a")
+    result = resolve(agent, expected_provider="retell")
+    assert isinstance(result, Bound) and result.source == "legacy"
+    ProviderCredentials.objects.create(agent_version=version, provider_type="retell", api_key="enc::unreadable", assistant_id="retell-a")
+    assert resolve(agent, expected_provider="retell") == Refused(Reason.UNREADABLE)
+
+
+def test_keyless_platform_and_source_are_not_authenticated(agent, version):
+    from simulate.services.voice_binding import Keyless
+
+    for purpose in ("sip", "platform_egress"):
+        assert resolve(agent, selection=version.pk, purpose=purpose) == Keyless()
+    AgentVersionSetup.objects.create(agent_version=version, agent_kind="source", status="stored")
+    assert resolve(agent) == Keyless()
+
+
+def test_incomplete_livekit_pair_does_not_fall_back(agent, version):
+    from simulate.services.voice_binding import Reason, Refused
+
+    version.configuration_snapshot.update(provider="livekit", assistant_id="dispatch", livekit_url="")
+    version.save(update_fields=["configuration_snapshot"])
+    ProviderCredentials.objects.create(agent_version=version, provider_type="livekit", api_key="example-key")
+    assert resolve(agent, expected_provider="livekit") == Refused(Reason.KEY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_create_edit_activate_restore(auth_client, agent, version, user, workspace):
+    from simulate.services.voice_binding import Bound
+
+    # Each request has its own database connection. The four operations can win
+    # in any order, but neither a mixed row/snapshot nor two active versions can.
+    fresh(auth_client, agent)
+    assert create_version(auth_client, agent).status_code == 201
+    start = Barrier(4, timeout=15)
+    versions = f"/simulate/agent-definitions/{agent.id}/versions/"
+    operations = [
+        ("post", versions + "create/", {}),
+        ("put", f"/simulate/agent-definitions/{agent.id}/edit/", {"api_key": "parallel-example"}),
+        ("post", versions + f"{version.id}/activate/", {}),
+        ("post", versions + f"{version.id}/restore/", {}),
+    ]
+
+    def execute(operation):
+        method, url, data = operation
+        client = APIClient()
+        client.force_authenticate(user=user)
+        try:
+            start.wait()
+            return getattr(client, method)(
+                url, data, format="json", HTTP_X_WORKSPACE_ID=str(workspace.pk),
+                HTTP_X_ORGANIZATION_ID=str(agent.organization_id),
+            ).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(execute, operations)) == [201, 200, 200, 200]
+    assert agent.versions.filter(status="active").count() == 1
+    assert agent.versions.count() == 3
+    for item in agent.versions.all():
+        assert_marker(item, "vapi", "assistant-a")
+        assert isinstance(resolve(agent, selection=item.pk, purpose="call_logs"), Bound)
+
+
+def test_default_workspace_can_read_legacy_null_version(auth_client, agent, version, workspace):
+    from simulate.services.voice_binding import Bound
+
+    AgentVersion.objects.filter(pk=version.pk).update(workspace=None)
+    fresh(auth_client, agent)
+    assert workspace.is_default
+    assert isinstance(resolve(agent, selection=version.pk, purpose="call_logs"), Bound)
+
+
+def test_unversioned_retell_pair_needs_its_own_target(agent):
+    from simulate.services.voice_binding import Bound, Reason, Refused
+
+    agent.provider = "retell"
+    agent.assistant_id = "retell-a"
+    agent.save()
+    row = ProviderCredentials.objects.create(
+        agent_definition=agent, provider_type="retell", api_key="example-key"
+    )
+    assert resolve(agent, expected_provider="retell") == Refused(Reason.AMBIGUOUS)
+    row.assistant_id = "retell-a"
+    row.save()
+    bound = resolve(agent, expected_provider="retell")
+    assert isinstance(bound, Bound) and bound.version_id is None
+
+
+def test_invalid_explicit_source_does_not_create_a_child(auth_client, agent, version):
+    fresh(auth_client, agent)
+    for requested in (None, str(uuid4())):
+        result = create_version(auth_client, agent, source_version_id=requested)
+        assert result.status_code == 400
+    assert agent.versions.count() == 1
+
+
+def test_provider_sync_rechecks_before_recording_remote_results(auth_client, agent, version, monkeypatch):
+    from simulate.services import provider_profile
+    from simulate.services.agent_versions import provider_sync
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    fresh(auth_client, agent)
+    version.refresh_from_db()
+    calls = []
+
+    def read(provider, *, assistant_id, api_key, modality):
+        calls.append((provider, assistant_id))
+        assert api_key == "first-example-value"
+        assert edit(auth_client, agent, api_key="replacement-example").status_code == 200
+        return {}
+
+    monkeypatch.setattr(provider_profile, "read_profile", read)
+    monkeypatch.setattr(provider_profile, "profile_digest", lambda profile: "digest")
+    monkeypatch.setattr(provider_profile, "profile_document", lambda *args, **kwargs: {})
+    with pytest.raises(HostedHarnessError) as failure:
+        provider_sync(agent, version, None)
+    assert failure.value.status_code == 409
+    assert calls == [("vapi", "assistant-a")]
+    assert agent.versions.count() == 1
+    assert not AgentVersionSetup.objects.filter(agent_version=version).exists()

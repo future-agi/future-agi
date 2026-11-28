@@ -1,7 +1,7 @@
 import uuid
 
 from django.contrib.postgres.fields import ArrayField
-from django.db import models
+from django.db import models, transaction
 
 from accounts.models import Organization
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -229,6 +229,7 @@ class AgentDefinition(BaseModel):
         """Get the currently active version of this agent"""
         return self.versions.filter(id=id).first()
 
+    @transaction.atomic
     def create_version(
         self,
         description,
@@ -240,15 +241,15 @@ class AgentDefinition(BaseModel):
         """Create a new version of this agent"""
         from .agent_version import AgentVersion
 
-        # Create a new version
+        definition = AgentDefinition.objects.select_for_update().get(pk=self.pk)
         version = AgentVersion.objects.create(
-            agent_definition=self,
-            organization=self.organization,
+            agent_definition=definition,
+            organization=definition.organization,
             commit_message=commit_message,
             description=description,
             release_notes=release_notes,
             status=status,
-            workspace=self.workspace,
+            workspace=definition.workspace,
             version_number=version_number,
         )
 

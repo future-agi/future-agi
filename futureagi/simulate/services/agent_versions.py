@@ -345,7 +345,6 @@ def provider_sync(
     found on the parent; a later one that finds a change makes a version carrying
     the new document, and the parent stands when nothing changed."""
     from simulate.models.agent_setup import AgentVersionSetup
-    from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.agent_setup import (
         AgentStoreError,
         store_agent,
@@ -359,8 +358,16 @@ def provider_sync(
         read_profile,
     )
 
+    from simulate.services.voice_binding import (
+        Bound,
+        resolve_voice_binding,
+        revision,
+        scope_matches,
+    )
+    from simulate.services.voice_binding_writer import writer_source
+
     source = dict(parent_source or {})
-    connector = str(source.get("provider") or definition.provider or "")
+    connector = str(source.get("provider") or (parent.configuration_snapshot or {}).get("provider") or "")
     provider = _SYNC_PROVIDERS.get(connector, connector)
     if provider not in PROVIDERS:
         raise HostedHarnessError(
@@ -368,87 +375,114 @@ def provider_sync(
             "Only an agent connected from GitHub, Vapi or Retell can be synced",
             status_code=422,
         )
-    assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
+    org_id, workspace = definition.organization_id, definition.workspace
+    before = resolve_voice_binding(
+        organization_id=org_id,
+        workspace=workspace,
+        definition_id=definition.id,
+        expected_provider=provider,
+        expected_target=source.get("assistant_id"),
+        purpose="sync",
+        selection=parent.id,
+    )
+    if not isinstance(before, Bound):
+        raise HostedHarnessError(
+            "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
+        )
+    assistant_id = before.target
     modality = (
         "chat"
         if connector == "retell_chat"
-        or definition.agent_type != AgentDefinition.AgentTypeChoices.VOICE
+        or (parent.configuration_snapshot or {}).get("agent_type") == "text"
         else "voice"
     )
     profile = read_profile(
         provider,
         assistant_id=assistant_id,
-        api_key=resolve_api_key_for_version(parent) or "",
+        api_key=before.api_key,
         modality=modality,
     )
     digest = profile_digest(profile)
     document = profile_document(provider, assistant_id, profile, modality=modality)
-    known = source.get("profile_digest")
-    current = stored_agent(parent.id, include_stale=True)
-    if known is None and current is None:
-        # The first look at this agent: what it holds now is what the parent is.
+    with transaction.atomic():
+        locked = AgentDefinition.objects.select_for_update().filter(pk=definition.pk).first()
+        if locked is None or not scope_matches(locked, org_id, workspace):
+            raise HostedHarnessError("agent_not_found", "Agent not found", status_code=404)
+        definition = locked
+        after = writer_source(definition, parent.id, workspace=workspace)
+        row = after.row
+        if (
+            row is None or row.pk != before.row_id or revision(row) != before.revision
+            or after.provenance() != (before.provider, before.target, before.server)
+        ):
+            raise HostedHarnessError(
+                "credentials_need_reentry", "Provider configuration changed", status_code=409
+            )
+        known = source.get("profile_digest")
+        current = stored_agent(parent.id, include_stale=True)
+        if known is None and current is None:
+            # The first look at this agent: what it holds now is what the parent is.
+            try:
+                store_agent(
+                    agent_version_id=parent.id,
+                    agent=document,
+                    sdk_version=PLATFORM_SDK_VERSION,
+                    origin=AgentVersionSetup.Origin.READING,
+                )
+            except AgentStoreError as exc:
+                logger.warning(
+                    "provider_sync_not_stored",
+                    agent_version_id=str(parent.id),
+                    code=exc.code,
+                )
+            return parent
+        changed = (
+            known != digest
+            if known is not None
+            else (current or {}).get("setup_hash") != document["setup_hash"]
+        )
+        if not changed:
+            return parent
+        prompt = "\n\n".join(
+            str(unit.get("instructions") or "")
+            for unit in document["behaviour"]
+            if unit.get("instructions")
+        )
+        version = create_agent_version(
+            definition,
+            parent=parent,
+            env=None,
+            source={"kind": "provider", "profile_digest": digest},
+            prompt=prompt or None,
+            agent_payload=(
+                {"connector": connector, "config": {"assistant_id": assistant_id}}
+                if parent_source is None else None
+            ),
+            trigger=Trigger.PROVIDER_SYNC,
+            user=user,
+        )
         try:
             store_agent(
-                agent_version_id=parent.id,
+                agent_version_id=version.id,
                 agent=document,
                 sdk_version=PLATFORM_SDK_VERSION,
                 origin=AgentVersionSetup.Origin.READING,
             )
         except AgentStoreError as exc:
-            logger.warning(
-                "provider_sync_not_stored",
-                agent_version_id=str(parent.id),
-                code=exc.code,
-            )
-        return parent
-    changed = (
-        known != digest
-        if known is not None
-        else (current or {}).get("setup_hash") != document["setup_hash"]
-    )
-    if not changed:
-        return parent
-    prompt = "\n\n".join(
-        str(unit.get("instructions") or "")
-        for unit in document["behaviour"]
-        if unit.get("instructions")
-    )
-    version = create_agent_version(
-        definition,
-        parent=parent,
-        env=None,
-        source={"kind": "provider", "profile_digest": digest},
-        prompt=prompt or None,
-        agent_payload=(
-            {"connector": connector, "config": {"assistant_id": assistant_id}}
-            if parent_source is None
-            else None
-        ),
-        trigger=Trigger.PROVIDER_SYNC,
-        user=user,
-    )
-    try:
-        store_agent(
-            agent_version_id=version.id,
-            agent=document,
-            sdk_version=PLATFORM_SDK_VERSION,
-            origin=AgentVersionSetup.Origin.READING,
+            if exc.code != "setup_outcome_already_stored":
+                logger.warning(
+                    "provider_sync_not_stored",
+                    agent_version_id=str(version.id),
+                    code=exc.code,
+                )
+        logger.info(
+            "provider_sync_version",
+            agent_definition_id=str(definition.id),
+            version_id=str(version.id),
+            provider=provider,
+            tools=len(document["tools"]),
         )
-    except AgentStoreError as exc:
-        if exc.code != "setup_outcome_already_stored":
-            logger.warning(
-                "provider_sync_not_stored",
-                agent_version_id=str(version.id),
-                code=exc.code,
-            )
-    logger.info(
-        "provider_sync_version",
-        agent_definition_id=str(definition.id),
-        version_id=str(version.id),
-        provider=provider,
-        tools=len(document["tools"]),
-    )
-    return version
+        return version
 
 
 def upload_version(

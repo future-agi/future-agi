@@ -12,6 +12,7 @@ import structlog
 from django.db import IntegrityError, transaction
 
 from simulate.models import AgentDefinition, AgentVersion, ProviderCredentials
+from simulate.models.agent_version import merged_snapshot
 from simulate.models.agent_setup import (
     AgentBehaviourUnit,
     AgentTelephony,
@@ -428,10 +429,7 @@ def _fill_version_prompt(version: AgentVersion, agent: dict) -> None:
         return
     AgentVersion.no_workspace_objects.filter(id=version.id).update(
         description=prompt,
-        configuration_snapshot={
-            **(version.configuration_snapshot or {}),
-            "description": prompt,
-        },
+        configuration_snapshot=merged_snapshot(description=prompt),
     )
     if carried and runtime is not None:
         payload = dict(runtime.agent_payload)

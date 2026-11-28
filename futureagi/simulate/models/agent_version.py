@@ -1,11 +1,22 @@
 import uuid
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+from django.db.models.expressions import CombinedExpression
 
 from accounts.models import Organization
 from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
 from tfc.utils.base_model import BaseModel
+
+
+def merged_snapshot(**fields):
+    """Patch only the named facts on the live PostgreSQL snapshot, not a stale copy."""
+    return CombinedExpression(
+        models.F("configuration_snapshot"),
+        "||",
+        models.Value(fields, output_field=models.JSONField()),
+        output_field=models.JSONField(),
+    )
 
 
 class AgentVersion(BaseModel):
@@ -152,16 +163,24 @@ class AgentVersion(BaseModel):
         )
         return self == latest if latest else False
 
-    def activate(self):
-        """Activate this version and deactivate others"""
-        # Deactivate all other versions of this agent
-        AgentVersion.objects.filter(agent_definition=self.agent_definition).exclude(
-            id=self.id
-        ).update(status=self.StatusChoices.ARCHIVED)
+    @transaction.atomic
+    def activate(self, *, workspace=None):
+        """Only switch statuses. Do not write back the caller's stale snapshot."""
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import lock_source, scope_matches
 
-        # Activate this version
-        self.status = self.StatusChoices.ACTIVE
-        self.save()
+        agent = AgentDefinition.objects.select_for_update().get(pk=self.agent_definition_id)
+        versions = AgentVersion.objects.filter(agent_definition=agent)
+        siblings = list(versions.select_for_update().order_by("pk"))
+        scope = workspace or agent.workspace
+        if not any(v.pk == self.pk for v in siblings) or not all(
+            scope_matches(v, agent.organization_id, scope) for v in siblings
+        ):
+            raise AgentVersion.DoesNotExist
+        lock_source(agent, self)
+        versions.exclude(pk=self.pk).update(status=self.StatusChoices.ARCHIVED)
+        versions.filter(pk=self.pk).update(status=self.StatusChoices.ACTIVE)
+        self.refresh_from_db(using="default")
 
     def create_snapshot(self, commit_message):
         """Create a snapshot of the current agent configuration"""
@@ -219,29 +238,45 @@ class AgentVersion(BaseModel):
         )
 
         snake = schema.model_dump(exclude_none=True)
+        from simulate.services.voice_binding import MARKER
+
+        existing = self.configuration_snapshot or {}
+        if MARKER in existing:
+            # The definition is mutable. Preserve this version's authored identity.
+            for key in (MARKER, "provider", "assistant_id", "livekit_agent_name", "livekit_url"):
+                if key in existing:
+                    snake[key] = existing[key]
         return snake
 
-    def restore_from_snapshot(self):
-        """Restore agent definition from this version's snapshot"""
-        if not self.configuration_snapshot:
+    @transaction.atomic
+    def restore_from_snapshot(self, *, workspace=None):
+        """Restore configuration, never historical secrets, ownership or status."""
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import lock_source, scope_matches
+
+        agent = AgentDefinition.objects.select_for_update().get(pk=self.agent_definition_id)
+        version = AgentVersion.objects.select_for_update().get(pk=self.pk, agent_definition=agent)
+        if not scope_matches(version, agent.organization_id, workspace or agent.workspace):
+            raise AgentVersion.DoesNotExist
+        lock_source(agent, version)
+        snapshot = version.configuration_snapshot
+        if not snapshot:
             raise ValueError("No configuration snapshot available")
-
-        # Snapshot stores FK values as plain strings (UUIDs); map them to the
-        # attname (_id suffix) so Django doesn't raise ValueError on assignment.
-        _FK_REMAP = {
-            "knowledge_base": "knowledge_base_id",
-            "organization": "organization_id",
-            "workspace": "workspace_id",
+        # The definition key has no independent write provenance. A restore never
+        # re-authorizes it, even when the mutable provider labels happen to agree.
+        agent.api_key = ""
+        agent.assistant_id = snapshot.get("assistant_id")
+        agent.provider = snapshot.get("provider")
+        fields = {
+            "agent_name", "agent_type", "contact_number", "inbound", "target_speaks_first",
+            "description", "assistant_id", "provider", "language", "languages", "model",
+            "model_details", "authentication_method",
         }
-
-        skip = {"id", "created_at", "updated_at", "deleted", "deleted_at"}
-
-        for field, value in self.configuration_snapshot.items():
-            attr = _FK_REMAP.get(field, field)
-            if attr in skip:
-                continue
-            if hasattr(self.agent_definition, attr):
-                setattr(self.agent_definition, attr, value)
-
-        self.agent_definition.save()
-        return self.agent_definition
+        for name in fields.intersection(snapshot):
+            setattr(agent, name, snapshot[name])
+        if "knowledge_base" in snapshot:
+            agent.knowledge_base_id = snapshot["knowledge_base"]
+        agent.save()
+        self.configuration_snapshot = snapshot
+        self.agent_definition = agent
+        return agent

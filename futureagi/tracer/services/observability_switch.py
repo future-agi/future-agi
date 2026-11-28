@@ -23,6 +23,7 @@ from django.utils import timezone
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
 from simulate.services import agent_setup
+from simulate.services.voice_binding import MARKER
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import (
     ObservabilityProvider,
@@ -129,6 +130,8 @@ def snapshot_as_shown(snapshot, agent_definition: AgentDefinition):
     user deleted the old one. So a stored on reads off while the link is off or
     dead. A stored off is never turned on. The stored value is not rewritten.
     """
+    if isinstance(snapshot, dict) and MARKER in snapshot:
+        snapshot = {k: v for k, v in snapshot.items() if k != MARKER}
     if not isinstance(snapshot, dict) or not snapshot.get("observability_enabled"):
         return snapshot
     if observability_is_on(agent_definition):

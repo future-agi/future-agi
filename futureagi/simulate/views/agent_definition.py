@@ -47,7 +47,6 @@ from simulate.services.agent_definition import (
     delete_agents,
     is_masked,
     merge_websocket_secrets,
-    resolve_api_key_for_version,
     resolve_stored_api_key,
     sync_provider_credentials,
 )
@@ -71,6 +70,8 @@ from simulate.services.production_project import (
     link_production_project,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding import CURRENT
+from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -78,6 +79,7 @@ try:
 except ImportError:
     VapiService = _ee_stub("VapiService")
 from tfc.ee_gating import FeatureUnavailable
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
@@ -298,6 +300,7 @@ class CreateAgentDefinitionView(APIView):
         },
         reject_unknown_fields=True,
     )
+    @primary_required
     def post(self, request, *args, **kwargs):
         """
         Create a new agent definition with its first version.
@@ -366,17 +369,8 @@ class CreateAgentDefinitionView(APIView):
 
                 # Route livekit/provider credentials to ProviderCredentials table,
                 # now linked to the version instead of the agent definition.
-                creds_input = ProviderCredentialsInput(
-                    provider=provider or "",
-                    api_key=api_key,
-                    assistant_id=assistant_id,
-                    livekit_url=validated.get("livekit_url"),
-                    livekit_api_key=validated.get("livekit_api_key"),
-                    livekit_api_secret=validated.get("livekit_api_secret"),
-                    livekit_agent_name=validated.get("livekit_agent_name"),
-                    livekit_config_json=validated.get("livekit_config_json"),
-                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
-                    provider_was_provided="provider" in request.data,
+                creds_input = ProviderCredentialsInput.from_request(
+                    validated, request.data, provider or ""
                 )
                 sync_provider_credentials(version, creds_input)
 
@@ -408,6 +402,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except CredentialsNeedReentry as error:
+            return self._gm.bad_request(error.message)
         except ReplaySession.DoesNotExist:
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
         except ResourceLimitError:
@@ -778,99 +774,38 @@ class EditAgentDefinitionView(APIView):
         },
         reject_unknown_fields=True,
     )
+    @primary_required
     def put(self, request, agent_id, *args, **kwargs):
         """
         Update an existing agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
-                id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            )
-
-            # Update agent fields directly from validated data. NOTE:
-            # ``livekit_*`` fields are NOT model columns on AgentDefinition;
-            # they live on the related ProviderCredentials row and are
-            # routed below via ``_sync_provider_credentials``.
-            validated = request.validated_data
-            incoming_api_key = validated.get("api_key")
-            preserve_existing_api_key = incoming_api_key is not None and is_masked(
-                incoming_api_key
-            )
-            update_fields = [
-                "agent_name",
-                "agent_type",
-                "description",
-                "provider",
-                "api_key",
-                "assistant_id",
-                "authentication_method",
-                "language",
-                "languages",
-                "contact_number",
-                "inbound",
-                "target_speaks_first",
-                "model",
-                "model_details",
-                "websocket_url",
-                "websocket_headers",
-            ]
-            changed_fields = []
-            for field in update_fields:
-                if field == "api_key" and preserve_existing_api_key:
-                    continue
-                if field in validated:
-                    setattr(agent, field, validated[field])
-                    changed_fields.append(field)
-            if "knowledge_base" in validated:
-                agent.knowledge_base_id = validated["knowledge_base"]
-                changed_fields.append("knowledge_base")
-            # Only what this request set: a full save of this copy could undo an
-            # observability link another request wrote meanwhile.
+            validated = dict(request.validated_data)
             with transaction.atomic():
-                current = (
-                    AgentDefinition.objects.select_for_update(of=("self",))
-                    .only("id", "websocket_url", "websocket_headers")
-                    .get(pk=agent.pk)
-                )
-                for field, value in merge_websocket_secrets(
-                    validated, current.websocket_url, current.websocket_headers
-                ).items():
-                    setattr(agent, field, value)
-                agent.save(update_fields=[*changed_fields, "updated_at"])
-
-                # Route livekit_* fields to ProviderCredentials so they
-                # actually persist (setattr on the model is a no-op for these
-                # since they aren't real columns).
-                if preserve_existing_api_key:
-                    version = agent.active_version or agent.latest_version
-                    existing_api_key = (
-                        resolve_api_key_for_version(version) if version else None
+                agent, workspace = lock_request_agent(request, agent_id)
+                validated.update(
+                    merge_websocket_secrets(
+                        validated, agent.websocket_url, agent.websocket_headers
                     )
-                else:
-                    existing_api_key = None
-                version = agent.active_version or agent.latest_version
-
-                creds_input = ProviderCredentialsInput(
-                    provider=validated.get("provider") or agent.provider or "",
-                    api_key=(
-                        existing_api_key
-                        if preserve_existing_api_key
-                        else validated.get("api_key")
-                    ),
-                    assistant_id=validated.get("assistant_id"),
-                    livekit_url=validated.get("livekit_url"),
-                    livekit_api_key=validated.get("livekit_api_key"),
-                    livekit_api_secret=validated.get("livekit_api_secret"),
-                    livekit_agent_name=validated.get("livekit_agent_name"),
-                    livekit_config_json=validated.get("livekit_config_json"),
-                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
-                    provider_was_provided="provider" in request.data,
                 )
-                if version:
-                    sync_provider_credentials(version, creds_input)
+                edit_binding(
+                    agent, validated, request.data, workspace=workspace,
+                    selection=validated.get("source_version_id", CURRENT),
+                )
+                columns = {
+                    "agent_name", "agent_type", "description", "provider", "api_key",
+                    "assistant_id", "authentication_method", "language", "languages",
+                    "contact_number", "inbound", "target_speaks_first", "model",
+                    "model_details", "websocket_url", "websocket_headers",
+                }
+                changed_fields = columns.intersection(validated)
+                for name in changed_fields:
+                    setattr(agent, name, validated[name])
+                if "knowledge_base" in validated:
+                    agent.knowledge_base_id = validated["knowledge_base"]
+                    changed_fields.add("knowledge_base")
+                if changed_fields:
+                    agent.save(update_fields=[*changed_fields, "updated_at"])
                 if "production_project_id" in validated:
                     link_production_project(
                         agent_definition=agent,

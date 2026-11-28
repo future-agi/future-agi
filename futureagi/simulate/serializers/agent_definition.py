@@ -20,8 +20,11 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding import MARKER
+from simulate.services.voice_binding_writer import edit_binding
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tfc.permissions.utils import cached_is_read_only_user
+from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
 
@@ -47,18 +50,11 @@ def _extract_credentials_input(
     (they're real model columns) and are copied into the input model by
     read-only lookup.
     """
-    return ProviderCredentialsInput(
-        provider=validated_data.get("provider") or fallback_provider,
-        api_key=validated_data.get("api_key"),
-        assistant_id=validated_data.get("assistant_id"),
-        livekit_url=validated_data.pop("livekit_url", None),
-        livekit_api_key=validated_data.pop("livekit_api_key", None),
-        livekit_api_secret=validated_data.pop("livekit_api_secret", None),
-        livekit_agent_name=validated_data.pop("livekit_agent_name", None),
-        livekit_config_json=validated_data.pop("livekit_config_json", None),
-        livekit_max_concurrency=validated_data.pop("livekit_max_concurrency", None),
-        provider_was_provided="provider" in validated_data,
-    )
+    result = ProviderCredentialsInput.from_request(validated_data, validated_data, fallback_provider)
+    for key in result.model_fields_set:
+        if key.startswith("livekit_"):
+            validated_data.pop(key, None)
+    return result
 
 
 def _save_credentials(version, creds_input):
@@ -66,6 +62,16 @@ def _save_credentials(version, creds_input):
         sync_provider_credentials(version, creds_input)
     except CredentialsNeedReentry as error:
         raise serializers.ValidationError(error.message) from error
+
+
+def _edit_credentials(instance, values, submitted):
+    try:
+        edit_binding(instance, values, submitted, workspace=instance.workspace)
+    except CredentialsNeedReentry as error:
+        raise serializers.ValidationError(error.message) from error
+    for key in list(values):
+        if key.startswith("livekit_"):
+            values.pop(key)
 
 
 def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
@@ -453,6 +459,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             _merged_websocket(attrs, self.instance)
         return attrs
 
+    @primary_required
     @transaction.atomic
     def create(self, validated_data):
         creds_input = _extract_credentials_input(validated_data, fallback_provider="")
@@ -472,6 +479,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         _save_credentials(version, creds_input)
         return instance
 
+    @primary_required
     @transaction.atomic
     def update(self, instance, validated_data):
         instance = AgentDefinition.objects.select_for_update(of=("self",)).get(
@@ -479,21 +487,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         )
         validated_data.update(_merged_websocket(validated_data, instance))
 
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
-
-        new_api_key = validated_data.get("api_key")
-        if new_api_key is not None and is_masked(new_api_key):
-            validated_data.pop("api_key")
-
-        instance = super().update(instance, validated_data)
-
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
-        if version:
-            _save_credentials(version, creds_input)
-        return instance
+        _edit_credentials(instance, validated_data, self.initial_data)
+        return super().update(instance, validated_data)
 
 
 class AgentDefinitionListSerializer(serializers.ModelSerializer):
@@ -640,48 +635,17 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 organization=organization
             )
 
+    def to_internal_value(self, data):
+        if MARKER in data or "configuration_snapshot" in data:
+            raise serializers.ValidationError("The configuration snapshot is read only.")
+        return super().to_internal_value(data)
+
+    @primary_required
+    @transaction.atomic
     def update(self, instance, validated_data):
-        # Serialize concurrent writes on this agent (see
-        # AgentDefinitionSerializer.update for the same pattern).
-        instance = AgentDefinition.objects.select_for_update(of=("self",)).get(
-            pk=instance.pk
-        )
-
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
-
-        instance.agent_name = validated_data.get("agent_name", instance.agent_name)
-        instance.language = validated_data.get("language", instance.language)
-        instance.languages = validated_data.get("languages", instance.languages)
-        instance.description = validated_data.get("description", instance.description)
-        instance.contact_number = validated_data.get(
-            "contact_number", instance.contact_number
-        )
-        instance.authentication_method = validated_data.get(
-            "authentication_method", instance.authentication_method
-        )
-        instance.provider = validated_data.get("provider", instance.provider)
-        instance.assistant_id = validated_data.get(
-            "assistant_id", instance.assistant_id
-        )
-        instance.inbound = validated_data.get("inbound", instance.inbound)
-        instance.agent_type = validated_data.get("agent_type", instance.agent_type)
-        instance.api_key = validated_data.get("api_key", instance.api_key)
-        instance.model = validated_data.get("model", instance.model)
-        instance.model_details = validated_data.get(
-            "model_details", instance.model_details
-        )
-        if "knowledge_base" in validated_data:
-            # allow clearing when explicitly passed as null
-            instance.knowledge_base = validated_data.get("knowledge_base")
-        instance.save()
-
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
-        if version:
-            _save_credentials(version, creds_input)
-        return instance
+        instance = AgentDefinition.objects.select_for_update(of=("self",)).get(pk=instance.pk)
+        _edit_credentials(instance, validated_data, self.initial_data)
+        return super().update(instance, validated_data)
 
     def to_representation(self, instance):
         """Ensure snapshot is JSON-serializable (convert UUIDs to strings)."""
