@@ -1020,7 +1020,7 @@ class AuthMonitoringMiddleware:
             if _cache_transport_category(exc) is None:
                 raise
             # Signup and reset rely on this middleware for their IP limit.
-            limit_required = request.path_info in (
+            limit_required = request.method == "POST" and request.path_info in (
                 "/accounts/signup/",
                 "/accounts/password-reset-initiate/",
             )

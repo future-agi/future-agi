@@ -876,6 +876,8 @@ class TestMiddlewareCacheOutage:
         [
             ("POST", "/accounts/token/"),
             ("POST", "/accounts/login/"),
+            ("GET", "/accounts/signup/"),
+            ("OPTIONS", "/accounts/password-reset-initiate/"),
             ("GET", "/simulate/run-tests/get-id-by-name/newsletter-signup/"),
         ],
     )
