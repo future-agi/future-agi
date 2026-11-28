@@ -530,8 +530,13 @@ def _sandbox_collector_url() -> str:
     ).strip()
 
 
-def platform_model_gateway() -> tuple[str, str]:
-    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use."""
+def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
+    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
+
+    ``for_sandbox``: the key is handed to a hosted sandbox. On a hosted deployment
+    (``CLOUD_DEPLOYMENT`` set) only the separately scoped ``AGENTCC_HARNESS_API_KEY`` is
+    used there, never the internal key; without it hosted runs refuse to start.
+    """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
         or os.environ.get("AGENTCC_BASE_URL")
@@ -539,11 +544,20 @@ def platform_model_gateway() -> tuple[str, str]:
     ).strip()
     # Prefer a separately scoped authoring key, while preserving compatibility
     # with deployments that use the platform-owned internal key for both lanes.
-    key = str(
-        os.environ.get("AGENTCC_HARNESS_API_KEY")
-        or os.environ.get("AGENTCC_INTERNAL_API_KEY")
-        or ""
-    ).strip()
+    harness_key = str(os.environ.get("AGENTCC_HARNESS_API_KEY") or "").strip()
+    hosted = bool(str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "").strip())
+    if for_sandbox and hosted:
+        key = harness_key
+    else:
+        key = (
+            harness_key or str(os.environ.get("AGENTCC_INTERNAL_API_KEY") or "").strip()
+        )
+    if for_sandbox and hosted and url and not key:
+        raise HostedHarnessError(
+            "agentcc_not_configured",
+            "hosted runs need AGENTCC_HARNESS_API_KEY, a key scoped to the harness's models",
+            status_code=503,
+        )
     if not (url and key):
         raise HostedHarnessError(
             "agentcc_not_configured",
@@ -620,7 +634,7 @@ def _platform_simulator_material() -> dict[str, str]:
     settings = simulator_settings()
     model = settings["SIMULATOR_LLM_MODEL"]
     backend = str(os.environ.get("ALK_HARNESS") or "claude").strip()
-    agentcc_url, agentcc_key = platform_model_gateway()
+    agentcc_url, agentcc_key = platform_model_gateway(for_sandbox=True)
     agentcc_model = str(
         os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
     ).strip()
