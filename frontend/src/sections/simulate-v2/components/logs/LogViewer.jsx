@@ -74,9 +74,13 @@ function summaryOf(step) {
     while (lines[end + 1]?.level === "error") end += 1;
     return lines[end].text.trim();
   }
+  /* A step that ends on a warning ended that way (an Epoch candidate "Not
+     kept: …"); otherwise a warning mid-step isn't its headline. */
+  const closing = [...lines].reverse().find((l) => l.level !== "debug");
   const last =
-    [...lines].reverse().find((l) => l.level === "info") ||
-    [...lines].reverse().find((l) => l.level !== "debug");
+    closing?.level === "warn"
+      ? closing
+      : [...lines].reverse().find((l) => l.level === "info") || closing;
   return last ? last.text.replace(/^\$\s*/, "").trim() : "";
 }
 
