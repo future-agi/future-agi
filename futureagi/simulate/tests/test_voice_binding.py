@@ -199,6 +199,28 @@ def test_marker_is_not_client_input(auth_client, agent, version, values):
     assert MARKER not in version.configuration_snapshot
 
 
+@pytest.mark.parametrize("stored_on", ["definition", "version"])
+def test_version_copy_outside_voice_storage_omits_stale_key(auth_client, agent, stored_on):
+    agent.provider = "others"
+    if stored_on == "definition":
+        agent.api_key = "previous-example"
+    agent.save()
+    parent = agent.create_version("Initial", "First version", status="active")
+    if stored_on == "version":
+        ProviderCredentials.objects.create(
+            agent_version=parent, provider_type="vapi", api_key="previous-example"
+        )
+
+    assert create_version(auth_client, agent, api_key="replacement-example").status_code == 400
+    assert create_version(auth_client, agent).status_code == 201
+    child = agent.active_version
+    assert child != parent
+    assert not ProviderCredentials.objects.filter(agent_version=child).exists()
+    assert MARKER not in child.configuration_snapshot
+    if stored_on == "version":
+        assert parent.credentials.get_api_key() == "previous-example"
+
+
 def test_version_copy_activate_restore_and_projection(auth_client, agent, version):
     fresh(auth_client, agent)
     original = assert_marker(version, "vapi", "assistant-a")

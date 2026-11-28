@@ -209,9 +209,11 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
     if provider not in STORAGE:
-        if has_secrets and (moved_provider or key or secret or copying):
+        # A copy with no credential input doesn't carry the old row forward.
+        supplied_key = key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
+        if has_secrets and (moved_provider or supplied_key):
             refuse(Reason.MOVED)
-        if key or secret:
+        if supplied_key:
             refuse(Reason.AMBIGUOUS)
         if data.provider_was_provided or "assistant_id" in authored:
             plan.assistant = (
