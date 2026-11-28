@@ -68,8 +68,10 @@ it.each([false, true])(
         expect.objectContaining({ description: "Updated description" }),
       );
       expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+      // Membership requests run after the queue update; wait for them too.
+      expect(members).toEqual(new Set(editLabels ? ["B", "C"] : ["A", "B"]));
     });
     expect(axios.patch.mock.lastCall[1]).not.toHaveProperty("label_ids");
-    expect(members).toEqual(new Set(editLabels ? ["B", "C"] : ["A", "B"]));
+    expect(axios.post).toHaveBeenCalledTimes(editLabels ? 2 : 0);
   },
 );
