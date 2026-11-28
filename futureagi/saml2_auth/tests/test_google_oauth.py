@@ -284,18 +284,21 @@ def test_oauth_login_identifies_the_account(
     identity_server, google_user, route, posthog_legacy_snapshot
 ):
     from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import Workspace
+    from accounts.models.workspace import Workspace, WorkspaceMembership
 
     posthog_legacy_snapshot(google_user)
     OrganizationMembership.no_workspace_objects.get_or_create(
         user=google_user, organization=google_user.organization
     )
     selected = Organization.objects.create(name="Selected OAuth organization")
-    OrganizationMembership.no_workspace_objects.create(
+    membership = OrganizationMembership.no_workspace_objects.create(
         user=google_user, organization=selected
     )
     workspace = Workspace.no_workspace_objects.create(
         name="Selected workspace", organization=selected, created_by=google_user
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=google_user, workspace=workspace, organization_membership=membership
     )
     google_user.update_config(
         currentOrganizationId=str(selected.id),

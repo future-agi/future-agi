@@ -193,6 +193,48 @@ class TestPostHogLoginIdentity:
             client.alias.assert_not_called()
             client.set.assert_not_called()
 
+    def test_login_omits_deleted_workspace(self, api_client, auth_client, user):
+        from accounts.models.workspace import Workspace
+
+        selected = Workspace.objects.create(
+            name="Temporary workspace", organization=user.organization, created_by=user
+        )
+        switched = auth_client.post(
+            "/accounts/workspace/switch/", {"new_workspace_id": str(selected.id)}
+        )
+        assert switched.status_code == 200
+        deleted = auth_client.delete(f"/accounts/workspaces/{selected.id}/")
+        assert deleted.status_code == 200
+        user.refresh_from_db()
+        preferences = user.config["orgWorkspaceMap"]
+        assert preferences[str(user.organization_id)] == str(selected.id)
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, user).status_code == 200
+            client.set.assert_called_once()
+            properties = client.set.call_args.kwargs["properties"]
+            assert properties["organization_id"] == str(user.organization_id)
+            assert "workspace_id" not in properties
+
+    def test_login_omits_inaccessible_workspace(
+        self, api_client, second_user, workspace
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=second_user, organization=workspace.organization
+        )
+        org_id = str(workspace.organization_id)
+        second_user.update_config(orgWorkspaceMap={org_id: str(workspace.id)})
+        assert not second_user.can_access_workspace(workspace)
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, second_user).status_code == 200
+            client.set.assert_called_once()
+            properties = client.set.call_args.kwargs["properties"]
+            assert properties["organization_id"] == org_id
+            assert "workspace_id" not in properties
+
     @pytest.mark.parametrize(
         "initial_snapshot", ["unset", "missing_file", "missing_pair"]
     )

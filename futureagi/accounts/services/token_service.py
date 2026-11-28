@@ -1,5 +1,6 @@
 import structlog
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from accounts.authentication import APIKeyAuthentication, generate_encrypted_message
@@ -9,10 +10,28 @@ from accounts.models.auth_token import (
     AuthToken,
     AuthTokenType,
 )
+from accounts.models.workspace import Workspace
 
 logger = structlog.get_logger(__name__)
 
 _SESSION_ORG = object()
+
+
+def _login_workspace_id(user, org):
+    """Validate the saved selection without provisioning a fallback workspace."""
+    if not org or not isinstance(user.config, dict):
+        return None
+    preferences = user.config.get("orgWorkspaceMap")
+    if not isinstance(preferences, dict):
+        return None
+    selected = preferences.get(str(org.id))
+    if not isinstance(selected, str) or not selected:
+        return None
+    try:
+        workspace = Workspace.objects.get(pk=selected, organization=org, is_active=True)
+    except (ValidationError, Workspace.DoesNotExist):
+        return None
+    return workspace.id if user.can_access_workspace(workspace) else None
 
 
 def identify_login_user(user, *, org=_SESSION_ORG):
@@ -31,14 +50,8 @@ def identify_login_user(user, *, org=_SESSION_ORG):
         try:
             if org is _SESSION_ORG:
                 org = APIKeyAuthentication.resolve_session_organization(user)
-            # Only attribute a workspace preference scoped to the login organization.
-            config = user.config if isinstance(user.config, dict) else {}
-            workspaces = config.get("orgWorkspaceMap")
-            workspace_id = None
-            if org and isinstance(workspaces, dict):
-                workspace_id = workspaces.get(str(org.id))
             identified = posthog_tracker.identify_user(
-                user, org=org, workspace_id=workspace_id
+                user, org=org, workspace_id=_login_workspace_id(user, org)
             )
         finally:
             if not identified:
