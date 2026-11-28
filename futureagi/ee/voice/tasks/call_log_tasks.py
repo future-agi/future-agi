@@ -10,9 +10,11 @@ from django.utils import timezone
 
 from ee.voice.services.voice_service_manager import VoiceServiceManager
 from simulate.models import (
+    AgentVersion,
     CallExecution,
     CallLogEntry,
     ProviderCredentials,
+    RunTest,
     TestExecution,
 )
 from tfc.temporal.drop_in import temporal_activity
@@ -56,6 +58,22 @@ def _coerce_datetime(payload: dict) -> datetime | None:
     return None
 
 
+def _pin_in_run_scope(version: AgentVersion, run: RunTest) -> bool:
+    agent = version.agent_definition
+    if not (run.organization_id == version.organization_id == agent.organization_id):
+        return False
+    workspaces = (run.workspace, version.workspace, agent.workspace)
+    if any(
+        ws is not None and ws.organization_id != run.organization_id
+        for ws in workspaces
+    ):
+        return False
+    # Legacy rows with no workspace belong to the organization's default scope.
+    if run.workspace is None or run.workspace.is_default:
+        return all(ws is None or ws.is_default for ws in workspaces)
+    return run.workspace_id == version.workspace_id == agent.workspace_id
+
+
 def _vapi_log_key(execution: TestExecution) -> str | None:
     """Read a key for this execution's pin, never the agent's latest version."""
     version = execution.agent_version
@@ -63,6 +81,8 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
         return None
     agent = version.agent_definition
     if agent.deleted or execution.agent_definition_id not in (None, agent.pk):
+        return None
+    if not _pin_in_run_scope(version, execution.run_test):
         return None
     snapshot = version.configuration_snapshot
     vapi = ProviderCredentials.ProviderType.VAPI
@@ -130,6 +150,9 @@ def _ingest_call_logs(
             calls = CallExecution.objects.all()
             if call_id and api_key is None:
                 calls = calls.select_related(
+                    "test_execution__run_test__workspace",
+                    "test_execution__agent_version__workspace",
+                    "test_execution__agent_version__agent_definition__workspace",
                     "test_execution__agent_version__credentials",
                     "test_execution__agent_version__agent_definition__credentials_legacy__agent_version",
                 )

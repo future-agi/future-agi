@@ -17,6 +17,7 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models import Organization, Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import (
@@ -403,6 +404,65 @@ class TestCallLogCredentials:
 
     def test_no_execution_pin_uses_legacy_url(self, call_execution):
         _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize("target", ["definition", "version"])
+    def test_other_organization_is_refused_before_decryption(
+        self, call_execution, log_version, target
+    ):
+        record = log_version if target == "version" else log_version.agent_definition
+        record.organization = Organization.objects.create(name="Other organization")
+        record.workspace = None
+        record.save(update_fields=["organization", "workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with patch.object(ProviderCredentials, "get_api_key") as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "run_ws, definition_ws, version_ws, expected",
+        [
+            ("default", None, "default", "pinned"),
+            (None, "default", None, "pinned"),
+            ("named", "named", "named", "pinned"),
+            ("default", "default", "named", None),
+            (None, "named", None, None),
+            ("named", None, "named", None),
+            ("named", "named", None, None),
+            ("named", "other", "named", None),
+        ],
+    )
+    def test_pin_workspace_scope(
+        self,
+        call_execution,
+        log_version,
+        workspace,
+        run_ws,
+        definition_ws,
+        version_ws,
+        expected,
+    ):
+        scopes = {None: None, "default": workspace}
+        for name in ("named", "other"):
+            scopes[name] = Workspace.objects.create(
+                name=name,
+                organization=workspace.organization,
+                created_by=workspace.created_by,
+            )
+        run = call_execution.test_execution.run_test
+        agent = log_version.agent_definition
+        for record, scope in (
+            (run, run_ws),
+            (agent, definition_ws),
+            (log_version, version_ws),
+        ):
+            record.workspace = scopes[scope]
+            record.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, expected)
 
     @pytest.mark.parametrize(
         "provider, stored_key, expected",
