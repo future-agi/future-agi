@@ -687,10 +687,16 @@ async function runGeneration(schemaPath) {
       "x-string-or-object TS aliases → string | object",
     );
 
-    // This error-only x-string-or-object serializer has a typed object branch.
+    // These error-only x-string-or-object results have typed object branches.
     // Preserve Orval's generated fields instead of widening them to a record.
     // Error responses are emitted as TS models, not response Zod validators;
     // the runtime mapper already handles the extension on shaped definitions.
+    schemas = assertReplace(
+      schemas,
+      "export type AccountsErrorResponseApiResult = {",
+      "export type AccountsErrorResponseApiResult = string | {",
+      "AccountsErrorResponseApiResult → string | typed account error",
+    );
     schemas = assertReplace(
       schemas,
       "export interface GatewayHealthErrorResultApi {",

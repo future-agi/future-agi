@@ -32,15 +32,17 @@ export const AccountsErrorResponseApiType = {
 /**
  * String error message or structured account/login error metadata.
  */
-export type AccountsErrorResponseApiResult = {
-  error?: string;
-  error_code?: string;
-  message?: string;
-  blocked?: boolean;
-  remaining_attempts?: number;
-  block_time?: number;
-  block_time_remaining?: number;
-};
+export type AccountsErrorResponseApiResult =
+  | string
+  | {
+      error?: string;
+      error_code?: string;
+      message?: string;
+      blocked?: boolean;
+      remaining_attempts?: number;
+      block_time?: number;
+      block_time_remaining?: number;
+    };
 
 export type AccountsErrorResponseApiDetails = { [key: string]: string[] };
 
