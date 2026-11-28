@@ -910,18 +910,60 @@ class TestSandboxProvider:
             assert not any(
                 ref["key"].startswith("harness-agent-version:") for ref in refs.values()
             )
-            assert (
-                PlatformSecretResolver().resolve(
-                    SimpleNamespace(
-                        organization=user.organization,
-                        organization_id=user.organization_id,
-                        agent_version_id=None,
-                        environment_id=None,
-                        payload={"agent": {"secret_refs": refs}},
-                    )
+        # The created job's values stay stored for its run.
+        created_refs = submit.call_args.args[0]["secret_refs"]
+        assert (
+            PlatformSecretResolver().resolve(
+                SimpleNamespace(
+                    organization=user.organization,
+                    organization_id=user.organization_id,
+                    agent_version_id=None,
+                    environment_id=None,
+                    payload={"agent": {"secret_refs": created_refs}},
                 )
-                == VALUES
             )
+            == VALUES
+        )
+        # A check's values were for that check only: none of them is kept.
+        checked_keys = [
+            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
+        ]
+        assert not HostedHarnessSecret.all_objects.filter(
+            name__in=checked_keys
+        ).exists()
+
+    def test_a_check_alone_stores_no_values(self, client, user, workspace, settings):
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ) as preflight,
+            patch(
+                "simulate.services.harness_provider._sandbox_preflight_body",
+                return_value={},
+            ),
+        ):
+            checked = client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert checked.status_code == 200
+        # The sandbox server received refs for the submitted values...
+        assert set(preflight.call_args.args[0]["secret_refs"]) == set(VALUES)
+        # ...and no vault row is left once the check answered.
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
 
 
 class TestSecretHygiene:

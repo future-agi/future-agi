@@ -1577,9 +1577,10 @@ def _secret_ref_minter(secret_values):
     return mint
 
 
-def _mint_sandbox_values(request) -> Response | None:
+def _mint_sandbox_values(request, minted: list | None = None) -> Response | None:
     """Store submitted values as the sandbox server's refs, in place of the names-only
-    ones seeded for them; refused without an organization."""
+    ones seeded for them; refused without an organization. ``minted`` collects the
+    stored rows' (organization, key) so a caller that only checks can remove them."""
     from simulate.services.harness_credentials import mint_secret_refs
 
     data = request.validated_data
@@ -1596,11 +1597,21 @@ def _mint_sandbox_values(request) -> Response | None:
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    data["agent"]["secret_refs"] = {
-        **data["agent"]["secret_refs"],
-        **mint_secret_refs(organization, secret_values),
-    }
+    refs = mint_secret_refs(organization, secret_values)
+    if minted is not None:
+        minted.extend((organization, ref["key"]) for ref in refs.values())
+    data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
     return None
+
+
+def _remove_minted_values(minted) -> None:
+    """Delete the vault rows a check stored, so a check leaves none behind."""
+    from simulate.models import HostedHarnessSecret
+
+    for organization, key in minted:
+        HostedHarnessSecret.all_objects.filter(
+            organization=organization, name=key
+        ).delete()
 
 
 class HostedHarnessProvider:
@@ -3899,7 +3910,10 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        refused = _mint_sandbox_values(request)
+        # The check reads the submitted values through refs the sandbox server can
+        # resolve; they are for this check only, so the rows go once it answers.
+        minted: list = []
+        refused = _mint_sandbox_values(request, minted)
         if refused is not None:
             return refused
         try:
@@ -3913,6 +3927,8 @@ class SandboxHarnessProvider:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        finally:
+            _remove_minted_values(minted)
         return Response(_sandbox_preflight_body(request.validated_data, report))
 
     def retrieve(self, request, pk) -> Response:
