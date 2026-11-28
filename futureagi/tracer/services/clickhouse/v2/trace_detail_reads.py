@@ -18,11 +18,16 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Protocol
 
+import structlog
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
+    is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+
+logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
 _MAX_PHYSICAL_SPANS = 1000
@@ -98,11 +103,10 @@ class TraceDetailRead:
     annotations: tuple[dict[str, Any], ...]
     query_count: int
     elapsed_ms: float
-    # The core identity/content tree was proven complete, but the optional eval
-    # enrichment query itself failed. This is intentionally narrower than a
-    # detail-read failure: bounds, deadline, annotations and core content stay
-    # fail-closed.
+    # Optional enrichments failed independently of the complete span tree.
+    # Bounds, deadline and core content failures never return a partial read.
     eval_unavailable: bool = False
+    annotation_unavailable: bool = False
 
 
 class TraceDetailReadBuilder:
@@ -449,6 +453,7 @@ def read_trace_detail(
         params: dict[str, Any],
         *,
         max_result_rows: int,
+        allow_unknown_identifier: bool = False,
     ) -> list[dict[str, Any]]:
         nonlocal query_count
         remaining_ms = int((deadline - monotonic()) * 1000)
@@ -464,7 +469,9 @@ def read_trace_detail(
         except Exception as exc:
             if is_read_budget_error(exc):
                 raise TraceDetailReadUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
+            if is_clickhouse_query_error(exc) or (
+                allow_unknown_identifier and is_clickhouse_unknown_identifier(exc)
+            ):
                 raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
             raise
         query_count += 1
@@ -580,15 +587,29 @@ def read_trace_detail(
         raise TraceDetailReadUnavailable("eval_limit_exceeded")
 
     annotation_rows: list[dict[str, Any]] = []
+    annotation_unavailable = False
     if include_annotations:
         annotation_query, annotation_params = builder.build_annotation_query(
             project_id=project_id, span_ids=span_ids
         )
-        annotation_rows = execute(
-            annotation_query,
-            annotation_params,
-            max_result_rows=_MAX_ANNOTATION_ROWS + 1,
-        )
+        try:
+            annotation_rows = execute(
+                annotation_query,
+                annotation_params,
+                max_result_rows=_MAX_ANNOTATION_ROWS + 1,
+                # Some score-table replicas lack the project scope column. Do
+                # not retry unscoped or weaken classification for core reads.
+                allow_unknown_identifier=True,
+            )
+        except TraceDetailReadUnavailable as exc:
+            if exc.code != "clickhouse_query_failed":
+                raise
+            annotation_unavailable = True
+            logger.warning(
+                "trace_detail_annotations_unavailable",
+                trace_id=trace_id,
+                error_code=exc.code,
+            )
     if len(annotation_rows) > _MAX_ANNOTATION_ROWS:
         raise TraceDetailReadUnavailable("annotation_limit_exceeded")
 
@@ -599,6 +620,7 @@ def read_trace_detail(
         evals=tuple(eval_rows),
         eval_unavailable=eval_unavailable,
         annotations=tuple(annotation_rows),
+        annotation_unavailable=annotation_unavailable,
         query_count=query_count,
         elapsed_ms=(monotonic() - started) * 1000,
     )
