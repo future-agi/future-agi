@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from clickhouse_driver.errors import Error as ClickHouseError
+from clickhouse_driver.errors import ServerException
 
 from tracer.services.clickhouse.query_builders import latest_filter_predicates
 from tracer.services.clickhouse.v2 import span_reader, trajectory_sql
@@ -202,7 +203,7 @@ def test_query_service_maps_logical_content_marker_to_typed_503(marker, code):
         server_profile_locked = False
 
         def execute_read_with_progress(self, *_args, **_kwargs):
-            raise ClickHouseError(f"{marker}: while executing throwIf", code=395)
+            raise ServerException(f"{marker}: while executing throwIf", code=395)
 
     service = AnalyticsQueryService(ch_client=_Client())
     with pytest.raises(TrajectoryHydrationUnavailable) as caught:
