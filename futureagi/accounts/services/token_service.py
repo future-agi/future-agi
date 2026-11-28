@@ -2,7 +2,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import APIKeyAuthentication, generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
@@ -12,10 +12,10 @@ from accounts.models.auth_token import (
 
 logger = structlog.get_logger(__name__)
 
-_PRIMARY_ORG = object()
+_SESSION_ORG = object()
 
 
-def identify_login_user(user, *, org=_PRIMARY_ORG):
+def identify_login_user(user, *, org=_SESSION_ORG):
     """Identify at interactive token issue, never at refresh or impersonation."""
     try:
         from analytics.posthog_util import IDENTITY_CACHE_TIMEOUT, posthog_tracker
@@ -27,8 +27,8 @@ def identify_login_user(user, *, org=_PRIMARY_ORG):
             return
         identified = False
         try:
-            if org is _PRIMARY_ORG:
-                org = user.organization
+            if org is _SESSION_ORG:
+                org = APIKeyAuthentication.resolve_session_organization(user)
             # Only attribute a workspace preference scoped to the login organization.
             config = user.config if isinstance(user.config, dict) else {}
             workspaces = config.get("orgWorkspaceMap")
@@ -45,7 +45,7 @@ def identify_login_user(user, *, org=_PRIMARY_ORG):
         logger.warning("posthog_login_identification_failed", exc_info=True)
 
 
-def issue_login_access_token(user, *, org=_PRIMARY_ORG):
+def issue_login_access_token(user, *, org=_SESSION_ORG):
     """Mint the interactive access token shared by password and OAuth logins."""
     access_token = AuthToken.objects.create(
         user=user,
@@ -65,7 +65,7 @@ def issue_login_access_token(user, *, org=_PRIMARY_ORG):
     return encrypted
 
 
-def issue_tokens(user, *, org=_PRIMARY_ORG):
+def issue_tokens(user, *, org=_SESSION_ORG):
     """Create access + refresh tokens for the user."""
     # Deactivate all previous refresh tokens for this user
     AuthToken.objects.filter(
