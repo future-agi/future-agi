@@ -13,14 +13,14 @@ _token_warning_logged = False
 
 
 @lru_cache(maxsize=1)
-def _legacy_alias_owners(path: str) -> dict[str, str | None]:
+def _legacy_alias_owners(path: Path, _stamp: tuple[int, int]) -> dict[str, str | None]:
     """Read a trusted pre-migration snapshot of aliasable UUID<TAB>email pairs.
 
     Never derive this list from current user emails. Already-identified emails
     require a separate migration; conflicting owners are ineligible as well.
     """
     owners: dict[str, str | None] = {}
-    with Path(path).open(encoding="utf-8") as snapshot:
+    with path.open(encoding="utf-8") as snapshot:
         for row in snapshot:
             owner, email = row.rstrip("\n").split("\t")
             owners[email] = owner if owners.get(email, owner) == owner else None
@@ -53,8 +53,39 @@ class PostHogTracker:
 
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 
+    def alias_legacy_email(self, user) -> bool:
+        """Queue a verified alias once; return True if no alias is needed."""
+        if self.client is None:
+            return False
+        snapshot = os.environ.get("POSTHOG_LEGACY_ALIAS_FILE")
+        if not snapshot or not user.email:
+            return True
+
+        path = Path(snapshot)
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            logger.warning("posthog_legacy_alias_snapshot_missing")
+            return True
+        # An atomically replaced snapshot can qualify a previously unlisted pair.
+        owners = _legacy_alias_owners(path, (stat.st_ino, stat.st_mtime_ns))
+        distinct_id = str(user.id)
+        if owners.get(user.email) != distinct_id:
+            return True
+        alias_key = f"posthog:email-alias:{distinct_id}"
+        if not cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT):
+            return True
+
+        event = None
+        try:
+            event = self.client.alias(previous_id=distinct_id, distinct_id=user.email)
+            return event is not None
+        finally:
+            if event is None:
+                cache.delete(alias_key)
+
     def identify_user(self, user, org=None, workspace_id=None) -> bool:
-        """Link the legacy email and report whether the profile update was queued."""
+        """Link the legacy email and report whether all required work was queued."""
         if self.client is None:
             return False
         try:
@@ -71,25 +102,8 @@ class PostHogTracker:
             if workspace_id:
                 properties["workspace_id"] = str(workspace_id)
 
-            alias_queued = True  # No alias is required unless this login claims one.
             try:
-                alias_key = f"posthog:email-alias:{distinct_id}"
-                snapshot = os.environ.get("POSTHOG_LEGACY_ALIAS_FILE")
-                if (
-                    user.email
-                    and snapshot
-                    and _legacy_alias_owners(snapshot).get(user.email) == distinct_id
-                    and cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT)
-                ):
-                    alias_event = None
-                    try:
-                        alias_event = self.client.alias(
-                            previous_id=distinct_id, distinct_id=user.email
-                        )
-                    finally:
-                        alias_queued = alias_event is not None
-                        if not alias_queued:
-                            cache.delete(alias_key)
+                alias_queued = self.alias_legacy_email(user)
             finally:
                 # A cache or alias failure must not suppress the profile update.
                 profile_event = self.client.set(

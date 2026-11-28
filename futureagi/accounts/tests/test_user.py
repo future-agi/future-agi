@@ -191,6 +191,36 @@ class TestPostHogLoginIdentity:
             client.alias.assert_not_called()
             client.set.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "initial_snapshot", ["unset", "missing_file", "missing_pair"]
+    )
+    def test_late_snapshot_queues_only_the_alias(
+        self, api_client, user, monkeypatch, posthog_legacy_snapshot, initial_snapshot
+    ):
+        if initial_snapshot == "unset":
+            monkeypatch.delenv("POSTHOG_LEGACY_ALIAS_FILE", raising=False)
+        else:
+            path = posthog_legacy_snapshot()
+            if initial_snapshot == "missing_file":
+                path.unlink()
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_called_once()
+
+            posthog_legacy_snapshot(user)
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_called_once_with(
+                previous_id=str(user.id), distinct_id=user.email
+            )
+            client.set.assert_called_once()
+
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
     def test_recreated_account_does_not_alias_the_previous_owner(
         self, api_client, second_user, organization, posthog_legacy_snapshot
     ):

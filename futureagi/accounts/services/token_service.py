@@ -24,6 +24,8 @@ def identify_login_user(user, *, org=_SESSION_ORG):
             return
         key = f"posthog:identified:{user.id}"
         if not cache.add(key, True, timeout=IDENTITY_CACHE_TIMEOUT):
+            # A snapshot installed after the profile update may now verify this pair.
+            posthog_tracker.alias_legacy_email(user)
             return
         identified = False
         try:
