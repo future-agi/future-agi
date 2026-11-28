@@ -1,8 +1,8 @@
+import functools
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
-from functools import cache
 from threading import Lock
 from uuid import uuid4
 
@@ -67,7 +67,7 @@ def queue_identity_once(key: str, enqueue: Callable[[], bool]) -> bool | None:
 DEFAULT_EMAIL_ALIAS_CUTOVER = "2026-12-01T00:00:00+00:00"
 
 
-@cache
+@functools.cache
 def _warn_invalid_cutover(raw: str) -> None:
     """Log each invalid cutover value once per process."""
     logger.warning("posthog_email_alias_cutover_invalid", value_length=len(raw))
