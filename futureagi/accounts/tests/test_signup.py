@@ -1620,6 +1620,7 @@ class TestInitiatePasswordResetSSO:
             organization=user.organization,
             identity_type=SAMLMetadataModel.IDENTITY_OKTA,
             relay_state="test-saml-relay",
+            is_enabled=True,
         )
 
         unknown = "reset-nobody@futureagi.com"
