@@ -647,7 +647,7 @@ def _legacy_values(
     name; a legacy side row is shared by environments whose refs may differ. Names in
     ``replaced`` are given new values, so their stored secrets are not read."""
     refs = ((environment.payload or {}).get("agent") or {}).get("secret_refs") or {}
-    return _resolve_refs(organization, refs, replaced)
+    return _resolve_refs(organization, refs, replaced, environment.workspace)
 
 
 def _resolve_refs(
@@ -658,6 +658,7 @@ def _resolve_refs(
 ) -> tuple[CredentialSet, dict[str, str]]:
     """The values the stored secrets these refs name hold, as a set and provider keys;
     names in ``skipped`` are not read."""
+    from simulate.services.harness_credentials import staged_file_in_workspace
     from simulate.services.hosted_harness_gateway import resolve_secret_reference
 
     secret_set = CredentialSet()
@@ -666,6 +667,13 @@ def _resolve_refs(
     for alias, ref in sorted(refs.items()):
         if alias in skipped:
             continue
+        if not staged_file_in_workspace(ref, workspace):
+            # Decided from the ref alone: a file staged in another workspace.
+            raise HostedHarnessError(
+                "secret_not_found",
+                f"platform secret not found for alias {alias}",
+                status_code=422,
+            )
         try:
             secret_value = resolve_secret_reference(
                 organization, alias, ref, workspace=workspace

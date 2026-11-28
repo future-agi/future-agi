@@ -106,11 +106,14 @@ def is_credential_file_ref(ref) -> bool:
 
 
 def request_scope(request) -> tuple[Any, Any]:
+    """The request's organization and workspace, the workspace resolved as every job
+    read resolves it (``X-Workspace-Id`` when nothing set ``request.workspace``)."""
+    from simulate.services.harness_provider import request_workspace
+
     organization = getattr(request, "organization", None) or getattr(
         request.user, "organization", None
     )
-    workspace = getattr(request, "workspace", None)
-    return organization, workspace
+    return organization, request_workspace(request)
 
 
 def store_credential_file(uploaded, environment_name: str, *, organization, workspace):
