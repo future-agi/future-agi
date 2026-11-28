@@ -323,11 +323,22 @@ func (c Config) SeenRedisEnabled() bool {
 
 // NewSeenStoreFor builds the seen store cfg asks for: shared across pods
 // through rdb, or pod-local when seen_redis is off or rdb is nil.
+//
+// max_reuse_age bounds the reuse age of every scope; session_ttl and
+// project_ttl can only lower it for their scope, so no setting lets a copy be
+// reused for longer than max_reuse_age. seen_redis_max_mb is the store's
+// Redis memory cap (SeenOptions.RedisMaxBytes).
 func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
+	cfg = cfg.Normalize()
 	if !cfg.SeenRedisEnabled() {
 		rdb = nil
 	}
-	return NewSeenStore(rdb, cfg.LRUSize, cfg.SessionTTL, cfg.ProjectTTL)
+	return NewSeenStoreWithOptions(rdb, SeenOptions{
+		LRUSize:            cfg.LRUSize,
+		MaxReuseAge:        min(cfg.SessionTTL, cfg.MaxReuseAge),
+		ProjectMaxReuseAge: min(cfg.ProjectTTL, cfg.MaxReuseAge),
+		RedisMaxBytes:      int64(cfg.SeenRedisMaxMB) << 20,
+	})
 }
 
 // ConfigFromEnv applies the FI_TRAJECTORY_* environment, FI_BILL_DEDUPED_BYTES
