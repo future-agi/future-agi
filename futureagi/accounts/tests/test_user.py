@@ -225,6 +225,30 @@ class TestPostHogLoginIdentity:
             client.set.assert_called_once()
             client.alias.assert_called_once()
 
+    @pytest.mark.parametrize("dropped", ["alias", "set"])
+    def test_next_login_retries_only_unqueued_identity_work(
+        self, api_client, user, posthog_legacy_snapshot, dropped
+    ):
+        posthog_legacy_snapshot(user)
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            getattr(client, dropped).return_value = None
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_called_once()
+            client.set.assert_called_once()
+            assert cache.get(f"posthog:identified:{user.id}") is None
+
+            client.alias.return_value = "queued-alias"
+            client.set.return_value = "queued-profile"
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            assert client.alias.call_count == (1 if dropped == "alias" else 0)
+            client.set.assert_called_once()
+
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
     def test_disabled_login_does_not_claim_identity(self, api_client, user):
         with patch("analytics.posthog_util.posthog_tracker.client", None):
             assert self.login(api_client, user).status_code == 200

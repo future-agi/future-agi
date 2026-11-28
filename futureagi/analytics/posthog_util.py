@@ -71,6 +71,7 @@ class PostHogTracker:
             if workspace_id:
                 properties["workspace_id"] = str(workspace_id)
 
+            alias_queued = True  # No alias is required unless this login claims one.
             try:
                 alias_key = f"posthog:email-alias:{distinct_id}"
                 snapshot = os.environ.get("POSTHOG_LEGACY_ALIAS_FILE")
@@ -80,17 +81,21 @@ class PostHogTracker:
                     and _legacy_alias_owners(snapshot).get(user.email) == distinct_id
                     and cache.add(alias_key, True, IDENTITY_CACHE_TIMEOUT)
                 ):
+                    alias_event = None
                     try:
-                        self.client.alias(
+                        alias_event = self.client.alias(
                             previous_id=distinct_id, distinct_id=user.email
                         )
-                    except Exception:
-                        cache.delete(alias_key)
-                        raise
+                    finally:
+                        alias_queued = alias_event is not None
+                        if not alias_queued:
+                            cache.delete(alias_key)
             finally:
                 # A cache or alias failure must not suppress the profile update.
-                self.client.set(distinct_id=distinct_id, properties=properties)
-            return True
+                profile_event = self.client.set(
+                    distinct_id=distinct_id, properties=properties
+                )
+            return alias_queued and profile_event is not None
         except Exception:
             logger.warning("posthog_identify_failed", exc_info=True)
             return False

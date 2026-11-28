@@ -81,7 +81,7 @@ def test_alias_failure_allows_retry_and_still_updates_profile(
     client_spy, user, posthog_legacy_snapshot
 ):
     posthog_legacy_snapshot(user)
-    client_spy.alias.side_effect = [RuntimeError("tracker unavailable"), None]
+    client_spy.alias.side_effect = [RuntimeError("tracker unavailable"), str(uuid4())]
 
     assert not posthog_tracker.identify_user(user)
     client_spy.set.assert_called_once()
