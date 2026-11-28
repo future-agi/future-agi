@@ -65,7 +65,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
-from saml2_auth.models import SAMLMetadataModel
+from saml2_auth.services import resolve_login_idp
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -481,12 +481,11 @@ def initiate_password_reset(request):
             # Use select_related to avoid N+1 query when accessing user.organization
             user = User.objects.select_related("organization").get(email=email)
             if user:
-                if SAMLMetadataModel.objects.filter(
-                    organization=user.organization, deleted=False
-                ).exists():
-                    # Accounts that sign in through their organization's SSO
-                    # have no password to reset. They get the same response
-                    # as any other address, and no email is sent.
+                # Accounts that sign in through SSO (the IdP SSO login itself
+                # would choose: enabled, in a live membership) have no
+                # password to reset. They get the same response as any other
+                # address, and no email is sent.
+                if resolve_login_idp(user) is not None:
                     raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
