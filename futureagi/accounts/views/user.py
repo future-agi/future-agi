@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 
 import structlog
+from django.conf import settings as django_settings
 from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.db.models import Q
@@ -66,6 +67,34 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
+# Addresses on these exact domains sign in without reCAPTCHA.
+_RECAPTCHA_EXEMPT_DOMAINS = frozenset({"futureagi.com"})
+# Hosted regions: a request there never counts as local, whatever its Host.
+_HOSTED_REGIONS = frozenset({"US", "EU"})
+
+
+def _local_host_request(request):
+    """A request to a local install (Host contains "localhost").
+
+    Never true on a hosted region, so the Host header alone cannot turn the
+    check off there.
+    """
+    region = str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip().upper()
+    if region in _HOSTED_REGIONS:
+        return False
+    return "localhost" in request.get_host()
+
+
+def _recaptcha_skip_reason(request, email):
+    """Why login skips reCAPTCHA for this request, or None to verify it."""
+    domain = email.rpartition("@")[2].lower()
+    if email.count("@") == 1 and domain in _RECAPTCHA_EXEMPT_DOMAINS:
+        return "company_domain"
+    if _local_host_request(request):
+        return "local_host"
+    return None
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -109,10 +138,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            is_special_email = "futureagi" in email or "oodles" in email
+            skip_reason = _recaptcha_skip_reason(request, email)
 
-            if not (is_localhost or is_special_email):
+            if skip_reason is None:
                 if not verify_recaptcha(recaptcha_token):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
@@ -124,9 +152,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 else:
                     logger.debug("recaptcha verification passed")
             else:
-                logger.debug(
-                    "recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("login_recaptcha_skipped", reason=skip_reason)
 
             try:
                 # Query without is_active filter so we can distinguish
@@ -449,8 +475,8 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            # Only allow localhost_bypass in DEBUG mode (security fix)
+            is_localhost = _local_host_request(request)
+            # Only allow localhost_bypass in DEBUG mode
             localhost_bypass = (
                 validated_data.get("localhost_bypass", False) and settings.DEBUG
             )
@@ -462,9 +488,7 @@ class CustomTokenRefreshView(APIView):
                 else:
                     logger.debug("Refresh recaptcha verification passed")
             else:
-                logger.debug(
-                    "Refresh recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("refresh_recaptcha_skipped", reason="local_host")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
