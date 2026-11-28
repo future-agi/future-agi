@@ -27,6 +27,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.current_subscription = None
+        # A vanished template must not become an organization-scoped UUID.
+        self._known_templates: set[UUID] = set()
         self.user = None
         self.organization_id = None
         self.user_group_name = None
@@ -331,7 +333,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                     {"type": "error", "message": "Subscription unavailable"}
                 )
                 return
-            if access is False:
+            if access is not None:
+                self._known_templates.add(template_id)
+            if template_id in self._known_templates and access is not True:
                 await self.send_json(
                     {"type": "error", "message": "Subscription unavailable"}
                 )

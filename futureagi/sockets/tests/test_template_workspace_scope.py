@@ -54,6 +54,35 @@ def consumer():
     return socket
 
 
+@pytest.mark.django_db(transaction=True)
+def test_deleted_template_cannot_rejoin_as_an_ordinary_uuid(
+    consumer, user, organization, workspace
+):
+    from model_hub.models.run_prompt import PromptTemplate
+
+    consumer.user = user
+    consumer.organization_id = str(organization.pk)
+    template = PromptTemplate.no_workspace_objects.create(
+        name="Transient template", organization=organization, workspace=workspace
+    )
+    target = str(template.pk)
+    async_to_sync(consumer.handle_subscribe)({"uuid": target})
+    consumer.channel_layer.group_add.assert_awaited_once()
+
+    PromptTemplate._base_manager.filter(pk=template.pk).delete()
+    assert not PromptTemplate._base_manager.filter(pk=template.pk).exists()
+    async_to_sync(consumer.membership_changed)({"organization_id": str(organization.pk)})
+    assert consumer.send_json.await_args.args[0]["type"] == "subscription_denied"
+    assert consumer.current_subscription is None
+
+    async_to_sync(consumer.handle_subscribe)({"uuid": target.upper()})
+    assert consumer.send_json.await_args.args[0]["type"] == "error"
+    consumer.channel_layer.group_add.assert_awaited_once()
+    consumer.send_json.reset_mock()
+    async_to_sync(consumer.send_data)(event("subscription", target, "late"))
+    consumer.send_json.assert_not_awaited()
+
+
 def test_workspace_denial_does_not_join_template_group(consumer):
     target = uuid4()
     with patch(
