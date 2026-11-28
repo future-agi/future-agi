@@ -469,3 +469,154 @@ def test_span_list_builder_content_filter_items_v1_equals_inline(ch, op):
     assert inline_ids == expected
     assert compact_ids == expected
     assert compact_count == inline_count == len(expected)
+
+
+def test_trace_list_builder_content_filter_items_v1_equals_inline(ch):
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        TraceListQueryBuilderV2,
+    )
+
+    _database, _http, native = ch
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    text = payload["input"]
+    item = _content_filter(
+        "input", "contains", text[len(text) // 2 : len(text) // 2 + 10]
+    )
+    trace_of = {p["span_id"]: p["trace_id"] for p in PAYLOADS}
+    expected = {trace_of[s] for s in _matching_ids(native, INLINE, item)}
+    assert payload["trace_id"] in expected
+
+    def trace_ids(project_id):
+        with pinned_read_state(TrajectoryReadState.READY):
+            sql, params = TraceListQueryBuilderV2(
+                project_id=project_id,
+                page_number=0,
+                page_size=50,
+                filters=[_WINDOW, item],
+                sort_params=[],
+                eval_config_ids=[],
+                annotation_label_ids=[],
+            ).build()
+        rows, columns = native.execute(sql, params, with_column_types=True)
+        position = [name for name, _type in columns].index("trace_id")
+        return {row[position] for row in rows}
+
+    assert trace_ids(INLINE) == expected
+    assert trace_ids(COMPACT) == expected
+
+
+# --------------------------------------------------------------------------- #
+# Statements that run on every request once the store is readable
+# --------------------------------------------------------------------------- #
+def _evidence_identity(native, project_id: str) -> dict[str, dict]:
+    from ee.agenthub.insights.evidence import EvidenceQueryBuilder
+
+    with pinned_read_state(TrajectoryReadState.READY):
+        sql, params = EvidenceQueryBuilder(project_id=project_id).identity_query(
+            [p["trace_id"] for p in PAYLOADS], limit=100
+        )
+    rows, columns = native.execute(sql, params, with_column_types=True)
+    names = [name for name, _type in columns]
+    return {
+        row[names.index("span_id")]: dict(zip(names, row, strict=True)) for row in rows
+    }
+
+
+def test_evidence_identity_chars_items_v1_equal_inline(ch):
+    _database, _http, native = ch
+    compact = _evidence_identity(native, COMPACT)
+    inline = _evidence_identity(native, INLINE)
+    assert set(compact) == set(inline) == {p["span_id"] for p in PAYLOADS}
+    by_id = {p["span_id"]: p for p in PAYLOADS}
+    for span_id, row in compact.items():
+        assert (
+            (row["input_chars"], row["output_chars"])
+            == (
+                inline[span_id]["input_chars"],
+                inline[span_id]["output_chars"],
+            )
+            == (len(by_id[span_id]["input"]), len(by_id[span_id]["output"]))
+        )
+        stored = SPANS[span_id]["attributes_extra"]
+        if (
+            SPANS[span_id].get("payload_encoding") == "items_v1"
+            and stored.get(trajectory_hydration.SENTINEL_PROMOTED_INPUT_KEY)
+            == "input.value"
+        ):
+            # The promoted input.value is charged at its logical length.
+            assert row["input_value_chars"] == len(by_id[span_id]["input"])
+
+
+def test_evidence_content_extra_rest_hides_sentinels_on_items_v1_rows(ch):
+    from datetime import UTC, datetime
+
+    from ee.agenthub.insights.evidence import EvidenceQueryBuilder
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        PhysicalSpanIdentity,
+    )
+
+    _database, _http, native = ch
+    identities = [
+        PhysicalSpanIdentity(
+            project_id=COMPACT,
+            trace_id=p["trace_id"],
+            span_id=p["span_id"],
+            start_time=datetime.fromisoformat(
+                SPANS[p["span_id"]]["start_time"]
+            ).replace(tzinfo=UTC),
+        )
+        for p in PAYLOADS
+    ]
+    with pinned_read_state(TrajectoryReadState.READY):
+        sql, params = EvidenceQueryBuilder(project_id=COMPACT).content_query(
+            identities, heavy_chars=100_000, status_chars=100
+        )
+    rows, columns = native.execute(sql, params, with_column_types=True)
+    names = [name for name, _type in columns]
+    assert len(rows) == len(PAYLOADS)
+    for row in rows:
+        record = dict(zip(names, row, strict=True))
+        extra = json.loads(record["attributes_extra"] or "{}")
+        assert not set(extra) & set(trajectory_sql.SENTINEL_KEYS), record["id"]
+        stored = SPANS[record["id"]]["attributes_extra"]
+        kept = {
+            k
+            for k in stored
+            if k not in trajectory_sql.SENTINEL_KEYS
+            and k not in ("input.value", "output.value")
+        }
+        assert set(extra) == kept, record["id"]
+
+
+def test_voice_call_list_span_attributes_hide_sentinels_only_on_items_v1_rows(ch):
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        _VoiceTraceReplayBuilder,
+    )
+
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    customer = {trajectory_hydration.SENTINEL_PROMOTED_OUTPUT_KEY: "mine", "k": "v"}
+    legacy = {
+        **_inline_copy(PAYLOADS[0], project_id),
+        "id": "legacy00000000002",
+        "attributes_extra": customer,
+    }
+    _insert(http, "spans", [legacy, *(_compact_copy(p, project_id) for p in PAYLOADS)])
+    builder = _VoiceTraceReplayBuilder.__new__(_VoiceTraceReplayBuilder)
+    with pinned_read_state(TrajectoryReadState.READY):
+        expression = {
+            alias: expr for expr, alias in builder._root_replay_content_fields()
+        }["span_attributes"]
+    rows = native.execute(
+        f"SELECT id, {expression} FROM spans WHERE project_id = %(p)s",
+        {"p": project_id},
+    )
+    for span_id, raw in rows:
+        keys = set(json.loads(raw))
+        if span_id == legacy["id"]:
+            assert keys == set(customer)
+            continue
+        stored = SPANS[span_id]["attributes_extra"]
+        assert keys == set(stored) - set(trajectory_sql.SENTINEL_KEYS), span_id

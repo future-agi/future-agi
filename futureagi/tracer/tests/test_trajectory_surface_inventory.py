@@ -31,8 +31,8 @@ _SKIPPED_DIRS = {"node_modules", "__pycache__", "venv", "site-packages"}
 
 HYDRATED = "full rows; Python hydration restores or hides sentinels (RD-4/RD-13)"
 LEGACY = (
-    "legacy-schema compiler; on CH25 it runs only through a v2 subclass or the "
-    "v2 rewrite, which this inventory lists separately"
+    "base class of the v2 builder of the same name, whose entry is the READY "
+    "handling; not reviewed separately"
 )
 
 READY_HANDLING: dict[str, str] = {
@@ -48,7 +48,8 @@ READY_HANDLING: dict[str, str] = {
         "a promoted key or sentinel refuses (503)"
     ),
     "tracer/services/clickhouse/filter_value_reads.py": (
-        "voice value lanes read fixed provider keys, never a promoted key"
+        "projects attributes_extra for the normalized voice value expressions; "
+        "not reviewed beyond that (gap)"
     ),
     "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
         "JSON array/map filters on a promoted key or sentinel refuse (503); "
@@ -63,7 +64,8 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/schema.py": "legacy schema DDL text, no reader",
     "tracer/services/clickhouse/span_attribute_lookups.py": (
-        "reads the fixed fi.simulator call-execution key, never a promoted key"
+        "simulator lookup reads the fixed fi.simulator.call_execution_id key; "
+        "the rest of the module is not reviewed (gap)"
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATED,
     "tracer/services/clickhouse/v2/query_builders/filters.py": (
@@ -87,7 +89,8 @@ READY_HANDLING: dict[str, str] = {
         "the logical-content helpers themselves"
     ),
     "tracer/services/derived_metrics/base_list_current_clickhouse.py": (
-        "copies whole rows into the derived current-list relation; no key read"
+        "copies latest rows, input and attributes_extra included, into the "
+        "derived current-list relation; not reviewed for compacted rows (gap)"
     ),
     "tracer/services/eval_tasks/sampling/query.py": (
         "a promoted key or sentinel refuses (503) in span attribute filters"
