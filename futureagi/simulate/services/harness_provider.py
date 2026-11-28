@@ -2064,7 +2064,7 @@ class HostedHarnessProvider:
             # gives them; a coding agent key does not read it at all.
             if coding_agent_key(request) is None:
                 counts = Response(verify_result(job))
-                counts.counts_only = True
+                setattr(counts, "counts_only", True)  # noqa: B010 - read by the view
                 return counts
             job = None
         if job is None:
