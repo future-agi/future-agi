@@ -682,9 +682,7 @@ def test_billing_section_reads_real_rows_through_indexed_predicates(observe_proj
         if '"organization_id" IN' not in sql
         and '."id" >' not in sql
         # MAX of the primary key reads one end of its index.
-        and not (
-            sql.startswith(f'SELECT MAX("{table}"."id")') and " WHERE " not in sql
-        )
+        and not (sql.startswith(f'SELECT MAX("{table}"."id")') and " WHERE " not in sql)
     ]
     assert not unbounded, unbounded
 
