@@ -54935,6 +54935,7 @@ export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsEditUpdateBody = zod.object({
+  source_version_id: zod.string().uuid().optional(),
   observability_enabled: zod.boolean().optional(),
   production_project_id: zod.string().uuid().optional(),
   agent_name: zod
@@ -55597,6 +55598,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
       simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax,
     )
     .optional(),
+  source_version_id: zod.string().uuid().optional(),
   commit_message: zod
     .string()
     .default(

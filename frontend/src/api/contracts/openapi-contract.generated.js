@@ -62220,6 +62220,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
     AgentDefinitionEditRequest: {
       type: "object",
       properties: {
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
+        },
         observability_enabled: {
           title: "Observability enabled",
           type: "boolean",
@@ -64902,6 +64907,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 25,
           minimum: 1,
+        },
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
         },
         commit_message: {
           title: "Commit message",
