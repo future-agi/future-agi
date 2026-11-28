@@ -3718,10 +3718,17 @@ class SandboxHarnessProvider:
     def _tenant_rows(request):
         from simulate.models import HarnessEnvironmentCredentials
         from simulate.services.harness_credentials import request_scope
+        from tfc.middleware.workspace_context import get_current_workspace
 
         organization, workspace = request_scope(request)
         if organization is None:
             return HarnessEnvironmentCredentials.no_workspace_objects.none()
+        if workspace is None:
+            # Saving the row without a workspace lets the save hooks fill in the
+            # request's current one (same organization only); read it back the same way.
+            current = get_current_workspace()
+            if current is not None and current.organization_id == organization.id:
+                workspace = current
         return HarnessEnvironmentCredentials.no_workspace_objects.filter(
             organization=organization, workspace=workspace
         )
@@ -3741,16 +3748,12 @@ class SandboxHarnessProvider:
         return str(value) if value else None
 
     @staticmethod
-    def _not_found(envelope: bool = False) -> Response:
-        if envelope:
-            return Response(
-                build_error_envelope(
-                    "harness job not found", status_code=status.HTTP_404_NOT_FOUND
-                ),
-                status=status.HTTP_404_NOT_FOUND,
-            )
+    def _not_found() -> Response:
         return Response(
-            {"detail": "harness job not found"}, status=status.HTTP_404_NOT_FOUND
+            build_error_envelope(
+                "harness job not found", status_code=status.HTTP_404_NOT_FOUND
+            ),
+            status=status.HTTP_404_NOT_FOUND,
         )
 
     def rerun_saved(
@@ -3884,7 +3887,7 @@ class SandboxHarnessProvider:
         organization, workspace = request_scope(request)
         if organization is None:
             return Response(
-                {"detail": "an organization is required"},
+                build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         refused = _mint_sandbox_values(request)
@@ -3916,7 +3919,10 @@ class SandboxHarnessProvider:
                             extra={"job_id": job_id},
                         )
                     return Response(
-                        {"detail": "the job could not be recorded; it was cancelled"},
+                        build_error_envelope(
+                            "the job could not be recorded; it was cancelled",
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        ),
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
         except _SandboxMappingError as exc:
@@ -4029,7 +4035,7 @@ class SandboxHarnessProvider:
         )
 
         if not self._owns(request, pk):
-            return self._not_found(envelope=True)
+            return self._not_found()
         try:
             return Response(self._client().adjust(str(pk), request.validated_data))
         except HarnessSandboxRejected as exc:
