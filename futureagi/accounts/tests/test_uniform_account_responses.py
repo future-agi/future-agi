@@ -41,11 +41,11 @@ def deactivated_user(organization, db):
     )
 
 
-def _login(api_client, email, password):
+def _login(api_client, email, password, remember_me=False):
     cache.clear()
     return api_client.post(
         "/accounts/token/",
-        {"email": email, "password": password},
+        {"email": email, "password": password, "remember_me": remember_me},
         format="json",
     )
 
@@ -93,16 +93,20 @@ class TestLoginWrongPassword:
     def test_no_setting_is_saved_before_the_password_is_verified(
         self, api_client, user, deactivated_user
     ):
-        with patch.object(User, "update_config") as saved:
-            _login(api_client, user.email, WRONG_PASSWORD)
-            _login(api_client, deactivated_user.email, WRONG_PASSWORD)
-            _login(api_client, deactivated_user.email, PASSWORD)
-        saved.assert_not_called()
+        for account, password in (
+            (user, WRONG_PASSWORD),
+            (deactivated_user, WRONG_PASSWORD),
+            (deactivated_user, PASSWORD),
+        ):
+            _login(api_client, account.email, password, remember_me=True)
+            account.refresh_from_db()
+            assert not (account.config or {}).get("remember_me"), account.email
 
     def test_settings_are_saved_after_a_verified_password(self, api_client, user):
-        with patch.object(User, "update_config") as saved:
-            _login(api_client, user.email, PASSWORD)
-        saved.assert_called_once_with(remember_me=False)
+        _login(api_client, user.email, PASSWORD, remember_me=True)
+
+        user.refresh_from_db()
+        assert user.config["remember_me"] is True
 
 
 @pytest.mark.integration
