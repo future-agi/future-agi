@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from accounts.models.organization import Organization
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.models.derived_metric import MetricErasureRequest
 from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
@@ -50,8 +51,13 @@ def hard_delete(target, scope):
 def test_uninstalled_hard_delete_resumes_after_install(
     pre_metrics, observe_project, parent
 ):
-    org_id, project_id = observe_project.organization_id, observe_project.pk
-    target = observe_project if parent == "project" else observe_project.organization
+    if parent == "project":
+        target = observe_project
+        org_id, project_id = target.organization_id, target.pk
+    else:
+        # No project cascade: only the organization intent can purge these rows.
+        target = Organization.objects.create(name="Empty organization")
+        org_id, project_id = target.pk, uuid4()
     request = hard_delete(target, parent)
     with patch.object(erasure.private_logger, "exception") as log:
         for _ in range(erasure.MAX_AUTOMATIC_ATTEMPTS + 1):
