@@ -807,7 +807,9 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
             server = config.get("livekit_url", config.get("LIVEKIT_URL")) or ""
             if "livekit_url" in values and values["livekit_url"] != server:
                 raise HostedHarnessError(
-                    "credentials_need_reentry", "Conflicting server settings", status_code=422
+                    "credentials_need_reentry",
+                    "Conflicting server settings",
+                    status_code=422,
                 )
             values["livekit_url"] = server
         if "agent_name" in config:
@@ -827,7 +829,9 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
         ) from error
     if plan.provider != provider:
         raise HostedHarnessError(
-            "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
+            "credentials_need_reentry",
+            "Re-enter the provider credentials",
+            status_code=422,
         )
     return plan
 
@@ -841,7 +845,10 @@ def _store_provider_credentials(
     keep_keys: bool,
 ) -> None:
     """Non-voice connectors store named environment variables, not voice bindings."""
-    from simulate.services.agent_definition import CredentialsNeedReentry, refuse_moved_secrets
+    from simulate.services.agent_definition import (
+        CredentialsNeedReentry,
+        refuse_moved_secrets,
+    )
 
     if template is not None:
         row = ProviderCredentials(
@@ -869,7 +876,10 @@ def _store_provider_credentials(
             server = provider_secrets.get("LIVEKIT_URL", "")
             try:
                 refuse_moved_secrets(
-                    stored_url=row.server_url, new_url=server, api_key=key, api_secret=secret
+                    stored_url=row.server_url,
+                    new_url=server,
+                    api_key=key,
+                    api_secret=secret,
                 )
             except CredentialsNeedReentry as error:
                 raise HostedHarnessError(
@@ -1044,16 +1054,25 @@ def create_agent_version(
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         connector = str(payload.get("connector") or "")
-        if env is not None and not scope_matches(definition, env.organization_id, env.workspace):
-            raise HostedHarnessError("agent_parent_invalid", "Invalid agent scope", status_code=422)
-        if parent is not None and not scope_matches(parent, organization.pk, definition.workspace):
-            raise HostedHarnessError("agent_parent_invalid", "Invalid version scope", status_code=422)
+        if env is not None and not scope_matches(
+            definition, env.organization_id, env.workspace
+        ):
+            raise HostedHarnessError(
+                "agent_parent_invalid", "Invalid agent scope", status_code=422
+            )
+        if parent is not None and not scope_matches(
+            parent, organization.pk, definition.workspace
+        ):
+            raise HostedHarnessError(
+                "agent_parent_invalid", "Invalid version scope", status_code=422
+            )
         legacy_parent = parent_runtime is not None and legacy_runtime(parent_runtime)
         if legacy_parent and env is None:
             raise _agent_versions_unavailable()
         voice_plan = None
         is_code = (source or {}).get("kind") in {"github", "archive"} or (
-            not source and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
+            not source
+            and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
         voice = None if is_code else _voice_parent(definition, parent, connector)
         voice_family = None
@@ -1071,7 +1090,9 @@ def create_agent_version(
                 missing = (set(refs) & aliases) - supplied.keys()
                 if missing and not isinstance(source_tuple.provenance(), tuple):
                     raise HostedHarnessError(
-                        "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
+                        "credentials_need_reentry",
+                        "Re-enter the provider credentials",
+                        status_code=422,
                     )
             voice_plan = _voice_version_plan(
                 source_tuple,
@@ -1080,10 +1101,16 @@ def create_agent_version(
                 supplied,
                 explicit_provider=bool(connector),
             )
-            parent_row = source_tuple.row if isinstance(source_tuple.provenance(), tuple) else None
-            if parent_row and set(_PROVIDER_ALIASES.get(parent_row.provider_type, ())).issubset(replaced):
-                # Fully retyped values need no decryption of the old tuple.
-                parent_row = None
+            parent_row = (
+                source_tuple.row
+                if isinstance(source_tuple.provenance(), tuple)
+                else None
+            )
+            if parent_row:
+                parent_aliases = _PROVIDER_ALIASES.get(parent_row.provider_type, ())
+                if set(parent_aliases).issubset(replaced):
+                    # Fully retyped values need no decryption of the old tuple.
+                    parent_row = None
         else:
             parent_row = _own_provider_row(getattr(parent, "id", None))
         replaced_names: set[str] = set()
@@ -1139,7 +1166,9 @@ def create_agent_version(
                 assistant_id=voice_plan.assistant,
             )
             if voice_plan.provider == "livekit":
-                source_facts["agent_name"] = voice_plan.identity_fields["livekit_agent_name"]
+                source_facts["agent_name"] = voice_plan.identity_fields[
+                    "livekit_agent_name"
+                ]
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
@@ -2854,7 +2883,11 @@ def _own_snapshot_facts(
     if source_kind == HarnessAgentVersionRuntime.SourceKind.PHONE and phone_number:
         snapshot["contact_number"] = phone_number
     agent_name = (source or {}).get("agent_name")
-    if MARKER not in snapshot and source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT and agent_name:
+    if (
+        MARKER not in snapshot
+        and source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        and agent_name
+    ):
         snapshot["livekit_agent_name"] = agent_name
     speaks_first = (config or {}).get("target_speaks_first")
     if isinstance(speaks_first, bool):
@@ -2868,10 +2901,19 @@ def resnapshot_version(version_id: Any, definition_id: Any = None) -> None:
     cached its agent and provider row before they were written; never a new version."""
     versions = AgentVersion.no_workspace_objects.using("default")
     if definition_id is None:
-        definition_id = versions.filter(pk=version_id).values_list("agent_definition_id", flat=True).first()
-    if not AgentDefinition.no_workspace_objects.select_for_update().filter(pk=definition_id).exists():
+        definition_id = (
+            versions.filter(pk=version_id)
+            .values_list("agent_definition_id", flat=True)
+            .first()
+        )
+    locked = AgentDefinition.no_workspace_objects.select_for_update()
+    if not locked.filter(pk=definition_id).exists():
         return
-    fresh = versions.select_for_update().filter(pk=version_id, agent_definition_id=definition_id).first()
+    fresh = (
+        versions.select_for_update()
+        .filter(pk=version_id, agent_definition_id=definition_id)
+        .first()
+    )
     if fresh is None:
         return
     snapshot = fresh.create_snapshot(commit_message=fresh.commit_message)

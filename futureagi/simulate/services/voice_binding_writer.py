@@ -41,9 +41,7 @@ def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=Fal
     """Select under the definition lock, never default an explicit bad selection."""
     if lock_siblings:
         # Activation and the edit switch also update sibling snapshots/statuses.
-        list(
-            agent.versions.only("pk").select_for_update(of=("self",)).order_by("pk")
-        )
+        list(agent.versions.only("pk").select_for_update(of=("self",)).order_by("pk"))
     version = locked_version(agent, selection)
     if version is None and selection is not CURRENT:
         refuse(Reason.SOURCE)
@@ -169,7 +167,9 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         old_provider = logical(source.agent.provider)
     requested = logical(data.provider)
     provider = (
-        requested if data.provider_was_provided or authored or not source.version else old_provider
+        requested
+        if data.provider_was_provided or authored or not source.version
+        else old_provider
     )
     if not data.provider_was_provided and source.version and copying:
         provider = old_provider
@@ -203,14 +203,15 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     assistant = (
         _value(data.assistant_id) if "assistant_id" in authored else source.assistant
     )
-    new_target = (
-        _value(data.livekit_agent_name) if lk else ""
-    ) or _value(data.assistant_id)
+    agent_name = _value(data.livekit_agent_name) if lk else ""
+    new_target = agent_name or _value(data.assistant_id)
     explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
     if provider not in STORAGE:
         # A copy with no credential input doesn't carry the old row forward.
-        supplied_key = key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
+        supplied_key = (
+            key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
+        )
         if has_secrets and (moved_provider or supplied_key):
             refuse(Reason.MOVED)
         if supplied_key:
@@ -219,11 +220,17 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             plan.assistant = (
                 assistant if not moved_provider or "assistant_id" in authored else ""
             )
-            plan.identity_fields.update(provider=provider_label, assistant_id=plan.assistant)
+            plan.identity_fields.update(
+                provider=provider_label, assistant_id=plan.assistant
+            )
         return plan
     if (
-        row and row.provider_type == "vapi" and not row.api_key
-        and fresh and MARKER not in source.snapshot and not explicit_pair
+        row
+        and row.provider_type == "vapi"
+        and not row.api_key
+        and fresh
+        and MARKER not in source.snapshot
+        and not explicit_pair
     ):
         refuse(Reason.AMBIGUOUS)
     if not proven and has_secrets:
@@ -232,7 +239,8 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         if not explicit_pair or not data.provider_was_provided:
             refuse(Reason.AMBIGUOUS)
         if (
-            moved_provider or (source.assistant and source.assistant != new_target)
+            moved_provider
+            or (source.assistant and source.assistant != new_target)
             or (row and row.agent_version_id and (row.api_key or row.api_secret))
         ):
             plan.successor = _destination_change(
@@ -312,9 +320,14 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             "config_json": config if lk else {},
             "max_concurrency": concurrency,
         }
-        if not copying and plan.successor is None and row and (
-            (source.version and row.agent_version_id == source.version.pk)
-            or (proven and not row.agent_version_id)
+        if (
+            not copying
+            and plan.successor is None
+            and row
+            and (
+                (source.version and row.agent_version_id == source.version.pk)
+                or (proven and not row.agent_version_id)
+            )
         ):
             plan.reuse = row
         plan.stamp = bool(raw_key and (fresh or proven)) or (

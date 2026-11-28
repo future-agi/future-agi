@@ -3657,7 +3657,11 @@ def _turn_on_observability(
                 )
                 if row is not None:
                     versions = AgentVersion.no_workspace_objects.filter(id=stored[1])
-                    versions.update(configuration_snapshot=merged_snapshot(observability_enabled=True))
+                    versions.update(
+                        configuration_snapshot=merged_snapshot(
+                            observability_enabled=True
+                        )
+                    )
             return
         except ObservabilityRefused as exc:
             code = ",".join(entry.code for entry in exc.missing)

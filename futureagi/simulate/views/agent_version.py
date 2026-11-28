@@ -167,7 +167,10 @@ class CreateAgentVersionView(APIView):
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(
-                    agent, validated.get("source_version_id", CURRENT), workspace=workspace, lock_siblings=True
+                    agent,
+                    validated.get("source_version_id", CURRENT),
+                    workspace=workspace,
+                    lock_siblings=True,
                 )
                 data = ProviderCredentialsInput.from_request(
                     validated, request.data, source.provider or agent.provider or ""
@@ -352,7 +355,9 @@ class ActivateAgentVersionView(APIView):
                 refused = _agents_page_only(agent)
                 if refused is not None:
                     return refused
-                version = AgentVersion.objects.get(id=version_id, agent_definition=agent)
+                version = AgentVersion.objects.get(
+                    id=version_id, agent_definition=agent
+                )
                 version.activate(workspace=workspace)
 
             response_data = {
@@ -400,7 +405,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
-                version = AgentVersion.objects.get(id=version_id, agent_definition=agent)
+                version = AgentVersion.objects.get(
+                    id=version_id, agent_definition=agent
+                )
                 restored_agent = version.restore_from_snapshot(workspace=workspace)
 
             response_data = {

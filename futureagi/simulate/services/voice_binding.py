@@ -146,7 +146,10 @@ class Source:
             and (row.agent_name or self.assistant == (self.agent.assistant_id or ""))
         )
         if self.version is None and row.provider_type in {"retell", "livekit"}:
-            if self.agent.provider and logical(self.agent.provider) != row.provider_type:
+            if (
+                self.agent.provider
+                and logical(self.agent.provider) != row.provider_type
+            ):
                 return Reason.AMBIGUOUS
             provider = row.provider_type
         if repairing:
@@ -155,15 +158,23 @@ class Source:
             return Reason.AMBIGUOUS
         server = row.server_url if provider == "livekit" else ""
         if provider == "livekit":
-            if self.version and not repairing and (
-                self.snapshot.get("livekit_url", "") != server
-                or (self.snapshot.get("livekit_agent_name") or row.agent_name)
-                != row.agent_name
+            if (
+                self.version
+                and not repairing
+                and (
+                    self.snapshot.get("livekit_url", "") != server
+                    or (self.snapshot.get("livekit_agent_name") or row.agent_name)
+                    != row.agent_name
+                )
             ):
                 return Reason.AMBIGUOUS
             target = row.agent_name or self.assistant
         else:
-            if self.assistant and row.assistant_id and self.assistant != row.assistant_id:
+            if (
+                self.assistant
+                and row.assistant_id
+                and self.assistant != row.assistant_id
+            ):
                 return Reason.AMBIGUOUS
             target = row.assistant_id or self.assistant
         if MARKER in self.snapshot:
@@ -188,8 +199,9 @@ def locked_version(agent, selection=CURRENT):
     versions = AgentVersion.no_workspace_objects.using("default").select_for_update()
     versions = versions.filter(agent_definition_id=agent.pk)
     if selection is CURRENT:
-        return versions.filter(status="active").order_by("-version_number").first() or (
-            versions.order_by("-version_number").first()
+        return (
+            versions.filter(status="active").order_by("-version_number").first()
+            or versions.order_by("-version_number").first()
         )
     try:
         version_id = UUID(str(selection))
@@ -259,8 +271,16 @@ def resolve_voice_binding(
 ) -> Bound | Keyless | Refused:
     """Only omission defaults; jobs must supply the run scope and exact execution pin."""
     purposes = {
-        "import", "verify", "display", "call_logs", "recording", "native", "hosted",
-        "sync", "sip", "platform_egress",
+        "import",
+        "verify",
+        "display",
+        "call_logs",
+        "recording",
+        "native",
+        "hosted",
+        "sync",
+        "sip",
+        "platform_egress",
     }
     if purpose not in purposes:
         raise ValueError("Unknown voice binding purpose")
@@ -270,7 +290,11 @@ def resolve_voice_binding(
         agent_id = UUID(str(definition_id))
     except ValueError:
         return Refused(Reason.SOURCE)
-    agent = AgentDefinition.no_workspace_objects.select_for_update().filter(pk=agent_id).first()
+    agent = (
+        AgentDefinition.no_workspace_objects.select_for_update()
+        .filter(pk=agent_id)
+        .first()
+    )
     if agent is None:
         return Refused(Reason.SOURCE)
     if workspace is None or not scope_matches(agent, organization_id, workspace):
@@ -290,9 +314,12 @@ def resolve_voice_binding(
     if not row or not (row.api_key or row.api_secret):
         if agent.api_key or (MARKER in source.snapshot and not row):
             return Refused(Reason.AMBIGUOUS)
-        if identity == Reason.KEY or isinstance(identity, tuple):
-            if version and AgentVersionSetup.no_workspace_objects.using("default").filter(
-                agent_version=version, status="stored", agent_kind="source"
+        if version and (identity == Reason.KEY or isinstance(identity, tuple)):
+            setups = AgentVersionSetup.no_workspace_objects.using("default")
+            if setups.filter(
+                agent_version=version,
+                status="stored",
+                agent_kind="source",
             ).exists():
                 return Keyless()
     if isinstance(identity, Reason):
@@ -318,7 +345,9 @@ def resolve_voice_binding(
         return secret
     if masked_key is not None and not check_mask(masked_key, key):
         return Refused(Reason.MASK)
-    if masked_secret is not None and not check_mask(masked_secret, secret, generic=True):
+    if masked_secret is not None and not check_mask(
+        masked_secret, secret, generic=True
+    ):
         return Refused(Reason.MASK)
     return Bound(
         agent.organization_id,

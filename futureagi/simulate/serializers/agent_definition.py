@@ -51,7 +51,9 @@ def _extract_credentials_input(
     (they're real model columns) and are copied into the input model by
     read-only lookup.
     """
-    result = ProviderCredentialsInput.from_request(validated_data, validated_data, fallback_provider)
+    result = ProviderCredentialsInput.from_request(
+        validated_data, validated_data, fallback_provider
+    )
     for key in result.model_fields_set:
         if key.startswith("livekit_"):
             validated_data.pop(key, None)
@@ -638,7 +640,9 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         if MARKER in data or "configuration_snapshot" in data:
-            raise serializers.ValidationError("The configuration snapshot is read only.")
+            raise serializers.ValidationError(
+                "The configuration snapshot is read only."
+            )
         return super().to_internal_value(data)
 
     @primary_required

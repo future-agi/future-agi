@@ -357,7 +357,6 @@ def provider_sync(
         profile_document,
         read_profile,
     )
-
     from simulate.services.voice_binding import (
         Bound,
         resolve_voice_binding,
@@ -367,7 +366,11 @@ def provider_sync(
     from simulate.services.voice_binding_writer import writer_source
 
     source = dict(parent_source or {})
-    connector = str(source.get("provider") or (parent.configuration_snapshot or {}).get("provider") or "")
+    connector = str(
+        source.get("provider")
+        or (parent.configuration_snapshot or {}).get("provider")
+        or ""
+    )
     provider = _SYNC_PROVIDERS.get(connector, connector)
     if provider not in PROVIDERS:
         raise HostedHarnessError(
@@ -387,7 +390,9 @@ def provider_sync(
     )
     if not isinstance(before, Bound):
         raise HostedHarnessError(
-            "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
+            "credentials_need_reentry",
+            "Re-enter the provider credentials",
+            status_code=422,
         )
     assistant_id = before.target
     modality = (
@@ -411,16 +416,22 @@ def provider_sync(
             .first()
         )
         if locked is None or not scope_matches(locked, org_id, workspace):
-            raise HostedHarnessError("agent_not_found", "Agent not found", status_code=404)
+            raise HostedHarnessError(
+                "agent_not_found", "Agent not found", status_code=404
+            )
         definition = locked
         after = writer_source(definition, parent.id, workspace=workspace)
         row = after.row
         if (
-            row is None or row.pk != before.row_id or revision(row) != before.revision
+            row is None
+            or row.pk != before.row_id
+            or revision(row) != before.revision
             or after.provenance() != (before.provider, before.target, before.server)
         ):
             raise HostedHarnessError(
-                "credentials_need_reentry", "Provider configuration changed", status_code=409
+                "credentials_need_reentry",
+                "Provider configuration changed",
+                status_code=409,
             )
         known = source.get("profile_digest")
         current = stored_agent(parent.id, include_stale=True)
@@ -460,7 +471,8 @@ def provider_sync(
             prompt=prompt or None,
             agent_payload=(
                 {"connector": connector, "config": {"assistant_id": assistant_id}}
-                if parent_source is None else None
+                if parent_source is None
+                else None
             ),
             trigger=Trigger.PROVIDER_SYNC,
             user=user,

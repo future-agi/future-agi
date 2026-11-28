@@ -207,13 +207,17 @@ class TestSyncProviderCredentials:
     def test_in_place_switch_does_not_reinterpret_a_key(self, agent_version):
         sync_provider_credentials(
             agent_version,
-            ProviderCredentialsInput(provider="vapi", api_key="example-vapi-key", assistant_id="a"),
+            ProviderCredentialsInput(
+                provider="vapi", api_key="example-vapi-key", assistant_id="a"
+            ),
         )
         successor = sync_provider_credentials(
             agent_version,
             ProviderCredentialsInput(
-                provider="livekit", livekit_api_key="example-key",
-                livekit_api_secret="example-secret", livekit_agent_name="b",
+                provider="livekit",
+                livekit_api_key="example-key",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="b",
             ),
         )
         assert successor.pk != agent_version.pk

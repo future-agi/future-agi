@@ -245,7 +245,13 @@ class AgentVersion(BaseModel):
         existing = self.configuration_snapshot or {}
         if MARKER in existing:
             # The definition is mutable. Preserve this version's authored identity.
-            for key in (MARKER, "provider", "assistant_id", "livekit_agent_name", "livekit_url"):
+            for key in (
+                MARKER,
+                "provider",
+                "assistant_id",
+                "livekit_agent_name",
+                "livekit_url",
+            ):
                 if key in existing:
                     snake[key] = existing[key]
         return snake
@@ -262,7 +268,9 @@ class AgentVersion(BaseModel):
         version = AgentVersion.objects.select_for_update(of=("self",)).get(
             pk=self.pk, agent_definition=agent
         )
-        if not scope_matches(version, agent.organization_id, workspace or agent.workspace):
+        if not scope_matches(
+            version, agent.organization_id, workspace or agent.workspace
+        ):
             raise AgentVersion.DoesNotExist
         lock_source(agent, version)
         snapshot = version.configuration_snapshot
@@ -278,9 +286,19 @@ class AgentVersion(BaseModel):
         agent.assistant_id = assistant
         agent.provider = provider
         fields = {
-            "agent_name", "agent_type", "contact_number", "inbound", "target_speaks_first",
-            "description", "assistant_id", "provider", "language", "languages", "model",
-            "model_details", "authentication_method",
+            "agent_name",
+            "agent_type",
+            "contact_number",
+            "inbound",
+            "target_speaks_first",
+            "description",
+            "assistant_id",
+            "provider",
+            "language",
+            "languages",
+            "model",
+            "model_details",
+            "authentication_method",
         }
         for name in fields.intersection(snapshot):
             setattr(agent, name, snapshot[name])

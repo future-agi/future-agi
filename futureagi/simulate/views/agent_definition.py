@@ -789,14 +789,29 @@ class EditAgentDefinitionView(APIView):
                     )
                 )
                 with edit_binding(
-                    agent, validated, request.data, workspace=workspace,
+                    agent,
+                    validated,
+                    request.data,
+                    workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
                 ):
                     columns = {
-                        "agent_name", "agent_type", "description", "provider", "api_key",
-                        "assistant_id", "authentication_method", "language", "languages",
-                        "contact_number", "inbound", "target_speaks_first", "model",
-                        "model_details", "websocket_url", "websocket_headers",
+                        "agent_name",
+                        "agent_type",
+                        "description",
+                        "provider",
+                        "api_key",
+                        "assistant_id",
+                        "authentication_method",
+                        "language",
+                        "languages",
+                        "contact_number",
+                        "inbound",
+                        "target_speaks_first",
+                        "model",
+                        "model_details",
+                        "websocket_url",
+                        "websocket_headers",
                     }
                     changed_fields = columns.intersection(validated)
                     for name in changed_fields:

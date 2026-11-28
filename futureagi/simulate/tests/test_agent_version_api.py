@@ -1009,7 +1009,9 @@ class TestCreateAgentVersionObservability:
     def test_version_turn_on_without_agent_id_is_refused_by_the_switch(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace, api_key="", inbound=False, assistant_id=None)
+        agent = _agent(
+            organization, workspace, api_key="", inbound=False, assistant_id=None
+        )
         created = _created()
         versions = AgentVersion.objects.filter(agent_definition=agent).count()
 
@@ -1360,7 +1362,11 @@ class TestCreateAgentVersionObservability:
         self, auth_client, organization, workspace
     ):
         agent = _agent_with_row(
-            organization, workspace, api_key="", enabled=True, agent_name="Before Rename"
+            organization,
+            workspace,
+            api_key="",
+            enabled=True,
+            agent_name="Before Rename",
         )
         dead_id = agent.observability_provider_id
         agent.create_version(

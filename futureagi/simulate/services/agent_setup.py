@@ -12,13 +12,13 @@ import structlog
 from django.db import IntegrityError, transaction
 
 from simulate.models import AgentDefinition, AgentVersion, ProviderCredentials
-from simulate.models.agent_version import merged_snapshot
 from simulate.models.agent_setup import (
     AgentBehaviourUnit,
     AgentTelephony,
     AgentTool,
     AgentVersionSetup,
 )
+from simulate.models.agent_version import merged_snapshot
 
 logger = structlog.get_logger(__name__)
 

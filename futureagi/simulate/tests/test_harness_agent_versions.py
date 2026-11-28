@@ -123,7 +123,9 @@ def no_adoption(monkeypatch):
 
     def check(row, *args, **kwargs):
         if row.agent_version_id and not row._state.adding:
-            assert not ProviderCredentials.objects.filter(pk=row.pk, agent_version__isnull=True).exists()
+            assert not ProviderCredentials.objects.filter(
+                pk=row.pk, agent_version__isnull=True
+            ).exists()
         return original(row, *args, **kwargs)
 
     monkeypatch.setattr(ProviderCredentials, "save", check)
