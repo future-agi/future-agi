@@ -79,10 +79,15 @@ class _ActivationFailure:
     backoff: int
 
 
+@dataclass
+class _ActivationState:
+    last: _ActivationFailure | None = None  # Remote history for the next retry.
+    lookup_detail: str | None = None  # Result of this lookup, under the token lock.
+
+
 _lock = threading.RLock()
 _cached_token: ServiceToken | None = None
-# Holds the latest activation failure; a dict so callers update it without `global`.
-_failure_state: dict[str, _ActivationFailure | None] = {"last": None}
+_failure_state = _ActivationState()
 
 
 def get_activation_url() -> str:
@@ -152,11 +157,12 @@ def _activate() -> ServiceToken | None:
     """Called under the token lock so only one caller retries an expired window."""
     config = _activation_config()
     url, key_hash = config
-    previous = _failure_state["last"]
+    previous = _failure_state.last
     if previous and previous.config != config:
-        _failure_state["last"] = None
+        _failure_state.last = None
         previous = None
     if previous and time.monotonic() < previous.retry_at:
+        _failure_state.lookup_detail = previous.detail
         return _unexpired_cached_token(config)
 
     try:
@@ -171,6 +177,7 @@ def _activate() -> ServiceToken | None:
             payload["license_key_hash"] = key_hash
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
+        _failure_state.lookup_detail = "Could not prepare license activation"
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
         return _unexpired_cached_token(config)
 
@@ -182,7 +189,8 @@ def _activate() -> ServiceToken | None:
         if status == 200:
             token = _parse_service_token(response.json(), config)
             if token is not None or not key_hash:  # Includes keyless OSS check-in.
-                _failure_state["last"] = None
+                _failure_state.last = None
+                _failure_state.lookup_detail = None
                 return token
             detail = "Activation returned no service token"
         else:
@@ -197,7 +205,8 @@ def _activate() -> ServiceToken | None:
         backoff = min(3600, 2 * previous.backoff)
     delay = backoff if retry_after is None else retry_after
     retry_at = time.monotonic() + delay
-    _failure_state["last"] = _ActivationFailure(config, detail, retry_at, backoff)
+    _failure_state.last = _ActivationFailure(config, detail, retry_at, backoff)
+    _failure_state.lookup_detail = detail
     logger.error(
         "activation_failed", status_code=status, detail=detail, retry_after=delay
     )
@@ -370,8 +379,7 @@ def _require_service_token() -> ServiceToken:
     with _lock:
         token = get_service_token()
         if token is None:
-            failure = _failure_state["last"]
-            detail = failure.detail if failure else "Could not obtain service token"
+            detail = _failure_state.lookup_detail or "Could not obtain service token"
             raise ManagedServiceError("ACTIVATION_FAILED", detail)
     if token.scope == "oss" and not token.access_token:
         raise ManagedServiceError(

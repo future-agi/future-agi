@@ -25,16 +25,16 @@ from ee.usage.services import gateway_llm_client as gateway
 
 
 @pytest.fixture(autouse=True)
-def reset_token_cache():
+def reset_token_cache(monkeypatch):
     import ee.licensing.activation_client as mod
 
     # The failing-first baseline has a token cache but no failure cache.
-    failure_state = getattr(mod, "_failure_state", {})
-    mod._cached_token = None
-    failure_state["last"] = None
+    state = getattr(mod, "_failure_state", None)
+    if state is not None:
+        monkeypatch.setattr(mod, "_failure_state", type(state)(last=None))
+    invalidate_token()
     yield
-    mod._cached_token = None
-    failure_state["last"] = None
+    invalidate_token()
 
 
 class TestServiceToken:
@@ -201,6 +201,10 @@ class TestActivationBackoff:
             side_effect=SynchronousOnlyOperation(),
         ):
             assert get_service_token() is None
+            with pytest.raises(ManagedServiceError) as local:
+                call_managed_service(json_body={})
+        assert local.value.code == "ACTIVATION_FAILED"
+        assert local.value.detail == "Could not prepare license activation"
         post.assert_called_once()
         assert await asyncio.to_thread(get_service_token) is None
         assert post.call_count == 2
@@ -208,6 +212,10 @@ class TestActivationBackoff:
         post.return_value = httpx.Response(200, json={"access_token": "renewed"})
         clock.monotonic.return_value += 119
         assert await asyncio.to_thread(get_service_token) is None
+        with pytest.raises(ManagedServiceError) as cooldown:
+            await anext(stream_managed_service(json_body={}))
+        assert cooldown.value.code == "ACTIVATION_FAILED"
+        assert "not recognized" in cooldown.value.detail
         assert post.call_count == 2
         clock.monotonic.return_value += 1
         assert await asyncio.to_thread(get_service_token) is not None
