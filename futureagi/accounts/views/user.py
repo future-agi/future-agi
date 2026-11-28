@@ -1,5 +1,6 @@
 # views.py
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 import structlog
 from django.contrib.auth.hashers import check_password, make_password
@@ -67,17 +68,16 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
-_PLACEHOLDER_LOGIN_HASH = None
+@lru_cache(maxsize=1)
+def _placeholder_login_hash():
+    # A usable hash: check_password returns early for an unusable one.
+    return make_password(get_random_string(32))
 
 
 def _check_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
-    check would, so both cases do the same work. The placeholder must be a
-    usable hash: check_password returns early for an unusable one."""
-    global _PLACEHOLDER_LOGIN_HASH
-    if _PLACEHOLDER_LOGIN_HASH is None:
-        _PLACEHOLDER_LOGIN_HASH = make_password(get_random_string(32))
-    check_password(password, _PLACEHOLDER_LOGIN_HASH)
+    check would, so both cases do the same work."""
+    check_password(password, _placeholder_login_hash())
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
