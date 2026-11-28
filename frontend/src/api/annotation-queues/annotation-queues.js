@@ -1967,8 +1967,21 @@ export const useAddLabelToQueue = () => {
       axios.post(annotationQueueEndpoints.addLabel(queueId), {
         label_id: labelId,
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all }),
+    onSuccess: (response, { queueId }) => {
+      const label = extractData(response)?.label;
+      if (label) {
+        queryClient.setQueryData(
+          annotationQueueKeys.editableLabels(queueId),
+          (labels) =>
+            !labels || labels.some(({ id }) => id === label.id)
+              ? labels
+              : [...labels, label],
+        );
+      }
+      return queryClient.invalidateQueries({
+        queryKey: annotationQueueKeys.all,
+      });
+    },
     onError: (error) => {
       const msg = getSafeActionErrorMessage(
         error,
@@ -1989,8 +2002,15 @@ export const useRemoveLabelFromQueue = () => {
       axios.post(annotationQueueEndpoints.removeLabel(queueId), {
         label_id: labelId,
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all }),
+    onSuccess: (_response, { queueId, labelId }) => {
+      queryClient.setQueryData(
+        annotationQueueKeys.editableLabels(queueId),
+        (labels) => labels?.filter(({ id }) => id !== labelId),
+      );
+      return queryClient.invalidateQueries({
+        queryKey: annotationQueueKeys.all,
+      });
+    },
     onError: (error) => {
       const msg = getSafeActionErrorMessage(
         error,
