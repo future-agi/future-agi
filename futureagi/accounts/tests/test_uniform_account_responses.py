@@ -96,7 +96,10 @@ def _observable(response):
         for name, value in response.headers.items()
         if name.lower() not in PER_REQUEST_HEADERS
     }
-    cookies = {name: morsel.value for name, morsel in response.cookies.items()}
+    cookies = {
+        name: {"value": morsel.value, **dict(morsel)}
+        for name, morsel in response.cookies.items()
+    }
     return response.status_code, response.json(), headers, cookies
 
 
@@ -208,6 +211,16 @@ def _reset(api_client, email):
     )
 
 
+def _assert_reset_link_issued(response, mail, oss, link_in_response):
+    assert response.status_code == status.HTTP_200_OK, response.content
+    if oss and link_in_response:
+        # The self-hosted opt-in hands the link over in the response instead.
+        assert "reset_link" in response.json()["result"]
+        mail.assert_not_called()
+    else:
+        mail.assert_called_once()
+
+
 def _reset_modes(oss, link_in_response):
     return (
         patch("accounts.views.signup.is_oss", return_value=oss),
@@ -249,36 +262,120 @@ class TestPasswordResetForSsoAccount:
         self, api_client, user, no_outbound_email, oss, link_in_response
     ):
         _enable_sso(user.organization, enabled=False)
-        mode, link, delivery = _reset_modes(oss, False)
+        mode, link, delivery = _reset_modes(oss, link_in_response)
         with mode, link, delivery:
             response = _reset(api_client, user.email)
 
-        assert response.status_code == status.HTTP_200_OK
-        no_outbound_email.assert_called_once()
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
 
-    def test_sso_in_a_former_organization_still_gets_a_reset_email(
+    def test_active_user_who_left_an_sso_organization_still_gets_a_reset_email(
         self, api_client, user, sso_user, no_outbound_email, oss, link_in_response
     ):
         from accounts.models.organization_membership import OrganizationMembership
 
-        # The user once belonged to the SSO organization; that membership is
-        # no longer live, so SSO login would not choose its IdP.
+        # The account still points at the SSO organization it left; its live
+        # membership is elsewhere.
         OrganizationMembership.no_workspace_objects.create(
             user=user, organization=sso_user.organization, is_active=False
         )
-        mode, link, delivery = _reset_modes(oss, False)
+        user.organization = sso_user.organization
+        user.save(update_fields=["organization"])
+        mode, link, delivery = _reset_modes(oss, link_in_response)
         with mode, link, delivery:
             response = _reset(api_client, user.email)
 
-        assert response.status_code == status.HTTP_200_OK
-        no_outbound_email.assert_called_once()
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
+
+    def test_sso_through_any_live_membership_gets_the_unknown_address_response(
+        self, api_client, user, sso_user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+
+        # Primary organization with a disabled IdP, live memberships in two
+        # organizations with enabled IdPs: SSO login has no single choice, but
+        # the account still signs in through SSO.
+        _enable_sso(user.organization, enabled=False)
+        for name in ("Uniform SSO Second", "Uniform SSO Third"):
+            organization = Organization.objects.create(name=name)
+            _enable_sso(organization)
+            OrganizationMembership.no_workspace_objects.create(
+                user=user, organization=organization, is_active=True
+            )
+        tokens_before = AuthToken.objects.filter(user=user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            member = _reset(api_client, user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert member.status_code == nobody.status_code
+        assert str(member.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
+    def test_deactivated_account_gets_the_unknown_address_response(
+        self, api_client, user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        tokens_before = AuthToken.objects.filter(user=user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            member = _reset(api_client, user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert member.status_code == nobody.status_code
+        assert str(member.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
 
     def test_account_without_sso_still_gets_a_reset_email(
         self, api_client, user, no_outbound_email, oss, link_in_response
     ):
-        mode, link, delivery = _reset_modes(oss, False)
+        mode, link, delivery = _reset_modes(oss, link_in_response)
         with mode, link, delivery:
             response = _reset(api_client, user.email)
 
-        assert response.status_code == status.HTTP_200_OK
-        no_outbound_email.assert_called_once()
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_confirming_a_reset_never_reactivates_an_account(api_client, user):
+    from django.contrib.auth.hashers import check_password
+    from django.utils import timezone
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    # A reset link issued before an admin deactivated the account.
+    access = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    token = generate_encrypted_message({"user_id": str(user.id), "id": str(access.id)})
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    new_password = "Another-Pass-9341!"
+
+    response = api_client.post(
+        f"/accounts/password-reset-confirm/{urlsafe_base64_encode(force_bytes(user.pk))}/{token}/",
+        {"new_password": new_password, "repeat_password": new_password},
+        format="json",
+    )
+
+    user.refresh_from_db()
+    assert user.is_active is False, response.content
+    if response.status_code == status.HTTP_200_OK:
+        assert check_password(new_password, user.password)

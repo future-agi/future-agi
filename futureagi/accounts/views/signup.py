@@ -65,7 +65,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
-from saml2_auth.services import resolve_login_idp
+from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -453,6 +453,18 @@ def activate_account(request, uidb64, token):
         )
 
 
+def _signs_in_with_sso(user) -> bool:
+    """Whether any organization the user is a live member of has an enabled IdP."""
+    from accounts.models.organization_membership import OrganizationMembership
+
+    organization_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    ).values_list("organization_id", flat=True)
+    return SAMLMetadataModel.no_workspace_objects.filter(
+        deleted=False, is_enabled=True, organization_id__in=organization_ids
+    ).exists()
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
@@ -481,11 +493,11 @@ def initiate_password_reset(request):
             # Use select_related to avoid N+1 query when accessing user.organization
             user = User.objects.select_related("organization").get(email=email)
             if user:
-                # Accounts that sign in through SSO (the IdP SSO login itself
-                # would choose: enabled, in a live membership) have no
-                # password to reset. They get the same response as any other
-                # address, and no email is sent.
-                if resolve_login_idp(user) is not None:
+                # A deactivated account, or one that signs in through SSO (an
+                # enabled IdP in any organization it is a live member of), has
+                # no password to reset here. It gets the same response as any
+                # other address, and no email is sent.
+                if not user.is_active or _signs_in_with_sso(user):
                     raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
@@ -641,8 +653,8 @@ def reset_password_confirm(request, uidb64, token):
                 "New password cannot be the same as the old password."
             )
 
+        # Setting a password never reactivates an account an admin deactivated.
         user.password = make_password(new_password)
-        user.is_active = True
         user.save()
 
         # invalidate all auth tokens for the user
