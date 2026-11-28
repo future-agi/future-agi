@@ -819,6 +819,21 @@ func (w *Writer) Policy() Policy {
 		RequestTimeoutMS: w.cfg.RequestTimeout.Milliseconds(), DeadLetter: true}
 }
 
+// DeadLetterBytes is the current size of the dead-letter file: 0 when it
+// does not exist (nothing was dead-lettered since it was last replayed), -1
+// when it cannot be read. The path is never reported.
+func (w *Writer) DeadLetterBytes() int64 {
+	info, err := os.Stat(w.cfg.DeadLetterFile)
+	switch {
+	case err == nil:
+		return info.Size()
+	case os.IsNotExist(err):
+		return 0
+	default:
+		return -1
+	}
+}
+
 // Snapshot returns a copy of the lifetime stats. Cheap; safe to call often.
 func (w *Writer) Snapshot() Stats {
 	return Stats{

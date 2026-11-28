@@ -333,11 +333,15 @@ type SeenOptions struct {
 
 // SeenStats are cumulative counters for health reporting.
 type SeenStats struct {
-	RedisErrors       uint64
-	BudgetSkips       uint64
-	MemProbeErrors    uint64
-	EpochUnavailable  uint64
-	InvalidCommitters uint64
+	// RedisOps counts the store's Redis round trips that can fail open
+	// (epoch reads, per-scope lookups, commits, forgets, contract writes):
+	// the denominator of RedisErrors.
+	RedisOps          uint64 `json:"redis_ops"`
+	RedisErrors       uint64 `json:"redis_errors"`
+	BudgetSkips       uint64 `json:"budget_skips"`
+	MemProbeErrors    uint64 `json:"mem_probe_errors"`
+	EpochUnavailable  uint64 `json:"epoch_unavailable"`
+	InvalidCommitters uint64 `json:"invalid_committers"`
 }
 
 type lruEntry struct {
@@ -385,6 +389,7 @@ type SeenStore struct {
 	logMu   sync.Mutex
 	lastLog map[string]time.Time
 
+	redisOps    atomic.Uint64
 	redisErr    atomic.Uint64
 	budgetSkips atomic.Uint64
 	probeErrs   atomic.Uint64
@@ -614,6 +619,7 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	}
 	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
 	defer cancel()
+	s.redisOps.Add(1)
 	pipe := s.rdb.Pipeline()
 	pipe.SetNX(rctx, SeenEpochKey, newSeenEpoch(), 0)
 	get := pipe.Get(rctx, SeenEpochKey)
@@ -759,6 +765,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		}
 	}
 	_, pipeErr := pipe.Exec(rctx)
+	s.redisOps.Add(uint64(len(order)))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -909,6 +916,7 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 				pipe.ExpireAt(rctx, key, seenExpireAt(gens[i], s.genLen(c.item.ScopeID)))
 			}
 		}
+		s.redisOps.Add(1)
 		if _, err := pipe.Exec(rctx); err != nil && !errors.Is(err, redis.Nil) {
 			s.redisErr.Add(1)
 			s.logRateLimited("write", slog.LevelWarn, "trajectory_seen_redis_error", "op", "commit", "err", err.Error())
@@ -1088,6 +1096,7 @@ func (s *SeenStore) RedisErrors() uint64 { return s.redisErr.Load() }
 // Stats returns cumulative counters for health reporting. Run logs them.
 func (s *SeenStore) Stats() SeenStats {
 	return SeenStats{
+		RedisOps:          s.redisOps.Load(),
 		RedisErrors:       s.redisErr.Load(),
 		BudgetSkips:       s.budgetSkips.Load(),
 		MemProbeErrors:    s.probeErrs.Load(),
@@ -1198,6 +1207,7 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 			pipe.HDel(rctx, SeenKey(sk.projectID, epoch, sk.scopeID, g-back), groups[sk]...)
 		}
 	}
+	s.redisOps.Add(1)
 	if _, err := pipe.Exec(rctx); err != nil {
 		s.redisErr.Add(1)
 		s.logRateLimited("forget", slog.LevelWarn, "trajectory_seen_redis_error", "op", "forget", "err", err.Error())
@@ -1370,6 +1380,7 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 	}
 	_ = s.StartupCheck(ctx)
 	write := func() {
+		s.redisOps.Add(1)
 		if err := s.WriteContract(ctx); err != nil && ctx.Err() == nil {
 			s.redisErr.Add(1)
 			s.logRateLimited("contract", slog.LevelWarn, "trajectory_seen_redis_error", "op", "contract", "err", err.Error())

@@ -131,6 +131,9 @@ type Server struct {
 	// trajSentinelNameSpans counts dedup spans stored inline because a
 	// producer attribute carries a trajectory sentinel's name.
 	trajSentinelNameSpans atomic.Int64
+	// trajStats counts what dedup did with the spans it extracted, for the
+	// /healthz trajectory section (TrajectoryStats).
+	trajStats trajectoryCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
@@ -1214,10 +1217,13 @@ func (s *Server) drainNow(ctx context.Context) {
 		}
 	}
 	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, insertOpts)
-	if deadLetteredPointerRows.Load() > 0 {
+	if n := deadLetteredPointerRows.Load(); n > 0 {
 		trajFallback = true
+		s.trajStats.inlineDeadLettered.Add(n)
 	}
 	if pointerRows && (anyHeld(held) || chwriter.IsSchemaMismatch(err)) {
+		s.trajStats.spansSchemaRefusals.Add(1)
+		s.trajStats.inlineSchemaRefused.Add(int64(countHeld(held)))
 		// ClickHouse refused a pointer column (strict columns), so nothing
 		// was stored as a preview. Close the gate so later requests are
 		// written inline, bill these requests raw, and send the refused rows
@@ -1283,7 +1289,10 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 	if traj == nil || len(traj.Fallbacks()) == 0 {
 		return false, false
 	}
+	extracted := int64(len(traj.Fallbacks()))
+	s.trajStats.extractedSpans.Add(extracted)
 	if s.trajGate == nil || !s.trajGate.Open() {
+		s.trajStats.inlineGateClosed.Add(extracted)
 		s.log.Warn("trajectory dedup gate closed since conversion; writing this drain's spans inline",
 			"event", "trajectory_dedup_inline_due_to_gate", "spans", len(traj.Fallbacks()), "items", len(traj.Items()))
 		traj.RestoreInline()
@@ -1301,6 +1310,8 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		s.log.Warn("trajectory_items insert failed; falling back to inline spans",
 			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", err)
 		s.trajGate.ReportItemsFailure(err)
+		s.trajStats.itemsInsertFailures.Add(1)
+		s.trajStats.inlineItemsFailed.Add(extracted)
 		traj.RestoreInline()
 		return true, false
 	}
@@ -1345,6 +1356,16 @@ func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, b
 	}
 	s.log.Warn("trajectory pointer batch refused by the spans columns; resent inline",
 		"event", "trajectory_spans_inline_resend", "rows", len(rows))
+}
+
+func countHeld(held []bool) int {
+	n := 0
+	for _, h := range held {
+		if h {
+			n++
+		}
+	}
+	return n
 }
 
 func anyHeld(held []bool) bool {
