@@ -27,7 +27,12 @@ user=futureagi
 work="$RUNNER_TEMP/e2e-db-control"
 rm -rf "$work"
 mkdir -p "$work" "$OUT"
-[[ -z $(find "$OUT" -mindepth 1 -print -quit) ]]
+# A new record goes into an empty folder. Said out loud: bash 3.2 does not
+# stop on a failed [[ ]] under set -e, bash 5 stops without a word.
+[[ -z $(find "$OUT" -mindepth 1 -print -quit) ]] || {
+  echo "::error title=E2E database dump::The folder for a new record is not empty: $OUT"
+  exit 1
+}
 
 scratch() {
   "${pg[@]}" dropdb -U "$user" --if-exists "$1"
