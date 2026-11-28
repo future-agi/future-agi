@@ -277,3 +277,34 @@ def test_certified_absence_is_a_writer_tombstone(
             {"project": str(observe_project.pk)},
         )
         assert rows == [(0,)]
+
+
+def test_newer_subject_erasure_is_not_starved_by_pending_parent_deletes(
+    observe_project, monkeypatch
+):
+    org_id = observe_project.organization_id
+    for _ in range(11):
+        MetricErasureRequest.objects.create(
+            organization_key=org_id,
+            project_key=uuid4(),
+            scope_kind="project",
+            deletion_key=f"project:{uuid4()}",
+            store_payload={"metric_state_present": False},
+        )
+    subject = MetricErasureRequest.objects.create(
+        organization_key=org_id,
+        project_key=observe_project.pk,
+        scope_kind="users",
+        subject_ids=["subject"],
+        subject_count=1,
+        deletion_key=f"users:{uuid4()}",
+    )
+    calls = []
+
+    def record(request_id, **kwargs):
+        calls.append(request_id)
+        return request_id == subject.id
+
+    monkeypatch.setattr(erasure, "process_erasure", record)
+    assert erasure.sweep(limit=10) == 1
+    assert calls and calls[0] == subject.id

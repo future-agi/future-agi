@@ -15,7 +15,7 @@ from datetime import timedelta
 from uuid import uuid4, uuid5
 
 from django.db import connections, transaction
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 
 from tracer.models.derived_metric import (
@@ -867,7 +867,14 @@ def sweep(limit=10):
         private_logger.exception("metric_erasure_scrub_pending", exc)
     ids = list(
         pending_requests()
-        .order_by("updated_at", "requested_at")
+        .annotate(
+            blocked=Case(
+                When(scope_kind__in=["users", "sessions"], then=0),
+                When(scope_kind__in=["project", "organization"], then=1),
+                default=2,
+            )
+        )
+        .order_by("blocked", "updated_at", "requested_at")
         .values_list("id", flat=True)[:limit]
     )
     return sum(process_erasure(job_id) for job_id in ids)
