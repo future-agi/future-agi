@@ -639,6 +639,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # automatic-upgrade exercises the published Standalone scheduler and its
+  # cold restore. Distributed cannot opt into that scheduler, and Standalone
+  # has no PeerDB. Run its real installer on a separate runner/volume set
+  # under the same base-owned upgrade decision, not inside the signed proof.
+  distributed-trials-upgrade:
+    name: Distributed PeerDB trials after latest stable to exact PR head and rerun
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.upgrade == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the current published stable release (no older fallback)
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/future-agi/future-agi/releases/latest \
+            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Reclaim runner disk for stable and PR images
+        run: scripts/reclaim-runner-disk.sh
+      - name: Install current stable, upgrade retained data and reapply the CDC bootstrap
+        env:
+          STABLE: ${{ steps.stable.outputs.tag }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash deploy/tests/update_e2e/distributed_trials_upgrade.sh "$STABLE" "$PR_HEAD"
+
   automatic-a-b-c:
     name: Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0
     needs: changes

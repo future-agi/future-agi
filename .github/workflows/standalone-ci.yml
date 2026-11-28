@@ -67,6 +67,8 @@ on:
       - "agentcc-gateway/Dockerfile"
       - "scripts/image_size_budget.*"
       - "scripts/install-smoke.sh"
+      - "scripts/assert-oss-trials.sh"
+      - "scripts/test-assert-oss-trials.sh"
       - "scripts/test_install_smoke.py"
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
@@ -102,6 +104,7 @@ jobs:
     outputs:
       install: ${{ steps.filter.outputs.install || steps.always.outputs.install }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
+      distributed_cdc: ${{ steps.filter.outputs.distributed_cdc }}
       arches: ${{ steps.arches.outputs.arches }}
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +133,19 @@ jobs:
               - 'scripts/install-smoke.sh'
               - 'scripts/test_install_smoke.py'
               - 'scripts/reclaim-runner-disk.sh'
+              - '.github/workflows/standalone-ci.yml'
+            distributed_cdc:
+              - 'docker-compose.distributed.yml'
+              - 'bin/install'
+              - 'bin/lib/**'
+              - '.env.example'
+              - 'futureagi/config/peerdb/**'
+              - 'futureagi/tracer/services/clickhouse/oss_cdc*.py'
+              - 'futureagi/tracer/services/clickhouse/oss_cdc_migrations/**'
+              - 'futureagi/tracer/services/clickhouse/schema.py'
+              - 'futureagi/simulate/migrations/**'
+              - 'scripts/assert-oss-trials.sh'
+              - 'scripts/test-assert-oss-trials.sh'
               - '.github/workflows/standalone-ci.yml'
             telemetry:
               - 'docker-compose.distributed.yml'
@@ -522,6 +538,37 @@ jobs:
           path: ${{ runner.temp }}/diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  distributed-install:
+    name: fresh Distributed install (PeerDB CDC)
+    needs: changes
+    if: needs.changes.outputs.distributed_cdc == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      COMPOSE_PROJECT_NAME: trials-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Test the trials column assertion
+        run: scripts/test-assert-oss-trials.sh
+      - name: Reclaim runner disk
+        run: scripts/reclaim-runner-disk.sh
+      - name: Install from this checkout on empty Distributed volumes
+        run: ./bin/install --distributed --from-source -y
+      # The installer waits for the backend, which depends on the completed
+      # PeerDB CDC bootstrap. Standalone's outbox would test a different path.
+      - name: Check the trials column in the installed ClickHouse database
+        run: |
+          db=$(docker compose exec -T clickhouse printenv CLICKHOUSE_DB)
+          password=$(docker compose exec -T clickhouse printenv CLICKHOUSE_PASSWORD)
+          scripts/assert-oss-trials.sh "$db" docker compose exec -T clickhouse clickhouse-client --password "$password"
 
   upgrade:
     name: upgrade from v1.41.1 (Distributed)
