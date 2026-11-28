@@ -64,6 +64,10 @@ from simulate.services.harness_credential_probes import (
     configured_base,
     number_spelled_host,
 )
+from simulate.services.harness_credentials import (
+    ANY_WORKSPACE,
+    staged_file_in_workspace,
+)
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1509,10 +1513,23 @@ def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
 
 
 def resolve_secret_reference(
-    organization: Any, alias: str, reference: Mapping[str, Any]
+    organization: Any,
+    alias: str,
+    reference: Mapping[str, Any],
+    workspace: Any = ANY_WORKSPACE,
 ) -> str:
-    """One platform-vault reference's value, read from the stored secrets."""
+    """One platform-vault reference's value, read from the stored secrets.
+
+    ``workspace``: where the value is used. A credential file staged in another
+    workspace is not found there.
+    """
     _check_secret_reference(alias, reference)
+    if not staged_file_in_workspace(reference, workspace):
+        raise HostedHarnessError(
+            "secret_not_found",
+            f"platform secret not found for alias {alias}",
+            status_code=422,
+        )
     query = HostedHarnessSecret.no_workspace_objects.filter(
         organization=organization,
         name=reference["key"],
@@ -1574,7 +1591,7 @@ class PlatformSecretResolver:
                 resolved_secrets[alias] = environment_secrets[alias]
                 continue
             resolved_secrets[alias] = resolve_secret_reference(
-                job.organization, alias, reference
+                job.organization, alias, reference, workspace=job.workspace
             )
         return resolved_secrets
 

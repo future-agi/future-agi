@@ -33,6 +33,7 @@ from simulate.models import (
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, present_provider_aliases
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
+    ANY_WORKSPACE,
     agent_version_secret_ref,
     is_credential_file_ref,
     is_names_only_ref,
@@ -650,7 +651,10 @@ def _legacy_values(
 
 
 def _resolve_refs(
-    organization: Any, refs: Mapping[str, Mapping[str, Any]], skipped: Iterable[str]
+    organization: Any,
+    refs: Mapping[str, Mapping[str, Any]],
+    skipped: Iterable[str],
+    workspace: Any = ANY_WORKSPACE,
 ) -> tuple[CredentialSet, dict[str, str]]:
     """The values the stored secrets these refs name hold, as a set and provider keys;
     names in ``skipped`` are not read."""
@@ -663,7 +667,9 @@ def _resolve_refs(
         if alias in skipped:
             continue
         try:
-            secret_value = resolve_secret_reference(organization, alias, ref)
+            secret_value = resolve_secret_reference(
+                organization, alias, ref, workspace=workspace
+            )
         except HostedHarnessError as exc:
             if exc.code != "secret_not_found":
                 raise
@@ -1258,10 +1264,10 @@ def _agent_versions_unavailable() -> HostedHarnessError:
 
 
 def staged_credential_files(
-    organization: Any, refs: Iterable[Mapping[str, Any]]
+    organization: Any, refs: Iterable[Mapping[str, Any]], *, workspace: Any
 ) -> list[CredentialFile]:
-    """The files staged through ``secret-files/``, read from their stored secrets; the
-    staged rows are kept."""
+    """The files staged through ``secret-files/`` in ``workspace``, read from their stored
+    secrets; the staged rows are kept."""
     from simulate.services.harness_credentials import HOSTED_FILE_KEY_PREFIX
     from simulate.services.hosted_harness_gateway import (
         TARGET_GOOGLE_ADC_ALIAS,
@@ -1277,7 +1283,7 @@ def staged_credential_files(
                 status_code=422,
             )
         secret_value = resolve_secret_reference(
-            organization, TARGET_GOOGLE_ADC_ALIAS, ref
+            organization, TARGET_GOOGLE_ADC_ALIAS, ref, workspace=workspace
         )
         secret_files.append(
             CredentialFile(
@@ -2825,6 +2831,7 @@ def submitted_credentials(
     organization: Any,
     secret_refs: Mapping[str, Mapping[str, Any]],
     secret_values: Mapping[str, str],
+    workspace: Any = ANY_WORKSPACE,
 ) -> SubmittedCredentials:
     """A creation's values, over what its stored refs (staged files, an older client's
     vault refs) hold. A names-only ref without a value is refused."""
@@ -2839,7 +2846,9 @@ def submitted_credentials(
     stored = {
         alias: ref for alias, ref in secret_refs.items() if not is_names_only_ref(ref)
     }
-    secret_set, provider_secrets = _resolve_refs(organization, stored, secret_values)
+    secret_set, provider_secrets = _resolve_refs(
+        organization, stored, secret_values, workspace
+    )
     _overlay(secret_set, provider_secrets, secret_values, ())
     return SubmittedCredentials(
         secret_set=secret_set, provider_secrets=provider_secrets

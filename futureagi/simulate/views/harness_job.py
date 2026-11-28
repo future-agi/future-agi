@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -46,9 +45,9 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessJobReadQuerySerializer,
 )
 from simulate.services.harness_credentials import (
-    HOSTED_FILE_KEY_PREFIX,
     credential_file_ref,
     request_scope,
+    staged_file_key,
     store_credential_file,
 )
 from simulate.services.harness_provider import get_harness_provider
@@ -200,7 +199,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
             from simulate.models import HostedHarnessSecret
 
-            key = f"{HOSTED_FILE_KEY_PREFIX}{uuid.uuid4().hex}"
+            key = staged_file_key(workspace)
             HostedHarnessSecret.objects.create(
                 organization=organization,
                 name=key,
@@ -248,16 +247,16 @@ class HarnessJobViewSet(viewsets.ViewSet):
         The values (and staged ``files``) are stored encrypted on the new version, which
         is checked next and returned with 202.
         """
-        organization, _workspace = request_scope(request)
+        organization, workspace = request_scope(request)
         if organization is None:
             return Response(
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return self._agent_credentials(request, organization)
+        return self._agent_credentials(request, organization, workspace)
 
     @staticmethod
-    def _agent_credentials(request, organization):
+    def _agent_credentials(request, organization, workspace):
         from simulate.models import HostedHarnessJob
         from simulate.services.harness_agent_versions import (
             change_credentials,
@@ -284,7 +283,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
             )
         try:
             secret_files = staged_credential_files(
-                organization, request.validated_data.get("files") or []
+                organization,
+                request.validated_data.get("files") or [],
+                workspace=workspace,
             )
             version = change_credentials(
                 environment,
