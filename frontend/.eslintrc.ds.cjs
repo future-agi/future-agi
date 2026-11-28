@@ -7,9 +7,11 @@
 const DS = (selector, message) => ({ selector, message: `[DS] ${message}` });
 
 const styleRestrictions = [
-  DS(
-    "ImportDeclaration[source.value='@mui/material'] > ImportSpecifier[imported.name=/^(Card|CardContent|CardHeader)$/]",
-    "Use src/components/section (plain or panel) instead of Card.",
+  ...["Card", "CardContent", "CardHeader"].map((name) =>
+    DS(
+      `ImportDeclaration[source.value='@mui/material'] > ImportSpecifier[imported.name='${name}']`,
+      `Use src/components/section (plain or panel) instead of ${name}.`,
+    ),
   ),
   DS(
     "Literal[value=/^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3}([0-9A-Fa-f]{2})?)?$/]",

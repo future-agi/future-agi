@@ -63,6 +63,7 @@ beforeAll(() => {
   write("views/Multiline.ts", multiline("./dialog"));
   const originalAlias = 'import OriginalDialog from "@mui/material/Dialog";';
   write("views/Aliases.ts", originalAlias);
+  write("views/Panel.jsx", 'import { Card } from "@mui/material";');
   const editor = (bindings: string) =>
     [
       ["/* eslint-disable", "no-restricted-syntax -- ds: editor theme */"].join(" "),
@@ -99,6 +100,7 @@ beforeAll(() => {
   );
 
   write(editorPath, editor("Box, Dialog"));
+  write("views/Panel.jsx", 'import { CardHeader } from "@mui/material";');
 
   // A conversion that reformats an old import and introduces a new one.
   git("mv", "src/views/Page.jsx", "src/views/Page.tsx");
@@ -180,7 +182,8 @@ it("reports new restricted imports but not ones already linted before a rename",
       new RegExp(`Exports\\.ts:${line}:.*error.*bare MUI Dialog`),
     );
   }
-  expect(stdout).toContain("12 design-system error(s) and 1 warning(s)");
+  expect(stdout).toMatch(/Panel\.jsx:1:.*error.*instead of CardHeader/);
+  expect(stdout).toContain("13 design-system error(s) and 1 warning(s)");
 });
 
 it("includes typed source files in the full design-system lint", () => {
