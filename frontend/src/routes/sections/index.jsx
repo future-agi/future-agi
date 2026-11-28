@@ -50,7 +50,10 @@ export default function Router() {
     rootTarget = paths.ossSetup;
   }
 
-  const routes = [
+  // Stable between renders, so the GA binding below only rebinds when the
+  // route tree actually changes.
+  const routes = useMemo(
+    () => [
     {
       path: "/",
       element: <Navigate to={rootTarget} replace />,
@@ -101,7 +104,9 @@ export default function Router() {
 
     // No match 404
     { path: "*", element: <Navigate to="/404" replace /> },
-  ];
+    ],
+    [rootTarget, dashboardRoutesArray],
+  );
   const element = useRoutes(routes);
 
   // Publish exactly the tree useRoutes committed, before passive redirects.
@@ -109,7 +114,7 @@ export default function Router() {
   useLayoutEffect(() => {
     if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
     return undefined;
-  });
+  }, [isDeploymentModeLoading, routes]);
 
   // Wait for deployment-mode resolution before rendering the route tree.
   // Otherwise the first render uses the hook's default (self-hosted), which
