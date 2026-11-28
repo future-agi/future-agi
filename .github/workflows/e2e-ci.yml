@@ -944,7 +944,7 @@ jobs:
           service=backend
           [ "$E2E_STACK" = standalone ] && service=app
           # A settings read, not a management command: the mutation-free startup guard
-          # (model_hub/apps.py) refuses `manage.py shell`, and startup stays mutation-free.
+          # (model_hub/apps.py) refuses an interactive shell command, and startup stays mutation-free.
           out=$(bin/e2e compose exec -T "$service" python -c \
             "import django; django.setup(); from django.conf import settings; print('skills-consumption=' + ('true' if getattr(settings, 'SKILLS_CONTEXT_CONSUMPTION_ENABLED', False) else 'false'))")
           enabled=$(printf '%s\n' "$out" | sed -n 's/^skills-consumption=\(true\|false\)$/\1/p' | tail -1)

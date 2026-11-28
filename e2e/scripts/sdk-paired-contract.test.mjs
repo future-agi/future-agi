@@ -29,7 +29,8 @@ test("enablement is read from the running backend of either stack and fails clos
   // A settings read through django.setup(), never a management command the startup guard refuses.
   assert.match(read.run, /bin\/e2e compose exec -T "\$service" python -c/);
   assert.match(read.run, /django\.setup\(\)/);
-  assert.doesNotMatch(read.run, /manage\.py/);
+  const commands = read.run.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
+  assert.doesNotMatch(commands, /manage\.py/);
   assert.match(read.run, /SKILLS_CONTEXT_CONSUMPTION_ENABLED/);
   assert.match(read.run, /::error::Could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED/);
   assert.match(read.run, /exit 1/);
