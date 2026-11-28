@@ -41,7 +41,8 @@ class JWTAuthMiddleware:
 
     async def __call__(self, scope, receive, send):
         protocols = scope.get("subprotocols", [])
-        path = scope["path"].removeprefix(scope.get("root_path", ""))
+        remainder = scope["path"].removeprefix(scope.get("root_path", ""))
+        path = "/" + remainder.lstrip("/")
         reply = send
         if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
             # Browsers require a selected protocol even to receive a 4003 close.
