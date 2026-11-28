@@ -40,7 +40,13 @@ from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
 from simulate.services.harness_versioning import diffs, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
-from simulate.services.voice_binding import MARKER, STORAGE, Source, scope_matches
+from simulate.services.voice_binding import (
+    MARKER,
+    STORAGE,
+    Source,
+    logical,
+    scope_matches,
+)
 from simulate.services.voice_binding_writer import plan_write, writer_source
 from tfc.routers import primary_required
 
@@ -756,12 +762,39 @@ def _keep_one_family(
         secret_set.env[alias] = provider_secrets.pop(alias)
 
 
-def _voice_version_plan(source, connector, config, supplied):
+def _voice_parent(definition, parent, connector) -> tuple[Source, str] | None:
+    """A row type can select the writer, but cannot prove a binding."""
+    from simulate.services.agent_definition import CredentialsNeedReentry
+
+    label = connector_provider(connector)
+    if connector and logical(label) not in STORAGE:
+        return None
+    try:
+        source = (
+            writer_source(definition, parent.pk, workspace=definition.workspace)
+            if parent is not None
+            else Source(definition, None, None)
+        )
+    except CredentialsNeedReentry as error:
+        raise HostedHarnessError(
+            "credentials_need_reentry", error.message, status_code=422
+        ) from error
+    if not connector:
+        # Agents-page manual and credential changes may have no runtime payload.
+        label = source.snapshot.get("provider") or ""
+        if logical(label) not in STORAGE and source.row is not None:
+            label = source.row.provider_type
+        if not label:
+            label = definition.provider or ""
+    return (source, label) if logical(label) in STORAGE else None
+
+
+def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
     """Only freshly authored aliases are overrides. Parent keys are never inputs."""
     from simulate.services.agent_definition import CredentialsNeedReentry
 
-    provider = connector_provider(connector)
-    values = {"provider": provider}
+    provider = logical(label)
+    values = {"provider": label} if explicit_provider else {}
     if provider == "livekit":
         for name, alias in (
             ("livekit_api_key", "LIVEKIT_API_KEY"),
@@ -785,13 +818,18 @@ def _voice_version_plan(source, connector, config, supplied):
             values["api_key"] = supplied[alias]
         if "assistant_id" in config or "agent_id" in config:
             values["assistant_id"] = target_identity({"config": config})[0]
-    data = ProviderCredentialsInput.from_request(values, values, provider)
+    data = ProviderCredentialsInput.from_request(values, values, label)
     try:
-        return plan_write(source, data, copying=True)
+        plan = plan_write(source, data, copying=True)
     except CredentialsNeedReentry as error:
         raise HostedHarnessError(
             "credentials_need_reentry", error.message, status_code=422
         ) from error
+    if plan.provider != provider:
+        raise HostedHarnessError(
+            "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
+        )
+    return plan
 
 
 def _store_provider_credentials(
@@ -1017,18 +1055,18 @@ def create_agent_version(
         is_code = (source or {}).get("kind") in {"github", "archive"} or (
             not source and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
-        if not is_code and connector_provider(connector) in STORAGE:
-            source_tuple = (
-                writer_source(definition, parent.pk, workspace=definition.workspace)
-                if parent else Source(definition, None, None)
-            )
+        voice = None if is_code else _voice_parent(definition, parent, connector)
+        voice_family = None
+        if voice is not None:
+            source_tuple, provider_label = voice
+            voice_family = STORAGE[logical(provider_label)]
             supplied = dict(secret_values or {})
             if legacy_parent and env is not None:
                 if parent is None or env.agent_version_id != parent.id:
                     raise _agent_versions_unavailable()
                 # Environment-only legacy secrets have no version owner. A new
                 # version can use its actual parent row or a freshly supplied set.
-                aliases = set(_PROVIDER_ALIASES[STORAGE[connector_provider(connector)]])
+                aliases = set(_PROVIDER_ALIASES[voice_family])
                 refs = ((env.payload or {}).get("agent") or {}).get("secret_refs") or {}
                 missing = (set(refs) & aliases) - supplied.keys()
                 if missing and not isinstance(source_tuple.provenance(), tuple):
@@ -1036,7 +1074,11 @@ def create_agent_version(
                         "credentials_need_reentry", "Re-enter the provider credentials", status_code=422
                     )
             voice_plan = _voice_version_plan(
-                source_tuple, connector, payload.get("config") or {}, supplied
+                source_tuple,
+                provider_label,
+                payload.get("config") or {},
+                supplied,
+                explicit_provider=bool(connector),
             )
             parent_row = source_tuple.row if isinstance(source_tuple.provenance(), tuple) else None
             if parent_row and set(_PROVIDER_ALIASES.get(parent_row.provider_type, ())).issubset(replaced):
@@ -1049,8 +1091,8 @@ def create_agent_version(
             secret_set, provider_secrets = CredentialSet(), _row_values(parent_row)
         elif legacy_parent and env is not None:
             skipped = replaced
-            if voice_plan is not None:
-                skipped = replaced | set(_PROVIDER_ALIASES[STORAGE[connector_provider(connector)]])
+            if voice_family is not None:
+                skipped = replaced | set(_PROVIDER_ALIASES[voice_family])
             secret_set, provider_secrets = _legacy_values(env, organization, skipped)
             if voice_plan is not None:
                 provider_secrets.update(_row_values(parent_row))
@@ -1071,9 +1113,8 @@ def create_agent_version(
             payload["definition_owner"] = base["definition_owner"]
         for name in _OWN_PAYLOAD_KEYS:
             payload.pop(name, None)
-        connector = str(payload.get("connector") or "")
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
-        family = _family(
+        family = voice_family or _family(
             provider_secrets, connector, getattr(parent_row, "provider_type", None)
         )
         _keep_one_family(secret_set, provider_secrets, family)
@@ -1090,6 +1131,15 @@ def create_agent_version(
         else:
             source_kind, source_facts = parent_kind, copy.deepcopy(parent_source)
             fingerprint = None if legacy_parent else parent_runtime.source_fingerprint
+        if voice_plan is not None and not connector:
+            # Include the planned destination in deduplication even when no
+            # connector payload supplied it. Old unbound drafts must not match.
+            source_facts.update(
+                provider=voice_plan.identity_fields.get("provider"),
+                assistant_id=voice_plan.assistant,
+            )
+            if voice_plan.provider == "livekit":
+                source_facts["agent_name"] = voice_plan.identity_fields["livekit_agent_name"]
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
