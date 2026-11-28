@@ -4,6 +4,7 @@ from uuid import UUID
 
 # Keep the prompt endpoint prefixes: existing clients subscribe to the returned
 # generate_<uuid>/improve_<uuid> value, not just its UUID suffix.
+PROMPT_JOB_PREFIXES = ("generate_", "improve_")
 TARGET_PATTERN = (
     r"^(?:(?:generate|improve)_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\s\S])"
@@ -13,7 +14,7 @@ TARGET_PATTERN = (
 def normalize_socket_target(value: str | UUID) -> str:
     value = str(value)
     prefix = ""
-    for candidate in ("generate_", "improve_"):
+    for candidate in PROMPT_JOB_PREFIXES:
         if value.startswith(candidate):
             prefix, value = candidate, value[len(candidate) :]
             break

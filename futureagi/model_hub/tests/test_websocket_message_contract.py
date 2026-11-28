@@ -57,17 +57,6 @@ MESSAGES = [
     ),
     pytest.param(
         {
-            "type": "generate_prompt",
-            "generation_id": f"generate_{TARGET}",
-            "current_activity": "generate_initial_prompt",
-            "status": "completed",
-            "prompt": "Synthetic prompt",
-        },
-        True,
-        id="prompt-generation",
-    ),
-    pytest.param(
-        {
             "type": "run_prompt",
             "template_id": TARGET,
             "session_uuid": TARGET,
@@ -186,8 +175,7 @@ async def receive_message(socket):
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("message,targeted", MESSAGES)
 def test_helper_messages_reach_only_authenticated_organization(message, targeted):
-    target = message.get("generation_id", TARGET)
-    assert_helper_delivery(message, targeted, target)
+    assert_helper_delivery(message, targeted, TARGET)
 
 
 def assert_helper_delivery(message, targeted, target):
@@ -239,9 +227,15 @@ def assert_helper_delivery(message, targeted, target):
 
 
 @pytest.mark.parametrize(
-    "extra", [{}, {"uuid": None}, {"send_to_uuid": False, "uuid": None}]
+    "extra",
+    [
+        {},
+        {"uuid": None},
+        {"send_to_uuid": False, "uuid": None},
+        {"send_to_uuid": False, "uuid": f"generate_{TARGET}"},
+    ],
 )
-def test_broadcast_accepts_missing_and_legacy_null_uuid(extra):
+def test_broadcast_accepts_missing_null_and_unused_uuid(extra):
     async def run():
         layer = get_channel_layer()
         channel = await layer.new_channel()
@@ -703,7 +697,7 @@ def test_http_validation_log_contains_only_status_and_known_field_names():
     ],
 )
 @pytest.mark.parametrize("streaming", [False, True])
-def test_prompt_endpoint_identifiers_reach_subscribed_consumer(
+def test_relay_does_not_publish_structured_prompt_job_results(
     action, id_field, prefix, data, streaming
 ):
     from model_hub.views import prompt_template
@@ -743,10 +737,35 @@ def test_prompt_endpoint_identifiers_reach_subscribed_consumer(
             "status": "completed",
         }
     )
-    assert_helper_delivery(message, True, target)
+    assert_structured_job_rejected(target, message)
 
 
-@pytest.mark.django_db(transaction=True)
+def assert_structured_job_rejected(target, message):
+    with patch("tfc.views.socket.get_channel_layer") as layer:
+        response = post_relay(
+            {"message": message, "send_to_uuid": True, "uuid": target}
+        )
+    layer.assert_not_called()
+    invalid = "Not a valid string."
+    assert response.status_code == 400
+    assert json.loads(response.render().content) == {
+        "status": False,
+        "type": "validation_error",
+        "code": "invalid",
+        "detail": invalid,
+        "message": invalid,
+        "error": invalid,
+        "result": invalid,
+        "details": {"message": [invalid]},
+    }
+
+
+@pytest.mark.parametrize("prefix", ["generate_", "improve_"])
+def test_structured_job_target_returns_legacy_message_error(prefix):
+    # Even a dict shaped like a normalized string is a structured wire value.
+    assert_structured_job_rejected(prefix + TARGET, {"message": "Synthetic notice"})
+
+
 @pytest.mark.parametrize(
     "target",
     [
@@ -756,9 +775,20 @@ def test_prompt_endpoint_identifiers_reach_subscribed_consumer(
         "improve_AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
     ],
 )
-def test_prefixed_target_normalization_matches_subscriber(target):
-    assert_helper_delivery(
-        {"type": "run_prompt", "uuid": target, "chunk": "hello"}, True, target
+def test_legacy_text_reaches_normalized_job_group(target):
+    with patch("tfc.views.socket.get_channel_layer") as layer:
+        publish = layer.return_value.group_send = AsyncMock()
+        response = post_relay(
+            {"message": "Synthetic notice", "send_to_uuid": True, "uuid": target}
+        )
+    assert response.status_code == 200
+    publish.assert_awaited_once_with(
+        f"ws2.{ORG}.{target.lower()}",
+        {
+            "type": "send_data",
+            "target": {"kind": "subscription", "id": target.lower()},
+            "data": {"message": "Synthetic notice"},
+        },
     )
 
 

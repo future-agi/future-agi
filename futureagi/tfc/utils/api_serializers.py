@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from sockets.targets import TARGET_PATTERN, normalize_socket_target
+from sockets.targets import PROMPT_JOB_PREFIXES, TARGET_PATTERN, normalize_socket_target
 from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES, ApiErrorCode
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -323,10 +323,19 @@ class CallWebsocketRequestSerializer(serializers.Serializer):
         }
 
     def validate(self, attrs):
-        if attrs.get("send_to_uuid") and attrs.get("uuid") is None:
-            raise serializers.ValidationError(
-                {"uuid": "A UUID is required for targeted delivery."}
-            )
+        if attrs.get("send_to_uuid"):
+            target = attrs.get("uuid")
+            if target is None:
+                raise serializers.ValidationError(
+                    {"uuid": "A UUID is required for targeted delivery."}
+                )
+            # RelayMessageField also wraps legacy strings in a dict. Check the
+            # wire value so prompt jobs retain the original CharField contract.
+            if target.startswith(PROMPT_JOB_PREFIXES) and isinstance(
+                self.initial_data["message"], dict
+            ):
+                invalid = serializers.CharField.default_error_messages["invalid"]
+                raise serializers.ValidationError({"message": invalid}, code="invalid")
         return attrs
 
 
