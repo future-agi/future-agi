@@ -874,7 +874,9 @@ describe("Annotation Queues API", () => {
         );
 
         result.current[action].mutate({ queueId, labelId: label.id });
-        await waitFor(() => expect(result.current[action].isSuccess).toBe(true));
+        await waitFor(() =>
+          expect(result.current[action].isSuccess).toBe(true),
+        );
         expect(result.current.labels.isRefetchError).toBe(true);
         expect(result.current.labels.data).toEqual(
           adding ? [other, label] : [other],

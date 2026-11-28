@@ -39,7 +39,10 @@ it.each([false, true])(
         data.label_ids.forEach((id) => members.add(id));
       }
       return {
-        data: { ...queue, labels: [...members].map((id) => ({ label_id: id })) },
+        data: {
+          ...queue,
+          labels: [...members].map((id) => ({ label_id: id })),
+        },
       };
     });
     axios.post.mockImplementation(async (url, { label_id }) => {
@@ -73,7 +76,9 @@ it.each([false, true])(
         annotationQueueEndpoints.detail(queue.id),
         expect.objectContaining({ description: "Updated description" }),
       );
-      expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }),
+      ).toBeEnabled();
       // Membership requests run after the queue update; wait for them too.
       expect(members).toEqual(new Set(editLabels ? ["B", "C"] : ["A", "B"]));
     });

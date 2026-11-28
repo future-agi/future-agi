@@ -71,7 +71,9 @@ it("checks the restored label in the open drawer when archive is undone", async 
   rerender(wrap(<AddLabelDrawer open projectId="p" onClose={vi.fn()} />));
   await screen.findByText("No labels found");
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Create new label" })).toBeEnabled(),
+    expect(
+      screen.getByRole("button", { name: "Create new label" }),
+    ).toBeEnabled(),
   );
   render(action());
   fireEvent.click(screen.getByText("Undo"));
