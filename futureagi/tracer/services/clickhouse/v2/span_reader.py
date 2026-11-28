@@ -2087,17 +2087,17 @@ class CHSpanReader:
         now = datetime.now(UTC)
         counts: list[tuple[int, int]] = []
         gone: list[str] = []
-        for ref, keys in zip(refs, slots, strict=True):
-            if keys is None or any(k not in found for k in keys):
-                if keys is not None and th._is_fresh(ref[7], now):
+        for ref, slot_keys in zip(refs, slots, strict=True):
+            if slot_keys is None or any(k not in found for k in slot_keys):
+                if slot_keys is not None and th._is_fresh(ref[7], now):
                     raise th.TrajectoryHydrationUnavailable("items_not_yet_visible")
                 gone.append(str(ref[1] or ""))
                 counts.append((0, 0))
                 continue
             counts.append(
                 (
-                    sum(found[k][0] for k in keys),
-                    sum(found[k][1] for k in keys),
+                    sum(found[k][0] for k in slot_keys),
+                    sum(found[k][1] for k in slot_keys),
                 )
             )
         if gone:
