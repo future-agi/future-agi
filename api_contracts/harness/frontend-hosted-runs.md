@@ -280,6 +280,18 @@ full wire shape is outbound-channels.md §Channel 2):
   render as-is; don't transform it. A human title field, if any, arrives
   with Karthik's scenario contract (in review) — do not block on it.
 
+## Hosted job inventory
+
+`GET /simulate/api/harness-jobs/` without parameters keeps the legacy array of
+up to 100 full jobs. With the hosted provider, pass `?page_size=100` (1–100) for
+`{ "results": [...], "next_cursor": ... }`. Each summary includes `id`, `run_id`,
+`name`, `state`, `current_stage`, `created_at`, and the scenario, completed and
+failed counts. Use the detail endpoint for events, receipts and usage.
+
+Pass `next_cursor` as the `cursor` query parameter on the next request, in the
+same workspace. A null cursor ends the list. Results are newest first, ordered
+by creation time and then job ID so jobs created together remain discoverable.
+
 ## Read endpoints
 
 ### VERIFIED — what the `/simulate/harness/` proxy is and isn't

@@ -16,8 +16,10 @@ import uuid
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
+from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -1949,12 +1951,50 @@ class HostedHarnessProvider:
         from simulate.services.harness_usage import builder_turn_credit_totals
 
         organization = request_organization(request)
-        jobs = scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                user_runs(), organization=organization
-            ),
-            request,
-        ).order_by("-created_at")[:100]
+        workspace = request_workspace(request)
+        jobs = HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), organization=organization, workspace=workspace
+        ).order_by("-created_at", "-id")
+        if "page_size" in request.query_params or "cursor" in request.query_params:
+            try:
+                size = int(request.query_params.get("page_size", 100))
+                if not 1 <= size <= 100:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response({"detail": "page_size must be 1 to 100"}, status=400)
+            salt = f"hosted-job-inventory:{getattr(organization, 'pk', None)}:{getattr(workspace, 'pk', None)}"
+            if "cursor" in request.query_params:
+                try:
+                    created, pk = signing.loads(
+                        request.query_params["cursor"], salt=salt
+                    )
+                except signing.BadSignature:
+                    return Response({"detail": "Invalid job cursor"}, status=400)
+                jobs = jobs.filter(
+                    Q(created_at__lt=created) | Q(created_at=created, pk__lt=pk)
+                )
+            rows = list(
+                jobs.values(
+                    "id",
+                    "run_id",
+                    "name",
+                    "state",
+                    "current_stage",
+                    "created_at",
+                    "scenario_count",
+                    "completed_count",
+                    "failed_count",
+                )[: size + 1]
+            )
+            next_cursor = None
+            if len(rows) > size:
+                rows.pop()
+                last = rows[-1]
+                next_cursor = signing.dumps(
+                    (last["created_at"].isoformat(), str(last["id"])), salt=salt
+                )
+            return Response({"results": rows, "next_cursor": next_cursor})
+        jobs = jobs[:100]
         turn_totals = builder_turn_credit_totals([job.id for job in jobs])
         return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
 
