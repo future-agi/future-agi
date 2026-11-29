@@ -1,4 +1,10 @@
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, {
+  Suspense,
+  useEffect,
+  useState,
+  useRef,
+  useCallback,
+} from "react";
 import {
   Alert,
   AlertTitle,
@@ -10,17 +16,21 @@ import {
 } from "@mui/material";
 import PropTypes from "prop-types";
 import { closeSnackbar } from "notistack";
-import PricingDialog from "./UpgradeNowModal";
 import Iconify from "../iconify";
 import { useSocket } from "src/hooks/use-socket";
 import { ShowComponent } from "../show";
 import logger from "src/utils/logger";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The pricing dialog loads the first time it is opened.
+const PricingDialog = lazyWithRetry(() => import("./UpgradeNowModal"));
 
 const UploadLimitNotification = () => {
   const { socket } = useSocket();
   const [showRateLimiter, setShowRateLimiter] = useState(false);
   const [alertData, setAlertData] = useState(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogMounted, setDialogMounted] = useState(false);
 
   // Store message handler in a ref for proper cleanup
   const messageHandler = useRef((event) => {
@@ -79,6 +89,7 @@ const UploadLimitNotification = () => {
   }, [window.location.pathname]);
 
   const handleOpenDialog = useCallback(() => {
+    setDialogMounted(true);
     setDialogOpen(true);
     setShowRateLimiter(false);
     closeSnackbar();
@@ -178,12 +189,16 @@ const UploadLimitNotification = () => {
           </Alert>
         </Slide>
       </ShowComponent>
-      <PricingDialog
-        open={dialogOpen}
-        onClose={handleCloseDialog}
-        title={alertData?.subscription_title}
-        description={alertData?.subscription_description}
-      />
+      {dialogMounted && (
+        <Suspense fallback={null}>
+          <PricingDialog
+            open={dialogOpen}
+            onClose={handleCloseDialog}
+            title={alertData?.subscription_title}
+            description={alertData?.subscription_description}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

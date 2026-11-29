@@ -1,12 +1,17 @@
-import React from "react";
+import React, { Suspense } from "react";
 import PropTypes from "prop-types";
 
 import Box from "@mui/material/Box";
 import { useLocation } from "react-router";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import LoadingTemplate from "../../sections/workbench/LoadingTemplate";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import Loader from "./loader";
+
+// Only shown after "use template"; its mascot artwork loads then.
+const LoadingTemplate = lazyWithRetry(
+  () => import("../../sections/workbench/LoadingTemplate"),
+);
 
 // ----------------------------------------------------------------------
 
@@ -20,7 +25,22 @@ export default function LoadingScreen({
   const location = useLocation();
 
   if (location?.state?.fromOption === "use-template") {
-    return <LoadingTemplate sx={{ mt: "46px" }} />;
+    return (
+      <Suspense
+        fallback={
+          <Box
+            sx={{
+              height: "100%",
+              width: "100%",
+              bgcolor: "background.paper",
+              mt: "46px",
+            }}
+          />
+        }
+      >
+        <LoadingTemplate sx={{ mt: "46px" }} />
+      </Suspense>
+    );
   }
 
   // Design system: a page or panel that is loading shows the simple loader.
