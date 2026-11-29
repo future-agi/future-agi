@@ -32,7 +32,8 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce, Greatest
 from django.utils import timezone
 
 from simulate.models import (
@@ -1023,12 +1024,18 @@ def with_spend(
         * (_worst_case(evals) - _worst_case(0)),
         output_field=money,
     )
+    # In-flight model calls reserve budget once per fix, not once per check run.
+    model_held = Coalesce(
+        Cast(KT("engine_notes__model_held_usd"), money),
+        Value(Decimal(0)),
+        output_field=money,
+    )
     return runs.annotate(
         fix_spent_usd=ExpressionWrapper(
             F("spent_usd") + spent + adopted_billed, output_field=money
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + committed + adopted_billed + adopted_held,
+            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
             output_field=money,
         ),
     )

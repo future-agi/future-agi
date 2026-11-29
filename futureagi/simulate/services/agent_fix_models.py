@@ -9,18 +9,18 @@ the fix's limit stops them.
 
 import json
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from uuid import uuid5
 
 import httpx
 import structlog
 from django.conf import settings
-from django.db.models import F
-from django.utils import timezone
+from django.db import transaction
 
 from agentcc.services.gateway_client import resolve_gateway_internal_url
 from simulate.models import AgentFixRun
 from simulate.selectors.agent_fix import committed_usd, is_outside_attempt
+from simulate.services.agent_fix_model_budget import ModelBudgetError, plan
 from simulate.services.harness_usage import billed_ai_usd
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import platform_model_gateway
@@ -65,23 +65,31 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             "the engine's model calls are not streamed",
             status_code=400,
         )
-    fresh = AgentFixRun.no_workspace_objects.get(id=fix_run.id)
-    if fresh.state != AgentFixRun.State.RUNNING:
-        raise HostedHarnessError(
-            "fix_run_not_running", f"the fix is {fresh.state}", status_code=409
-        )
-    budget = Decimal(str(fresh.request["budget_usd"]))
-    if committed_usd(fresh) >= budget:
-        raise HostedHarnessError(
-            "fix_budget_exhausted",
-            f"the fix has used its ${budget:.2f} budget",
-            status_code=402,
-        )
     _, key = platform_model_gateway()
+    url = f"{resolve_gateway_internal_url().rstrip('/')}/v1/chat/completions"
+    markup = billed_ai_usd(Decimal(1))
+    # Check runs lock this same row when allocating budget. Commit the hold before
+    # dispatch; never keep the database lock during the gateway round trip.
+    with transaction.atomic():
+        fresh = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run.id)
+        if fresh.state != AgentFixRun.State.RUNNING:
+            raise HostedHarnessError(
+                "fix_run_not_running", f"the fix is {fresh.state}", status_code=409
+            )
+        available = Decimal(str(fresh.request["budget_usd"])) - committed_usd(fresh)
+        try:
+            bounded, hold = plan(request, available, markup)
+        except ModelBudgetError as exc:
+            raise HostedHarnessError(
+                exc.code, str(exc), status_code=exc.status_code
+            ) from exc
+        payload = json.dumps(bounded).encode()
+        _adjust_hold(fresh, hold)
+        fresh.save(update_fields=["engine_notes", "updated_at"])
     try:
         response = httpx.post(
-            f"{resolve_gateway_internal_url().rstrip('/')}/v1/chat/completions",
-            content=body,
+            url,
+            content=payload,
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
@@ -89,6 +97,8 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             timeout=settings.AGENT_FIX_MODEL_TIMEOUT_SECONDS,
         )
     except httpx.TransportError as exc:
+        # No cost receipt: the platform does not charge the customer.
+        _settle(fix_run, hold, Decimal(0))
         logger.warning("agent_fix_model_gateway_unreachable", fix_run=str(fix_run.id))
         raise HostedHarnessError(
             "fix_model_gateway_unreachable",
@@ -96,7 +106,7 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             status_code=502,
             retryable=True,
         ) from exc
-    _meter(fix_run, model, response.headers)
+    _meter(fix_run, model, response.headers, hold, markup)
     return ModelReply(
         status_code=response.status_code,
         body=response.content,
@@ -104,25 +114,66 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
     )
 
 
-def _meter(fix_run: AgentFixRun, model: str, headers: httpx.Headers) -> None:
-    cost = headers.get("x-agentcc-cost")
-    try:
-        usd = Decimal(cost or "0")
-    except InvalidOperation:
-        logger.warning(
-            "agent_fix_model_cost_unreadable", fix_run=str(fix_run.id), cost=cost
+def _adjust_hold(locked: AgentFixRun, delta: Decimal) -> None:
+    notes = dict(locked.engine_notes or {})
+    remaining = Decimal(notes.get("model_held_usd", "0")) + delta
+    if remaining:
+        notes["model_held_usd"] = str(remaining)
+    else:
+        notes.pop("model_held_usd", None)
+    locked.engine_notes = notes or None
+
+
+def _settle(fix_run: AgentFixRun, hold: Decimal, charge: Decimal) -> None:
+    with transaction.atomic():
+        locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run.id)
+        _adjust_hold(locked, -hold)
+        # Round the cumulative bill up to the column's precision, not each call.
+        # Otherwise many small calls either create phantom room or exhaust the
+        # customer's limit early. The carry is never itself billed.
+        notes = dict(locked.engine_notes or {})
+        exact = (
+            locked.spent_usd - Decimal(notes.pop("model_rounding_usd", "0")) + charge
         )
-        return
-    if usd <= 0:
-        return
-    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
-        spent_usd=F("spent_usd") + billed_ai_usd(usd), updated_at=timezone.now()
-    )
-    _bill(fix_run, model, usd, headers.get("x-agentcc-request-id"))
+        locked.spent_usd = exact.quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
+        if carry := locked.spent_usd - exact:
+            notes["model_rounding_usd"] = str(carry)
+        locked.engine_notes = notes or None
+        locked.save(update_fields=["spent_usd", "engine_notes", "updated_at"])
+
+
+def _meter(
+    fix_run: AgentFixRun,
+    model: str,
+    headers: httpx.Headers,
+    hold: Decimal,
+    markup: Decimal,
+) -> None:
+    try:
+        usd = Decimal(headers.get("x-agentcc-cost") or "0")
+        if not usd.is_finite() or usd < 0:
+            raise InvalidOperation
+    except InvalidOperation:
+        logger.warning("agent_fix_model_cost_unreadable", fix_run=str(fix_run.id))
+        usd = Decimal(0)
+    # Gateway prices (including vendor-reported costs) can change. The platform
+    # absorbs any excess rather than billing beyond the authorized amount.
+    charge = min(hold, usd * markup)
+    if usd * markup > hold:
+        logger.warning(
+            "agent_fix_model_cost_above_hold", fix_run=str(fix_run.id), model=model
+        )
+    _settle(fix_run, hold, charge)
+    if charge:
+        _bill(fix_run, model, usd, charge, headers.get("x-agentcc-request-id"))
 
 
 def _bill(
-    fix_run: AgentFixRun, model: str, usd: Decimal, request_id: str | None
+    fix_run: AgentFixRun,
+    model: str,
+    usd: Decimal,
+    charge: Decimal,
+    request_id: str | None,
 ) -> None:
     """Bill one engine call to the organization as AI credits. The call has already been
     made and paid for, so a billing failure is logged and never fails it: an error here
@@ -132,7 +183,6 @@ def _bill(
     try:
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.config import BillingConfig
         from ee.usage.services.emitter import emit
 
         # One event per gateway call, however often it is emitted.
@@ -144,7 +194,7 @@ def _bill(
                 **identity,
                 org_id=str(fix_run.organization_id),
                 event_type=BillingEventType.AGENT_FIX,
-                amount=BillingConfig.get().calculate_ai_credits(usd),
+                amount=float(charge * 100),  # one credit is $0.01 billed
                 properties={
                     "source": "agent_fix",
                     "source_id": str(fix_run.id),

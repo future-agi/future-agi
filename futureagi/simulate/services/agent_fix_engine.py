@@ -824,6 +824,7 @@ def _engine_notes(
     for model in report.lost_models:
         lost.setdefault(model, now)
     return {
+        **stored,  # Preserve server-owned accounting when updating report fields.
         "lost_models": lost,
         "last_error": (report.last_error or "")[:LAST_ERROR_CHARS]
         or stored.get("last_error"),

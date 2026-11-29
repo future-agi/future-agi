@@ -782,6 +782,73 @@ class TestEngineModelCalls:
             HTTP_ACCEPT=HTTP_ACCEPT,
         )
 
+    def test_model_call_holds_budget_until_the_gateway_replies(
+        self, api_client, source_run, gateway
+    ):
+        from simulate.selectors.agent_fix import committed_usd
+
+        fix_run = _armed(_fix_run(source_run))
+        observed = []
+
+        def reply(url, *, content, **kwargs):
+            observed.append((committed_usd(fix_run), json.loads(content)))
+            return httpx.Response(200, json={})
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run).status_code == 200
+        [(held, request)] = observed
+        # A competing admission reads this same commitment, even before settlement.
+        assert 0 < held <= Decimal(str(fix_run.request["budget_usd"]))
+        assert request.get("max_completion_tokens", request.get("max_tokens", 0)) > 0
+        assert committed_usd(fix_run) == 0
+
+    def test_overlapping_funded_calls_release_only_their_own_hold(
+        self, api_client, source_run, gateway
+    ):
+        from simulate.selectors.agent_fix import committed_usd
+
+        fix_run = _armed(_fix_run(source_run))
+        observed = []
+
+        def reply(url, **kwargs):
+            observed.append(committed_usd(fix_run))
+            if len(observed) == 1:
+                assert (
+                    self._complete(api_client, fix_run, max_tokens=32).status_code
+                    == 200
+                )
+                observed.append(committed_usd(fix_run))
+            return httpx.Response(200, json={})
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run, max_tokens=64).status_code == 200
+        first, both, after_second = observed
+        assert 0 < first < both <= Decimal(str(fix_run.request["budget_usd"]))
+        assert first == after_second
+        assert committed_usd(fix_run) == 0
+
+    def test_settlement_caps_a_changed_gateway_price_at_the_authorized_amount(
+        self, source_run, billed
+    ):
+        from simulate.services.agent_fix_models import _meter
+
+        hold = Decimal("0.0100")
+        fix_run = _fix_run(source_run, engine_notes={"model_held_usd": str(hold)})
+        _meter(
+            fix_run,
+            ENGINE_MODEL,
+            httpx.Headers({"x-agentcc-cost": "0.02"}),
+            hold,
+            Decimal(1),
+        )
+
+        fix_run.refresh_from_db()
+        assert fix_run.spent_usd == hold
+        assert not (fix_run.engine_notes or {}).get("model_held_usd")
+        [event] = billed
+        assert event.amount == 1
+        assert event.properties["raw_cost_usd"] == "0.02"
+
     def test_a_call_goes_out_on_the_platform_key_and_is_metered(
         self, api_client, source_run, gateway
     ):
