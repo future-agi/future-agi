@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
 from accounts.authentication import (
     MAX_LOGIN_ATTEMPTS_PER_HOUR,
@@ -190,3 +190,12 @@ def test_successful_admin_sign_ins_redirect_and_are_refunded():
         assert succeeding(_post("/admin/login/")).status_code == 302
     assert not cache.get(FAILURES)
     assert cache.get(f"blocked_ip_{ADDRESS}") is None
+
+
+@pytest.mark.unit
+@override_settings(DJANGO_ADMIN_ENABLED=True, DJANGO_ADMIN_PATH="ops/staff/")
+def test_failed_custom_admin_sign_in_counts():
+    failing = _middleware(200)
+
+    assert failing(_post("/ops/staff/login/")).status_code == 200
+    assert cache.get(FAILURES) == 1

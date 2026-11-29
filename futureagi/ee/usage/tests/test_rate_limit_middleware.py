@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
 from ee.usage.middleware.rate_limit import RATE_LIMIT_SKIP_PREFIXES, RateLimitMiddleware
 from ee.usage.services.rate_limiter import RateLimitResult
@@ -125,6 +125,16 @@ class TestRateLimitMiddlewareSkipPaths:
 
     def test_skips_admin(self, middleware, rf, mock_user, mock_org):
         request = _make_request(rf, path="/admin/login/", user=mock_user, org=mock_org)
+        with patch("ee.usage.services.rate_limiter.RateLimiter.check") as mock_check:
+            response = middleware(request)
+            assert response.status_code == 200
+            mock_check.assert_not_called()
+
+    @override_settings(DJANGO_ADMIN_ENABLED=True, DJANGO_ADMIN_PATH="ops/staff/")
+    def test_skips_custom_admin(self, middleware, rf, mock_user, mock_org):
+        request = _make_request(
+            rf, path="/ops/staff/login/", user=mock_user, org=mock_org
+        )
         with patch("ee.usage.services.rate_limiter.RateLimiter.check") as mock_check:
             response = middleware(request)
             assert response.status_code == 200
