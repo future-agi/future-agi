@@ -840,18 +840,36 @@ jobs:
       - name: Verify the audio extra in the shard environment
         working-directory: futureagi
         run: uv run --no-sync python -I -c 'import av, librosa, soundfile'
+      - name: Cloud routes reachable
+        working-directory: futureagi
+        env:
+          CLOUD_DEPLOYMENT: DEV
+          PYTHONPATH: .ci
+          DJANGO_SETTINGS_MODULE: cloud_test_settings
+        # Exercise the real unauthenticated handler. A 401 or 403 proves the
+        # route is present without needing a user, paid plan, or cloud secret.
+        run: |
+          uv run --no-sync python -m django shell -c '
+          from django.test import Client
+          from django.urls import resolve
+          route = "/usage/admin/pricing/"
+          resolve(route)
+          status = Client().get(route).status_code
+          raise SystemExit(0 if status in (200, 401, 403) else 1)
+          ' > /dev/null 2>&1
       - name: Run the cloud suite on a fresh test database
         id: cloud-suite
         working-directory: futureagi
         env:
           CLOUD_DEPLOYMENT: DEV
           PYTHONPATH: .ci
+          DJANGO_SETTINGS_MODULE: cloud_test_settings
         # Override pytest.ini's shard-only marker filter. Every collected item
         # must have a terminal receipt; never put raw pytest output on Actions.
         run: |
           : > "$RUNNER_TEMP/cloud-terminal.jsonl"
           set +e
-          uv run --no-sync pytest -c pytest.ini --ds=tfc.settings.test --create-db -q -m "" \
+          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q -m "" \
             -p collected_ids --ci-collected-ids="$RUNNER_TEMP/cloud-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/cloud-terminal.jsonl" ee/cloud/tests > /dev/null 2>&1
           status=$?

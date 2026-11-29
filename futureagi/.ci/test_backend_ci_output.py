@@ -102,6 +102,24 @@ class EvaluatorJobTest(unittest.TestCase):
         self.assertNotIn("--ignore=", job)
 
 
+class CloudTestUrlconfIsolationTest(unittest.TestCase):
+    def test_ci_urlconf_is_not_selectable_by_application_settings(self):
+        ci = ROOT / "futureagi/.ci"
+        self.assertTrue((ci / "cloud_test_urls.py").is_file())
+        self.assertTrue((ci / "cloud_test_settings.py").is_file())
+        for path in (ROOT / "futureagi").rglob("*.py"):
+            if "/.ci/" in str(path):
+                continue
+            text = path.read_text()
+            self.assertNotIn("cloud_test_urls", text, path)
+            self.assertNotIn("cloud_test_settings", text, path)
+        settings = ROOT / "futureagi/tfc/settings"
+        for path in settings.glob("*.py"):
+            text = path.read_text()
+            self.assertNotIn("cloud_test_urls", text, path)
+            self.assertNotIn("cloud_test_settings", text, path)
+
+
 class ExtendedOverlayTest(unittest.TestCase):
     def setUp(self):
         workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
@@ -123,7 +141,10 @@ class ExtendedOverlayTest(unittest.TestCase):
             self.job,
         )
         self.assertIn("CLOUD_DEPLOYMENT: DEV", self.job)
-        self.assertIn("--ds=tfc.settings.test --create-db", self.job)
+        self.assertIn("--ds=cloud_test_settings --create-db", self.job)
+        self.assertIn("cloud_test_settings", self.job)
+        self.assertIn("Cloud routes reachable", self.job)
+        self.assertIn("-p collected_ids", self.job)
         self.assertIn(f" ee/cloud/tests > {os.devnull} 2>&1\n", self.job)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("upload-artifact", self.job)
