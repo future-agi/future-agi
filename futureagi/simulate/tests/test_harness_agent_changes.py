@@ -1318,7 +1318,9 @@ class TestFirstObservation:
         api = APIClient()
         api.force_authenticate(user=user)
         body = _body(values=VALUES)
-        body["source"].update(ref="main", commit_sha=HEAD_X)
+        body["source"].update(
+            ref="main", commit_sha=HEAD_X, commit_sha_explicit=True
+        )
         environment = _job(_post(api, workspace, body))
         a1 = environment.agent_version
         assert _side(a1).source["commit_sha"] == HEAD_X
@@ -2331,3 +2333,26 @@ class TestDisconnectedInstallation:
 
         assert result == changes.HeadResult("ok", HEAD_X)
         head.assert_called_once()
+
+
+def test_drawer_scanned_commit_with_branch_ref_remains_watched(
+    settings, user, workspace, gh, gates, scheduled
+):
+    settings.HARNESS_PROVIDER = "hosted"
+    api = APIClient()
+    api.force_authenticate(user=user)
+    body = _body(values=VALUES)
+    body["source"].update(ref="main", commit_sha=HEAD_X)
+    environment = _job(_post(api, workspace, body))
+    assert "agent_source_explicit_commit" not in (
+        environment.payload.get("metadata") or {}
+    )
+    a1 = environment.agent_version
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    gh.heads[("acme/agent", "main")] = HEAD_Y
+
+    assert _observe(environment) == {str(environment.id): "created"}
+    assert _push_rows(environment)
+    assert _defaults(environment) != [a1.id]

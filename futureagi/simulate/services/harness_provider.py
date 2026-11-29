@@ -1783,9 +1783,10 @@ class HostedHarnessProvider:
             not connected_build
             and source.get("kind") == "github"
             and source.get("commit_sha")
+            and source.get("commit_sha_explicit") is True
         ):
-            # A build also stores the SHA it resolved from a branch. Only a SHA
-            # supplied by the caller opts this environment out of branch watching.
+            # A scanned branch head is not an explicit pin. Only the caller's
+            # separate intent signal opts this environment out of watching.
             payload["metadata"] = {
                 **(payload.get("metadata") or {}),
                 "agent_source_explicit_commit": True,
