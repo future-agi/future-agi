@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from django.db.models import JSONField
+from django.db.models import JSONField, Q
 from django.db.models.expressions import RawSQL
 
-from simulate.models.test_execution import CallExecution
+from simulate.models.test_execution import CallExecution, TestExecution
 
 
 class CallExecutionRepository:
@@ -52,20 +51,44 @@ class CallExecutionRepository:
 
     @staticmethod
     async def update_egress_files(
-        call_id: str, *, egress_id: str, recording_files: list[str]
+        call_id: str | None, *, room_name: str, egress_id: str
     ) -> bool:
-        """Patch the two webhook-owned keys against the row at update time."""
-        patch = json.dumps({"egress_id": egress_id, "recording_files": recording_files})
-        updated = await CallExecution.objects.filter(pk=call_id).aupdate(
+        """Drop legacy raw-file references only for the bound room and job."""
+        if not room_name or not egress_id:
+            return False
+        # LiveKit authenticates the installation, not a tenant. Never select
+        # the first SIP room: the stored room/job pair must identify one call.
+        rooms = (
+            CallExecution.objects.filter(pk=call_id)
+            if call_id
+            else CallExecution.objects.filter(service_provider_call_id=room_name)
+        )
+        bound = rooms.filter(
+            Q(provider_call_data__livekit__room_name__isnull=True)
+            | Q(provider_call_data__livekit__room_name=room_name),
+            provider_call_data__livekit__egress_id=egress_id,
+        )
+        try:
+            pk, scenario_id, organization_id = await bound.values_list(
+                "pk", "scenario_id", "scenario__organization_id"
+            ).aget()
+        except (CallExecution.DoesNotExist, CallExecution.MultipleObjectsReturned):
+            return False
+
+        # Keep the egress predicate on the updated row. Scope its parent
+        # execution independently to the tenant that owns the bound scenario.
+        updated = await bound.filter(
+            pk=pk,
+            scenario_id=scenario_id,
+            test_execution_id__in=TestExecution.objects.filter(
+                run_test__organization_id=organization_id
+            ).values("pk"),
+        ).aupdate(
+            # file_results lists the raw input, not the split outputs. Leave
+            # the feeder's recording map intact, including concurrent writes.
             provider_call_data=RawSQL(
-                """jsonb_set(
-                    COALESCE(NULLIF(provider_call_data, 'null'::jsonb), '{}'::jsonb),
-                    '{livekit}',
-                    (CASE WHEN jsonb_typeof(provider_call_data->'livekit') = 'object'
-                          THEN provider_call_data->'livekit' ELSE '{}'::jsonb END)
-                    || %s::jsonb
-                )""",
-                (patch,),
+                "provider_call_data #- '{livekit,recording_files}'",
+                (),
                 output_field=JSONField(),
             )
         )
