@@ -977,6 +977,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "count_traces": _TELEMETRY_COUNTS,
         "ingesting_project_ids": _TELEMETRY_COUNTS,
     },
+    "tracer.benchmarks.skills_cohort_summary_benchmark": {
+        "seed": filed(
+            NOT_A_USER_READ,
+            why=(
+                "offline benchmark: counts the rows it just seeded into its own "
+                "test database"
+            ),
+        ),
+    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,
@@ -2902,6 +2911,8 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # Benchmarks, run by hand against a disposable test database.
+        or module.startswith("tracer.benchmarks.")
     )
 
 
