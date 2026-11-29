@@ -66,12 +66,13 @@ from simulate.services.agent_fix_runs import (
     locked_test_keys,
     require_variation_room,
 )
-from simulate.services.evidence_drafts import forget, start_drafting
+from simulate.services.evidence_drafts import start_drafting
 from simulate.services.evidence_import import (
     add_to_suite,
     create_evidence_import,
     discard_evidence_import,
     discard_open_cases,
+    lock_import_environment,
     sources_awaiting_review,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -197,6 +198,9 @@ def create_issue_job(
                 "This issue already has an epoch in progress. Open it.",
                 job_id=str(held.id),
             )
+        # Different issues can pick the same session. Hold the imports' shared
+        # environment row from this check through creation of the new cases.
+        environment = lock_import_environment(environment.id)
         # Asked of the cases alone, before importing: the import retires another
         # import's waiting case whose source changed or has no fingerprint, and
         # an Observe read that fails must not let a pick past another's review.
@@ -220,8 +224,7 @@ def create_issue_job(
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that
-        # repeats another import's case (its conversation, or a source imported
-        # since the check above) waits on that import's review.
+        # repeats another import's conversation waits on that import's review.
         if waiting := [
             member_of_source[case.source_id]
             for case in cases
@@ -617,16 +620,9 @@ def _cancel_run(run: HostedHarnessJob) -> None:
 
 def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
     """Stop a job before its epoch starts. Its baseline is canceled; before Run
-    Epoch, its drafting is forgotten and its import discarded, and only then is it
-    ended, so a stop that fails part way can be asked again. The scenarios Run Epoch
-    added stay in the suite. A launched job's epoch stops on its own page."""
-    if issue_job_phase(job) in (
-        IssueJobPhase.DRAFTING,
-        IssueJobPhase.REVIEW,
-        IssueJobPhase.BLOCKED,
-    ):
-        # Drafting first: an import is not discarded while its builder drafts.
-        forget(str(job.evidence_import_id))
+    Epoch, its builder is retired and its import discarded as the job ends. Sandbox
+    cleanup can retry independently. The scenarios Run Epoch added stay in the
+    suite. A launched job's epoch stops on its own page."""
     with transaction.atomic():
         locked = (
             AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
@@ -652,7 +648,7 @@ def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
             )
         else:
             if phase != IssueJobPhase.MEASURING:
-                discard_evidence_import(locked.evidence_import)
+                discard_evidence_import(locked.evidence_import, stop_builder=True)
             # Ended first, under the job's lock, so the epoch cannot launch from it.
             _set_ending(locked, STOPPED)
             stray = locked.baseline_run if phase == IssueJobPhase.MEASURING else None

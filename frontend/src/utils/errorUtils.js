@@ -98,9 +98,11 @@ const SIGNUP_FIELD_TO_FORM_FIELD = {
 };
 
 export function getSignupFieldErrors(error) {
-  if (error?.result?.error_code !== "SIGNUP_VALIDATION_FAILED") return null;
+  const result = error?.result;
+  if (!result || typeof result !== "object") return null;
+  if (result.error_code !== "SIGNUP_VALIDATION_FAILED") return null;
 
-  const fieldErrors = error?.result?.field_errors;
+  const fieldErrors = result.field_errors;
   if (!fieldErrors || typeof fieldErrors !== "object") return null;
 
   const fields = [];
