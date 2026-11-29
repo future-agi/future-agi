@@ -846,17 +846,11 @@ jobs:
           CLOUD_DEPLOYMENT: DEV
           PYTHONPATH: .ci
           DJANGO_SETTINGS_MODULE: cloud_test_settings
-        # Exercise the real unauthenticated handler. A 401 or 403 proves the
-        # route is present without needing a user, paid plan, or cloud secret.
+        # Exercise the real unauthenticated handler in pytest. A 401 or 403
+        # proves the route is present without needing a user, paid plan, or
+        # cloud secret; keep the status visible in the job log.
         run: |
-          uv run --no-sync python -m django shell -c '
-          from django.test import Client
-          from django.urls import resolve
-          route = "/usage/admin/pricing/"
-          resolve(route)
-          status = Client().get(route).status_code
-          raise SystemExit(0 if status in (200, 401, 403) else 1)
-          ' > /dev/null 2>&1
+          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/test_cloud_routes.py
       - name: Run the cloud suite on a fresh test database
         id: cloud-suite
         working-directory: futureagi

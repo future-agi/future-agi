@@ -193,7 +193,11 @@ class CloudIsolationTest(unittest.TestCase):
         for other in steps:
             if other == step or not PRIVATE.search(other):
                 continue
-            self.assertIn("python -m django shell", other)
+            if "test_cloud_routes.py" in other:
+                self.assertIn("pytest", other)
+                self.assertNotIn("python -m django shell", other)
+            else:
+                self.assertIn("python -m django shell", other)
             self.assertRegex(other, r"(?m)^          PYTHONPATH: \.ci$")
             self.assertRegex(
                 other, r"(?m)^          DJANGO_SETTINGS_MODULE: cloud_test_settings$"

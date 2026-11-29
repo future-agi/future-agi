@@ -41,6 +41,31 @@ class Breaker(unittest.TestCase):
     def test_different_jobs_do_not_add_up(self):
         self.assertEqual(t.detect_breaker([fail("a", 1), fail("b", 2), fail("c", 3)], NOW), [])
 
+    def test_report_only_overlay_does_not_trip_but_backend_still_does(self):
+        runs = [
+            {
+                "id": pr,
+                "head_branch": f"gh-readonly-queue/dev/pr-{pr}-{'a' * 40}",
+                "created_at": "2026-11-26T11:00:00Z",
+                "updated_at": "2026-11-26T11:30:00Z",
+                "path": ".github/workflows/backend-queue-ci.yml",
+            }
+            for pr in (1, 2, 3)
+        ]
+        jobs = {
+            run["id"]: [
+                {"name": "Extended overlay cloud tests", "status": "completed", "conclusion": "failure"},
+                {"name": "backend", "status": "completed", "conclusion": "failure"},
+            ]
+            for run in runs
+        }
+        failures = t.queue_failures(runs, jobs)
+        self.assertEqual([failure["job"] for failure in failures], ["backend"] * 3)
+        self.assertEqual(
+            t.detect_breaker(failures, NOW),
+            [{"job": "backend", "prs": [1, 2, 3]}],
+        )
+
     def test_pr_number_from_queue_branch(self):
         self.assertEqual(t.pr_number({"head_branch": "gh-readonly-queue/dev/pr-4412-abc"}), 4412)
         self.assertIsNone(t.pr_number({"head_branch": "feat/x"}))
