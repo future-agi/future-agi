@@ -1259,7 +1259,9 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_candidate_seed_proves_result_order() is True
-    assert builder.recommended_filter_initial_slice_width() == END - START
+    # The relation is scoped to each seed slice, so the walk opens at one day
+    # and widens over sparse history instead of one whole-window statement.
+    assert builder.recommended_filter_initial_slice_width() == timedelta(days=1)
     assert builder.recommended_filter_max_slice_width() == END - START
     assert config_manager.filter.call_count == 0
     assert not builder.supports_filter_root_time_discovery()
