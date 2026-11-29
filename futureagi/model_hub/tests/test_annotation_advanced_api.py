@@ -38,11 +38,7 @@ from model_hub.models.annotation_queues import (
     AutomationRule,
     QueueItem,
 )
-from model_hub.models.choices import (
-    AnnotationQueueStatusChoices,
-    AnnotatorRole,
-    QueueItemStatus,
-)
+from model_hub.models.choices import AnnotatorRole
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.score import Score
