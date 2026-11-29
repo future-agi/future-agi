@@ -665,9 +665,9 @@ class TestLoginAfterOrgRemovalAndReinvite:
 def test_login_accepts_pending_invite_from_another_org(api_client, user, organization):
     """Logging in accepts a pending invite the user has not joined yet.
 
-    The invite email tells an existing user to sign in. Login must call
-    invite.accept for that pending invite, or the membership stays inactive
-    and SAML can never see consent the user already gave by signing in.
+    The invite email tells an existing user to sign in. Login calls
+    invite.accept for that pending invite, so the membership becomes active
+    when the user signs in.
     """
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 

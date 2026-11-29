@@ -18,8 +18,7 @@ def accept_pending_invites(user):
 
     Signing in, finishing 2FA or a passkey, or loading orgs in an
     already-open session is the existing user's accept. A first
-    membership in another org stays inactive until this runs, so SAML
-    cannot treat the invite itself as consent.
+    membership in another org stays inactive until this runs.
     """
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
