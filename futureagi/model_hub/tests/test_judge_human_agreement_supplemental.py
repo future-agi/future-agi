@@ -94,6 +94,7 @@ def _make_queue(organization, workspace, project, custom_eval_config=None):
 
 def _make_queue_item(queue, span, organization):
     return QueueItem.objects.create(
+        status="completed",
         queue=queue,
         source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
         observation_span=span,

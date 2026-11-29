@@ -135,6 +135,7 @@ def _make_queue(
 
 def _make_queue_item(queue, observation_span, organization, **kwargs):
     return QueueItem.objects.create(
+        status="completed",
         queue=queue,
         source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
         observation_span=observation_span,
@@ -704,6 +705,7 @@ class TestJudgeHumanAgreementIntegration:
 
         # Build a trace-sourced item directly (bypass the span helper).
         item = QueueItem.objects.create(
+            status="completed",
             queue=queue,
             source_type=QueueItemSourceType.TRACE.value,
             trace=trace,
@@ -768,23 +770,21 @@ class TestJudgeHumanAgreementIntegration:
         assert result["overall_agreement"] is None
         assert result["total_comparisons"] == 0
 
-    def test_non_completed_queue_returns_none(self, organization, workspace):
-        """A queue with a linked evaluator but status != COMPLETED (e.g. an
-        active queue still being annotated) must NOT calculate judge-vs-human
-        agreement — the metric is only meaningful once annotation is finished.
-        """
+    @pytest.mark.parametrize("queue_status", ["active", "completed"])
+    def test_only_completed_items_count_regardless_of_queue_status(
+        self, organization, workspace, queue_status
+    ):
         project = _make_project(organization, workspace)
         trace = _make_trace(project)
         span = _make_span(project, trace)
         template = _make_eval_template(organization, workspace)
         cfg = _make_custom_eval_config(project, template)
-        # Default helper status is COMPLETED; override to ACTIVE.
         queue = _make_queue(
             organization,
             workspace,
             project,
             custom_eval_config=cfg,
-            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            status=queue_status,
         )
         item = _make_queue_item(queue, span, organization)
         label = _make_label(organization, workspace)
@@ -797,9 +797,14 @@ class TestJudgeHumanAgreementIntegration:
             value={"selected": ["pass"]},
         )
 
-        # Evaluator is linked and data overlaps, but the queue isn't completed
-        # → judge-vs-human is suppressed (returns None), not a 0% stat.
-        assert _calculate_judge_human_agreement(queue) is None
+        result = _calculate_judge_human_agreement(queue)
+        assert result["total_comparisons"] == 1
+        assert result["overall_agreement"] == 1.0
+
+        item.status = "pending"
+        item.save(update_fields=["status"])
+        result = _calculate_judge_human_agreement(queue)
+        assert result is None or result["total_comparisons"] == 0
 
     def test_span_item_ignores_newer_trace_level_eval(self, organization, workspace):
         """Span- and trace-level eval rows share the same two FK columns (a
@@ -856,6 +861,7 @@ class TestJudgeHumanAgreementIntegration:
         queue = _make_queue(organization, workspace, project, custom_eval_config=cfg)
 
         item = QueueItem.objects.create(
+            status="completed",
             queue=queue,
             source_type=QueueItemSourceType.TRACE.value,
             trace=trace,
