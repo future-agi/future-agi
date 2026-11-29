@@ -1922,7 +1922,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.session_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
