@@ -182,9 +182,9 @@ describe("ObserveListView", () => {
         expect(lastActiveCell(container, "older")).toHaveTextContent(
           "about 3 hours ago",
         );
-        expect(lastActiveCell(container, "p1")).toHaveTextContent(
-          "Within the last hour",
-        );
+        const currentCell = lastActiveCell(container, "p1");
+        expect(currentCell).toHaveTextContent("Within the last hour");
+        expect(healthDotColor(currentCell)).toBe(theme.palette.success.main);
       } finally {
         vi.useRealTimers();
       }
