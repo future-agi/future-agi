@@ -155,7 +155,7 @@ func main() {
 	if cfg.Trajectory.Active() || cfg.Trajectory.CompactSpanAttrs || cfg.Trajectory.BillDedupedBytes {
 		var trajSeen *trajectory.SeenStore
 		if cfg.Trajectory.Active() {
-			trajSeen = trajectory.NewSeenStore(rdb, cfg.Trajectory.LRUSize, cfg.Trajectory.SessionTTL, cfg.Trajectory.ProjectTTL)
+			trajSeen = cfg.Trajectory.NewSeenStore(rdb)
 			if authenticator != nil {
 				authenticator.OnProjectInvalidate(func(projectID string) {
 					trajSeen.InvalidateProject(projectID)

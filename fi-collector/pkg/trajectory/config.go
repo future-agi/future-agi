@@ -77,6 +77,9 @@ type Config struct {
 	CanaryProjectList []string `yaml:"canary_projects"`
 	// LRUSize is the per-pod local seen-item cache cap (0 -> DefaultLRUSize).
 	LRUSize int `yaml:"lru_size"`
+	// SeenRedisMaxMB is an optional cap on total Redis used_memory in MiB.
+	// Above it, commits update only the pod-local cache. Zero disables this cap.
+	SeenRedisMaxMB uint32 `yaml:"seen_redis_max_mb"`
 	// PreviewMaxBytes caps inline previews kept in spans.input/output (0 -> DefaultPreviewMaxBytes).
 	PreviewMaxBytes int `yaml:"preview_max_bytes"`
 	// BillDedupedBytes switches observe_add billing amount from raw OTLP bytes

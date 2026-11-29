@@ -15,6 +15,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"gopkg.in/yaml.v3"
 )
 
 // seenV2T0 is a generation boundary for every reuse age used below.
@@ -787,6 +788,41 @@ func TestInvalidateProjectDoesNotScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	seenV2WantAll(t, "erased", pod.Check(ctx, mine, seenV2TokB), SeenNew)
+}
+
+// Exercise the collector's YAML-to-store path, not just the low-level SeenOptions.
+func TestSeenStoreConfiguredSharedRedisBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		remote       SeenClass
+	}{
+		{"unset", "{}", SeenReuseOther},
+		{"below cap", "seen_redis_max_mb: 8192", SeenReuseOther},
+		{"above cap", "seen_redis_max_mb: 128", SeenNew},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			if err := yaml.Unmarshal([]byte(tc.config), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.RequireDormant(); err != nil {
+				t.Fatal(err)
+			}
+			env := newSeenV2Env(t)
+			pod := cfg.NewSeenStore(env.rdb)
+			pod.nowFn = env.clock.now
+			pod.memProbe = func(context.Context) (int64, int64, error) { return 4 << 30, 0, nil }
+			ctx := context.Background()
+			items := seenV2Items(seenV2Pid)
+			first := pod.Check(ctx, items, seenV2TokA)
+			seenV2WantAll(t, "first request", first, SeenNew)
+			pod.CommitChecked(ctx, first, SeenStamp{Committer: seenV2TokA})
+			seenV2WantAll(t, "same pod", pod.Check(ctx, items, seenV2TokB), SeenReuseOther)
+			other := cfg.NewSeenStore(env.rdb)
+			other.nowFn = env.clock.now
+			seenV2WantAll(t, "second pod", other.Check(ctx, items, seenV2TokB), tc.remote)
+		})
+	}
 }
 
 // Above the memory budget the store stops writing Redis (reads continue and

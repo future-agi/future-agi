@@ -112,6 +112,10 @@ trajectory:
   canary_projects: []
   # Per-pod LRU seen-item cache size (FI_TRAJECTORY_LRU_SIZE).
   lru_size: 500000
+  # Optional absolute cap on the shared Redis instance's total used_memory (MiB),
+  # not just seen keys. Above it, new commits are reused only on this pod.
+  # Zero disables the absolute cap; the existing Redis maxmemory fraction still applies.
+  seen_redis_max_mb: 0
   # Inline preview bytes kept in spans.input/output for list endpoints.
   preview_max_bytes: 512
   # Dedup-aware storage billing (FI_BILL_DEDUPED_BYTES). False emits raw_bytes
