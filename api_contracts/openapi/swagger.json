@@ -119109,6 +119109,9 @@
             ],
             "type": "object",
             "properties": {
+                "run_limits": {
+                    "$ref": "#/definitions/HostedRunLimits"
+                },
                 "deployment_flavor": {
                     "title": "Deployment flavor",
                     "type": "string",
@@ -250006,6 +250009,18 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "HostedRunLimits": {
+            "required": [
+                "max_executions_per_run"
+            ],
+            "type": "object",
+            "properties": {
+                "max_executions_per_run": {
+                    "title": "Max executions per run",
+                    "type": "integer"
                 }
             }
         }

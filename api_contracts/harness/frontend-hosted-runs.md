@@ -14,6 +14,18 @@ This doc covers the NEW surface: watching a hosted execution job and reading
 its results. Pinned against: hosted-execution-seams.md v1.9,
 outbound-channels.md v1.2, world-handle-interface.md v3.2.
 
+## Selected run size
+
+The ceiling applies to **distinct selected scenarios × repeats**, including when
+starting a new simulation from results. The default is 1,000 executions: 500
+scenarios × 2 repeats fits; 501 × 2 does not. Read the deployment's current
+`run_limits.max_executions_per_run` from `GET /api/capabilities/`. Older servers
+may omit it; the server always checks the selection when the run is submitted.
+
+The number of scenarios generated in one build is a separate limit. Concurrency
+controls how many calls can run at once, not the total admitted to a run. The
+sandbox provider's time-to-live limits elapsed time, not the number of calls.
+
 ## Mental model
 
 ```
