@@ -3,7 +3,6 @@ import base64
 import copy
 import io
 import json
-import math
 import os
 import re
 import time
@@ -22,7 +21,14 @@ import pandas as pd
 import requests
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, close_old_connections, connection, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    OperationalError,
+    close_old_connections,
+    connection,
+    transaction,
+)
 from django.db.models import (
     Case,
     Count,
@@ -2516,7 +2522,7 @@ class GetDatasetTableView(APIView):
                     deleted=False,
                 )
             except Dataset.DoesNotExist:
-                return self._gm.bad_request(get_error_message("DATASET_NOT_FOUND"))
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
             if exact_snapshot:
                 try:
@@ -7259,13 +7265,14 @@ class DownloadDatasetView(APIView):
                 schema=openapi.Schema(type=openapi.TYPE_FILE),
             ),
             **MODEL_HUB_ERROR_RESPONSES,
+            503: ModelHubErrorResponseSerializer,
         }
     )
     def get(self, request, dataset_id, *args, **kwargs):
-        try:
-            # Get dataset and verify it exists
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+        # Get dataset and verify it exists
+        dataset = get_object_or_404(Dataset, id=dataset_id)
 
+        try:
             # Get all columns in the correct order
             _exp_sources = [
                 SourceChoices.EXPERIMENT.value,
@@ -7335,9 +7342,10 @@ class DownloadDatasetView(APIView):
             )
 
             return response
-
-        except Exception as e:
-            logger.exception(f"Error in downloading the dataset: {str(e)}")
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception:
+            logger.exception("dataset_download_failed")
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DOWNLOAD_DATASET")
             )
@@ -12639,8 +12647,8 @@ def run_evaluation_task(evaluation_data):
 
         futures = {}
         failed_metric_ids = set()
-        success_counts = defaultdict(int)
-        reporting_inputs = {}
+        success_counts: defaultdict[str, int] = defaultdict(int)
+        reporting_inputs: dict[str, tuple[Any, Any]] = {}
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
                 metric = metric_map.get(str(metric_id))
@@ -14503,9 +14511,9 @@ class CompareDatasetsView(APIView):
                 SourceChoices.EVALUATION_REASON.value,
             ]
 
-            num_pages_to_fetch = (page_size + 9) // 10
-            start_page = math.ceil((start + 1) / 10)
-            end_page = start_page + num_pages_to_fetch
+            # Physical pages covering the half-open requested row interval.
+            start_page = start // 10 + 1
+            end_page = (end + 9) // 10 + 1
 
             if cached_metadata is not None:
                 metadata = cached_metadata
@@ -14531,15 +14539,17 @@ class CompareDatasetsView(APIView):
                     return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
                 comparison_datasets = list(datasets)
-                if metadata.get("total_pages") < num_pages_to_fetch:
-                    return self._gm.bad_request(
-                        get_error_message("FAILED_TO_COMPARE_DATASETS")
-                    )
 
+                # While processing, progress is the last uploaded one-based page.
+                # Wait for the whole requested range, but not nonexistent pages.
+                last_required_page = min(
+                    end_page - 1, int(metadata.get("total_pages", 0))
+                )
                 loop_start = time.time()
                 while (
                     metadata.get("status") == "processing"
-                    and metadata.get("total_processed") >= start_page
+                    and start_page <= last_required_page
+                    and (metadata.get("total_processed") or 0) < last_required_page
                 ):
                     logger.info("waiting for files to be created")
                     metadata = self.read_metadata_safely(metadata_path)
@@ -17100,21 +17110,17 @@ class GetJsonColumnSchemaView(APIView):
         responses={
             200: DatasetJsonSchemaResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
+            503: ModelHubErrorResponseSerializer,
         }
     )
     def get(self, request, dataset_id, *args, **kwargs):
-        try:
-            dataset = get_object_or_404(
-                Dataset,
-                id=dataset_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            )
+        dataset = get_object_or_404(
+            Dataset,
+            id=dataset_id,
+            organization=getattr(request, "organization", None)
+            or request.user.organization,
+            deleted=False,
+        )
 
-            result = get_json_column_schemas(dataset)
-            return self._gm.success_response(result)
-
-        except Exception as e:
-            logger.exception(f"Error getting JSON schema: {e}", dataset_id=dataset_id)
-            return self._gm.bad_request(str(e))
+        result = get_json_column_schemas(dataset)
+        return self._gm.success_response(result)

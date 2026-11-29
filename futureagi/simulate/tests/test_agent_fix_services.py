@@ -4,6 +4,7 @@ import io
 import re
 import subprocess
 import tarfile
+import threading
 from contextlib import ExitStack
 from datetime import timedelta
 from decimal import Decimal
@@ -22,7 +23,11 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    HarnessSuiteMember,
     HarnessSuiteVersion,
+    HarnessTaskSplit,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -31,6 +36,7 @@ from simulate.models import (
     TestExecution as SimTestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.harness_versioning import HarnessEnvironmentVersion, TaskSplit
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.agent_fix import (
     CandidateUpdate,
@@ -48,6 +54,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTier,
 )
 from simulate.selectors.agent_fix import (
+    HELD_BACK_MIN_CASES,
     TRANSCRIPT_CHARS,
     VERDICT_TIERS,
     _record,
@@ -56,28 +63,32 @@ from simulate.selectors.agent_fix import (
     committed_usd,
     engine_brief,
     eval_review,
+    fix_runs_for_read,
     graded_check_runs,
+    held_back_keys,
     is_retryable,
+    launch_blocker,
     launch_options,
     limited_validation,
     ran_at,
+    split_held_back,
     verdict_tiers,
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
 from simulate.services.agent_fix_runs import (
-    HELD_BACK_MIN_CASES,
     close_fix_run,
     launch_fix_run,
     make_candidate_default,
     request_stop,
     require_shippable,
     retry_fix_run,
-    split_held_back,
 )
+from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -89,6 +100,8 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
+from simulate.tests.harness_validation import settle_validations
+from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
@@ -107,6 +120,7 @@ from simulate.utils.test_execution_utils import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.settings import settings as default_settings
 from tracer.services.clickhouse.client import CHError
+from tracer.services.simulation_project import agent_of_run, ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
 
@@ -160,8 +174,13 @@ def temporal():
 
 @pytest.fixture
 def environment(user, workspace, storage):
-    """Backfilled to A1/E1/S1: a GitHub agent with two scenarios."""
-    return _environment(user, workspace, "fix-env", storage)
+    """Backfilled to A1/E1/S1: a GitHub agent with two scenarios, proved on that pair
+    so a run sends them."""
+    from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+    built = _environment(user, workspace, "fix-env", storage)
+    _proved_on(built, built.environment_version)
+    return built
 
 
 @pytest.fixture
@@ -233,6 +252,7 @@ def _fix_run(
         max_minutes=30,
     )
     environment = source_run.environment
+    fields.setdefault("started_at", timezone.now())
     return AgentFixRun.no_workspace_objects.create(
         organization_id=environment.organization_id,
         workspace_id=environment.workspace_id,
@@ -241,21 +261,85 @@ def _fix_run(
         base_agent_version_id=source_run.agent_version_id,
         state=state,
         request=request.model_dump(mode="json"),
-        started_at=timezone.now(),
         **fields,
     )
 
 
-def _launch(source_run, user, targets=(KEYS[0],)):
+def _launch(source_run, user, targets=(KEYS[0],), protected=()):
     return launch_fix_run(
         source_run,
         target_scenario_keys=list(targets),
+        protected_scenario_keys=list(protected),
         surfaces=[Surface.PROMPT],
         locked_paths=[],
         budget_usd=5.0,
         max_minutes=30,
         user=user,
     )
+
+
+def _locked_version(run, *, test=(), train=(), unlocked=False, label="2026.11.1"):
+    """A locked version of ``run``'s pair whose splits put ``test`` and ``train`` there,
+    each a member of the run's suite that grades "refunded", a goal its environment
+    version grades."""
+    assert run.environment_version_id and run.suite_version_id
+    version = HarnessEnvironmentVersion._base_manager.get(id=run.environment_version_id)
+    documents = dict(version.documents or {})
+    catalogue = list(documents.get("sub_goals") or [])
+    if not any(goal.get("name") == "refunded" for goal in catalogue):
+        documents["sub_goals"] = [*catalogue, {"name": "refunded"}]
+        HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
+            documents=documents
+        )
+    members = HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version_id=run.suite_version_id, scenario_key__in=[*test, *train]
+    )
+    for member in members:
+        member.content = {**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
+        member.save(update_fields=["content"])
+    now = timezone.now()
+    locked_version = HarnessLockedVersion.no_workspace_objects.create(
+        environment=run.environment,
+        environment_version_id=run.environment_version_id,
+        suite_version_id=run.suite_version_id,
+        label=label,
+        locked_at=now,
+        unlocked_at=now if unlocked else None,
+        train_count=len(train),
+        test_count=len(test),
+    )
+    for member in members:
+        split = TaskSplit.TEST if member.scenario_key in test else TaskSplit.TRAIN
+        HarnessTaskSplit.no_workspace_objects.create(
+            scenario_id=member.scenario_id,
+            split=split,
+            first_locked_version=locked_version,
+        )
+        # The lock's roster, as lock_version writes it.
+        HarnessLockedVersionMember.no_workspace_objects.create(
+            locked_version=locked_version, scenario_id=member.scenario_id, split=split
+        )
+    return locked_version
+
+
+def _both_failing(environment):
+    """A finished run on which both scenarios failed "refunded"."""
+    run = _run(environment, key="both-failing")
+    _receipts(run, dict.fromkeys(KEYS, {"refunded": False}))
+    return run
+
+
+def _measured_by_the_sandbox(source_run, instrumentation="none"):
+    """The run's agent as a source agent that names ``instrumentation``: with "none", only
+    the sandbox's own measuring saw its model calls, in the agent's hidden project."""
+    execution = source_run.test_execution
+    version = execution.agent_version or execution.run_test.agent_version
+    store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(instrumentation=instrumentation),
+        sdk_version="0.2.3",
+    )
+    ensure_simulation_project(agent_of_run(execution))
 
 
 def _tree(files=AGENT):
@@ -448,6 +532,8 @@ def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
         # Four held-back cases from two cases of the run: not enough to verify.
         (["a", "a-v1", "a-v2", "b"], {"a-v1": "a", "a-v2": "a"}, True),
         (["a", "b", "c", "d-v1"], {"d-v1": "d"}, False),
+        # Nothing held back: proven on the targets only, not limited validation.
+        ([], {}, False),
     ],
 )
 def test_verified_needs_held_back_cases_from_four_different_cases(
@@ -461,6 +547,180 @@ def test_verified_needs_held_back_cases_from_four_different_cases(
     }
 
     assert limited_validation(fix_run) is limited
+
+
+class TestALockedVersion:
+    """A run of a locked pair holds back the failing cases of the locked version's test
+    split, and none of its test split may be must-pass."""
+
+    def test_its_failing_test_cases_are_held_back_however_few(self, source_run):
+        _locked_version(source_run, test=KEYS)
+
+        held = held_back_keys(
+            source_run,
+            {KEYS[0]: ["refunded"], KEYS[1]: []},
+            run_locked_version(source_run),
+        )
+
+        # A picked case that passed is no failing case to hold back.
+        assert held == [KEYS[0]]
+
+    def test_the_run_s_locked_version_is_the_locked_one_of_its_own_pair(
+        self, source_run
+    ):
+        locked = _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        found = run_locked_version(source_run)
+
+        assert (found.id, found.label) == (locked.id, "2026.11.1")
+        assert found.test_keys == frozenset([KEYS[0]])
+
+    def test_an_unlocked_version_holds_back_nothing_of_its_split(self, source_run):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        # Off a locked version the Epoch samples, as it always has.
+        assert run_locked_version(source_run) is None
+
+    def test_a_member_keeps_the_split_its_lock_gave_it(self, source_run):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+        # A later rule that would no longer score it doesn't move it out of the lock.
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=source_run.suite_version_id, scenario_key=KEYS[0]
+        ).update(content={"name": KEYS[0], "sub_goals": []})
+
+        held = held_back_keys(
+            source_run, {KEYS[0]: ["refunded"]}, run_locked_version(source_run)
+        )
+
+        assert held == [KEYS[0]]
+
+    def test_a_scenario_outside_the_lock_s_roster_has_no_split(self, source_run):
+        locked = _locked_version(source_run, test=[KEYS[0]])
+        # A split from an earlier lock that this lock's roster doesn't hold.
+        member = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version_id=source_run.suite_version_id, scenario_key=KEYS[1]
+        )
+        member.content = {**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
+        member.save(update_fields=["content"])
+        HarnessTaskSplit.no_workspace_objects.create(
+            scenario_id=member.scenario_id,
+            split=TaskSplit.TEST,
+            first_locked_version=locked,
+        )
+
+        found = run_locked_version(source_run)
+
+        assert dict(found.splits) == {KEYS[0]: TaskSplit.TEST}
+
+    def test_a_run_off_any_locked_version_samples_as_before(self, source_run):
+        with patch(
+            "simulate.selectors.agent_fix.split_held_back", return_value=["x"]
+        ) as split:
+            held = held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None)
+
+        assert held == ["x"]
+        assert split.call_args.args == (str(source_run.id), {KEYS[0]: ["refunded"]})
+
+    def test_the_launch_holds_back_the_test_split_below_twelve_cases(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        locked = _locked_version(run, test=[KEYS[0]], train=[KEYS[1]])
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        # The launch names the locked version whose test split it held back.
+        assert fix_run.request["locked_version_id"] == str(locked.id)
+        # The engine reads no evidence of a held-back case.
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+        assert limited_validation(fix_run) is True
+
+    def test_a_launch_off_a_locked_version_names_none(self, source_run, user):
+        assert _launch(source_run, user).request["locked_version_id"] is None
+
+    def test_a_launch_with_every_failing_case_in_the_test_split_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_targets_all_test",
+            422,
+        )
+        assert refused.value.details == {"cases": 2}
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_the_refusal_counts_only_the_failing_cases_in_the_test_split(
+        self, source_run, user
+    ):
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 1}
+
+    def test_a_protected_test_split_case_never_reaches_the_request(
+        self, source_run, user
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_the_launch_form_names_each_split_and_leaves_the_test_split_unprotected(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: "train",
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but it is in the test split.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "locked_version",
+            "2026.11.1",
+        )
+
+    def test_the_launch_form_holds_back_only_the_test_split(self, environment):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]])
+
+        # A sample would pick the train case; the lock's test split says which.
+        with patch(
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[1]]
+        ):
+            options = launch_options(run)
+
+        # Known now, though the Epoch first writes variations of so few cases.
+        assert options.held_back_scenario_keys == [KEYS[0]]
+
+    def test_the_launch_form_off_a_locked_version_samples(self, source_run):
+        options = launch_options(source_run)
+
+        assert {one.split for one in options.scenarios} == {None}
+        assert options.suggested.protected_scenario_keys == [KEYS[1]]
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
 
 
 def _open_suite_draft(environment):
@@ -694,6 +954,153 @@ class TestRetry:
         assert not is_retryable(failed)
         assert _refusal(retry_fix_run, failed, user=user) == ("fix_not_retryable", 409)
 
+    def test_a_retry_that_fails_is_not_retried_again(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        # Once is per epoch, not per row: each retry would spend again.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_deadline", "message": "m"},
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(failed, user=user)
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.FAILED,
+            started_at=timezone.now(),
+            failure={"code": "fix_deadline", "message": "m"},
+        )
+        retried.refresh_from_db()
+
+        assert (is_retryable(retried), is_retryable(failed)) == (False, False)
+        with pytest.raises(HostedHarnessError) as caught:
+            retry_fix_run(retried, user=user)
+        assert (caught.value.code, caught.value.status_code, caught.value.message) == (
+            "fix_not_retryable",
+            409,
+            "This epoch was the retry. Run a new epoch from the run's Debug failures.",
+        )
+        assert failed.retries.count() == 1
+
+    @pytest.mark.parametrize("from_the_retry", [False, True])
+    @pytest.mark.parametrize("code", ["fix_dispatch_failed", "fix_queue_timeout"])
+    def test_a_retry_that_never_started_leaves_the_one_retry(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        code,
+        from_the_retry,
+    ):
+        # It could not be scheduled, or waited too long for a slot: it spent nothing.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        unstarted = _fix_run(
+            source_run,
+            state=State.FAILED,
+            retried_from=failed,
+            started_at=None,
+            failure={"code": code, "message": "m"},
+        )
+
+        assert (is_retryable(failed), is_retryable(unstarted)) == (True, True)
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(unstarted if from_the_retry else failed, user=user)
+
+        # Either Retry starts the failed epoch again, so its check runs are reused.
+        assert (retried.state, retried.retried_from_id) == (State.QUEUED, failed.id)
+        temporal.start.assert_called_once_with(str(retried.id))
+        assert (is_retryable(failed), is_retryable(unstarted)) == (False, False)
+
+    def test_a_retry_read_before_another_retry_started_is_refused(
+        self, source_run, user
+    ):
+        # Two Retry clicks at once: the second read the epoch before the first made its
+        # retry, which then started and ended before the second makes one.
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        read = fix_runs_for_read(
+            AgentFixRun.no_workspace_objects.filter(id=failed.id)
+        ).get()
+        _fix_run(
+            source_run,
+            state=State.FAILED,
+            retried_from=failed,
+            started_at=timezone.now(),
+            failure={"code": "fix_sandbox_prepare_failed", "message": "m"},
+        )
+
+        assert _refusal(retry_fix_run, read, user=user) == ("fix_not_retryable", 409)
+        assert failed.retries.count() == 1
+
+    @pytest.mark.django_db(transaction=True)
+    def test_a_retry_waits_for_one_being_made_at_the_same_time(self, source_run, user):
+        failed = _fix_run(
+            source_run,
+            state=State.FAILED,
+            failure={"code": "fix_engine_died", "message": "m"},
+        )
+        holding, release, checked = (threading.Event() for _ in range(3))
+        refused, made = [], []
+
+        def checking(*args, **kwargs):
+            # The second Retry is past its first check, so it read no retry yet.
+            checked.set()
+            return launch_blocker(*args, **kwargs)
+
+        def first():
+            # What the first Retry does under the epoch's lock: its retry starts and ends.
+            try:
+                with transaction.atomic():
+                    AgentFixRun.no_workspace_objects.select_for_update().get(
+                        id=failed.id
+                    )
+                    _fix_run(
+                        source_run,
+                        state=State.FAILED,
+                        retried_from=failed,
+                        started_at=timezone.now(),
+                        failure={"code": "fix_sandbox_prepare_failed", "message": "m"},
+                    )
+                    holding.set()
+                    release.wait(timeout=30)
+            finally:
+                connection.close()
+
+        def second():
+            try:
+                made.append(retry_fix_run(failed, user=user))
+            except HostedHarnessError as exc:
+                refused.append(exc.code)
+            finally:
+                connection.close()
+
+        holder = threading.Thread(target=first)
+        holder.start()
+        assert holding.wait(timeout=30)
+        retrier = threading.Thread(target=second)
+        with patch(
+            "simulate.services.agent_fix_runs.launch_blocker", side_effect=checking
+        ):
+            retrier.start()
+            assert checked.wait(timeout=30)
+            # Without a check under the lock, it makes a second retry once the first
+            # commits.
+            retrier.join(timeout=2)
+            release.set()
+            holder.join(timeout=30)
+            retrier.join(timeout=30)
+
+        assert (refused, made) == (["fix_not_retryable"], [])
+        assert failed.retries.count() == 1
+
     @pytest.mark.parametrize(
         "state",
         [
@@ -708,7 +1115,13 @@ class TestRetry:
         fix_run = _fix_run(source_run, state=state)
 
         assert not is_retryable(fix_run)
-        assert _refusal(retry_fix_run, fix_run, user=user) == ("fix_not_retryable", 409)
+        with pytest.raises(HostedHarnessError) as caught:
+            retry_fix_run(fix_run, user=user)
+        assert (caught.value.code, caught.value.status_code, caught.value.message) == (
+            "fix_not_retryable",
+            409,
+            "Only a failed epoch can be retried.",
+        )
 
     def test_a_retry_reads_what_the_failed_fix_finished_instead_of_paying_again(
         self, source_run, user, temporal, django_capture_on_commit_callbacks
@@ -1347,7 +1760,7 @@ class TestCheckRunStatus:
                     "sub_goals": [{"name": "refunded", "held": None}],
                 },
                 "error",
-                "the judge decided nothing on refunded",
+                "the trial ended errored",
                 {},
             ),
         ],
@@ -2204,9 +2617,11 @@ class TestMakeDefault:
         candidate.refresh_from_db()
 
         outcome = make_candidate_default(candidate, user=user)
+        # Its pairing with the defaults validates before it moves.
+        settle_validations(environment)
 
         environment.refresh_from_db()
-        assert outcome == "activated"
+        assert outcome == "validating"
         assert environment.agent_version_id == candidate.agent_version_id
         assert make_candidate_default(candidate, user=user) == "already_default"
 
@@ -2252,7 +2667,9 @@ class TestMakeDefault:
         HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
             payload=payload
         )
-        assert make_candidate_default(first, user=user) == "activated"
+        # Its pairing with the defaults validates before it moves.
+        assert make_candidate_default(first, user=user) == "validating"
+        settle_validations(environment)
         retry_deferred_activations(second.agent_version_id)
         environment.refresh_from_db()
         assert environment.agent_version_id == first.agent_version_id
@@ -2267,7 +2684,9 @@ class TestMakeDefault:
         first = self._winner(source_run)
         second = self._winner(source_run)
 
-        assert make_candidate_default(first, user=user) == "activated"
+        # Its pairing with the defaults validates before it moves.
+        assert make_candidate_default(first, user=user) == "validating"
+        settle_validations(environment)
         with pytest.raises(HostedHarnessError) as refused:
             make_candidate_default(second, user=user)
 
@@ -2609,6 +3028,26 @@ class TestLaunchConstraints:
             request.cost_limit_usd,
         ) == (["m1"], True, True, 25, 25, None)
 
+    @pytest.mark.parametrize(
+        ("instrumentation", "spans", "measured"),
+        [("none", True, True), ("none", False, False), ("traceai", True, False)],
+    )
+    def test_a_fix_from_a_run_the_sandbox_measured_says_so(
+        self, source_run, user, instrumentation, spans, measured
+    ):
+        # An agent that names no tracing was seen only by the sandbox's own measuring, so
+        # the fix page and the pull request say so, once that measuring exported spans.
+        # A self-traced agent's never do.
+        _measured_by_the_sandbox(source_run, instrumentation)
+        usage = self._source_usage(
+            source_run,
+            [CallUsage(models=["gpt-5"], llm_spans=1, cost_usd=0.01)] if spans else [],
+        )
+        with patch(TRACED, _usage(usage)):
+            fix_run = _launch(source_run, user)
+
+        assert fix_run.request.get("measured_automatically") is measured
+
     def test_an_untraced_agent_s_fix_measures_nothing_it_cannot_see(
         self, source_run, user
     ):
@@ -2854,6 +3293,82 @@ class TestWinnerGrading:
         assert {
             call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
         } == {call_id: sorted([str(first.id), str(second.id)]) for call_id in graded}
+
+    def _limited(self, source_run, settings, budget_usd):
+        """A fix with a winner to grade whose limit is ``budget_usd``, and a second eval
+        added to the environment after its last check run was admitted."""
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run, candidate, runs, first = self._fix(source_run)
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request={**fix_run.request, "budget_usd": budget_usd}
+        )
+        fix_run.refresh_from_db()
+        # The checks' sealed $0.03, and one eval's worst case on the baseline and the
+        # final check: what the limit was held against before the eval was added.
+        assert committed_usd(fix_run) == Decimal("0.53")
+        added = _mapped_eval(
+            source_run, name="Accuracy", template_name="accuracy_regrade"
+        )
+        graded = {
+            str(execution.call_execution_id)
+            for key in ("base", "final")
+            for execution in _executions(runs[key])
+        }
+        return fix_run, candidate, graded, first, added
+
+    def test_an_eval_added_mid_fix_is_not_graded_past_the_limit(
+        self, source_run, settings
+    ):
+        fix_run, candidate, graded, first, _added = self._limited(
+            source_run, settings, 0.6
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        # Both evals on both runs would bring the fix to $1.03 of its $0.60: the eval the
+        # checks were held for is graded, the one added after them is not.
+        queued = {
+            call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
+        }
+        assert queued == {call_id: [str(first.id)] for call_id in graded}
+        evals = {config for configs in queued.values() for config in configs}
+        priced = Decimal("0.03") + len(graded) * len(evals) * Decimal("0.25")
+        assert priced <= Decimal("0.6")
+
+    def test_an_eval_added_mid_fix_is_graded_when_the_limit_covers_it(
+        self, source_run, settings
+    ):
+        fix_run, candidate, graded, first, added = self._limited(
+            source_run, settings, 1.03
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        assert {
+            call.args[0]: sorted(call.args[1]) for call in dispatched.call_args_list
+        } == {call_id: sorted([str(first.id), str(added.id)]) for call_id in graded}
+
+    def test_grading_no_eval_fits_queues_nothing(self, source_run, settings):
+        fix_run, candidate, _graded, _first, _added = self._limited(
+            source_run, settings, 0.5
+        )
+
+        dispatched = self._won(fix_run, candidate)
+
+        dispatched.assert_not_called()
+        winner = AgentFixCandidate.no_workspace_objects.get(id=candidate.id)
+        assert winner.outcome == Outcome.WINNER
+
+    def test_what_a_fix_holds_without_its_evals_reserves(self, source_run, settings):
+        fix_run, _candidate_, _graded, _first, _added = self._limited(
+            source_run, settings, 0.6
+        )
+
+        # Two evals now on the baseline and the final check; without them, what it billed.
+        assert committed_usd(fix_run) == Decimal("1.03")
+        assert committed_usd(fix_run, eval_count=0) == Decimal("0.03")
+        assert committed_usd(fix_run, eval_count=1) == Decimal("0.53")
 
     def test_a_failed_hand_off_unstamps_every_config_of_the_calls_it_did_not_reach(
         self, source_run
@@ -3260,8 +3775,8 @@ class TestPullRequestEvals:
             source_run, EvalReview(grading=EvalGrading.DONE, compared=1)
         )
         assert (
-            "**Platform evals did not finish on this candidate,** so their results are missing."
-            " Review it closely before you merge."
+            "- Platform evals did not finish on this candidate, so their results are"
+            " missing. Review it closely."
             in self._body(
                 source_run, EvalReview(grading=EvalGrading.INCOMPLETE, compared=1)
             )
@@ -3503,7 +4018,7 @@ class TestPullRequestDescription:
         assert len(re.findall(r"(?<!\\)\|", target)) == 4
         assert "| ``a`b\\|c.py`` | +1 | −1 |" in body
 
-    def test_a_verified_fix_reads_each_check_as_the_fix_page_says_it(self, source_run):
+    def test_a_normal_result_reads_each_check_as_the_fix_page_says_it(self, source_run):
         candidate, title, body = self._described(
             source_run,
             diagnosis={"causes": _CAUSES},
@@ -3513,13 +4028,14 @@ class TestPullRequestDescription:
 
         assert title == "Epoch: fix 2 diagnosed causes in 3 files"
         # The fix page's headline: the pass rates and the must-pass cases it broke.
+        # A normal result carries no strength label.
         assert (
-            "Verified by Epoch: held-back pass rate 25% → 75%, target pass rate"
-            " 0% → 63%, broke none\n\n### Verdict" in body
+            "Held-back pass rate 25% → 75%. No must-pass scenario broke."
+            "\n\n### Verdict\n\n| Check |" in body
         )
+        assert "Verified" not in title and "Verified" not in body
         # The engine's own reason is not product text: the checks say it in words.
         assert "passed every tier" not in body
-        assert "### Verdict: Verified" in body
         # The fix page's words for each check, from the verdict's own numbers.
         table, decided = body.split("<details><summary>How it was decided</summary>")
         for row in (
@@ -3544,7 +4060,11 @@ class TestPullRequestDescription:
         assert "Measured automatically" not in body
         # The feature is Epoch wherever the user reads it.
         assert "Fix my agent" not in title + body
-        assert "### What changed" in body
+        # The change in one line, then each file, from the patch that ships.
+        assert (
+            "### What changed\n\nChanges concierge/agents.py, prompts/booking.md and"
+            " config.yaml: 17 lines added, 5 removed.\n\n| File |" in body
+        )
         assert "| `concierge/agents.py` | +12 | −3 |" in body
         assert "| `prompts/booking.md` | +4 | −1 |" in body
         assert "### Why" in body and f"- {_CAUSES[1]}" in body
@@ -3608,6 +4128,14 @@ class TestPullRequestDescription:
                 "limited validation, known regression",
                 "Epoch (limited validation, known regression): fix 2 causes in 3 files",
                 id="both-marks",
+            ),
+            # The longer mark leaves no room for the causes.
+            pytest.param(
+                2,
+                ["agent.py", "config.yaml", "prompts/booking.md"],
+                "proven on the targets only, known regression",
+                "Epoch (proven on the targets only, known regression): change 3 files",
+                id="both-marks-targets-only",
             ),
         ],
     )
@@ -3689,7 +4217,10 @@ class TestPullRequestDescription:
         assert title == "Epoch: fix 6 diagnosed causes in instructions.md"
         table, decided = body.split("<details><summary>How it was decided</summary>")
         # The headline and its row quote the verdict's one held-back rate.
-        assert "held-back pass rate 0% → 56%" in table
+        assert table.startswith(
+            "Held-back pass rate 0% → 56%. No must-pass scenario broke."
+        )
+        assert table.count("0% → 56%") == 2
         assert (
             "| Held-back scenarios | Passed | 0% → 56% on scenarios the epoch never saw,"
             " a clear gain. |" in table
@@ -3827,7 +4358,7 @@ class TestPullRequestDescription:
             "**Limited validation.** Only 2 failing cases were held back from the epoch to"
             " verify it; it takes 4 or more."
         )
-        assert "Checked by Epoch" in body and "Verified by" not in body
+        assert "Target pass rate 0% → 63%." in body and "Verified by" not in body
         assert "### Verdict: Limited validation" in body
         assert "### Why" not in body
         # A check that could not measure says so, and an untraced agent's cost says why.
@@ -3849,15 +4380,18 @@ class TestPullRequestDescription:
         )
         # No cost was measured, so nothing says how one is.
         assert "Measured automatically" not in body
-        # A protected case reads once, by its name, and by its key only without one.
+        # A protected scenario reads once, by its name; one without a name is only
+        # counted. Never a key or a check's id.
         assert (
-            "- Protected case “case-2” is flaky on the current version, so this epoch"
-            " wasn't held to it: its “refunded” check passed 2 of 3 runs, its “polite”"
-            " check passed 1 of 3 runs." in body
+            "- Protected scenario “Refund a late order” is flaky on the current"
+            " version, so this epoch wasn't held to it:" in body
         )
-        assert body.count("Protected case “case-2”") == 1
-        assert "- Protected case “Refund a late order” is flaky" in body
-        assert "case-4" not in body
+        assert (
+            "- 1 protected scenario is flaky on the current version, so this epoch"
+            " wasn't held to it." in body
+        )
+        for raw in ("case-2", "case-4", "“refunded”", "“polite”", "“apologised”"):
+            assert raw not in body
 
     def test_every_check_the_engine_records_reads_as_the_fix_page_names_it(self):
         _check_label = agent_fix_github._check_label
@@ -3901,18 +4435,20 @@ class TestPullRequestDescription:
 
         assert title == "Epoch (known regression): fix 1 diagnosed cause in 3 files"
         assert body.startswith("**Known regression.**")
-        # The case and its check apart, and who chose to open it anyway.
-        assert "- Must-pass case “case-1”: its “refunded” check" in body
+        # Who chose to open it anyway, and the check it broke, never by a key the
+        # environment has no scenario for.
+        assert "- A must-pass scenario\n" in body and "case-1" not in body
         assert "It was opened anyway, for this reason:" in body
         assert "> The regression is a test we are retiring." in body
-        assert "Checked by Epoch: target pass rate 0% → 63%, broke 1" in body
+        assert "Target pass rate 0% → 63%. 1 must-pass scenario broke." in body
         assert "### Verdict: Known regression" in body
         assert "| Must-pass scenarios | Failed | 1 must-pass scenario broke. |" in body
         assert "- Must-pass scenarios: 1 of 6 regressed." in body
         assert (
-            "- Must-pass case “case-3”: its “polite” check passed less often, within"
-            " normal noise, so it was not counted." in body
+            "- A must-pass scenario passed less often, within normal noise, so it was"
+            " not counted." in body
         )
+        assert "case-3" not in body
 
     def test_a_fix_from_evidence_counts_each_imports_sources_and_never_names_them(
         self, source_run
@@ -3930,7 +4466,12 @@ class TestPullRequestDescription:
                 "source_ids": ["row-1", "row-2", "row-3"],
                 "scenario_keys": ["evidence-1", "evidence-2", "evidence-3"],
             },
-            {"source_kind": "a-kind-from-later", "scenario_keys": ["evidence-4"]},
+            {
+                "import_id": "8f3f0b52-0b7a-4c4e-9a43-2b1a8f0c1d13",
+                "source_kind": "transcript",
+                "source_ids": ["transcript-1"],
+                "scenario_keys": ["evidence-4"],
+            },
         ]
         _, _, body = self._described(
             source_run, diagnosis={"causes": _CAUSES}, evidence=evidence
@@ -3941,11 +4482,28 @@ class TestPullRequestDescription:
             "### Evidence\n\nThis epoch started from imported evidence:\n\n"
             "- 2 sessions from Observe\n"
             "- 3 dataset rows\n"
-            "- 1 imported case"
+            "- 1 transcript"
         ) in body
         # Never an import's id, nor its sources.
         assert "6d1f0b52" not in body and "row-1" not in body
         assert "session-with-a-customer-name" not in body
+
+    def test_an_import_kind_the_body_does_not_know_reads_as_imported_cases(self):
+        # A stored request holds only known kinds (FixEvidence), but a kind added later
+        # must still be counted, not dropped.
+        candidate = SimpleNamespace(
+            fix_run=SimpleNamespace(
+                request={
+                    "evidence": [
+                        {"source_kind": "a-kind-from-later", "scenario_keys": ["e-1"]}
+                    ]
+                }
+            )
+        )
+
+        assert agent_fix_github._evidence_origin(candidate).endswith(
+            "- 1 imported case"
+        )
 
 
 class TestCheckRunReceipts:
@@ -3992,3 +4550,25 @@ class TestCheckRunReceipts:
             call.call_metadata.get("eval_started"),
             call.call_metadata.get("eval_completed"),
         ) == (True, True)
+
+
+def test_a_suite_private_to_a_fix_is_never_reused_as_a_saved_twin(source_run):
+    """Save and Validate reuse an active version with the same content; never one only a fix's check runs see."""
+    from simulate.models import HarnessSuiteVersion
+    from simulate.services.harness_versioning.draft_pieces import active_twin
+
+    environment = source_run.environment
+    suite = environment.suite_version
+    HarnessSuiteVersion._base_manager.filter(id=suite.id).update(
+        fix_run=_fix_run(source_run)
+    )
+
+    assert (
+        active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind)
+        is None
+    )
+    HarnessSuiteVersion._base_manager.filter(id=suite.id).update(fix_run=None)
+    assert (
+        active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind).id
+        == suite.id
+    )

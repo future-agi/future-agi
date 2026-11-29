@@ -13,7 +13,7 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, ...)
+//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
 //
 // Health surfaces:
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -44,21 +44,33 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
+	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer   chwriter.Config               `yaml:"writer"`
-	Server   server.Config                 `yaml:"server"`
-	Auth     auth.Config                   `yaml:"auth"`
-	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Catalog  struct {
+	Writer     chwriter.Config               `yaml:"writer"`
+	Server     server.Config                 `yaml:"server"`
+	Auth       auth.Config                   `yaml:"auth"`
+	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Trajectory trajectory.Config             `yaml:"trajectory"`
+	Catalog    struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"property_catalog"`
+	Admin struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"admin"`
+}
+
+func resolveAdminAddr(cfg rootConfig) string {
+	if addr := strings.TrimSpace(cfg.Admin.Addr); addr != "" {
+		return addr
+	}
+	return ":9464"
 }
 
 func main() {
@@ -140,6 +152,18 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
+	if cfg.Trajectory.Active() || cfg.Trajectory.CompactSpanAttrs || cfg.Trajectory.BillDedupedBytes {
+		var trajSeen *trajectory.SeenStore
+		if cfg.Trajectory.Active() {
+			trajSeen = trajectory.NewSeenStore(rdb, cfg.Trajectory.LRUSize, cfg.Trajectory.SessionTTL, cfg.Trajectory.ProjectTTL)
+			if authenticator != nil {
+				authenticator.OnProjectInvalidate(func(projectID string) {
+					trajSeen.InvalidateProject(projectID)
+				})
+			}
+		}
+		opts = append(opts, server.WithTrajectory(cfg.Trajectory, trajSeen))
+	}
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -191,7 +215,7 @@ func main() {
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only, health check endpoint.
-	go runAdmin(":9464", writer, authenticator, srv, log)
+	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, log)
 
 	startAuthWatchers(ctx, authenticator)
 
@@ -305,7 +329,11 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 	log.Info("starting",
 		"grpc_addr", cfg.Server.GRPCAddr,
 		"http_addr", cfg.Server.HTTPAddr,
+		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
+		"trajectory_mode", cfg.Trajectory.Mode,
+		"compact_span_attrs", cfg.Trajectory.CompactSpanAttrs,
+		"bill_deduped_bytes", cfg.Trajectory.BillDedupedBytes,
 	)
 }
 
@@ -355,6 +383,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	// would otherwise shrink the whole budget.
 	if v := os.Getenv("FI_GZIP_INFLIGHT_MIB"); v != "" {
 		log.Warn("FI_GZIP_INFLIGHT_MIB is no longer read; the ingest budget for every OTLP request is FI_INGEST_BUDGET_MIB", "value", v)
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_ADMIN_ADDR")); v != "" {
+		c.Admin.Addr = v
 	}
 	if v := os.Getenv("FI_GRPC_ADDR"); v != "" {
 		c.Server.GRPCAddr = v
@@ -440,7 +471,11 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	return nil
+	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
+	if err != nil {
+		return err
+	}
+	return c.Trajectory.RequireDormant()
 }
 
 // authWatchers is the part of the authenticator that runs in the background.

@@ -1506,6 +1506,20 @@ def check_all_components(docs: list[dict]) -> list[str]:
     return failed
 
 
+def check_storage_bundled(name: str, docs: list[dict], bundled: bool) -> list[str]:
+    """STORAGE_BUNDLED follows objectStorage.mode, never the backend: the app
+    owns the bucket policy of the bundled MinIO only, not of an external one."""
+    expected = "true" if bundled else "false"
+    return [
+        f"{name}: {doc['metadata']['name']}/{container['name']} sets STORAGE_BUNDLED="
+        f"{env_values(container).get('STORAGE_BUNDLED')!r}, expected {expected!r}"
+        for doc in app_workloads(docs)
+        for container in containers(doc)
+        if "DJANGO_SETTINGS_MODULE" in env_values(container)
+        and env_values(container).get("STORAGE_BUNDLED") != expected
+    ]
+
+
 def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
     """ci/dockerhub-mirror.yaml: a Docker Hub pull-through cache named per
     image; the bundled MinIO stays on ghcr.io; the digest pins stay."""
@@ -1526,6 +1540,41 @@ def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
         ref, _, digest = image.partition("@")
         if ref in pins and digest != pins[ref]:
             failed.append(f"dockerhub-mirror: {image} lost its digest pin")
+    return failed
+
+
+def check_tls_key_mode(name: str, docs: list[dict]) -> list[str]:
+    """The gateway's and frontend's TLS private key Secret item: mode 0440
+    (root-owned, read through the pod's fsGroup) exactly when the rendered pod
+    has an fsGroup; otherwise no mode, so the Secret default 0644 keeps it
+    readable and the image warns about the mode."""
+    failed = []
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) not in (
+            "agentcc-gateway",
+            "frontend",
+        ):
+            continue
+        pod = pod_spec(doc)
+        tls = next((v for v in pod.get("volumes", []) if v["name"] == "tls"), None)
+        if tls is None:
+            continue
+        modes = {
+            item["path"]: item.get("mode")
+            for item in tls.get("secret", {}).get("items", [])
+        }
+        fs_group = (pod.get("securityContext") or {}).get("fsGroup")
+        expected = 0o440 if fs_group else None
+        if modes.get("tls.key") != expected:
+            want = f"0440 (fsGroup {fs_group})" if fs_group else "unset (no fsGroup)"
+            failed.append(
+                f"{name}: {component(doc)} private key mode must be {want},"
+                f" not {modes.get('tls.key')!r}"
+            )
+        if modes.get("tls.crt") is not None:
+            failed.append(
+                f"{name}: {component(doc)} certificate keeps the Secret default mode"
+            )
     return failed
 
 
@@ -1593,6 +1642,10 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
             for item in volumes.get("tls", {}).get("secret", {}).get("items", [])
         } != {"tls.crt", "tls.key"}:
             failed.append(f"{name}: {comp} Secret must mount both files")
+        # The chart's default pod security context has an fsGroup, so the key
+        # mounts 0440 (check_tls_key_mode has the rule for every render).
+        if not (pod.get("securityContext") or {}).get("fsGroup"):
+            failed.append(f"{name}: {comp} pod must have an fsGroup by default")
         annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
         if any(
             "tls" in key.lower() and "checksum" in key.lower() for key in annotations
@@ -1666,6 +1719,7 @@ def main() -> int:
     for name, docs in renders.items():
         failed += check_render(name, docs) + check_health_check_policies(name, docs)
         failed += check_native_tls(name, docs)
+        failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
@@ -1705,6 +1759,10 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    # ci/all-components.yaml is an external MinIO (backend minio, mode external).
+    for render, bundled in (("bundled", True), ("all-components", False)):
+        if render in renders:
+            failed += check_storage_bundled(render, renders[render], bundled)
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
@@ -1717,7 +1775,23 @@ def main() -> int:
     ):
         if render in renders:
             failed += check(renders[render])
-    for render in ("openshift", "openshift-auto"):
+    if "tls-openshift" in renders:
+        # check_tls_key_mode's no-fsGroup branch: both TLS pods, no fsGroup.
+        tls_pods = [
+            pod_spec(d)
+            for d in renders["tls-openshift"]
+            if d["kind"] == "Deployment"
+            and component(d) in ("agentcc-gateway", "frontend")
+            and any(v["name"] == "tls" for v in pod_spec(d).get("volumes", []))
+        ]
+        if len(tls_pods) != 2 or any(
+            (pod.get("securityContext") or {}).get("fsGroup") for pod in tls_pods
+        ):
+            failed.append(
+                "tls-openshift: the gateway and frontend TLS pods must render"
+                " without an fsGroup"
+            )
+    for render in ("openshift", "openshift-auto", "tls-openshift"):
         if render in renders:
             failed += check_openshift(render, renders[render])
     if "bundled" in renders and "overrides" in renders:

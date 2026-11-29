@@ -156,6 +156,7 @@ is only port-forwarded). */ -}}
       "CHANNEL_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 3))
       "WEBSOCKET_ENDPOINT" (printf "http://%s:%v/call-websocket/" $backend $v.backend.service.port)
       "STORAGE_BACKEND" $storage
+      "STORAGE_BUNDLED" (ternary "true" "false" (eq $v.objectStorage.mode "bundled"))
       "MINIO_URL" (include "futureagi.url.objects" $root)
       "UPLOAD_BUCKET_NAME" $v.objectStorage.bucket
       "S3_REGION" $v.objectStorage.region
@@ -332,7 +333,7 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
       "PGSSLMODE" (ternary "disable" $v.postgres.external.sslMode (eq $v.postgres.mode "bundled"))
       "FI_GRPC_ADDR" ":4317"
       "FI_HTTP_ADDR" ":4318"
-      "FI_ADMIN_ADDR" ":9464"
+      "FI_ADMIN_ADDR" (include "futureagi.collector.adminAddr" $root)
       "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/dead_letter.jsonl"
       "USAGE_EVENTS_ENABLED" (toString $v.config.usageEvents)
       "FI_OBSERVED_CATALOG_MODE" $observedMode

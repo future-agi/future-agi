@@ -7,26 +7,31 @@ from __future__ import annotations
 
 import threading
 import uuid
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from rest_framework import status
 
-from simulate.models import EvidenceImportCase, HostedHarnessJob
+from model_hub.models.develop_dataset import Cell
+from simulate.models import EvidenceImport, EvidenceImportCase, HostedHarnessJob
+from simulate.selectors.evidence_import import RETRIED_LATER
 from simulate.services import evidence_import as evidence_import_service
 from simulate.services.evidence_import import (
     TranscriptInput,
     create_transcript_import,
     discard_evidence_import,
 )
+from tracer.models.project import Project
+from tracer.selectors.observe_evidence import Label, Turn
 
 from .test_evidence_datasets import CHAT, EXPECTED, _column, _mapping, _row
 from .test_evidence_datasets import _create as _create_rows
 from .test_evidence_datasets import _read as _read_rows
 from .test_evidence_datasets import columns as columns
 from .test_evidence_datasets import dataset as dataset
-from .test_evidence_import_api import ENVIRONMENTS, SESSION, _evidence, _observe
+from .test_evidence_import_api import ENVIRONMENTS, SESSION, T0, _evidence, _observe
 from .test_evidence_import_api import _create as _create_sessions
 from .test_evidence_import_api import client as client
 from .test_evidence_import_api import environment as environment
@@ -65,6 +70,37 @@ def _stored(made):
 
 
 class TestObserve:
+    @pytest.mark.parametrize("same_content", [False, True])
+    def test_same_session_id_in_another_project_matches_only_by_content(
+        self, client, environment, project, same_content
+    ):
+        other = Project.objects.create(
+            organization=project.organization,
+            workspace=project.workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+            name="Other agent",
+        )
+        first = _evidence()
+        second = (
+            first
+            if same_content
+            else _evidence(
+                turns=(Turn("user", "Another conversation", False, "trace", T0),)
+            )
+        )
+        _sessions(client, environment, project, {SESSION: first}, [SESSION])
+        with patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=lambda owner, kind, ids: {
+                SESSION: first if owner == project else second
+            },
+        ):
+            response = _create_sessions(client, environment, other, ids=[SESSION])
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        [case] = response.json()["cases"]
+        assert case["status"] == ("duplicate" if same_content else "pending")
+
     def test_a_session_imported_again_is_no_second_case_and_counts_as_a_source(
         self, client, environment, project
     ):
@@ -83,6 +119,17 @@ class TestObserve:
         assert [one["id"] for one in _list(client, environment)] == [first["id"]]
         [original] = _review(client, environment, first, found)["cases"]
         assert (original["status"], original["also_from"]) == ("pending", 1)
+
+    def test_changed_label_allows_reimport(self, client, environment, project):
+        label = Label("Quality", "text", "good", "", "session")
+        source = _evidence(labels=(label,))
+        _sessions(client, environment, project, {SESSION: source}, [SESSION])
+
+        changed = replace(source, labels=(replace(label, value="poor"),))
+        again = _sessions(client, environment, project, {SESSION: changed}, [SESSION])
+
+        [case] = again["cases"]
+        assert (case["status"], case["duplicate_of"]) == ("pending", None)
 
     def test_two_sessions_holding_the_same_conversation_are_one_case(
         self, client, environment, project
@@ -161,6 +208,28 @@ class TestTranscripts:
 
 
 class TestDataset:
+    @pytest.mark.parametrize(
+        "next_source", ["edited_original", "old_content", "removed_original"]
+    )
+    def test_changed_or_removed_original_no_longer_holds_a_case(
+        self, client, environment, dataset, columns, next_source
+    ):
+        values = {columns["chat"]: CHAT, columns["expected"]: EXPECTED}
+        original = _row(dataset, 0, values)
+        first = _create_rows(client, environment, dataset, [original], columns)
+        assert first.status_code == status.HTTP_201_CREATED, first.data
+        if next_source == "removed_original":
+            original.delete()
+        else:
+            Cell.objects.filter(row=original, column=columns["expected"]).update(
+                value="Refuse."
+            )
+        row = original if next_source == "edited_original" else _row(dataset, 1, values)
+        again = _create_rows(client, environment, dataset, [row], columns)
+        assert again.status_code == status.HTTP_201_CREATED, again.data
+        [case] = again.json()["cases"]
+        assert case["status"] == "pending"
+
     def test_a_row_imported_again_is_already_imported(
         self, client, environment, dataset, columns
     ):
@@ -203,6 +272,254 @@ class TestDataset:
         ).json()
 
         assert [one["status"] for one in made["cases"]] == ["pending", "pending"]
+
+
+BLOCKED_BECAUSE = "The draft changed the environment beyond new checks."
+
+
+def _block(made):
+    EvidenceImportCase.objects.filter(evidence_import_id=made["id"]).update(
+        status=EvidenceImportCase.Status.BLOCKED, reason=BLOCKED_BECAUSE
+    )
+
+
+class TestRetry:
+    """A blocked case is retried by importing its source again; the new case
+    supersedes it, so one source shows one row."""
+
+    def test_a_retry_supersedes_the_blocked_case(self, client, environment, project):
+        found = {SESSION: _evidence()}
+        first = _sessions(client, environment, project, found, [SESSION])
+        _block(first)
+
+        again = _sessions(client, environment, project, found, [SESSION])
+
+        [case] = again["cases"]
+        assert case["status"] == "pending"
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("discarded", RETRIED_LATER)
+        # Only the retry is left to finish.
+        assert [one["id"] for one in _list(client, environment)] == [again["id"]]
+        # The old import's review says why, not that a person discarded it.
+        [shown] = _review(client, environment, first, found)["cases"]
+        assert (shown["status"], shown["reason"]) == ("discarded", RETRIED_LATER)
+
+    def test_the_same_conversation_retries_a_blocked_transcript(
+        self, client, environment
+    ):
+        first = _post_transcripts(client, environment, _transcript()).json()
+        _block(first)
+
+        again = _post_transcripts(
+            client, environment, _transcript(name="Same chat, new name")
+        ).json()
+
+        assert [one["status"] for one in again["cases"]] == ["pending"]
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("discarded", RETRIED_LATER)
+
+    def test_a_retry_that_fails_to_save_leaves_the_blocked_case(
+        self, environment, user
+    ):
+        chat = "User: Where is my parcel?\nAgent: It left the depot today."
+        first = create_transcript_import(
+            environment=environment,
+            transcripts=[TranscriptInput("first", "text", chat)],
+            production=True,
+            user=user,
+        )
+        first.cases.update(
+            status=EvidenceImportCase.Status.BLOCKED, reason=BLOCKED_BECAUSE
+        )
+
+        with (
+            patch.object(
+                EvidenceImportCase.objects,
+                "bulk_create",
+                side_effect=IntegrityError("refused"),
+            ),
+            pytest.raises(IntegrityError),
+        ):
+            create_transcript_import(
+                environment=environment,
+                transcripts=[TranscriptInput("retry", "text", chat)],
+                production=True,
+                user=user,
+            )
+
+        [old] = first.cases.all()
+        assert (old.status, old.reason) == ("blocked", BLOCKED_BECAUSE)
+        assert (
+            EvidenceImport.no_workspace_objects.filter(environment=environment).count()
+            == 1
+        )
+
+    def test_a_retried_call_supersedes_its_blocked_case(
+        self, client, environment, project
+    ):
+        found = {SESSION: _evidence()}
+
+        def calls():
+            with _observe(found):
+                response = _create_sessions(
+                    client, environment, project, ids=[SESSION], source_kind="call"
+                )
+            assert response.status_code == status.HTTP_201_CREATED, response.data
+            return response.json()
+
+        first = calls()
+        _block(first)
+        again = calls()
+
+        assert [one["status"] for one in again["cases"]] == ["pending"]
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("discarded", RETRIED_LATER)
+
+    def test_a_retried_dataset_row_supersedes_its_blocked_case(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 0, {columns["chat"]: CHAT, columns["expected"]: EXPECTED})
+        first = _create_rows(client, environment, dataset, [row], columns).json()
+        _block(first)
+
+        again = _create_rows(client, environment, dataset, [row], columns).json()
+
+        assert [one["status"] for one in again["cases"]] == ["pending"]
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("discarded", RETRIED_LATER)
+
+    def test_the_cases_that_repeated_a_blocked_case_repeat_its_retry(
+        self, client, environment, project
+    ):
+        found = {SESSION: _evidence()}
+        first = _sessions(client, environment, project, found, [SESSION])
+        # Imported again while the first was still waiting: a duplicate of it.
+        repeat = _sessions(client, environment, project, found, [SESSION])
+        _block(first)
+
+        retry = _sessions(client, environment, project, found, [SESSION])
+
+        [kept] = _stored(retry)
+        [repeated] = _stored(repeat)
+        assert (repeated.status, repeated.duplicate_of_id) == ("duplicate", kept.id)
+        [case] = _review(client, environment, retry, found)["cases"]
+        assert (case["status"], case["also_from"]) == ("pending", 1)
+
+    def test_a_transcript_of_the_same_conversation_retries_a_blocked_session(
+        self, client, environment, project
+    ):
+        # One key for repeats and retries: the source where one exists, else the
+        # conversation, whatever kind of source holds it.
+        turns = (
+            Turn("user", "Where is my parcel?", False, "t", T0),
+            Turn("agent", "It left the depot today.", False, "t", T0),
+        )
+        found = {SESSION: _evidence(turns=turns)}
+        first = _sessions(client, environment, project, found, [SESSION])
+        _block(first)
+
+        again = _post_transcripts(
+            client,
+            environment,
+            _transcript(
+                text="User: Where is my parcel?\nAgent: It left the depot today."
+            ),
+        ).json()
+
+        assert [one["status"] for one in again["cases"]] == ["pending"]
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("discarded", RETRIED_LATER)
+
+    def test_a_blocked_case_of_another_source_stays_blocked(
+        self, client, environment, project
+    ):
+        found = {
+            SESSION: _evidence(),
+            OTHER: _evidence(OTHER, turns=_evidence().turns[:1]),
+        }
+        first = _sessions(client, environment, project, found, [SESSION])
+        _block(first)
+
+        _sessions(client, environment, project, found, [OTHER])
+
+        [old] = _stored(first)
+        assert (old.status, old.reason) == ("blocked", BLOCKED_BECAUSE)
+
+
+class TestImportHistory:
+    def test_discard_promotes_only_the_current_version_of_a_repeated_source(
+        self, client, environment, dataset, columns
+    ):
+        same = {columns["chat"]: CHAT, columns["expected"]: EXPECTED}
+        other = {**same, columns["expected"]: "Refuse."}
+        a, d, b = [
+            _row(dataset, i, values) for i, values in enumerate((same, other, same))
+        ]
+        first = _create_rows(client, environment, dataset, [a, d], columns).json()
+        old = _create_rows(client, environment, dataset, [b], columns).json()
+        Cell.objects.filter(row=b, column=columns["expected"]).update(value="Refuse.")
+        fresh = _create_rows(client, environment, dataset, [b], columns).json()
+        original_a, original_d = _stored(first)
+        assert _stored(old)[0].duplicate_of_id == original_a.id
+        assert _stored(fresh)[0].duplicate_of_id == original_d.id
+
+        discard_evidence_import(EvidenceImport.no_workspace_objects.get(pk=first["id"]))
+
+        [earlier] = _stored(old)
+        [current] = _stored(fresh)
+        assert (current.status, current.duplicate_of_id) == ("pending", None)
+        assert (earlier.status, earlier.duplicate_of_id) == ("duplicate", current.id)
+
+    def test_discard_reuses_current_original(
+        self, client, environment, dataset, columns
+    ):
+        same = {columns["chat"]: CHAT, columns["expected"]: EXPECTED}
+        a, b = [_row(dataset, index, same) for index in range(2)]
+        first = _create_rows(client, environment, dataset, [a], columns).json()
+        repeat = _create_rows(client, environment, dataset, [b], columns).json()
+        a.delete()
+        fresh = _create_rows(client, environment, dataset, [b], columns).json()
+        [current] = _stored(fresh)
+        assert current.status == "pending"
+
+        discard_evidence_import(EvidenceImport.no_workspace_objects.get(pk=first["id"]))
+
+        [earlier] = _stored(repeat)
+        assert (earlier.status, earlier.duplicate_of_id) == ("duplicate", current.id)
+
+    def test_edited_source_retires_pending_history(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 0, {columns["chat"]: CHAT, columns["expected"]: EXPECTED})
+        first = _create_rows(client, environment, dataset, [row], columns).json()
+        repeat = _create_rows(client, environment, dataset, [row], columns).json()
+        Cell.objects.filter(row=row, column=columns["expected"]).update(value="Refuse.")
+        fresh = _create_rows(client, environment, dataset, [row], columns).json()
+
+        [new] = _stored(fresh)
+        [old] = _stored(first)
+        [historical] = _stored(repeat)
+        assert (old.status, new.status) == ("discarded", "pending")
+        assert historical.duplicate_of_id == old.id
+
+    def test_unavailable_observe_history_does_not_abort_transcript(
+        self, client, environment, project
+    ):
+        turns = (
+            Turn("user", "Where is my parcel?", False, "t", T0),
+            Turn("agent", "It left the depot today.", False, "t", T0),
+        )
+        first = _sessions(
+            client, environment, project, {SESSION: _evidence(turns=turns)}, [SESSION]
+        )
+        with patch(
+            "simulate.selectors.evidence_import.observe_evidence",
+            side_effect=ConnectionError,
+        ):
+            response = _post_transcripts(client, environment, _transcript(text=_CHAT))
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert _stored(response.json())[0].status == "pending"
+        assert _stored(first)[0].status == "pending"
 
 
 class TestAcrossSources:

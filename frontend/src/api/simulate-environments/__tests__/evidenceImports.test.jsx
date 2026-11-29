@@ -103,6 +103,96 @@ describe("useCreateEvidenceImport", () => {
     });
     expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(made);
   });
+
+  it("a retry makes an earlier review read again when revisited, but not its own", async () => {
+    // Importing a blocked case's source again (B) supersedes the blocked case
+    // of the earlier import (A), so A's review read before is out of date.
+    const EARLIER = "33333333-3333-3333-3333-333333333333";
+    const blocked = bundle({
+      id: EARLIER,
+      cases: [{ id: "c1", status: "blocked" }],
+    });
+    const retried = bundle({
+      id: EARLIER,
+      cases: [{ id: "c1", status: "discarded" }],
+    });
+    axios.get.mockResolvedValueOnce({ data: blocked });
+    const first = renderHook(() => useEvidenceImport(ENV, EARLIER), {
+      wrapper,
+    });
+    await waitFor(() => expect(first.result.current.data).toEqual(blocked));
+    first.unmount();
+
+    const made = bundle();
+    axios.post.mockResolvedValue({ data: made });
+    const { result } = renderHook(() => useCreateEvidenceImport(), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({
+        envId: ENV,
+        projectId: "p1",
+        sourceKind: "session",
+        ids: ["s1"],
+      }),
+    );
+
+    axios.get.mockResolvedValueOnce({ data: retried });
+    const revisit = renderHook(() => useEvidenceImport(ENV, EARLIER), {
+      wrapper,
+    });
+    await waitFor(() => expect(revisit.result.current.data).toEqual(retried));
+    // The new import's review is the one the create returned: opening it reads
+    // nothing, since its bundle re-reads the sources and runs redaction.
+    const opened = renderHook(() => useEvidenceImport(ENV, IMPORT), {
+      wrapper,
+    });
+    expect(opened.result.current.data).toEqual(made);
+    expect(axios.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("an earlier review still being read when a retry lands is read again", async () => {
+    // A's review is closed while its first read is under way; B is made, then
+    // that read answers. What it answers predates the retry, so A is read again
+    // on its next visit.
+    const EARLIER = "33333333-3333-3333-3333-333333333333";
+    const blocked = bundle({
+      id: EARLIER,
+      cases: [{ id: "c1", status: "blocked" }],
+    });
+    const retried = bundle({
+      id: EARLIER,
+      cases: [{ id: "c1", status: "discarded" }],
+    });
+    let answer;
+    axios.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = renderHook(() => useEvidenceImport(ENV, EARLIER), {
+      wrapper,
+    });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    axios.post.mockResolvedValue({ data: bundle() });
+    const { result } = renderHook(() => useCreateEvidenceImport(), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({
+        envId: ENV,
+        projectId: "p1",
+        sourceKind: "session",
+        ids: ["s1"],
+      }),
+    );
+    await act(async () => answer({ data: blocked }));
+
+    axios.get.mockResolvedValueOnce({ data: retried });
+    const revisit = renderHook(() => useEvidenceImport(ENV, EARLIER), {
+      wrapper,
+    });
+    await waitFor(() => expect(revisit.result.current.data).toEqual(retried));
+    expect(axios.get).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("useEvidenceImport", () => {
@@ -132,6 +222,49 @@ describe("useEvidenceImport", () => {
 });
 
 describe("useDraftEvidenceCases", () => {
+  const body = { caseIds: ["c1"], shows: { c1: "success" } };
+
+  it.each([
+    ["a lost response", { transportCode: "ERR_NETWORK" }],
+    ["a gateway timeout", { statusCode: 504 }],
+  ])("recovers the active review after %s without posting again", async (_, error) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const other = "33333333-3333-3333-3333-333333333333";
+    for (const id of [IMPORT, other]) {
+      client.setQueryData(evidenceImportKey(ENV, id), bundle({ id }));
+    }
+    renderHook(() => useEvidenceImport(ENV, other), { wrapper });
+    const review = renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
+    const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
+    axios.post.mockRejectedValue(error);
+    axios.get
+      .mockResolvedValueOnce({ data: bundle({ drafting: true }) })
+      .mockResolvedValue({ data: bundle() });
+
+    await act(async () => {
+      await expect(draft.result.current.mutateAsync(body)).rejects.toBe(error);
+    });
+    await waitFor(() => expect(review.result.current.data.drafting).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => expect(review.result.current.data.drafting).toBe(false));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`], [`${BASE}${IMPORT}/`]]);
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reread a review after a definite refusal", async () => {
+    client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
+    renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
+    const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
+    const refusal = { statusCode: 422 };
+    axios.post.mockRejectedValue(refusal);
+    await act(async () => {
+      await expect(draft.result.current.mutateAsync(body)).rejects.toBe(refusal);
+    });
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
   it("sends what each record shows and keeps the answer", async () => {
     const answer = bundle({ drafting: true });
     axios.post.mockResolvedValue({ data: answer });
