@@ -1824,7 +1824,8 @@ def _affordable_raw_graph_seed(
     if scan_window is None:
         return None
     root_traffic_only = _active_filters(filters) == [_TRACE_TRAFFIC_ROOT_FILTER]
-    if root_traffic_only:
+    # raw_graph_scan_window returned a window, so both dates are set.
+    if root_traffic_only and start_date is not None and end_date is not None:
         scan_window = (start_date, end_date)
     # Refuse a series the graph contract cannot carry before routing it: a
     # scheduled request would otherwise wait for a worker that raises the
