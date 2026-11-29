@@ -9,13 +9,15 @@ the fix's limit stops them.
 
 import json
 from dataclasses import dataclass
+from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
 import httpx
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from agentcc.services.gateway_client import resolve_gateway_internal_url
 from simulate.models import AgentFixRun
@@ -76,7 +78,10 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             raise HostedHarnessError(
                 "fix_run_not_running", f"the fix is {fresh.state}", status_code=409
             )
-        available = Decimal(str(fresh.request["budget_usd"])) - committed_usd(fresh)
+        holds = _live_holds(fresh)
+        available = Decimal(str(fresh.request["budget_usd"])) - committed_usd(
+            fresh, model_held_usd=_held_total(holds)
+        )
         try:
             bounded, hold = plan(request, available, markup)
         except ModelBudgetError as exc:
@@ -84,7 +89,12 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
                 exc.code, str(exc), status_code=exc.status_code
             ) from exc
         payload = json.dumps(bounded).encode()
-        _adjust_hold(fresh, hold)
+        receipt = str(uuid4())
+        expiry = timezone.now() + timedelta(
+            seconds=settings.AGENT_FIX_MODEL_TIMEOUT_SECONDS + 60
+        )
+        holds[receipt] = {"amount": str(hold), "expires_at": expiry.isoformat()}
+        _set_holds(fresh, holds)
         fresh.save(update_fields=["engine_notes", "updated_at"])
     try:
         response = httpx.post(
@@ -98,7 +108,7 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
         )
     except httpx.TransportError as exc:
         # No cost receipt: the platform does not charge the customer.
-        _settle(fix_run, hold, Decimal(0))
+        _settle(fix_run, receipt, Decimal(0))
         logger.warning("agent_fix_model_gateway_unreachable", fix_run=str(fix_run.id))
         raise HostedHarnessError(
             "fix_model_gateway_unreachable",
@@ -106,7 +116,7 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             status_code=502,
             retryable=True,
         ) from exc
-    _meter(fix_run, model, response.headers, hold, markup)
+    _meter(fix_run, model, response.headers, receipt, markup)
     return ModelReply(
         status_code=response.status_code,
         body=response.content,
@@ -114,20 +124,44 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
     )
 
 
-def _adjust_hold(locked: AgentFixRun, delta: Decimal) -> None:
+def _live_holds(locked: AgentFixRun) -> dict[str, dict[str, str]]:
+    # All expiries are serialized in UTC by admission.
+    now = timezone.now().isoformat()
+    return {
+        receipt: entry
+        for receipt, entry in (locked.engine_notes or {}).get("model_holds", {}).items()
+        if entry["expires_at"] > now
+    }
+
+
+def _held_total(holds: dict[str, dict[str, str]]) -> Decimal:
+    return sum((Decimal(entry["amount"]) for entry in holds.values()), Decimal(0))
+
+
+def _set_holds(locked: AgentFixRun, holds: dict[str, dict[str, str]]) -> None:
     notes = dict(locked.engine_notes or {})
-    remaining = Decimal(notes.get("model_held_usd", "0")) + delta
-    if remaining:
-        notes["model_held_usd"] = str(remaining)
+    if holds:
+        notes["model_holds"] = holds
+        notes["model_held_usd"] = str(_held_total(holds))
+        notes["model_hold_latest_expiry"] = max(
+            entry["expires_at"] for entry in holds.values()
+        )
     else:
-        notes.pop("model_held_usd", None)
+        for key in ("model_holds", "model_held_usd", "model_hold_latest_expiry"):
+            notes.pop(key, None)
     locked.engine_notes = notes or None
 
 
-def _settle(fix_run: AgentFixRun, hold: Decimal, charge: Decimal) -> None:
+def _settle(fix_run: AgentFixRun, receipt: str, requested: Decimal) -> Decimal:
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run.id)
-        _adjust_hold(locked, -hold)
+        holds = _live_holds(locked)
+        entry = holds.pop(receipt, None)
+        _set_holds(locked, holds)
+        if entry is None:
+            locked.save(update_fields=["engine_notes", "updated_at"])
+            return Decimal(0)
+        charge = min(requested, Decimal(entry["amount"]))
         # Round the cumulative bill up to the column's precision, not each call.
         # Otherwise many small calls either create phantom room or exhaust the
         # customer's limit early. The carry is never itself billed.
@@ -140,13 +174,14 @@ def _settle(fix_run: AgentFixRun, hold: Decimal, charge: Decimal) -> None:
             notes["model_rounding_usd"] = str(carry)
         locked.engine_notes = notes or None
         locked.save(update_fields=["spent_usd", "engine_notes", "updated_at"])
+        return charge
 
 
 def _meter(
     fix_run: AgentFixRun,
     model: str,
     headers: httpx.Headers,
-    hold: Decimal,
+    receipt: str,
     markup: Decimal,
 ) -> None:
     try:
@@ -158,12 +193,12 @@ def _meter(
         usd = Decimal(0)
     # Gateway prices (including vendor-reported costs) can change. The platform
     # absorbs any excess rather than billing beyond the authorized amount.
-    charge = min(hold, usd * markup)
-    if usd * markup > hold:
+    requested = usd * markup
+    charge = _settle(fix_run, receipt, requested)
+    if requested > charge:
         logger.warning(
             "agent_fix_model_cost_above_hold", fix_run=str(fix_run.id), model=model
         )
-    _settle(fix_run, hold, charge)
     if charge:
         _bill(fix_run, model, usd, charge, headers.get("x-agentcc-request-id"))
 

@@ -90,6 +90,8 @@ def plan(request: dict, available: Decimal, markup: Decimal) -> tuple[dict, Deci
             "tool_calls",
             "tool_call_id",
             "function_call",
+            "reasoning_content",
+            "thinking_blocks",
         }:
             raise _invalid("only text messages are priced")
         if msg.get("role") not in (

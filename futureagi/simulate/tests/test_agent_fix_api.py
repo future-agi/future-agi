@@ -828,26 +828,90 @@ class TestEngineModelCalls:
         assert committed_usd(fix_run) == 0
 
     def test_settlement_caps_a_changed_gateway_price_at_the_authorized_amount(
-        self, source_run, billed
+        self, api_client, source_run, gateway, billed
     ):
-        from simulate.services.agent_fix_models import _meter
+        from simulate.selectors.agent_fix import committed_usd
 
-        hold = Decimal("0.0100")
-        fix_run = _fix_run(source_run, engine_notes={"model_held_usd": str(hold)})
-        _meter(
-            fix_run,
-            ENGINE_MODEL,
-            httpx.Headers({"x-agentcc-cost": "0.02"}),
-            hold,
-            Decimal(1),
-        )
+        fix_run = _armed(_fix_run(source_run))
+        holds = []
 
+        def reply(*args, **kwargs):
+            holds.append(committed_usd(fix_run))
+            return httpx.Response(200, json={}, headers={"x-agentcc-cost": "100"})
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run, max_tokens=32).status_code == 200
+        [hold] = holds
         fix_run.refresh_from_db()
-        assert fix_run.spent_usd == hold
+        assert 0 < fix_run.spent_usd == hold
         assert not (fix_run.engine_notes or {}).get("model_held_usd")
         [event] = billed
-        assert event.amount == 1
-        assert event.properties["raw_cost_usd"] == "0.02"
+        assert event.amount == float(hold * 100)
+        assert event.properties["raw_cost_usd"] == "100"
+
+    @pytest.mark.parametrize("lost", [False, True])
+    def test_unmatched_settlement_does_not_bill(
+        self, api_client, source_run, gateway, billed, lost
+    ):
+        from simulate.selectors.agent_fix import committed_usd
+
+        fix_run = _armed(_fix_run(source_run))
+
+        def reply(*args, **kwargs):
+            fix_run.refresh_from_db()
+            notes = fix_run.engine_notes
+            [receipt] = notes["model_holds"]
+            if lost:
+                del notes["model_holds"][receipt]
+            else:
+                past = (timezone.now() - timedelta(seconds=1)).isoformat()
+                notes["model_holds"][receipt]["expires_at"] = past
+                notes["model_hold_latest_expiry"] = past
+            fix_run.save(update_fields=["engine_notes"])
+            if not lost:
+                assert committed_usd(fix_run) == 0
+            return httpx.Response(200, json={}, headers={"x-agentcc-cost": "0.01"})
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run).status_code == 200
+        fix_run.refresh_from_db()
+        assert fix_run.spent_usd == committed_usd(fix_run) == 0
+        assert not billed
+
+    def test_late_settlement_preserves_newer_hold(
+        self, api_client, source_run, gateway, billed
+    ):
+        from simulate.selectors.agent_fix import committed_usd
+        from simulate.services import agent_fix_models
+
+        fix_run = _armed(_fix_run(source_run, budget_usd=0.05))
+        # Defer the first gateway receipt until the next request is in flight.
+        with patch.object(agent_fix_models, "_meter") as deferred:
+            assert self._complete(api_client, fix_run).status_code == 200
+        fix_run.refresh_from_db()
+        notes = fix_run.engine_notes
+        [old] = notes["model_holds"]
+        past = (timezone.now() - timedelta(seconds=1)).isoformat()
+        notes["model_holds"][old]["expires_at"] = notes["model_hold_latest_expiry"] = (
+            past
+        )
+        fix_run.save(update_fields=["engine_notes"])
+
+        def reply(*args, **kwargs):
+            fix_run.refresh_from_db()
+            [new] = fix_run.engine_notes["model_holds"]
+            assert old != new
+            held = committed_usd(fix_run)
+            agent_fix_models._meter(*deferred.call_args.args)
+            fix_run.refresh_from_db()
+            assert new in fix_run.engine_notes["model_holds"]
+            assert 0 < committed_usd(fix_run) == held
+            return httpx.Response(200, json={})
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run).status_code == 200
+        assert committed_usd(fix_run) == 0
+        assert not billed
 
     def test_a_call_goes_out_on_the_platform_key_and_is_metered(
         self, api_client, source_run, gateway

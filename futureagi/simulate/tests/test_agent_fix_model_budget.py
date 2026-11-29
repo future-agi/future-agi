@@ -27,7 +27,22 @@ def test_quote_includes_text_bytes_framing_and_markup():
 def test_local_function_schemas_and_structured_replies_remain_part_of_the_quote():
     request = {
         "model": "engine",
-        "messages": [{"role": "tool", "tool_call_id": "sample", "content": "done"}],
+        "messages": [
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "Checking.",
+                "thinking_blocks": [{"type": "thinking", "thinking": "Checking."}],
+                "tool_calls": [
+                    {
+                        "id": "sample",
+                        "type": "function",
+                        "function": {"name": "sample", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "sample", "content": "done"},
+        ],
         "tools": [{"type": "function", "function": {"name": "sample"}}],
         "response_format": {"type": "json_object"},
         "max_tokens": 16,
