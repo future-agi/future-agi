@@ -793,6 +793,154 @@ class AddRowsFromFile(CreateAPIView):
     permission_classes = [IsAuthenticated]
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
+    @staticmethod
+    def _prepare_media(data, columns, dataset_id):
+        media_columns = [
+            col
+            for col in columns
+            if col.name in data.columns
+            and col.data_type
+            in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
+        ]
+        values = {}
+        if not media_columns:
+            return values
+
+        # Per-import validation budget. SSRF is still enforced downstream
+        # at actual GET time by _ssrf_safe_get inside upload_*_to_s3; the
+        # HEAD is only a pre-flight nicety, so we skip it after N calls or
+        # when the URL points at our own S3 (upload_*_to_s3 no-op-links).
+        _MAX_VALIDATIONS = 100
+        validations_used = [0]
+        budget_exhausted_logged = [False]
+
+        def _maybe_validate(url_value, file_type):
+            if DatatypeConverter._is_own_s3_url(url_value):
+                return
+            if validations_used[0] >= _MAX_VALIDATIONS:
+                if not budget_exhausted_logged[0]:
+                    logger.warning(
+                        "add_rows_validation_budget_exhausted",
+                        budget=_MAX_VALIDATIONS,
+                        dataset_id=str(dataset_id),
+                    )
+                    budget_exhausted_logged[0] = True
+                return
+            # Count the attempt BEFORE the call so a slow external host
+            # can't blow the budget by returning errors — otherwise the
+            # counter never advances and every row pays the full timeout.
+            validations_used[0] += 1
+            validate_file_url(url_value, file_type)
+
+        for index, row in data.iterrows():
+            for column in media_columns:
+                value = row[column.name]
+                if column.data_type == DataTypeChoices.IMAGE.value and value:
+                    try:
+                        _maybe_validate(str(value), "image")
+
+                        # Generate a unique image key using dataset_id
+                        image_key = f"images/{dataset_id}/{uuid.uuid4()}"
+                        # Upload to S3 and get URL
+                        image_url = upload_image_to_s3(
+                            str(value), os.getenv("S3_FOR_DATA"), image_key
+                        )
+                        cell_value = image_url
+                    except Exception as e:
+                        logger.error(f"Error uploading image: {str(e)}")
+                        cell_value = None
+
+                elif column.data_type == DataTypeChoices.AUDIO.value and value:
+                    try:
+                        _maybe_validate(str(value), "audio")
+
+                        audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
+                        audio_url = upload_audio_to_s3(
+                            str(value), os.getenv("S3_FOR_DATA"), audio_key
+                        )
+                        cell_value = audio_url
+                    except Exception as e:
+                        logger.exception(f"Error in uploading audio to s3: {str(e)}")
+                        cell_value = None
+
+                else:
+                    cell_value = str(value)
+
+                values[index, column.pk] = cell_value
+        return values
+
+    @staticmethod
+    @transaction.atomic
+    def _write_import(dataset, data, columns, new_columns, media_values):
+        batch_size = 1000
+        for column in new_columns:
+            column.save(force_insert=True)
+            dataset.column_order.append(str(column.pk))
+            dataset.column_config[str(column.pk)] = {
+                "is_visible": True,
+                "is_frozen": None,
+            }
+            row_ids = (
+                Row.objects.filter(dataset=dataset)
+                .order_by()
+                .values_list("pk", flat=True)
+            )
+            batch = []
+            for row_id in row_ids.iterator(chunk_size=batch_size):
+                batch.append(
+                    Cell(
+                        dataset_id=dataset.pk,
+                        column_id=column.pk,
+                        row_id=row_id,
+                        value="",
+                    )
+                )
+                if len(batch) == batch_size:
+                    Cell.objects.bulk_create(batch)
+                    batch.clear()
+            if batch:
+                Cell.objects.bulk_create(batch)
+        if new_columns:
+            dataset.save()
+
+        last_order = (
+            Row.all_objects.filter(dataset=dataset)
+            .order_by("-order")
+            .values_list("order", flat=True)
+            .first()
+        )
+        next_order = 0 if last_order is None else last_order + 1
+        # Limit the number of live ORM instances even for very wide datasets.
+        for start in range(0, len(data), batch_size):
+            frame = data.iloc[start : start + batch_size]
+            rows = [
+                Row(dataset_id=dataset.pk, order=next_order + index)
+                for index in frame.index
+            ]
+            Row.objects.bulk_create(rows)
+            cells = []
+            for new_row, (index, record) in zip(rows, frame.iterrows(), strict=True):
+                for column in columns:
+                    key = (index, column.pk)
+                    value = (
+                        media_values[key]
+                        if key in media_values
+                        else str(record.get(column.name))
+                    )
+                    cells.append(
+                        Cell(
+                            dataset_id=dataset.pk,
+                            column_id=column.pk,
+                            row_id=new_row.pk,
+                            value=value,
+                        )
+                    )
+                    if len(cells) == batch_size:
+                        Cell.objects.bulk_create(cells)
+                        cells.clear()
+            if cells:
+                Cell.objects.bulk_create(cells)
+
     @validated_request(
         request_serializer=AddRowsFromFileRequestSerializer,
         responses={
@@ -856,170 +1004,34 @@ class AddRowsFromFile(CreateAPIView):
 
             data = data.reset_index(drop=True)
 
-            column_order = dataset.column_order
-            column_config = dataset.column_config
-            added = False
-            # Process Columns, Rows, and Cells
-            for column_name in data.columns:
-                # Determine the data type dynamically
-                data_type = determine_data_type(data[column_name])
-                try:
-                    column = Column.objects.get(
-                        name=column_name,
-                        dataset=dataset,
-                    )
-
-                except Column.DoesNotExist:
-                    added = True
-                    column = Column.objects.create(
-                        id=uuid.uuid4(),
-                        name=column_name,
-                        data_type=data_type,
-                        source=SourceChoices.OTHERS.value,
-                        dataset=dataset,
-                    )
-
-                    column_order.append(str(column.id))
-
-                    column_config[str(column.id)] = {
-                        "is_visible": True,
-                        "is_frozen": None,
-                    }
-
-                    rows = Row.objects.filter(dataset=dataset, deleted=False)
-
-                    batch_size = 1000
-                    batch = []
-
-                    for row in rows:
-                        batch.append(
-                            Cell(
-                                id=uuid.uuid4(),
-                                dataset=dataset,
-                                column=column,
-                                row=row,
-                                value="",
-                            )
-                        )
-
-                        if len(batch) >= batch_size:
-                            with transaction.atomic():
-                                Cell.objects.bulk_create(batch)
-                            batch = []
-
-                    if batch:
-                        with transaction.atomic():
-                            Cell.objects.bulk_create(batch)
-
-                if added:
-                    dataset.column_order = column_order
-                    dataset.column_config = column_config
-                    dataset.save()
-
-            # Get all columns for this dataset
-            columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
-                source__in=[
-                    SourceChoices.EXPERIMENT.value,
-                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                ]
-            )
-
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-order").first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
-
-            # Per-import validation budget. SSRF is still enforced downstream
-            # at actual GET time by _ssrf_safe_get inside upload_*_to_s3; the
-            # HEAD is only a pre-flight nicety, so we skip it after N calls or
-            # when the URL points at our own S3 (upload_*_to_s3 no-op-links).
-            _MAX_VALIDATIONS = 100
-            validations_used = [0]
-            budget_exhausted_logged = [False]
-
-            def _maybe_validate(url_value, file_type):
-                if DatatypeConverter._is_own_s3_url(url_value):
-                    return
-                if validations_used[0] >= _MAX_VALIDATIONS:
-                    if not budget_exhausted_logged[0]:
-                        logger.warning(
-                            "add_rows_validation_budget_exhausted",
-                            budget=_MAX_VALIDATIONS,
-                            dataset_id=str(dataset_id),
-                        )
-                        budget_exhausted_logged[0] = True
-                    return
-                # Count the attempt BEFORE the call so a slow external host
-                # can't blow the budget by returning errors — otherwise the
-                # counter never advances and every row pays the full timeout.
-                validations_used[0] += 1
-                validate_file_url(url_value, file_type)
-
-            for index, row in data.iterrows():
-                new_row = Row.objects.create(
-                    id=str(uuid.uuid4()), dataset=dataset, order=max_order + 1 + index
+            existing = list(Column.objects.filter(dataset=dataset, deleted=False))
+            existing_names = set()
+            for column in existing:
+                if column.name in existing_names and column.name in data.columns:
+                    raise Column.MultipleObjectsReturned(column.name)
+                existing_names.add(column.name)
+            new_columns = [
+                Column(
+                    dataset=dataset,
+                    name=name,
+                    data_type=determine_data_type(data[name]),
+                    source=SourceChoices.OTHERS.value,
                 )
-
-                for column in columns:
-                    try:
-                        value = row[column.name]
-                    except KeyError:
-                        value = None
-
-                    if column.data_type == DataTypeChoices.IMAGE.value and value:
-                        try:
-                            _maybe_validate(str(value), "image")
-
-                            # Generate a unique image key using dataset_id
-                            image_key = f"images/{dataset_id}/{uuid.uuid4()}"
-                            # Upload to S3 and get URL
-                            image_url = upload_image_to_s3(
-                                str(value), os.getenv("S3_FOR_DATA"), image_key
-                            )
-                            cell_value = image_url
-                        except Exception as e:
-                            logger.error(f"Error uploading image: {str(e)}")
-                            cell_value = None
-
-                    elif column.data_type == DataTypeChoices.AUDIO.value and value:
-                        try:
-                            _maybe_validate(str(value), "audio")
-
-                            audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
-                            audio_url = upload_audio_to_s3(
-                                str(value), os.getenv("S3_FOR_DATA"), audio_key
-                            )
-                            cell_value = audio_url
-                        except Exception as e:
-                            logger.exception(
-                                f"Error in uploading audio to s3: {str(e)}"
-                            )
-                            cell_value = None
-
-                    else:
-                        cell_value = str(value)
-
-                    Cell.objects.create(
-                        id=uuid.uuid4(),
-                        dataset=dataset,
-                        column=column,
-                        row=new_row,
-                        value=cell_value,
-                    )
-
-            # insert_embeddings_task.delay(
-            #     dataset_id=dataset_id,
-            #     column_ids=[
-            #         column.id
-            #         for column in columns
-            #         if column.data_type
-            #         in [DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value]
-            #     ],
-            # )
+                for name in data.columns
+                if name not in existing_names
+            ]
+            # Match the order of a fresh Column queryset after adding columns.
+            excluded = {
+                SourceChoices.EXPERIMENT.value,
+                SourceChoices.EXPERIMENT_EVALUATION.value,
+                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+            }
+            columns = [
+                *reversed(new_columns),
+                *(col for col in existing if col.source not in excluded),
+            ]
+            media_values = self._prepare_media(data, columns, dataset_id)
+            self._write_import(dataset, data, columns, new_columns, media_values)
 
             return self._gm.success_response(
                 f"{data.shape[0]} Row(s) added successfully"
