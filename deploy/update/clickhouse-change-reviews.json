@@ -538,8 +538,8 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/refresh.py",
-      "before_sha256": "b3e308ea2f7f222e4fc93c4a6bf6993e0afb11eff9edf97b0c5b08db6225c512",
-      "after_sha256": "223c473756882d3261f0a40aa2873ab17264200edcb2c913985fc23224621d0a",
+      "before_sha256": "223c473756882d3261f0a40aa2873ab17264200edcb2c913985fc23224621d0a",
+      "after_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -564,8 +564,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "Both delete forms target all ten live stores, never raw telemetry. Lightweight DELETE synchronously masks only grace-aged, closed, unreachable attempt IDs (at most 100 by default) before marking collection. Heavy scrub synchronously removes unregistered rows no newer than a generation high-water frozen under the project lock. Empty probes avoid needless mutations; repetitive scrub reaps late excluded writes. New writers are refused while an organization/project erasure is pending or a metric/version erasure for the project is running. Span fold-only quarters from the prior head are re-folded only after retirement evidence covers them. No down mutation; stop GC and use governed recovery if an incorrect deletion occurred.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "RefreshWriter.begin's erasure fence now reads writer_fences(org): an outstanding erasure request, or a completed one certified as never installed, blocks a new writer for the same organization/project scope exactly as before; the metric/version branch still fences only while running. No ClickHouse statement in this file is added, removed or edited, and no table, mutation or setting changes. Rollback is a code revert; no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/4722#discussion_r4730308624",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
