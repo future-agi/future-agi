@@ -415,7 +415,7 @@ def test_elapsed_http_timeout_exhaustion_is_ungraded(
     )
     read_timeouts, send_overheads = [], []
 
-    class LoadedRunnerClient(managed.original_client):
+    class LoadedRunnerClient(httpx.AsyncClient):
         async def send(self, *args, **kwargs):
             send_overheads.append(send_overhead)
             managed.clock += send_overhead
