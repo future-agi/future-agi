@@ -102,7 +102,7 @@ def _run_r2(template, organization_id=None, dataset_org=None):
     runner.eval_class = get_eval_class("CustomCodeEval")
     if dataset_org is not None:
         runner.dataset = SimpleNamespace(organization_id=dataset_org, workspace_id=None)
-    instance, _ = runner._create_eval_instance(config={})
+    instance = runner._create_eval_instance(config={})
     instance.run(output="a", expected="a")
 
 
