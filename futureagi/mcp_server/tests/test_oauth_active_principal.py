@@ -1,5 +1,6 @@
-"""MCP OAuth tokens stop working when their user or membership is no longer
-active, and client registration is limited and attributed."""
+"""MCP OAuth tokens cannot be used or refreshed once their user or membership
+is no longer active, /revoke still deletes them, and client registration is
+limited and attributed."""
 
 import time
 
@@ -7,11 +8,13 @@ import httpx
 import pytest
 from asgiref.sync import async_to_sync
 from django.core.cache import cache
+from django.db import OperationalError
+from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
-from mcp_server import oauth_registration_limit
+from mcp_server import oauth_provider, oauth_registration_limit
 from mcp_server.oauth_provider import (
     ACCESS_PREFIX,
     CLIENT_META_PREFIX,
@@ -31,6 +34,13 @@ def _clear_cache():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    # The account check recycles stale connections; inside a test transaction
+    # that would close the test's own connection.
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
+
+
 @pytest.fixture
 def provider():
     return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
@@ -41,12 +51,25 @@ def _deactivate_user(user):
     user.save(update_fields=["is_active"])
 
 
-def _revoke_membership(user):
+def _reactivate_user(user):
+    user.is_active = True
+    user.save(update_fields=["is_active"])
+
+
+def _set_membership_active(user, active):
     membership = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=user.organization
     )
-    membership.is_active = False
+    membership.is_active = active
     membership.save(update_fields=["is_active"])
+
+
+def _revoke_membership(user):
+    _set_membership_active(user, False)
+
+
+def _restore_membership(user):
+    _set_membership_active(user, True)
 
 
 def _signed_token(user):
@@ -91,46 +114,153 @@ CLIENT = OAuthClientInformationFull(
 
 
 @pytest.mark.django_db
-class TestAccessTokensFollowTheAccount:
+class TestTokensFollowTheAccount:
     @pytest.mark.parametrize("make_token", [_signed_token, _cached_token])
     def test_active_user_and_membership_load(self, provider, user, make_token):
         loaded = async_to_sync(provider.load_access_token)(make_token(user))
         assert loaded is not None
         assert loaded.user_id == str(user.id)
 
-    @pytest.mark.parametrize("make_token", [_signed_token, _cached_token])
     @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
-    def test_inactive_user_or_membership_is_refused(
-        self, provider, user, make_token, change
+    def test_requests_with_an_inactive_user_or_membership_are_refused(
+        self, user, workspace, change
     ):
-        token = make_token(user)
-        change(user)
-        assert async_to_sync(provider.load_access_token)(token) is None
-
-    def test_refresh_token_is_refused_once_the_user_is_inactive(self, provider, user):
-        token = _cached_refresh(user)
-        assert async_to_sync(provider.load_refresh_token)(CLIENT, token) is not None
-
-        _deactivate_user(user)
-
-        assert async_to_sync(provider.load_refresh_token)(CLIENT, token) is None
-
-    def test_refresh_token_is_refused_once_the_membership_is_revoked(
-        self, provider, user
-    ):
-        token = _cached_refresh(user)
-        _revoke_membership(user)
-        assert async_to_sync(provider.load_refresh_token)(CLIENT, token) is None
-
-    def test_request_authentication_refuses_an_inactive_user(self, user, workspace):
         from mcp_server.mcp_app import _authenticate_via_oauth
 
         token = _signed_token(user)
         assert _authenticate_via_oauth(token) is not None
 
-        _deactivate_user(user)
+        change(user)
 
         assert _authenticate_via_oauth(token) is None
+
+    def test_active_user_and_membership_can_refresh(self, provider, user):
+        token = _cached_refresh(user)
+        refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
+
+        issued = async_to_sync(provider.exchange_refresh_token)(
+            CLIENT, refresh, ["evaluations"]
+        )
+
+        assert issued.refresh_token != token
+
+    @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
+    def test_inactive_user_or_membership_cannot_refresh(self, provider, user, change):
+        token = _cached_refresh(user)
+        change(user)
+        refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
+
+        with pytest.raises(TokenError) as refused:
+            async_to_sync(provider.exchange_refresh_token)(
+                CLIENT, refresh, ["evaluations"]
+            )
+
+        assert refused.value.error == "invalid_grant"
+        # Nothing was minted, and the refused token was not rotated.
+        assert cache.get(f"{REFRESH_PREFIX}{token}") is not None
+
+
+@pytest.mark.django_db
+class TestRevokeWhileTheAccountIsInactive:
+    """/revoke loads a token with load_access_token, then load_refresh_token,
+    and deletes whatever loads. The calls below follow that order."""
+
+    @pytest.mark.parametrize(
+        "change, undo",
+        [
+            (_deactivate_user, _reactivate_user),
+            (_revoke_membership, _restore_membership),
+        ],
+    )
+    def test_revoked_refresh_token_stays_revoked_after_reactivation(
+        self, provider, user, change, undo
+    ):
+        token = _cached_refresh(user)
+        change(user)
+
+        assert async_to_sync(provider.load_access_token)(token) is None
+        loaded = async_to_sync(provider.load_refresh_token)(CLIENT, token)
+        assert loaded is not None
+        async_to_sync(provider.revoke_token)(loaded)
+        assert cache.get(f"{REFRESH_PREFIX}{token}") is None
+
+        undo(user)
+
+        assert async_to_sync(provider.load_refresh_token)(CLIENT, token) is None
+
+    @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
+    def test_access_token_of_an_inactive_account_is_deleted(
+        self, provider, user, change
+    ):
+        token = _cached_token(user)
+        change(user)
+
+        loaded = async_to_sync(provider.load_access_token)(token)
+        assert loaded is not None
+        async_to_sync(provider.revoke_token)(loaded)
+
+        assert cache.get(f"{ACCESS_PREFIX}{token}") is None
+
+
+def _synthetic_refresh():
+    refresh = FutureAGIRefreshToken(
+        token="refresh-9",
+        client_id="client-1",
+        scopes=["evaluations"],
+        user_id="user-1",
+        organization_id="org-1",
+    )
+    cache.set(f"{REFRESH_PREFIX}{refresh.token}", refresh.model_dump(mode="json"), 600)
+    return refresh
+
+
+class TestAccountCheckConnections:
+    def test_connections_are_recycled_around_the_check(self, provider, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            oauth_provider, "close_old_connections", lambda: calls.append("close")
+        )
+
+        def check(user_id, organization_id):
+            calls.append("check")
+            return True
+
+        monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+
+        async_to_sync(provider.exchange_refresh_token)(
+            CLIENT, _synthetic_refresh(), ["evaluations"]
+        )
+
+        assert calls == ["close", "check", "close"]
+
+    def test_a_database_error_is_an_oauth_error_and_keeps_the_token(
+        self, provider, monkeypatch
+    ):
+        calls = []
+        monkeypatch.setattr(
+            oauth_provider, "close_old_connections", lambda: calls.append("close")
+        )
+
+        def check(user_id, organization_id):
+            calls.append("check")
+            raise OperationalError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        refresh = _synthetic_refresh()
+
+        with capture_logs() as logs, pytest.raises(TokenError) as refused:
+            async_to_sync(provider.exchange_refresh_token)(
+                CLIENT, refresh, ["evaluations"]
+            )
+
+        assert refused.value.error == "invalid_request"
+        assert calls == ["close", "check", "close"]
+        assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None
+        assert [
+            (e["event"], e["log_level"])
+            for e in logs
+            if e["event"] == "oauth_refresh_principal_check_unavailable"
+        ] == [("oauth_refresh_principal_check_unavailable", "error")]
 
 
 class TestClientOwner:

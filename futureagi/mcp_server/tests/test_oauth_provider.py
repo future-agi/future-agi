@@ -57,6 +57,7 @@ def _principals_active(monkeypatch):
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
     )
+    monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ from contextvars import ContextVar
 import structlog
 from asgiref.sync import sync_to_async
 from django.core.cache import cache
+from django.db import DatabaseError, InterfaceError, close_old_connections
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -49,7 +50,7 @@ registration_source: ContextVar[str | None] = ContextVar(
 
 def _principal_is_active(user_id, organization_id) -> bool:
     """Whether a token's user is still active and still a member of the
-    token's organization. Tokens outlive both, so every load checks."""
+    token's organization. Tokens outlive both, so a refresh checks."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
@@ -63,6 +64,17 @@ def _principal_is_active(user_id, organization_id) -> bool:
     if user is None or not user.is_active or organization is None:
         return False
     return user.get_membership_level(organization) is not None
+
+
+def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
+    """Run the account check with the connection handling Django's request
+    cycle would give it. The OAuth app is served outside that cycle, so
+    without this a connection the database has dropped is reused and fails."""
+    close_old_connections()
+    try:
+        return _principal_is_active(user_id, organization_id)
+    finally:
+        close_old_connections()
 
 
 def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
@@ -379,19 +391,9 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
-        access = await self._load_access_token(token)
-        if access is None:
-            return None
-        if not await sync_to_async(_principal_is_active)(
-            access.user_id, access.organization_id
-        ):
-            logger.warning(
-                "oauth_access_token_principal_inactive", user_id=access.user_id
-            )
-            return None
-        return access
-
-    async def _load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        # No account check here: /revoke loads tokens through this method, and a
+        # token that loads is a token it can delete. Requests to /mcp check the
+        # account in mcp_app._authenticate_via_oauth.
         # Try cache first
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
@@ -446,11 +448,8 @@ class FutureAGIOAuthProvider:
             return None
         if rt.client_id != client.client_id:
             return None
-        if not await sync_to_async(_principal_is_active)(
-            rt.user_id, rt.organization_id
-        ):
-            logger.warning("oauth_refresh_token_principal_inactive", user_id=rt.user_id)
-            return None
+        # The account is checked in exchange_refresh_token, not here, so that
+        # /revoke can still load and delete the token of an inactive account.
         return rt
 
     async def exchange_refresh_token(
@@ -460,6 +459,31 @@ class FutureAGIOAuthProvider:
         scopes: list[str],
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
+
+        # Check the account before the old token is deleted, so a refusal or a
+        # database outage leaves it in place.
+        try:
+            active = await sync_to_async(_principal_is_active_on_fresh_connection)(
+                refresh_token.user_id, refresh_token.organization_id
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_refresh_principal_check_unavailable",
+                user_id=refresh_token.user_id,
+                error_type=type(e).__name__,
+            )
+            raise TokenError(
+                error="invalid_request",
+                error_description="the account could not be checked; try again",
+            ) from e
+        if not active:
+            logger.warning(
+                "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
 
         # Delete old refresh token
         await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{refresh_token.token}")
