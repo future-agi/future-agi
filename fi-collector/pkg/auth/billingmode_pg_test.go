@@ -8,7 +8,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 )
 
-func TestColdBillingModeWaitsForPostgres(t *testing.T) {
+func TestPostgresColdBillingModeWaitsForAuthoritativeResult(t *testing.T) {
 	pool := routingDatabase(t)
 	// The authoritative result arrives after the old 200 ms lookup deadline.
 	_, err := pool.Exec(context.Background(), `CREATE VIEW usage_organizationsubscription AS
