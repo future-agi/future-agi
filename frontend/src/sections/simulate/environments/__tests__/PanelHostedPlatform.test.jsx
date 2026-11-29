@@ -127,6 +127,16 @@ describe("PanelHostedPlatform", () => {
     expect(screen.getByText("Inbound Calls")).toBeInTheDocument();
   });
 
+  it.each(["vapi", "retell"])("%s locks Phone to calls from the platform to the agent", (platform) => {
+    render(<PanelHostedPlatform platformByType={{ voice: platform }} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Phone" }));
+    const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
+    expect(inbound).toBeChecked();
+    expect(inbound).toBeDisabled();
+    expect(screen.getByText(/The platform calls your agent's number/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Agent speaks first" })).toBeEnabled();
+  });
+
   it("selects Others → System prompt instead of ID/key, phone-only contact, gated on the prompt", () => {
     render(<PanelHostedPlatform />);
     fireEvent.click(screen.getByText("Others"));

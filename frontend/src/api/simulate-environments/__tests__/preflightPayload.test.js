@@ -318,9 +318,10 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it("Vapi in phone mode keeps the toggle's direction (only Others is locked)", () => {
+  it.each(["vapi", "retell"])("%s phone drafts cannot request an agent-originated call", (provider) => {
     const { payload } = draftToPreflightPayload(
       platformDraft({
+        provider,
         contact: {
           mode: "phone",
           countryCode: "+1",
@@ -331,8 +332,11 @@ describe("draftToPreflightPayload — platform", () => {
         callDirection: "outbound",
       }),
     );
-    expect(payload.agent.config.inbound).toBe(false);
-    expect(payload.agent.call_direction).toBe("outbound");
+    expect(payload.agent).toMatchObject({
+      connector: provider,
+      call_direction: "inbound",
+      config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+    });
   });
 
   it("skips a provider outside the connector enum", () => {

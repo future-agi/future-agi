@@ -176,9 +176,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
     ...(agentType === AGENT_TYPES.VOICE
       ? (() => {
           const contactMode = isOther ? "phone" : simMode;
-          const inbound = isOther || livekitPhone || inboundCalls;
+          const inbound = phoneRequired || inboundCalls;
           return {
-            // Others and LiveKit on Phone are always inbound; their toggle is locked on.
             callDirection: inbound ? "inbound" : "outbound",
             contact: {
               mode: contactMode,
@@ -369,7 +368,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
               inboundCalls={inboundCalls} onInboundCalls={set("inboundCalls")}
               agentSpeaksFirst={agentSpeaksFirst} onAgentSpeaksFirst={set("agentSpeaksFirst")}
               phoneOnly={isOther}
-              inboundOnly={isLiveKit}
+              inboundOnly={phoneRequired}
             />
           )}
           <Field
