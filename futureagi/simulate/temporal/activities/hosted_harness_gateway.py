@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.db import DatabaseError
 from django.utils import timezone
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.types.hosted_harness_gateway import (
@@ -20,6 +21,7 @@ async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
+    from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _launch() -> str:
@@ -31,8 +33,32 @@ async def launch_hosted_harness_job(
         )
         return str(attempt.id)
 
-    attempt_id = await _run_db(_launch)
+    try:
+        attempt_id = await _run_db(_launch)
+    except HostedHarnessError as exc:
+        # A refusal no retry can change (a missing repository or ref, an unreadable
+        # source) ends the launch now, and its cause reaches the job instead of a
+        # generic launch failure.
+        raise ApplicationError(
+            exc.message,
+            {
+                "code": exc.code,
+                "message": exc.message,
+                "domain": "infrastructure"
+                if exc.retryable
+                else _refusal_domain(exc.code),
+            },
+            type=exc.code,
+            non_retryable=not exc.retryable,
+        ) from exc
     return HostedHarnessLaunchOutput(attempt_id=attempt_id)
+
+
+def _refusal_domain(code: str) -> str:
+    """Whose to fix: the agent's source, or the platform's setup."""
+    if code.startswith(("github_", "archive_", "source_")):
+        return "agent"
+    return "infrastructure"
 
 
 @activity.defn(name="record_hosted_harness_launch_failure")
@@ -71,10 +97,14 @@ async def record_hosted_harness_launch_failure(
         job.state = HostedHarnessJob.State.FAILED
         job.current_stage = "failed"
         job.failure = {
-            "domain": "infrastructure",
+            "domain": input.domain or "infrastructure",
             "stage": "acquiring_source",
-            "code": "hosted_launch_failed",
-            "message": "The hosted run could not launch after its bounded retries; no call was attempted.",
+            "code": input.code or "hosted_launch_failed",
+            "message": (
+                f"The hosted run could not launch: {input.message}"
+                if input.message
+                else "The hosted run could not launch after its bounded retries; no call was attempted."
+            ),
         }
         job.terminal_at = timezone.now()
         with transaction.atomic():

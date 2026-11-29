@@ -29,6 +29,10 @@ class HostedHarnessLaunchOutput:
 @dataclass(frozen=True)
 class HostedHarnessLaunchFailureInput:
     job_id: str
+    # The launch's own failure, when it named one; empty keeps the generic message.
+    code: str = ""
+    message: str = ""
+    domain: str = ""
 
 
 @dataclass(frozen=True)
