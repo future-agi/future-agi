@@ -32,6 +32,19 @@ def test_plurality_is_not_majority(votes):
     assert _majority_value(votes) is None
 
 
+def test_unsortable_mixed_selection_is_excluded_from_majority():
+    assert _majority_value([["pass", 1], ["pass"]]) is None
+
+
+def test_non_mapping_eval_config_uses_declared_template_choices():
+    config = SimpleNamespace(
+        config=["stale"],
+        eval_template=SimpleNamespace(choices=["acceptable"], multi_choice=False),
+    )
+    settings = {"options": [{"label": "acceptable"}]}
+    assert helpers._matching_label_scale(settings, "deterministic", config)
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -0.1, 80, True])
 def test_percentage_requires_finite_unit_interval(value):
     assert _normalize_eval_output({"output_float": value}, "percentage") is None
