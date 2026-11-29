@@ -69,6 +69,39 @@ func TestSecurityHeadersFromFileAndEnv(t *testing.T) {
 	if !cfg.Server.SecurityHeaders.On() {
 		t.Error("AGENTCC_SECURITY_HEADERS_ENABLED=true did not override the file")
 	}
+
+	// A zero max-age in the file turns Strict-Transport-Security off, as a
+	// bare 0, a quoted "0" or 0s, rather than stopping startup.
+	for _, value := range []string{"0", `"0"`, "0s"} {
+		t.Run("hsts_max_age="+value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			body := "server:\n  security_headers:\n    hsts_max_age: " + value + "\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.Server.SecurityHeaders.HSTSMaxAge; got != 0 {
+				t.Errorf("hsts_max_age = %s, want 0", got)
+			}
+		})
+	}
+
+	// Any other bare number is refused with the fix, not read as seconds.
+	t.Run("hsts_max_age=3600", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "server:\n  security_headers:\n    hsts_max_age: 3600\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(path)
+		want := "hsts_max_age 3600 is a bare number; use a duration like 31536000s or 8760h"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load = %v, want an error containing %q", err, want)
+		}
+	})
 }
 
 // A switch that is not true or false fails startup rather than being ignored.

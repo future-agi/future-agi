@@ -378,8 +378,10 @@ type ServerConfig struct {
 type SecurityHeadersConfig struct {
 	// Enabled is nil for on, so a config file that predates it gets them.
 	Enabled *bool `yaml:"enabled" json:"enabled,omitempty"`
-	// HSTSMaxAge is the Strict-Transport-Security max-age; one year by
-	// default, 0 to send no Strict-Transport-Security.
+	// HSTSMaxAge is the Strict-Transport-Security max-age, a duration such
+	// as 8760h; one year by default, 0s to send no Strict-Transport-Security.
+	// In the config file a bare 0 also means 0s; any other bare number is
+	// refused, since a duration needs its unit.
 	HSTSMaxAge time.Duration `yaml:"hsts_max_age" json:"hsts_max_age"`
 	// HSTSIncludeSubdomains adds includeSubDomains. Turn it on only once
 	// every subdomain of the gateway's host serves HTTPS.
@@ -1259,7 +1261,59 @@ func loadFromFile(cfg *Config, path string) error {
 	warnUnreadKeys(data)
 	// Expand ${VAR} and $VAR references from environment variables.
 	expanded := os.ExpandEnv(string(data))
-	return yaml.Unmarshal([]byte(expanded), cfg)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		// An empty or comment-only file sets nothing.
+		return nil
+	}
+	if err := bareZeroHSTSMaxAge(&doc); err != nil {
+		return err
+	}
+	return doc.Decode(cfg)
+}
+
+// bareZeroHSTSMaxAge reads server.security_headers.hsts_max_age: 0 as "0s".
+// The decoder takes a duration only as a string such as 8760h, but 0 is the
+// documented way to send no Strict-Transport-Security, and refusing it would
+// stop the gateway at startup. Any other bare number is refused with the
+// fix, since it is unclear whether it meant seconds or something else.
+func bareZeroHSTSMaxAge(doc *yaml.Node) error {
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	n := doc.Content[0]
+	for _, key := range []string{"server", "security_headers", "hsts_max_age"} {
+		n = mappingValue(n, key)
+		if n == nil {
+			return nil
+		}
+	}
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" {
+		return nil
+	}
+	var v int64
+	if err := n.Decode(&v); err != nil || v != 0 {
+		return fmt.Errorf("line %d: server.security_headers.hsts_max_age %s is a bare number; use a duration like 31536000s or 8760h, or 0s to send no Strict-Transport-Security", n.Line, n.Value)
+	}
+	n.Value, n.Tag = "0s", "!!str"
+	return nil
+}
+
+// mappingValue returns the value under key in a YAML mapping, or nil when n
+// is not a mapping or has no such key.
+func mappingValue(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // warnUnreadKeys logs the keys in a config file that no field reads, which

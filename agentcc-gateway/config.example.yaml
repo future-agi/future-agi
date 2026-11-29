@@ -42,7 +42,8 @@ server:
   # Content-Security-Policy default-src 'none' on every response, plus
   # Strict-Transport-Security on requests that arrived over HTTPS (the TLS
   # listener, or X-Forwarded-Proto: https from the proxy in front).
-  # hsts_max_age 0 sends no Strict-Transport-Security. Set
+  # hsts_max_age is a duration with a unit (8760h, 31536000s); 0s sends no
+  # Strict-Transport-Security (a bare 0 works too, other bare numbers fail). Set
   # hsts_include_subdomains only once every subdomain serves HTTPS;
   # hsts_preload needs it and a max-age of at least a year.
   # Env: AGENTCC_SECURITY_HEADERS_ENABLED, AGENTCC_HSTS_MAX_AGE,
