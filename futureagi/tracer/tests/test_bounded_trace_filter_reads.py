@@ -1264,17 +1264,30 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     assert config_manager.filter.call_count == 0
     assert not builder.supports_filter_root_time_discovery()
 
-    # Candidate discovery uses the complete latest/live relation with the
-    # endpoint's already-resolved project config set. There is no relation
-    # population LIMIT; only the semantic version collapse and ordered root
-    # page limit remain.
+    # Candidate discovery uses the latest/live relation with the endpoint's
+    # already-resolved project config set, bounded by the seed's own root
+    # slice: spans of that slice only, and evals written since seven days
+    # before it (no upper bound - evals arrive after their root). There is no
+    # relation population LIMIT; only the semantic version collapse and
+    # ordered root page limit remain.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in seed_sql
     assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in seed_sql
     assert "ORDER BY eval_scan._version DESC" in seed_sql
     assert "LIMIT 1 BY eval_scan.id" in seed_sql
     assert "latest_eval.is_deleted = 0" in seed_sql
     assert "sp.project_id = %(project_id)s" in seed_sql
-    assert "eval_scan.created_at >=" not in seed_sql
+    assert (
+        "AND eval_scan.created_at >= "
+        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) - INTERVAL 7 DAY"
+    ) in seed_sql
+    assert (
+        "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND sp.start_time < fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s)"
+    ) in seed_sql
+    assert seed_params["has_eval_root_start_us_2"] == seed_params[
+        "filter_slice_start_us"
+    ]
+    assert seed_params["has_eval_root_end_us_3"] == seed_params["filter_slice_end_us"]
     assert "candidate_trace_ids" not in seed_sql
     assert "ORDER BY start_time DESC, trace_id DESC" in seed_sql
     assert "LIMIT 1 BY trace_id" in seed_sql
@@ -1289,6 +1302,8 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     # classifier repeats the same project-safe relation for publication.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in match_sql
     assert "toString(eval_scan.trace_id) IN %(candidate_trace_ids)s" in match_sql
+    assert "AND sp.trace_id IN %(candidate_trace_ids)s" in match_sql
+    assert "has_eval_root_start_us" not in match_sql
     assert "LIMIT 1 BY eval_scan.id" in match_sql
     assert "latest_eval.is_deleted = 0" in match_sql
     assert match_params["project_eval_cfg_1"] == (config_id,)
