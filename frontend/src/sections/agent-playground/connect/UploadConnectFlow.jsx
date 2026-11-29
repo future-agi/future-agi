@@ -1,3 +1,4 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -127,10 +128,12 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "archive");
   const checkSource = () => ({
     kind: "upload",
     folderName: folder?.name || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
     envValues: shownEnvValues(credentials, envNames),
@@ -142,6 +145,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
         source,
         folderName: folder?.name || "",
         entry: chosenEntry,
+        scannedEntry,
         envNames,
         name: defaultName(manual ? null : picked, folder),
       });

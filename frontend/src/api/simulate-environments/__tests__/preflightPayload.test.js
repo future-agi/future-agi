@@ -357,12 +357,24 @@ describe("draftToPreflightPayload — platform", () => {
   });
 });
 
+describe("code build entry selection", () => {
+  it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
+    "refuses an unverified manual entry on a $kind source",
+    (source) => {
+      const result = draftToPreflightPayload({ ...source, entry: "billing.py" });
+      expect(result.payload).toBeUndefined();
+      expect(result.skipped).toMatch(/single agent/i);
+    },
+  );
+});
+
 describe("draftToPreflightPayload — upload", () => {
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
+      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
     });
     expect(skipped).toBeUndefined();
@@ -385,6 +397,7 @@ describe("draftToPreflightPayload — upload", () => {
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
+      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
       secret_refs: secretRefs,
     });

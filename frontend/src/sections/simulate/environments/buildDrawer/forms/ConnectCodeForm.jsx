@@ -1,3 +1,4 @@
+import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -15,6 +16,7 @@ import TextLink from "./shared/TextLink";
 
 const draftFor = (kind, picked, form) => {
   const shared = {
+    scannedEntry: picked.scannedEntry ?? null,
     displayName: form.name.trim(),
     envValues: shownEnvValues(
       { values: form.values, extra: form.extra },
@@ -107,6 +109,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     );
   }
 
+  const selectionError = codeSelectionError({ entry: picked.entry, scannedEntry: picked.scannedEntry ?? null });
   const set = (field) => (value) => {
     setForm((f) => ({
       ...f,
@@ -121,8 +124,8 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       build={build}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
-      canRun={!!form.name.trim()}
-      blockedReason="Name the agent, then preflight checks it and its values."
+      canRun={!selectionError && !!form.name.trim()}
+      blockedReason={selectionError || "Name the agent, then preflight checks it and its values."}
       onRun={() => build.runPreflight(draftFor(kind, picked, form))}
       onBusyChange={onBusyChange}
     >
