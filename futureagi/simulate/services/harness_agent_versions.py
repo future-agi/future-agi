@@ -47,6 +47,7 @@ from simulate.services.voice_binding import (
     Source,
     logical,
     scope_matches,
+    scope_workspace,
 )
 from simulate.services.voice_binding_writer import plan_write, writer_source
 from tfc.routers import primary_required
@@ -785,7 +786,13 @@ def _voice_parent(definition, parent, connector) -> tuple[Source, str] | None:
         return None
     try:
         source = (
-            writer_source(definition, parent.pk, workspace=definition.workspace)
+            writer_source(
+                definition,
+                parent.pk,
+                workspace=scope_workspace(
+                    definition.workspace, definition.organization_id
+                ),
+            )
             if parent is not None
             else Source(definition, None, None)
         )
@@ -795,11 +802,12 @@ def _voice_parent(definition, parent, connector) -> tuple[Source, str] | None:
         ) from error
     if not connector:
         # Agents-page manual and credential changes may have no runtime payload.
-        label = source.snapshot.get("provider") or ""
-        if logical(label) not in STORAGE and source.row is not None:
+        # A provider outside voice storage (say "others") keeps today's path even
+        # with a provider row; the row type names the writer only when neither
+        # the version nor the agent names a provider.
+        label = source.snapshot.get("provider") or definition.provider or ""
+        if not label and source.row is not None:
             label = source.row.provider_type
-        if not label:
-            label = definition.provider or ""
     return (source, label) if logical(label) in STORAGE else None
 
 
@@ -1067,7 +1075,9 @@ def create_agent_version(
                 "agent_parent_invalid", "Invalid agent scope", status_code=422
             )
         if parent is not None and not scope_matches(
-            parent, organization.pk, definition.workspace
+            parent,
+            organization.pk,
+            scope_workspace(definition.workspace, organization.pk),
         ):
             raise HostedHarnessError(
                 "agent_parent_invalid", "Invalid version scope", status_code=422

@@ -345,6 +345,14 @@ def plan_write(
     explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
     bound_move = moved_provider and proven and has_secrets
+    # The destination a save of unstamped history keeps. A LiveKit row dispatches
+    # by its own agent name, which may differ from a stale snapshot's.
+    kept_targets = {source.assistant}
+    if lk:
+        kept_targets.add(_value(source.snapshot.get("livekit_agent_name")))
+        if row is not None and row.provider_type == "livekit":
+            kept_targets.add(row.agent_name or "")
+    kept_targets.discard("")
     if provider not in STORAGE and not bound_move and not reentry_enforced():
         return _unbound_plan(
             plan, source, data, authored, key=key, label=provider_label, copy=copying
@@ -392,7 +400,7 @@ def plan_write(
         and not reentry_enforced()
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
-        and not (new_target and source.assistant and source.assistant != new_target)
+        and not (new_target and kept_targets and new_target not in kept_targets)
         # A row stored for another provider (say a LiveKit row under a Vapi
         # snapshot and definition) is not a same-destination save: rewriting it
         # would drop its secret and server.
@@ -450,6 +458,15 @@ def plan_write(
         # took the parent's own key). It is never stamped.
         own_pk = source.version.pk if source.version is not None else None
         own = row if row and own_pk and row.agent_version_id == own_pk else None
+        if (
+            own is None
+            and not copying
+            and row is not None
+            and not row.agent_version_id
+            and row.agent_definition_id == source.agent.pk
+        ):
+            # An edit adopted the agent's row from before versions, as before.
+            own = row
         masked = bool((key and is_masked(key)) or (secret and is_masked(secret)))
         base = own if (not copying or masked or keep_unstamped) else None
         if (
@@ -483,14 +500,36 @@ def plan_write(
             or parts.fragment
         ):
             refuse(Reason.AMBIGUOUS)
+    if legacy_compat and lk and base is not None:
+        # As before bindings: a blank or omitted server, dispatch name or config
+        # keeps the stored row's, and a different server needs the key and
+        # secret typed again; it then saves as a new version.
+        sent_server = server
+        server = sent_server or base.server_url
+        name = name or base.agent_name
+        if (
+            (base.api_key or base.api_secret)
+            and sent_server
+            and base.server_url
+            and sent_server != base.server_url
+        ):
+            plan.successor = _destination_change(
+                source,
+                copying=copying,
+                fresh=fresh,
+                message=SERVER_URL_CHANGE_NEEDS_SECRETS,
+            )
     raw_key = _secret(key, base)
     raw_secret = _secret(secret, base, secret=True) if lk else ""
     # Readers refuse a half pair; Save keeps it (as today) unless re-entry is enforced.
     if lk and bool(raw_key) != bool(raw_secret) and reentry_enforced():
         refuse(Reason.KEY)
+    sent_config = "livekit_config_json" in authored and not (
+        legacy_compat and data.livekit_config_json is None
+    )
     config = (
         data.livekit_config_json
-        if "livekit_config_json" in authored
+        if sent_config
         else (base.config_json if base else {})
     )
     concurrency = (
@@ -525,6 +564,7 @@ def plan_write(
             and (
                 (source.version and row.agent_version_id == source.version.pk)
                 or (proven and not row.agent_version_id)
+                or (legacy_compat and base is row)
             )
         ):
             plan.reuse = row
@@ -538,7 +578,11 @@ def plan_write(
         if plan.row_values and base is not None and not lk:
             if "assistant_id" not in authored:
                 plan.row_values["assistant_id"] = base.assistant_id
-        if not data.provider_was_provided and "assistant_id" not in authored:
+        if (
+            not data.provider_was_provided
+            and "assistant_id" not in authored
+            and plan.successor is None
+        ):
             # As before bindings: a save that sends neither leaves both alone.
             plan.identity_fields = {}
             return plan

@@ -243,23 +243,27 @@ class AgentDefinition(BaseModel):
         organization_id=None,
         workspace=_UNSET_WORKSPACE,
     ):
-        """Create a version only after an explicit organization/workspace re-fetch.
+        """Create a version of this definition, re-fetched under its lock.
 
-        The caller already holds this definition; the request's workspace filter
-        must not hide it (a job or another workspace may create the version).
+        The request's workspace filter must not hide it (a job or another
+        workspace may create the version). A caller that passes an organization
+        or workspace gets the version only inside that scope; one that passes
+        neither already holds this definition, as before.
         """
         from simulate.models.agent_version import AgentVersion
         from simulate.services.voice_binding import workspace_scope_q
 
-        organization_id = organization_id or self.organization_id
-        workspace = self.workspace if workspace is _UNSET_WORKSPACE else workspace
-        definition = (
+        definitions = (
             AgentDefinition.no_workspace_objects.using("default")
             .select_for_update(of=("self",))
-            .filter(pk=self.pk, organization_id=organization_id)
-            .filter(workspace_scope_q(workspace, organization_id))
-            .first()
+            .filter(pk=self.pk)
         )
+        if organization_id is not None:
+            definitions = definitions.filter(organization_id=organization_id)
+        if workspace is not _UNSET_WORKSPACE:
+            scope_org = organization_id or self.organization_id
+            definitions = definitions.filter(workspace_scope_q(workspace, scope_org))
+        definition = definitions.first()
         if definition is None:
             raise AgentDefinition.DoesNotExist
         if version_number is None:

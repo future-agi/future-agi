@@ -1087,6 +1087,27 @@ def test_change_without_runtime_refuses_an_unproven_parent(
     assert parent.credentials.get_api_key() == "old-example"
 
 
+def test_non_voice_provider_row_keeps_agents_page_change_compatibility(
+    auth_client, agent, settings
+):
+    """A legacy row must not route a non-voice provider through voice binding."""
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
+    agent.provider = "others"
+    agent.assistant_id = "legacy-target"
+    agent.save(update_fields=["agent_type", "provider", "assistant_id"])
+    parent = agent.create_version("Initial prompt", "Initial version", status="active")
+    ProviderCredentials.objects.create(agent_version=parent, provider_type="vapi")
+
+    response = _change(auth_client, agent, kind="manual", prompt="New prompt.")
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    child = AgentVersion.objects.get(pk=response.json()["version"]["id"])
+    assert child.id != parent.id
+    assert child.description == "New prompt."
+    assert child.credentials.provider_type == "vapi"
+
+
 @pytest.mark.parametrize(
     "provider, alias",
     [

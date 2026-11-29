@@ -252,6 +252,20 @@ def scope_matches(instance, organization_id, workspace):
     )
 
 
+def scope_workspace(workspace, organization_id):
+    """The workspace an agent saved before workspaces is read in: its
+    organization's default one, which ``scope_matches`` accepts for it."""
+    if workspace is not None:
+        return workspace
+    from accounts.models import Workspace
+
+    return (
+        Workspace.no_workspace_objects.using("default")
+        .filter(organization_id=organization_id, is_default=True)
+        .first()
+    )
+
+
 def check_mask(value, plaintext, *, generic=False):
     return bool(plaintext) and (
         value == mask_key(plaintext) or (generic and value == "********")

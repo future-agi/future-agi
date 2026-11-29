@@ -365,6 +365,7 @@ def provider_sync(
         resolve_voice_binding,
         revision,
         scope_matches,
+        scope_workspace,
     )
     from simulate.services.voice_binding_writer import reentry_enforced, writer_source
 
@@ -381,7 +382,10 @@ def provider_sync(
             "Only an agent connected from GitHub, Vapi or Retell can be synced",
             status_code=422,
         )
-    org_id, workspace = definition.organization_id, definition.workspace
+    org_id = definition.organization_id
+    # An agent saved before workspaces is read in its organization's default
+    # workspace, as the request-scoped managers read it.
+    workspace = scope_workspace(definition.workspace, org_id)
     before = resolve_voice_binding(
         organization_id=org_id,
         workspace=workspace,
@@ -398,8 +402,8 @@ def provider_sync(
         Reason.AMBIGUOUS,
         Reason.KEY,
     }:
-        # An agent saved before workspaces has no workspace to scope a binding
-        # read by; it is synced as before too.
+        # An organization with no default workspace has no scope to read an
+        # agent saved before workspaces by; it is synced as before too.
         legacy = legacy and workspace is None and before.reason == Reason.OWNER
     if not isinstance(before, Bound) and not legacy:
         raise HostedHarnessError(

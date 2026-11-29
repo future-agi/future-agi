@@ -818,6 +818,45 @@ def test_provider_sync_rechecks_before_recording_remote_results(
     assert not AgentVersionSetup.objects.filter(agent_version=version).exists()
 
 
+@pytest.mark.parametrize("enforced", [True, False])
+def test_provider_sync_accepts_null_workspace_in_default_scope(
+    auth_client, agent, version, settings, monkeypatch, enforced
+):
+    """Version Sync keeps the explicit organization scope for legacy null rows."""
+    from simulate.services import provider_profile
+    from simulate.services.agent_versions import provider_sync
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    AgentDefinition.objects.filter(pk=agent.pk).update(workspace=None)
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(workspace=None)
+    agent.refresh_from_db()
+    version.refresh_from_db()
+    fresh(auth_client, agent)
+    version.refresh_from_db()
+
+    calls = []
+
+    def read(provider, *, assistant_id, api_key, modality):
+        calls.append((provider, assistant_id, api_key))
+        return {}
+
+    monkeypatch.setattr(provider_profile, "read_profile", read)
+    monkeypatch.setattr(provider_profile, "profile_digest", lambda profile: "same")
+    monkeypatch.setattr(
+        provider_profile, "profile_document", lambda *args, **kwargs: {}
+    )
+
+    synced = provider_sync(
+        agent,
+        version,
+        {"provider": "vapi", "assistant_id": "assistant-a", "profile_digest": "same"},
+    )
+
+    assert synced.pk == version.pk
+    assert calls == [("vapi", "assistant-a", "first-example-value")]
+    assert agent.versions.count() == 1
+
+
 def test_existing_unstamped_key_survives_save_and_version_sync(
     auth_client, agent, version, settings, monkeypatch
 ):
@@ -1112,3 +1151,202 @@ def test_patch_key_rotation_keeps_the_livekit_dispatch_target(
         "dispatch-not-display-name",
         "Dispatch test",
     )
+
+
+def stale_livekit(agent, version):
+    """A LiveKit row whose version was snapshotted before the row was written, as
+    the classic create did: the snapshot names no server or dispatch name."""
+    AgentDefinition.objects.filter(pk=agent.pk).update(provider="livekit")
+    agent.refresh_from_db()
+    version.configuration_snapshot.update(
+        provider="livekit", livekit_url="", livekit_agent_name=""
+    )
+    version.save(update_fields=["configuration_snapshot"])
+    return ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="livekit",
+        server_url="wss://room.example",
+        agent_name="dispatch",
+        api_key="initial-example-key",
+        api_secret="initial-example-secret",
+        config_json={"room": "lobby"},
+        max_concurrency=7,
+    )
+
+
+def assert_livekit_row(row, key, *, server="wss://room.example"):
+    row.refresh_from_db()
+    assert (row.server_url, row.agent_name) == (server, "dispatch")
+    assert (row.config_json, row.max_concurrency) == ({"room": "lobby"}, 7)
+    assert (row.get_api_key(), row.get_api_secret()) == (key, "initial-example-secret")
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"livekit_api_key": "rotated-example-key"},
+        {"livekit_api_key": "rotated-example-key", "livekit_max_concurrency": 7},
+        {
+            "provider": "livekit",
+            "livekit_url": "",
+            "livekit_agent_name": "",
+            "livekit_api_key": "rotated-example-key",
+            "livekit_api_secret": "********",
+        },
+    ],
+)
+def test_reentry_off_livekit_save_keeps_server_and_dispatch_name(
+    auth_client, agent, version, settings, method, values
+):
+    from simulate.services.voice_binding import Reason, Refused
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+    # Not proven: the save takes the path kept from before bindings.
+    assert resolve(agent, expected_provider="livekit") == Refused(Reason.AMBIGUOUS)
+    url = (
+        f"/simulate/agent-definitions/{agent.pk}/edit/"
+        if method == "put"
+        else OPERATIONS.format(agent.pk)
+    )
+
+    response = getattr(auth_client, method)(url, values, format="json")
+
+    assert response.status_code == 200, response.content
+    assert agent.versions.count() == 1
+    assert ProviderCredentials.objects.filter(agent_version=version).count() == 1
+    assert_livekit_row(row, "rotated-example-key")
+    version.refresh_from_db()
+    assert MARKER not in version.configuration_snapshot
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_reentry_off_livekit_full_form_save_resends_its_own_dispatch_name(
+    auth_client, agent, version, settings, method
+):
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+    url = (
+        f"/simulate/agent-definitions/{agent.pk}/edit/"
+        if method == "put"
+        else OPERATIONS.format(agent.pk)
+    )
+
+    # What the agent form sends for a LiveKit agent it displays unchanged.
+    response = getattr(auth_client, method)(
+        url,
+        {
+            "provider": "livekit",
+            "livekit_url": "wss://room.example",
+            "livekit_agent_name": "dispatch",
+            "livekit_api_key": mask_key("initial-example-key"),
+            "livekit_api_secret": "********",
+            "livekit_max_concurrency": 7,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert agent.versions.count() == 1
+    assert_livekit_row(row, "initial-example-key")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"livekit_url": "wss://different.example"},
+        {
+            "livekit_url": "wss://different.example",
+            "livekit_api_key": "typed-example-key",
+        },
+        {
+            "livekit_url": "wss://different.example",
+            "livekit_api_key": "initi...-key",
+            "livekit_api_secret": "********",
+        },
+    ],
+)
+def test_reentry_off_livekit_server_change_needs_both_secrets(
+    auth_client, agent, version, settings, values
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+    row_before = ProviderCredentials.objects.filter(pk=row.pk).values().get()
+    version_before = AgentVersion.objects.filter(pk=version.pk).values().get()
+
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.patch(OPERATIONS.format(agent.pk), values, format="json")
+
+    assert response.status_code == 400
+    assert response.json()["message"] == (
+        "Enter the API key and secret again to change the server URL."
+    )
+    assert_no_binding_writes(queries)
+    assert ProviderCredentials.objects.filter(pk=row.pk).values().get() == row_before
+    assert AgentVersion.objects.filter(pk=version.pk).values().get() == version_before
+    assert agent.versions.count() == 1
+
+
+def test_reentry_off_livekit_server_change_with_both_secrets_saves_a_version(
+    auth_client, agent, version, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+
+    response = auth_client.patch(
+        OPERATIONS.format(agent.pk),
+        {
+            "livekit_url": "wss://different.example",
+            "livekit_api_key": "moved-example-key",
+            "livekit_api_secret": "moved-example-secret",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    # The edited version and its row stay as they were.
+    assert_livekit_row(row, "initial-example-key")
+    child = agent.active_version
+    assert child.pk != version.pk
+    moved = ProviderCredentials.objects.get(agent_version=child)
+    assert moved.pk != row.pk
+    assert (moved.server_url, moved.agent_name) == (
+        "wss://different.example",
+        "dispatch",
+    )
+    assert (moved.get_api_key(), moved.get_api_secret()) == (
+        "moved-example-key",
+        "moved-example-secret",
+    )
+
+
+def test_reentry_off_livekit_version_copy_keeps_server_and_dispatch_name(
+    auth_client, agent, version, settings
+):
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+
+    response = create_version(
+        auth_client,
+        agent,
+        commit_message="Settings only",
+        livekit_api_key=mask_key("initial-example-key"),
+        livekit_api_secret="********",
+    )
+
+    assert response.status_code == 201, response.content
+    child = agent.active_version
+    assert child.pk != version.pk
+    copied = ProviderCredentials.objects.get(agent_version=child)
+    assert copied.pk != row.pk
+    assert (copied.server_url, copied.agent_name) == ("wss://room.example", "dispatch")
+    assert (copied.get_api_key(), copied.get_api_secret()) == (
+        "initial-example-key",
+        "initial-example-secret",
+    )
+    assert_livekit_row(row, "initial-example-key")
