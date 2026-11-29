@@ -1926,7 +1926,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["DJANGO_ADMIN_PATH"]
     default = "`admin/` on all deployment types (used only when admin is enabled)"
     setups = ["S", "D", "H"]
-    text = "Use an unused relative URL path such as `staff/tools/`, with a trailing slash and no leading slash. Segments may contain letters, digits, hyphens, underscores, periods, and tildes, but not `.` or `..` alone. Invalid values prevent startup even if admin is disabled. Helm: set it with `config.extraEnv`."
+    text = "Use an unused relative URL path such as `staff/tools/`, with a trailing slash and no leading slash. Its first segment cannot be an application prefix such as `api`, `accounts`, `docs`, or `static`. Segments may contain letters, digits, hyphens, underscores, periods, and tildes, but not `.` or `..` alone. Invalid values prevent startup even if admin is disabled. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]

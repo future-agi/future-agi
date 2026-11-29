@@ -71,13 +71,24 @@ def test_cors_exclusion_follows_the_admin_path():
     )
     assert result.returncode == 0, result.stderr
     pattern = result.stdout.splitlines()[-1]
+    assert not re.match(pattern, "/ops.staff")
     assert not re.match(pattern, "/ops.staff/login/")
     assert re.match(pattern, "/ops-staff/login/")
     assert re.match(pattern, "/admin/login/")
 
 
 @pytest.mark.parametrize(
-    "path", ["", "/", "/ops/", "ops", "https://example.invalid/", "../ops/"]
+    "path",
+    [
+        "",
+        "/",
+        "/ops/",
+        "ops",
+        "https://example.invalid/",
+        "../ops/",
+        "api/",
+        "telemetry/staff/",
+    ],
 )
 def test_invalid_admin_path_refuses_to_load(monkeypatch, path):
     result = load_admin_settings(monkeypatch, "US", DJANGO_ADMIN_PATH=path)

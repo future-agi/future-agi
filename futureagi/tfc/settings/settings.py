@@ -825,18 +825,47 @@ DJANGO_ADMIN_ENABLED = _django_admin_enabled()
 DJANGO_ADMIN_PATH = os.getenv("DJANGO_ADMIN_PATH", "admin/")
 # Require literal URL segments, not Django path converters, encoded separators,
 # or dot segments that browsers and proxies may normalize differently.
-if not re.fullmatch(r"(?:[a-zA-Z0-9._~-]+/)+", DJANGO_ADMIN_PATH) or any(
-    part in (".", "..") for part in DJANGO_ADMIN_PATH.split("/")
+_admin_path_parts = DJANGO_ADMIN_PATH.split("/")
+_reserved_admin_prefixes = {
+    "__debug__",
+    "accounts",
+    "agent-playground",
+    "agentcc",
+    "ai-tools",
+    "api",
+    "call-websocket",
+    "docs",
+    "falcon-ai",
+    "health",
+    "integrations",
+    "mcp",
+    "model-hub",
+    "saml2_auth",
+    "sdk",
+    "simulate",
+    "static",
+    "swagger",
+    "telemetry",
+    "tracer",
+    "usage",
+    "v1",
+}
+if (
+    not re.fullmatch(r"(?:[a-zA-Z0-9._~-]+/)+", DJANGO_ADMIN_PATH)
+    or any(part in (".", "..") for part in _admin_path_parts)
+    or _admin_path_parts[0] in _reserved_admin_prefixes
 ):
     raise ImproperlyConfigured(
         "DJANGO_ADMIN_PATH must be a non-empty relative URL path of literal "
-        "segments, ending with '/' and without a leading '/' or dot segments"
+        "segments, ending with '/' and without a leading '/', dot segments, "
+        "or a reserved application prefix"
     )
 
 # Admin and documentation pages do not need CORS headers.
 _cors_excluded = ["docs/", "swagger", "__debug__/"]
 if DJANGO_ADMIN_ENABLED:
-    _cors_excluded.append(re.escape(DJANGO_ADMIN_PATH))
+    _admin_cors_prefix = re.escape(DJANGO_ADMIN_PATH.rstrip("/"))
+    _cors_excluded.append(rf"{_admin_cors_prefix}(?:/|$)")
 CORS_URLS_REGEX = rf"^/(?!{'|'.join(_cors_excluded)}).*$"
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the

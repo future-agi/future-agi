@@ -7,6 +7,8 @@
 
 x-production-backend-env: &production-backend-env
   ENV_TYPE: production
+  DJANGO_ADMIN_ENABLED: ${DJANGO_ADMIN_ENABLED:-}
+  DJANGO_ADMIN_PATH: ${DJANGO_ADMIN_PATH:-admin/}
   NO_STARTUP_DB_MUTATIONS: "true"
   FI_SKIP_CH25_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
