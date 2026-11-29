@@ -110,7 +110,8 @@ def safe_detail(message):
 
 OBSERVATION_TYPE = "skills-observation"
 # e2e/lib/skill-cohort-request.ts cohortObservationLine(): status, error code and elapsed time only.
-OBSERVATION = re.compile(r"^cohort status=\d{3} code=[a-z0-9_.\-]{1,64} elapsed_ms=\d{1,7}$")
+# ... and stepObservationLine(): a step name and its elapsed time only.
+OBSERVATION = re.compile(r"^(?:cohort status=\d{3} code=[a-z0-9_.\-]{1,64}|step [a-z0-9_.\-]{1,64}) elapsed_ms=\d{1,7}$")
 
 
 def observations(report):
