@@ -338,7 +338,21 @@ def scoped_trace_ids(
         project_id=str(project_id),
         score_date_scope=False,
     )
-    where, params = fb.translate(filters)
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    try:
+        where, params = fb.translate(filters)
+    except TrajectoryHydrationUnavailable as exc:
+        # A content filter this compiler cannot answer exactly in a compacted
+        # scope: unavailable (the caller reports it), never the unfiltered set.
+        logger.warning(
+            "ch_scoped_trace_ids_content_filter_unavailable",
+            error_code=exc.code,
+            project_id=project_id,
+        )
+        return None
     params = dict(params)
     params["_pid"] = str(project_id)
     params["_tids"] = ids
