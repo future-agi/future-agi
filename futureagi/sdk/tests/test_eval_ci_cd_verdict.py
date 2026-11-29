@@ -389,6 +389,117 @@ class TestVerdictInconclusive:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestVerdictContractNulls:
+    """Inconclusive and no-baseline verdicts send nulls. The response contract, the
+    serializer the OpenAPI spec is generated from, accepts each one."""
+
+    @staticmethod
+    def _matches_contract(payload):
+        from sdk.serializers.contracts import SDKCICDVerdictResponseSerializer
+
+        serializer = SDKCICDVerdictResponseSerializer(data=payload)
+        assert serializer.is_valid(), serializer.errors
+
+    def test_an_inconclusive_verdict_without_a_baseline_version(
+        self, sdk_client, project, user, score_template
+    ):
+        _make_run(project, "v2", _done(score_template, 0.9), user)
+
+        response = _post(
+            sdk_client,
+            project_name=project.name,
+            candidate_version="v2",
+            gates=[{"eval_template": SCORE_TEMPLATE, "max_drop": 5}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        payload = response.json()
+        result = payload["result"]
+        assert result["verdict"] == "inconclusive"
+        assert result["baseline"] is None
+        (gate,) = result["gates"]
+        assert gate["candidate"] == 90.0
+        assert [gate[field] for field in ("baseline", "delta", "min", "passed")] == [
+            None,
+            None,
+            None,
+            None,
+        ]
+        assert gate["reason"] == "baseline_required"
+        self._matches_contract(payload)
+
+    def test_a_gate_whose_candidate_has_no_result(
+        self, sdk_client, project, user, score_template, pass_fail_template
+    ):
+        _make_run(project, "v1", _done(pass_fail_template, True), user)
+        _make_run(project, "v2", _done(score_template, 0.9), user)
+
+        response = _post(
+            sdk_client,
+            project_name=project.name,
+            candidate_version="v2",
+            gates=[{"eval_template": PASS_FAIL_TEMPLATE, "min": 50}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        payload = response.json()
+        (gate,) = payload["result"]["gates"]
+        assert [
+            gate[field]
+            for field in ("candidate", "baseline", "delta", "max_drop", "passed")
+        ] == [None, None, None, None, None]
+        assert gate["min"] == 50
+        self._matches_contract(payload)
+
+    def test_a_decided_verdict_with_a_baseline_still_matches(
+        self, sdk_client, project, user, score_template
+    ):
+        _make_run(project, "v1", _done(score_template, 0.9), user)
+        _make_run(project, "v2", _done(score_template, 0.8), user)
+
+        response = _post(
+            sdk_client,
+            project_name=project.name,
+            candidate_version="v2",
+            baseline_version="v1",
+            gates=[{"eval_template": SCORE_TEMPLATE, "max_drop": 5}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        payload = response.json()
+        assert payload["result"]["verdict"] == "fail"
+        assert payload["result"]["baseline"]["version"] == "v1"
+        self._matches_contract(payload)
+
+    def test_the_contract_refuses_a_null_reason(self):
+        from sdk.serializers.contracts import SDKCICDVerdictResponseSerializer
+
+        gate = {
+            "eval_template": SCORE_TEMPLATE,
+            "candidate": None,
+            "baseline": None,
+            "delta": None,
+            "min": None,
+            "max_drop": None,
+            "passed": None,
+            "reason": None,
+        }
+        payload = {
+            "status": True,
+            "result": {
+                "message": "Verdict computed.",
+                "status": "completed",
+                "verdict": "inconclusive",
+                "baseline": None,
+                "gates": [gate],
+            },
+        }
+        serializer = SDKCICDVerdictResponseSerializer(data=payload)
+        assert not serializer.is_valid()
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestVerdictProcessing:
     def test_processing_and_polling_creates_nothing(
         self, sdk_client, project, user, score_template

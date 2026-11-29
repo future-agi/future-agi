@@ -24131,11 +24131,7 @@ export interface SDKCICDVerdictRequestApi {
    * @maxLength 255
    */
   candidate_version: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  baseline_version?: string;
+  baseline_version?: string | null;
   gates: SDKCICDVerdictGateApi[];
 }
 
@@ -24180,12 +24176,12 @@ export const SDKCICDVerdictGateResultApiReason = {
 export interface SDKCICDVerdictGateResultApi {
   /** @minLength 1 */
   eval_template: string;
-  candidate: number;
-  baseline: number;
-  delta: number;
-  min: number;
-  max_drop: number;
-  passed: boolean;
+  candidate: number | null;
+  baseline: number | null;
+  delta: number | null;
+  min: number | null;
+  max_drop: number | null;
+  passed: boolean | null;
   reason: SDKCICDVerdictGateResultApiReason;
 }
 
@@ -24195,7 +24191,7 @@ export interface SDKCICDVerdictResultApi {
   status: SDKCICDVerdictResultApiStatus;
   verdict?: SDKCICDVerdictResultApiVerdict;
   candidate?: SDKCICDVerdictVersionApi;
-  baseline?: SDKCICDVerdictVersionApi;
+  baseline?: SDKCICDVerdictVersionApi | null;
   gates?: SDKCICDVerdictGateResultApi[];
 }
 

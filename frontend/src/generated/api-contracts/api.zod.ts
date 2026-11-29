@@ -54282,7 +54282,7 @@ export const sdkApiV1EvaluatePipelineVerdictCreateBodyProjectNameMax = 255;
 
 export const sdkApiV1EvaluatePipelineVerdictCreateBodyCandidateVersionMax = 255;
 
-export const sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionMax = 255;
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionOneMax = 255;
 
 export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemEvalTemplateMax = 255;
 
@@ -54302,9 +54302,13 @@ export const SdkApiV1EvaluatePipelineVerdictCreateBody = zod.object({
     .min(1)
     .max(sdkApiV1EvaluatePipelineVerdictCreateBodyCandidateVersionMax),
   baseline_version: zod
-    .string()
-    .min(1)
-    .max(sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionMax)
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionOneMax),
+      zod.null(),
+    ])
     .optional(),
   gates: zod.array(
     zod.object({
@@ -54345,21 +54349,24 @@ export const SdkApiV1EvaluatePipelineVerdictCreateResponse = zod.object({
       })
       .optional(),
     baseline: zod
-      .object({
-        version: zod.string().min(1),
-        id: zod.string().uuid(),
-      })
+      .union([
+        zod.object({
+          version: zod.string().min(1),
+          id: zod.string().uuid(),
+        }),
+        zod.null(),
+      ])
       .optional(),
     gates: zod
       .array(
         zod.object({
           eval_template: zod.string().min(1),
-          candidate: zod.number(),
-          baseline: zod.number(),
-          delta: zod.number(),
-          min: zod.number(),
-          max_drop: zod.number(),
-          passed: zod.boolean(),
+          candidate: zod.union([zod.number(), zod.null()]),
+          baseline: zod.union([zod.number(), zod.null()]),
+          delta: zod.union([zod.number(), zod.null()]),
+          min: zod.union([zod.number(), zod.null()]),
+          max_drop: zod.union([zod.number(), zod.null()]),
+          passed: zod.union([zod.boolean(), zod.null()]),
           reason: zod.enum([
             "met",
             "below_min",
