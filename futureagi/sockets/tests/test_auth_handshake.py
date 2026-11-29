@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
-from tfc.middleware.jwt_auth import JWTAuthMiddleware, _AUTH_UNAVAILABLE
+from tfc.middleware.jwt_auth import _AUTH_UNAVAILABLE, JWTAuthMiddleware
 
 
 @pytest.mark.asyncio
