@@ -23,6 +23,7 @@ import uuid
 from .archive_inventory import verify_archive
 from .backup_proof import validate_backup_proof
 from .manifest import canonical_json
+from .processes import HELPER_STATES, ProcessError
 from .recovery import RecoveryError, RecoveryLedger
 from .standalone_backup import (BackupBinding, BackupPolicy, VOLUMES, CONFIG_FILES,
     _command, _directory, _files, _file_identity, _hash, _identity, _ID, _IMAGE, _json,
@@ -245,15 +246,19 @@ class _StorageHelpers:
             call.append('-i')
         call.append(cid)
         kwargs = dict(timeout=max(0, self.deadline - time.monotonic()))
-        if archive_fd is not None:
-            _need(archive_identity is not None, 'backup_inventory_mismatch')
-            result = runner.stream_from(call, archive_fd, max_bytes=self.policy.max_archive_bytes,
-                                        expected_identity=archive_identity, **kwargs)
-        elif output_fd is not None:
-            result = runner.stream_to(call, output_fd, max_bytes=max_output or self.policy.max_inventory_bytes,
-                                      reserve_bytes=self.policy.reserve_bytes, **kwargs)
-        else:
-            result = runner(call, capture_output=True, **kwargs)
+        try:
+            if archive_fd is not None:
+                _need(archive_identity is not None, 'backup_inventory_mismatch')
+                result = runner.stream_from(call, archive_fd, max_bytes=self.policy.max_archive_bytes,
+                                            expected_identity=archive_identity, **kwargs)
+            elif output_fd is not None:
+                result = runner.stream_to(call, output_fd, max_bytes=max_output or self.policy.max_inventory_bytes,
+                                          reserve_bytes=self.policy.reserve_bytes, **kwargs)
+            else:
+                result = runner(call, capture_output=True, **kwargs)
+        except ProcessError as exc:
+            self._start_failed(sequence, cid, exc)
+            raise
         exited = _json(self.installation, self.context, 'inspect', cid)[0]
         self.ledger._evidence('helper-%04d-exited.json' % sequence, exited)
         self.ledger._evidence('helper-%04d-diagnostics.json' % sequence, dict(
@@ -266,6 +271,31 @@ class _StorageHelpers:
         self.ledger.complete(op, {'id': cid, 'exit_code': result.returncode})
         self._retire(cid)
         return result
+
+    def _start_failed(self, sequence, cid, exc):
+        """Best-effort private evidence for a failed helper start; never a repair.
+
+        The start operation stays pending, so a later resume still refuses as
+        restore_child_ambiguous. Only a read-only inspection of this exact ID is
+        made, and it attaches a closed helper state (for example still running
+        after its local client was stopped) to the original error. Nothing here
+        may replace that error.
+        """
+        evidence = dict(reason=exc.reason_code.value, uncertain=exc.uncertain,
+                        returncode=exc.returncode, stderr_class=exc.stderr_class, helper=None)
+        try:
+            state = _json(self.installation, self.context, 'inspect', cid)[0]['State']
+            status = state.get('Status')
+            exc.helper_state = status if status in HELPER_STATES else 'unknown'
+            evidence['helper'] = dict(status=exc.helper_state, running=state.get('Running') is True,
+                                      exit_code=state.get('ExitCode') if type(state.get('ExitCode')) is int else None,
+                                      oom_killed=state.get('OOMKilled') is True)
+        except Exception:
+            exc.helper_state = 'unknown'
+        try:
+            self.ledger._evidence('helper-%04d-start-failed.json' % sequence, evidence)
+        except Exception:
+            pass
 
     def inspect(self, key):
         result = self.execute(key, 'inspect')

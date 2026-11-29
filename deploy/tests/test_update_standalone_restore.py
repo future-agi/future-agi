@@ -195,6 +195,49 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(any(c[0] == 'rm' for c in self.fixture.daemon.calls))
         self.assertEqual(self.ledger.snapshot['volumes'], {})
 
+    def test_failed_start_with_the_helper_still_alive_records_closed_state_and_keeps_refusing(self):
+        # An extract whose local client failed (for example EPIPE on its stdin)
+        # can leave the helper container running. Its start operation stays
+        # pending: a fresh process must refuse, never remove it or clear data.
+        from deploy.update.contracts import ReasonCode
+        from deploy.update.processes import ProcessError
+        row, helper = self.registered_helper()
+        row['State'].update(Running=True, Status='running', ExitCode=0, OOMKilled=False)
+        sequence = self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, stderr_class='unexpected_eof')
+        self.fixture.daemon.calls.clear()
+        helper._start_failed(sequence, row['Id'], error)
+        self.assertEqual(self.fixture.daemon.calls, [['inspect', row['Id']]])  # read-only, exact ID
+        self.assertEqual((error.reason_code, error.uncertain, error.helper_state),
+                         (ReasonCode.PROCESS_FAILED, True, 'running'))
+        evidence = json.loads((self.ledger.directory / ('helper-%04d-start-failed.json' % sequence)).read_bytes())
+        self.assertEqual(evidence, dict(reason='process_failed', uncertain=True, returncode=None,
+                                        stderr_class='unexpected_eof',
+                                        helper=dict(status='running', running=True, exit_code=0, oom_killed=False)))
+        reopened = RecoveryLedger.open(self.ledger.directory)
+        self.assertEqual(reopened.snapshot['pending']['kind'], 'extract')
+        replacement = REAL_HELPERS(self.fixture.install, json.loads(self.fixture.binding.raw), reopened,
+                                   policy=self.fixture.adapter.policy)
+        with self.assertRaisesRegex(restore.RestoreError, 'restore_child_ambiguous'):
+            replacement.retire_helpers()
+        self.assertIn(row['Id'], self.fixture.daemon.containers)
+        self.assertTrue(self.fixture.daemon.containers[row['Id']]['State']['Running'])
+        self.assertFalse(any(c[0] in ('rm', 'stop', 'start', 'kill') for c in self.fixture.daemon.calls))
+        self.assertEqual(reopened.snapshot['volumes'], {})
+
+    def test_failed_start_evidence_never_replaces_the_original_error(self):
+        from deploy.update.contracts import ReasonCode
+        from deploy.update.processes import ProcessError
+        row, helper = self.registered_helper()
+        sequence = self.ledger.begin('extract', identity={'id': row['Id'], 'key': 'app-data', 'purpose': 'extract'})
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=2, stderr_class='tar_error')
+        helper._start_failed(sequence, '0' * 64, error)  # the daemon no longer knows this ID
+        self.assertEqual((error.reason_code, error.returncode, error.stderr_class, error.helper_state),
+                         (ReasonCode.PROCESS_FAILED, 2, 'tar_error', 'unknown'))
+        evidence = json.loads((self.ledger.directory / ('helper-%04d-start-failed.json' % sequence)).read_bytes())
+        self.assertIsNone(evidence['helper'])
+        self.assertEqual(self.ledger.snapshot['pending']['kind'], 'extract')
+
     def test_v2_cold_hold_never_restarts_a_and_has_no_inventory_proof_cycle(self):
         f = self.fixture
         self.assertFalse(any(c['State']['Running'] for c in f.daemon.containers.values()))
