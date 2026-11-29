@@ -324,7 +324,7 @@ def test_the_long_text_lane_takes_the_bounded_schedule_once_its_slack_is_set():
     sql, params = subject.build_filter_candidate_seed_page(
         slice_start=slice_start, slice_end=END, limit=50
     )
-    cte = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    cte = sql.split("SELECT trace_id, start_time", 1)[0]
     assert "indexHint(arrayStringConcat(" in cte
     assert "filter_witness_start_us" in cte
     assert params["filter_witness_start"] == slice_start - timedelta(hours=1)

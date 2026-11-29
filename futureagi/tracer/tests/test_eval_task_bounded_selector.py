@@ -1326,7 +1326,7 @@ def test_small_limit_trace_task_proves_sparse_match_across_a_large_window(
             if prefilter_ids is not None:
                 rows = [{"trace_id": trace_id} for trace_id in prefilter_ids]
                 return QueryResult(rows, len(rows), "clickhouse", 1.0)
-            assert "id AS root_span_id" in query
+            assert "SELECT trace_id, start_time" in query
             assert "filter_before_start_us" not in params
             rows = sorted(
                 (

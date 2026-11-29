@@ -1062,7 +1062,7 @@ def test_the_numeric_lane_takes_the_bounded_schedule_once_its_slack_is_set():
     sql, params = builder.build_filter_candidate_seed_page(
         slice_start=slice_start, slice_end=end, limit=26
     )
-    cte, _ = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, _ = sql.split("SELECT trace_id, start_time", 1)
     assert "filter_witness_start_us" in cte
     assert "filter_witness_end_us" in cte
     assert params["filter_witness_start"] == slice_start - timedelta(hours=2)
