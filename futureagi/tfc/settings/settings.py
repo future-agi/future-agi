@@ -1651,6 +1651,15 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")

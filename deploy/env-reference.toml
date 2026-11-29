@@ -1150,6 +1150,18 @@ a Mixpanel token.
     text = "reCAPTCHA server key."
 
     [[part.section.row]]
+    keys = ["RECAPTCHA_MIN_SCORE"]
+    default = "`0.5`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_HOSTNAMES"]
+    default = "empty: not checked"
+    setups = ["S", "D", "H"]
+    text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
+
+    [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
     default = "empty: no Google sign-in"
     setups = ["S", "D", "H"]
