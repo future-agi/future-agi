@@ -1318,9 +1318,7 @@ class TestFirstObservation:
         api = APIClient()
         api.force_authenticate(user=user)
         body = _body(values=VALUES)
-        body["source"].update(
-            ref="main", commit_sha=HEAD_X, commit_sha_explicit=True
-        )
+        body["source"].update(ref="main", commit_sha=HEAD_X, commit_sha_explicit=True)
         environment = _job(_post(api, workspace, body))
         a1 = environment.agent_version
         assert _side(a1).source["commit_sha"] == HEAD_X
