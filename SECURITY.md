@@ -82,20 +82,8 @@ scan fails. A statement covers a finding only while its status is
 `not_affected` or `fixed` and its `review_by` date, at most 90 days ahead, has
 not passed.
 
-**Image patching targets:**
-
-- **Base images:** a moved base digest flagged by the weekly digest check is
-  updated within **7 days**. Every release rebuilds on current base digests and
-  the current lock file.
-- **Fixable Critical:** fixed in a patch release within **7 days**, or covered
-  by a reviewed statement.
-- **Fixable High:** fixed within **30 days**, or covered by a reviewed
-  statement.
-- **When the clock starts:** for findings in the first release that publishes
-  this report, at that release's tag; for later findings, when a release report
-  or the digest check first shows them on a shipped image.
-- **Statements expire:** each has a `review_by` date no more than **90 days**
-  after it is issued, covers nothing after that date, and is reviewed again.
+**Image patching targets:** to be published. Every release rebuilds on current
+base digests and the current lock file.
 
 ## Scope
 
