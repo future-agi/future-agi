@@ -265,7 +265,6 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
 
 def _status_q(status: str) -> Q:
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
-    # By id: a negated JSON lookup is NULL, not true, on a job that has no adaptation.
     awaiting = Q(
         Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
         payload__metadata__adaptation__mode="review",
@@ -278,6 +277,7 @@ def _status_q(status: str) -> Q:
         return Q(state__in=_TERMINAL_FAILED)
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
+    # CASE maps a missing JSON key to false before negation.
     return ~Q(state__in=known) & ~Q(Case(When(awaiting, then=True), default=False))
 
 

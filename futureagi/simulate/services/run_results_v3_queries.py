@@ -837,7 +837,8 @@ def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
         default=_call_outcome(*_eval_verdicts(LiveEvals())),
         output_field=CharField(),
     )
-    return calls.annotate(result_outcome=outcome)
+    scored: QuerySet = calls.annotate(result_outcome=outcome)
+    return scored
 
 
 def run_calls_queryset(
