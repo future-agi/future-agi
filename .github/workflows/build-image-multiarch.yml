@@ -304,6 +304,9 @@ jobs:
           OUT: ${{ runner.temp }}/image-scan
         run: |
           set -euo pipefail
+          if ! docker pull --quiet "$IMAGE" >/dev/null; then
+            echo "::warning::image pull failed; the scanner will try the registry directly"
+          fi
           python3 scripts/image_scan.py check \
             --ref "$IMAGE" --image "$IMAGE_NAME" --label "$LABEL" \
             --mode "$MODE" --statements-lock deploy/release-statements.lock \
