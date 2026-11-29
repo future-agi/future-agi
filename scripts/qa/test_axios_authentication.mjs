@@ -81,7 +81,9 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     "src/config-global": { HOST_API: "http://offline.invalid" },
     "src/api/contracts/api-surface": { apiPath: (path) => path },
     "src/api/contracts/openapi-contract-lazy": contracts,
-    "src/api/contracts/read-query-routes": { findReadQueryPostTemplate: () => null },
+    "src/api/contracts/read-query-routes": {
+      findReadQueryPostTemplate: () => null,
+    },
     "./Mixpanel": { resetUser },
     "./logger": { default: { debug() {}, warn() {} } },
   };
