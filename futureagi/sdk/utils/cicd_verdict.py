@@ -5,6 +5,7 @@ gate's eval template has results, and computing a verdict never create,
 update or enqueue anything, so a CI job may poll the verdict route freely.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db.models import Count, Q
@@ -113,18 +114,31 @@ def project_template_output_types(project, template_names):
         .values("eval_template__name", "eval_template__config")
         .distinct()
     )
-    output_types: dict[str, str | None] = {}
-    for row in rows:
-        config = row["eval_template__config"] or {}
-        output_type = config.get("output", "score")
-        name = row["eval_template__name"]
-        # Two templates may share a name (an org template and a system one).
-        # The name is gateable only when every template behind it is numeric.
-        if output_types.get(name) not in (None, output_type):
-            output_types[name] = None
-        else:
-            output_types[name] = output_type
-    return output_types
+    return merge_output_types(
+        (
+            row["eval_template__name"],
+            (row["eval_template__config"] or {}).get("output", "score"),
+        )
+        for row in rows
+    )
+
+
+def merge_output_types(
+    pairs: Iterable[tuple[str, str]],
+) -> dict[str, str | None]:
+    """``{name: output_type}`` from ``(name, output_type)`` pairs, in any order.
+
+    Two templates may share a name (an org template and a system one). A name
+    keeps an output type only when every template behind it has that type;
+    otherwise it maps to ``None``, which no gate accepts.
+    """
+    seen: dict[str, set[str]] = {}
+    for name, output_type in pairs:
+        seen.setdefault(name, set()).add(output_type)
+    return {
+        name: next(iter(types)) if len(types) == 1 else None
+        for name, types in seen.items()
+    }
 
 
 def run_sample_counts(runs, template_names):

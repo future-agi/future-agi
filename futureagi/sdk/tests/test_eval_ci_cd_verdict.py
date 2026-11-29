@@ -635,6 +635,28 @@ class TestVerdictValidation:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["code"] == "parse_error"
 
+    @pytest.mark.parametrize("huge", [10**400, -(10**400)])
+    @pytest.mark.parametrize("field", ["min", "max_drop"])
+    def test_a_huge_integer_is_a_400_not_a_500(self, sdk_client, seeded, field, huge):
+        errors = self._errors(
+            _post(
+                sdk_client,
+                project_name=seeded.name,
+                candidate_version="v2",
+                gates=[{"eval_template": SCORE_TEMPLATE, field: huge}],
+            )
+        )
+        assert any(key.startswith("gates.0") for key in errors), errors
+
+    def test_a_huge_integer_is_out_of_range_in_the_field(self):
+        from sdk.serializers.contracts import SDKCICDVerdictGateSerializer
+
+        serializer = SDKCICDVerdictGateSerializer(
+            data={"eval_template": SCORE_TEMPLATE, "min": 10**400}
+        )
+        assert not serializer.is_valid()
+        assert serializer.errors["min"] == ["Must be between 0 and 100."]
+
     def test_nan_float_is_rejected_by_the_field(self):
         from sdk.serializers.contracts import SDKCICDVerdictGateSerializer
 
@@ -864,3 +886,48 @@ class TestVerdictRateLimit:
         check.assert_called_once_with("org-verdict", "api")
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
         assert response["Retry-After"] == "30"
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMergeOutputTypes:
+    """A name backed by templates of different output types is never gateable,
+    whatever order the rows come back in."""
+
+    @pytest.mark.parametrize(
+        "pairs",
+        [
+            [("t", "score"), ("t", "choices"), ("t", "score")],
+            [("t", "choices"), ("t", "score"), ("t", "score")],
+            [("t", "score"), ("t", "score"), ("t", "choices")],
+            [("t", "score"), ("t", "choices"), ("t", "choices"), ("t", "score")],
+        ],
+    )
+    def test_a_mixed_name_maps_to_none_in_any_order(self, pairs):
+        from sdk.utils.cicd_verdict import merge_output_types
+
+        assert merge_output_types(pairs) == {"t": None}
+
+    def test_a_name_with_one_type_keeps_it(self):
+        from sdk.utils.cicd_verdict import merge_output_types
+
+        assert merge_output_types(
+            [("a", "score"), ("a", "score"), ("b", "Pass/Fail"), ("c", "choices")]
+        ) == {"a": "score", "b": "Pass/Fail", "c": "choices"}
+
+    def test_the_view_refuses_a_mixed_name(
+        self, sdk_client, project, user, score_template
+    ):
+        _make_run(project, "v2", _done(score_template, 0.9), user)
+        with patch(
+            "sdk.views.eval_ci_cd.project_template_output_types",
+            return_value={SCORE_TEMPLATE: None},
+        ):
+            response = _post(
+                sdk_client,
+                project_name=project.name,
+                candidate_version="v2",
+                gates=[{"eval_template": SCORE_TEMPLATE, "min": 1}],
+            )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json()["code"] == "eval_template_not_numeric"

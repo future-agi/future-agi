@@ -211,6 +211,10 @@ class StrictPercentField(serializers.FloatField):
     def to_internal_value(self, data):
         if isinstance(data, bool) or not isinstance(data, int | float):
             self.fail("invalid")
+        # Compare an integer before converting it: float() of a huge JSON
+        # integer raises OverflowError instead of failing validation.
+        if isinstance(data, int) and not 0 <= data <= 100:
+            self.fail("out_of_range")
         value = float(data)
         if math.isnan(value) or math.isinf(value):
             self.fail("invalid")
