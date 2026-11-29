@@ -62,6 +62,7 @@ def test_environment_tool_request(monkeypatch, name, arguments, method, path, bo
     if method == "POST":
         assert "Idempotency-Key" in tool.input_schema["required"]
     saved_test = registry.get("run_simulation")
+    assert saved_test is not None
     assert saved_test.request["path"] == "/simulate/run-tests/{run_test_id}/execute/"
 
     executor = DjangoAPIExecutor()
