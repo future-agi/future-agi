@@ -836,7 +836,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                                 ),
                             },
                             timeout_ms=activity_deadline.remaining_ms(),
-                            settings=_PROJECT_ACTIVITY_READ_SETTINGS,
+                            # Reuse the small result for this page and UTC date
+                            # window instead of re-merging its hourly trace sets.
+                            settings={
+                                **_PROJECT_ACTIVITY_READ_SETTINGS,
+                                "use_query_cache": 1,
+                                "query_cache_ttl": 30,
+                            },
                         )
                         for row in activity_result.data:
                             required_columns = {
