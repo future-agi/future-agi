@@ -207,9 +207,31 @@ def _map_child_covered(before, after, key):
         if map_key not in before or map_key not in after:
             continue
         before_kind, after_kind = before[map_key][-1], after[map_key][-1]
-        if before_kind == 'typed' and after_kind in ('any', 'none'):
+        if before_kind != 'typed' or after_kind not in ('any', 'none'):
+            continue
+        if after_kind == 'none':
+            return True  # the narrowing is reported at the map itself
+        # Opening the map is a pure widening only if every field the product now declares
+        # directly under it still accepts what the shipped map value accepted: a struct whose
+        # fields are typed differently is a replacement, not a widening.
+        value = before.get((*map_key, '{}'))
+        added = [k for k in after if len(k) == index + 1 and k[:index] == map_key and k not in before]
+        if value is None or all(_accepts_map_value(value, after[k]) for k in added):
             return True
     return False
+
+
+def _accepts_map_value(value, field):
+    """Whether a declared field accepts every value the shipped map value schema accepted."""
+    _, value_type, value_format, value_enum, value_nullable, _ = value
+    _, field_type, field_format, field_enum, field_nullable, _ = field
+    if field_type is not None and field_type != value_type:
+        return False
+    if field_format is not None and field_format != value_format:
+        return False
+    if field_enum is not None and (value_enum is None or not set(value_enum) <= set(field_enum)):
+        return False
+    return field_nullable or not value_nullable
 
 
 def breaking_skills_changes(shipped, product, exposed=None):

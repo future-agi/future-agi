@@ -500,6 +500,19 @@ class ContractTests(unittest.TestCase):
         with_x = contract({'type': 'object', 'properties': {'x': {'type': 'string'}}})
         self.assertEqual(breaking(with_x, contract({'type': 'object'})), [
             "POST /model-hub/skills/maps/: optional body input '{}.x' was removed or renamed"])
+        # Replacing a typed map by a struct is a widening only if the new fields accept the
+        # map value: an integer field where the map took strings is refused.
+        def struct(field):
+            schema = {'type': 'object', 'properties': {'x': field}}
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {}}
+
+        self.assertEqual(breaking(shipped, struct({'type': 'integer'})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        self.assertEqual(breaking(shipped, struct({'type': 'string'})), [])
+        self.assertEqual(breaking(shipped, struct({'type': 'string', 'enum': ['a']})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
         node = {'$ref': '#/definitions/Node'}
         recursive = contract(node)
         recursive['definitions']['Node'] = {'type': 'object', 'additionalProperties': node}
