@@ -147,9 +147,13 @@ class OrganizationSelectionView(APIView):
             # An already-open session never posts /accounts/token/ again.
             # Loading the org list is the request that session already makes,
             # so a pending invite is accepted here before the list is built.
+            # Only the person's own signed-in session accepts: an API key or
+            # another automated caller is not the user saying yes.
+            from accounts.authentication import is_browser_session
             from accounts.services.token_service import accept_pending_invites
 
-            accept_pending_invites(user)
+            if is_browser_session(request):
+                accept_pending_invites(user)
 
             # Get all active memberships (primary source of truth)
             memberships = OrganizationMembership.no_workspace_objects.filter(

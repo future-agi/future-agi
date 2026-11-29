@@ -1665,3 +1665,31 @@ def test_invite_after_a_cancelled_one_still_waits_for_accept(owner_client, org):
     pending.accept(invitee)
     membership.refresh_from_db()
     assert membership.is_active is True
+
+
+@pytest.mark.django_db
+def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_client, org):
+    """Reactivating is for removed members; an invitee joins by accepting."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "waiting@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+    _invite_user(owner_client, ["waiting@other.example"], Level.MEMBER)
+
+    resp = owner_client.post(
+        "/accounts/organization/members/reactivate/",
+        {"user_id": str(invitee.id)},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    membership = OrganizationMembership.all_objects.get(
+        user=invitee, organization=org, deleted=False
+    )
+    assert membership.is_active is False
+    assert (
+        OrganizationInvite.objects.get(
+            organization=org, target_email="waiting@other.example"
+        ).status
+        == InviteStatus.PENDING
+    )

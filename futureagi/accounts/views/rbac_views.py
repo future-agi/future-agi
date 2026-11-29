@@ -1101,6 +1101,21 @@ class MemberReactivateAPIView(APIView):
                 get_error_message("REACTIVATE_LEVEL_FORBIDDEN")
             )
 
+        # A membership still waiting on an invite becomes active only when the
+        # user accepts it.
+        target_email = (
+            User.objects.filter(id=user_id).values_list("email", flat=True).first()
+        )
+        if (
+            target_email
+            and OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_email,
+                status=InviteStatus.PENDING,
+            ).exists()
+        ):
+            return gm.bad_request(get_error_message("REACTIVATE_INVITE_PENDING"))
+
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
             # Re-activate org membership
