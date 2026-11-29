@@ -642,12 +642,13 @@ def _network_default() -> bool:
 
 @functools.lru_cache(maxsize=1)
 def _network_builtin_codes() -> frozenset:
-    """The shipped code of NETWORK_BUILTIN_EVALS."""
+    """The shipped code of NETWORK_BUILTIN_EVALS. load_yaml_evals logs and
+    skips a file it cannot read."""
     try:
         from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
         definitions = load_yaml_evals()
-    except Exception as e:
+    except (ImportError, OSError) as e:
         logger.warning("network_builtin_evals_unavailable", error=str(e))
         return frozenset()
     codes = set()
