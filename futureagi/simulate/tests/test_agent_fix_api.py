@@ -1807,13 +1807,7 @@ class TestUserApi:
 
     def test_a_candidates_patch_downloads(self, auth_client, source_run, storage):
         fix_run = _fix_run(source_run)
-        candidate = AgentFixCandidate.no_workspace_objects.create(
-            fix_run=fix_run,
-            attempt=3,
-            agent_version_id=fix_run.base_agent_version_id,
-            patch_object_key="agent-fix/candidate-3.patch",
-        )
-        storage.objects[candidate.patch_object_key] = PATCH
+        candidate = _candidate(fix_run, attempt=3)
 
         response = auth_client.get(
             f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
@@ -2018,6 +2012,32 @@ class TestUserApi:
                 format="json",
             )
         return response, calls
+
+    @pytest.mark.parametrize(
+        "legacy", [False, True], ids=["digest-mismatch", "unverifiable-legacy-key"]
+    )
+    def test_unverified_patch_is_not_downloaded_or_shipped(
+        self, auth_client, source_run, storage, github, legacy
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        if legacy:
+            candidate.patch_object_key = (
+                candidate.patch_object_key.rsplit("/", 1)[0] + "/candidate-1.patch"
+            )
+            candidate.save(update_fields=["patch_object_key"])
+        storage.objects[candidate.patch_object_key] = b""
+
+        download = auth_client.get(
+            f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+        )
+        shipped, calls = self._ship(auth_client, fix_run, candidate, [])
+
+        for response in (download, shipped):
+            assert (response.status_code, response.json()["error"]) == (
+                409,
+                "fix_patch_unverified",
+            )
+        assert calls == []
 
     def test_a_github_winner_ships_as_one_pull_request(
         self, auth_client, source_run, github

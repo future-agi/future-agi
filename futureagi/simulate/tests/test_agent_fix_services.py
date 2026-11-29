@@ -1,5 +1,6 @@
 """Fix my agent: starting a fix, the engine's calls, closing it, and taking a candidate."""
 
+import hashlib
 import io
 import re
 import subprocess
@@ -1247,10 +1248,13 @@ class TestAddCandidate:
         )
         scheduled.assert_not_called()
         # The same attempt again answers with the first candidate and its check status.
-        assert engine.add_candidate(fix_run, attempt=1, summary="", tree=b"") == (
-            candidate,
-            "passed",
-        )
+        with patch.object(engine, "source_archive", return_value=_tree(BASE_AGENT)):
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="", tree=_tree()
+            ) == (
+                candidate,
+                "passed",
+            )
         assert storage.objects[candidate.patch_object_key] == PATCH
         source = storage.objects[
             _source_object_key(
@@ -1259,15 +1263,46 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
-    def test_the_same_attempt_again_returns_the_first_candidate(self, source_run):
+    def test_candidate_binds_the_checked_patch_to_its_content(
+        self, source_run, storage
+    ):
         fix_run = _fix_run(source_run)
         first = _candidate(fix_run)
         versions = AgentVersion.no_workspace_objects.count()
-
-        again = _candidate(fix_run, tree=_tree({"other.py": b"x = 1\n"}))
-
-        assert again.id == first.id
+        key = first.patch_object_key
+        assert hashlib.sha256(PATCH).hexdigest() in key
+        assert _refusal(_candidate, fix_run, tree=_tree({"other.py": b"x = 1\n"})) == (
+            "fix_candidate_conflict",
+            409,
+        )
+        assert storage.objects[key] == PATCH
+        assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
+
+    def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
+        self, source_run, storage
+    ):
+        fix_run = _fix_run(source_run)
+        winner = _candidate(fix_run)
+        # Model a stale pre-lock read without timing-dependent worker threads.
+        manager = type(fix_run.candidates)
+        original = manager.filter
+        reads = 0
+
+        def filter_attempt(self, **kwargs):
+            nonlocal reads
+            rows = original(self, **kwargs)
+            reads += 1
+            return rows.none() if reads == 1 else rows
+
+        with patch.object(manager, "filter", filter_attempt):
+            refusal = _refusal(
+                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
+            )
+
+        assert refusal == ("fix_candidate_conflict", 409)
+        assert storage.objects[winner.patch_object_key] == PATCH
+        assert fix_run.candidates.get().id == winner.id
 
     def test_refuses_a_change_to_a_locked_file(self, source_run):
         fix_run = _fix_run(source_run, locked_paths=["prompts/*"])
