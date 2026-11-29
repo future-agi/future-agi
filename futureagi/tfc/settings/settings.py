@@ -227,6 +227,8 @@ CORS_ALLOW_HEADERS = (
         # before the POST because this is a non-simple header, so omitting it
         # here prevents the create request from ever reaching Django.
         "idempotency-key",
+        # Immutable Context continuations carry the credential-bound lease.
+        "x-context-resolution",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -338,6 +340,12 @@ SWAGGER_SETTINGS = {
     "DEFAULT_INFO": "tfc.urls.info_api",
     "DEFAULT_AUTO_SCHEMA_CLASS": "tfc.utils.api_contracts.ManagementAPIAutoSchema",
     "SECURITY_DEFINITIONS": {
+        "ContextCredential": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Context <credential-id>.<secret>; never combine with API/secret keys.",
+        },
         "X-Api-Key": {"type": "apiKey", "in": "header", "name": "X-Api-Key"},
         "X-Secret-Key": {
             "type": "apiKey",
@@ -345,6 +353,8 @@ SWAGGER_SETTINGS = {
             "name": "X-Secret-Key",
         },
     },
+    # Keep the existing default schemes; Context is view-opt-in only.
+    "SECURITY_REQUIREMENTS": [{"X-Api-Key": []}, {"X-Secret-Key": []}],
     "USE_SESSION_AUTH": False,
 }
 
@@ -792,6 +802,11 @@ CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
+# API. When set, the client address is read from X-Forwarded-For only through
+# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
+
 # Celery Configuration Options
 
 # Tasks run on Temporal (tfc.temporal.drop_in) and no compose file starts a
@@ -800,6 +815,15 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
 CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+# While results expire, beat schedules a daily celery.backend_cleanup task that
+# only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
+# and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
+# are the in-process broker no worker exists, so turn expiry off there.
+if all(
+    (os.getenv(name) or CELERY_BROKER_URL).startswith("memory://")
+    for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
+):
+    CELERY_RESULT_EXPIRES = None
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -966,6 +990,20 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Calculate in shadow mode until replay and managed source flows qualify writes.
+ERROR_FEED_ESCALATION_MODE = (
+    os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
+)
+ERROR_FEED_ESCALATION_WORKSPACE_IDS = tuple(
+    value.strip()
+    for value in os.getenv("ERROR_FEED_ESCALATION_WORKSPACE_IDS", "").split(",")
+    if value.strip()
+)
+ERROR_FEED_ESCALATION_SOURCES = tuple(
+    value.strip()
+    for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
+    if value.strip()
+)
 ERROR_FEED_OMEGA_DELAY_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_DELAY_SECONDS", "60"))
 ERROR_FEED_OMEGA_LEASE_SECONDS = int(os.getenv("ERROR_FEED_OMEGA_LEASE_SECONDS", "120"))
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -1087,6 +1125,11 @@ ALK_HOSTED_EGRESS_UNRESTRICTED = os.getenv(
 ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = int(
     os.getenv("ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", "10800")
 )
+# How long a Validate (a check of an environment's cases) may run before it is stopped: generous, so a suite of a
+# thousand cases is proved; cases a stopped check did not reach keep their earlier proofs.
+HARNESS_VALIDATION_CHECK_SECONDS = int(
+    os.getenv("HARNESS_VALIDATION_CHECK_SECONDS", "") or 7200
+)
 # Derived from the budget above so the two cannot disagree.
 ALK_HOSTED_AUTHORING_TIMEOUT = int(
     os.getenv("ALK_HOSTED_AUTHORING_TIMEOUT", "")
@@ -1135,6 +1178,11 @@ ALK_E2B_MAX_TTL_SECONDS = int(os.getenv("ALK_E2B_MAX_TTL_SECONDS", "0"))
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
+# A person's own coding agent submits a fix that an Epoch verifies. Turn it on together with
+# an engine template that runs verify mode; off, its routes answer 404.
+AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = os.getenv(
+    "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 AGENT_FIX_ENGINE_COMMAND = os.getenv(
     "AGENT_FIX_ENGINE_COMMAND", "node /opt/agent-improvement/platform-entry.mjs"
 )
@@ -1188,6 +1236,10 @@ AGENT_FIX_MAX_TREE_BYTES = int(
     os.getenv("AGENT_FIX_MAX_TREE_BYTES", str(128 * 1024 * 1024))
 )
 AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
+# The tar.gz an outside attempt uploads, before it is read: half the unpacked limit.
+AGENT_FIX_MAX_UPLOAD_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1214,6 +1266,11 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
     "true",
     "yes",
 )
+# Validate before Save on every draft save where validation is available, not only once a change was decided: the
+# Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
+HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
+    "HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE", "true"
+).lower() in ("1", "true", "yes")
 # A pinned run that misses the bundle cache certifies its own bundle; off, it runs the
 # environment's default pair as before.
 HARNESS_BUNDLE_CERTIFY_ENABLED = os.getenv(
@@ -1295,7 +1352,9 @@ def _reading_call_limit() -> int:
 
 ALK_HOSTED_READING_MAX_MODEL_CALLS = _reading_call_limit()
 # Most scenarios × trials one simulation Run may submit.
-HARNESS_MAX_EXECUTIONS_PER_RUN = int(os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "200"))
+HARNESS_MAX_EXECUTIONS_PER_RUN = int(
+    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "1000")
+)
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
 # Comma-separated allowlist of provider runtime identifiers certified for W>1.
@@ -1635,9 +1694,11 @@ USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
-# value in every region. Unset restricts no org (self-hosted installs).
+# value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
+# first release with the restriction) reached self-hosted installs; blank
+# restricts no org.
 RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
-    "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"
+    "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
@@ -1783,6 +1844,14 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
+# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
+# Default False so deploying application code BEFORE an operator applies 040
+# emits zero references to the 6 additive `spans` pointer columns or the
+# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
+FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
+    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+).strip().lower() in ("1", "true", "yes", "on")
+
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_AUDIT_RETENTION_DAYS,
@@ -1869,3 +1938,66 @@ INSIGHTS_EVIDENCE_CACHE_MAX_BYTES = max(
 INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+
+
+# Skills v1.1 operational rollout (core OSS, not license gates). Protection
+# always remains enforced, including while paid tests/GitHub are disabled.
+# Before enabling: verify provider transports, provision tasks_l in the same
+# Temporal namespace as the API, and install the model_hub schedules. The
+# standalone supervisor enables FI_EMBEDDED_TEMPORAL_WORKER; embedded.py polls
+# all generic queues including tasks_l and registers schedules on reconnect.
+# Do not exclude tasks_l via TEMPORAL_EXCLUDED_QUEUES or set
+# REGISTER_TEMPORAL_SCHEDULES=false. Distributed deployments need the existing
+# tasks_l worker (start_temporal_worker --queue tasks_l) and schedule registration;
+# default-only workers cannot execute Skills jobs. No new container is required.
+SKILLS_TESTING_ENABLED = os.getenv("SKILLS_TESTING_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Independent from model testing: keep paid assistance off until original-key
+# recovery and non-destructive apply/delete journeys are qualified. Enabling
+# text comparisons must never enable paid generation as a side effect.
+SKILLS_ASSIST_ENABLED = os.getenv("SKILLS_ASSIST_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Enable only after isolated-credential SDK/CLI conformance. Disabling this
+# never disables legacy label protection, quarantine checks or credential revoke.
+SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CONSUMPTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Campaign persistence does not qualify the repository executor or enable rollouts.
+SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Approved standard catalog IDs only, after live credential/tool/usage/deadline
+# verification. Empty by default; no managed/global/environment-key fallback.
+SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")
+# Exact wire shape is model_hub.services.skills_hub.v11.limits.DEFAULT_LIMITS:
+# profiles.quick/repeated contain integer *_seconds, *_bytes, *_tokens ceilings;
+# global admission ceilings are integers; max_estimated_cost_usd is an 18,8
+# decimal STRING (default "25.00000000"). Overrides lower integer ceilings;
+# repetitions are fixed. Invalid overrides fail closed at local plan validation.
+SKILLS_TEST_LIMITS = json.loads(os.getenv("SKILLS_TEST_LIMITS", "{}"))
+SKILLS_PAYLOAD_RETENTION_DAYS = _bounded_env_int(
+    "SKILLS_PAYLOAD_RETENTION_DAYS", 30, minimum=7, maximum=90
+)
+# Anonymous egress shares harness:gh-calls:<UTC hour>, capped globally at 50.
+# Distributed Redis/Memcached is required; cache failure disables GitHub work.
+SKILLS_GITHUB_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_HOURLY_BUDGET", 10, minimum=0, maximum=10
+)
+SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_ORG_HOURLY_BUDGET", 3, minimum=0, maximum=3
+)
+# Migration notice: existing Skills retain unprotected labels ([]); only newly
+# created identities default to protected production. Admin opt-in is audited.
+# System keys retain published reads/unprotected pushes, but never inherit the
+# authenticator's synthetic user's private drafts/jobs or protected privileges.

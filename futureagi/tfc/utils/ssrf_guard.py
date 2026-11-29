@@ -11,6 +11,7 @@ import math
 import socket
 import threading
 import time
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
@@ -139,24 +140,27 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
     return IPClass.PUBLIC
 
 
-def _reject_unsafe_ip(ip_str: str, host: str) -> None:
-    if classify_ip(ip_str) is not IPClass.PUBLIC:
-        raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
+def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> None:
+    ip_class = classify_ip(ip_str)
+    if ip_class is IPClass.PUBLIC or (allow_private and ip_class is IPClass.PRIVATE):
+        return
+    raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
-def _resolve_pinned_ip(host: str) -> str:
-    """Resolve `host` and validate every A/AAAA record. Returns one pinned IP."""
+def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
+    """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
+    ``allow_private`` also lets private/LAN addresses through, never the others."""
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
         raise SsrfBlocked(f"Cannot resolve URL host '{host}': {e}") from None
 
-    resolved_ips = sorted({info[4][0] for info in infos})
+    resolved_ips = sorted({str(info[4][0]) for info in infos})
     if not resolved_ips:
         raise SsrfBlocked(f"Cannot resolve URL host '{host}'.")
 
     for ip_str in resolved_ips:
-        _reject_unsafe_ip(ip_str, host)
+        _reject_unsafe_ip(ip_str, host, allow_private)
     return resolved_ips[0]
 
 
@@ -190,13 +194,18 @@ def _remaining(deadline):
     return remaining
 
 
-def _resolve_before_deadline(host, deadline):
+def _resolving(host: str, allow_private: bool) -> tuple:
+    """``_resolve_pinned_ip``'s arguments, passing the opt-in only when it is on."""
+    return (host, True) if allow_private else (host,)
+
+
+def _resolve_before_deadline(host, deadline, allow_private=False):
     slots = _RESOLVER_SLOTS
     if not slots.acquire(timeout=_remaining(deadline)):
         raise TimeoutError("URL fetch deadline exceeded.")
     try:
         _remaining(deadline)
-        future = _RESOLVERS.submit(_resolve_pinned_ip, host)
+        future = _RESOLVERS.submit(_resolve_pinned_ip, *_resolving(host, allow_private))
     except BaseException:
         slots.release()
         raise
@@ -316,40 +325,72 @@ def safe_fetch(
     method: str = "HEAD",
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
     max_bytes: int = _DEFAULT_MAX_BODY_BYTES,
-    headers: dict = None,
+    headers: dict | None = None,
+    allowed_hosts: Collection[str] | None = None,
+    allowed_schemes: Collection[str] | None = None,
+    allowed_ports: Collection[int] | None = None,
+    deadline: float | None = None,
+    allowed_urls: Collection[str] | None = None,
+    allowed_content_encodings: Collection[str] | None = None,
     total_timeout: float | None = None,
+    follow_redirects: bool = True,
+    allow_private: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
     Method: HEAD or GET. For GET, the body is buffered up to `max_bytes`.
-    Redirects are followed manually (5 hops max), re-validating each hop.
+    Redirects are followed manually (5 hops max), re-validating each hop, or
+    returned as they are when not `follow_redirects`. The connection goes to the
+    address that was checked, never to a second lookup. `allow_private` also
+    allows private/LAN addresses (an operator's opt-in), never the others.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
     raises TimeoutError and closes the active response/pool.
     """
-    deadline = None
+    if deadline is not None and not math.isfinite(deadline):
+        raise ValueError("deadline must be finite.")
     if total_timeout is not None:
         if not math.isfinite(total_timeout) or total_timeout <= 0:
             raise ValueError("total_timeout must be finite and positive.")
-        deadline = _monotonic() + total_timeout
+        relative_deadline = _monotonic() + total_timeout
+        deadline = (
+            relative_deadline if deadline is None else min(deadline, relative_deadline)
+        )
+    if method not in {"HEAD", "GET"}:
+        raise ValueError("Use HEAD or GET.")
     current_url = url
     caller_headers = headers or {}
     origin_host = urlparse(url).hostname
     for _ in range(_MAX_REDIRECTS):
         if deadline is not None:
             _remaining(deadline)
+        if (
+            any(ord(char) < 32 or ord(char) == 127 for char in current_url)
+            or "\\" in current_url
+        ):
+            raise SsrfBlocked("Invalid URL characters.")
+        if allowed_urls is not None and current_url not in allowed_urls:
+            raise SsrfBlocked("URL is outside the allowed resource set.")
         parsed = urlparse(current_url)
+        if parsed.username is not None or parsed.password is not None:
+            raise SsrfBlocked("URL credentials are not allowed.")
+        if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
+            raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
             raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
         host = parsed.hostname
         if not host:
             raise SsrfBlocked("Invalid URL: missing host.")
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if allowed_hosts is not None and host not in allowed_hosts:
+            raise SsrfBlocked("URL host is not allowed.")
+        if allowed_ports is not None and port not in allowed_ports:
+            raise SsrfBlocked("URL port is not allowed.")
         pinned_ip = (
-            _resolve_pinned_ip(host)
+            _resolve_pinned_ip(*_resolving(host, allow_private))
             if deadline is None
-            else _resolve_before_deadline(host, deadline)
+            else _resolve_before_deadline(host, deadline, allow_private)
         )
 
         path = parsed.path or "/"
@@ -391,7 +432,14 @@ def safe_fetch(
 
             if deadline is not None:
                 _remaining(deadline)
-            if response.status in (301, 302, 303, 307, 308):
+            encoding = response.headers.get("Content-Encoding", "").strip().lower()
+            if (
+                allowed_content_encodings is not None
+                and encoding not in allowed_content_encodings
+            ):
+                raise SsrfBlocked("URL content encoding is not allowed.")
+
+            if response.status in (301, 302, 303, 307, 308) and follow_redirects:
                 location = response.headers.get("Location")
                 if not location:
                     raise ValueError("Redirect with no Location header.")
@@ -426,11 +474,7 @@ def safe_fetch(
             raise ValueError(f"Cannot access URL: {e}") from None
         finally:
             if response is not None:
-                if deadline is not None:
-                    # Incomplete bodies/redirects must close their file/socket,
-                    # not just return a still-reading connection to the pool.
-                    # Close the response before releasing its connection.
-                    response.close()
+                response.close()
                 response.release_conn()
             pool.close()
 

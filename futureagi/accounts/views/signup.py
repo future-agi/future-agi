@@ -38,6 +38,7 @@ from accounts.serializers.contracts import (
     AcceptInvitationRequestSerializer,
     AccountsBulkUserMutationItemSerializer,
     AccountsDirectMessageResponseSerializer,
+    AccountsErrorResponseSerializer,
     AccountsMessageResponseSerializer,
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
@@ -73,6 +74,7 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
@@ -86,6 +88,11 @@ except ImportError:
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
+
+_THROTTLED_ERROR_RESPONSES = {
+    **ACCOUNTS_ERROR_RESPONSES,
+    503: AccountsErrorResponseSerializer,
+}
 
 
 def oss_reset_unavailable_message() -> str:
@@ -174,9 +181,10 @@ def _login_payload(user):
     """
     org = user.organization
     if org:
-        user.config["selected_organization_id"] = str(org.id)
-        user.config["currentOrganizationId"] = str(org.id)
-        user.save(update_fields=["config"])
+        user.update_config(
+            selected_organization_id=str(org.id),
+            currentOrganizationId=str(org.id),
+        )
     membership = get_org_membership(user)
     new_org = bool(
         org
@@ -191,12 +199,12 @@ def _login_payload(user):
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
 )
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
     document=False,
 )
 def user_signup(request):
@@ -220,8 +228,12 @@ def user_signup(request):
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=request.META.get(
-                    "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
+                ip=(
+                    get_client_ip(request)[0]
+                    if trusted_proxies_configured()
+                    else request.META.get(
+                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
+                    )
                 ),
                 email=email,
                 old_email=bool(request.data.get("old_email")),
@@ -362,11 +374,14 @@ def activate_account(request, uidb64, token):
     # Rate-limit by IP: 10 requests per minute. Skipped in OSS mode where all
     # traffic shares a single IP (localhost / Docker gateway).
     if not is_oss():
-        ip = request.META.get(
-            "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
-        )
-        if ip:
-            ip = ip.split(",")[0].strip()
+        if trusted_proxies_configured():
+            ip = get_client_ip(request)[0]
+        else:
+            ip = request.META.get(
+                "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
+            )
+            if ip:
+                ip = ip.split(",")[0].strip()
         rate_key = f"activate_account_rate:{ip}"
         attempts = cache.get(rate_key, 0)
         if attempts >= 10:
@@ -452,12 +467,24 @@ def activate_account(request, uidb64, token):
         )
 
 
+def _signs_in_with_sso(user) -> bool:
+    """Whether any organization the user is a live member of has an enabled IdP."""
+    from accounts.models.organization_membership import OrganizationMembership
+
+    organization_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    ).values_list("organization_id", flat=True)
+    return SAMLMetadataModel.no_workspace_objects.filter(
+        deleted=False, is_enabled=True, organization_id__in=organization_ids
+    ).exists()
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
 )
 @api_view(["POST"])
@@ -465,7 +492,7 @@ def activate_account(request, uidb64, token):
     request_serializer=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
     document=False,
     reject_unknown_fields=True,
@@ -480,12 +507,12 @@ def initiate_password_reset(request):
             # Use select_related to avoid N+1 query when accessing user.organization
             user = User.objects.select_related("organization").get(email=email)
             if user:
-                if SAMLMetadataModel.objects.filter(
-                    organization=user.organization, deleted=False
-                ).exists():
-                    return _gm.bad_request(
-                        "Single sign-on (SSO) is enabled for your organization. Please log in using your organization's SSO provider."
-                    )
+                # A deactivated account, or one that signs in through SSO (an
+                # enabled IdP in any organization it is a live member of), has
+                # no password to reset here. It gets the same response as any
+                # other address, and no email is sent.
+                if not user.is_active or _signs_in_with_sso(user):
+                    raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
                 track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
@@ -640,8 +667,8 @@ def reset_password_confirm(request, uidb64, token):
                 "New password cannot be the same as the old password."
             )
 
+        # Setting a password never reactivates an account an admin deactivated.
         user.password = make_password(new_password)
-        user.is_active = True
         user.save()
 
         # invalidate all auth tokens for the user
@@ -823,9 +850,10 @@ def accept_invitation_mail(request, uidb64, token):
             _activate_memberships(user)
 
         # Set selected org so the auth layer picks it up on first request.
-        user.config["selected_organization_id"] = str(org.id)
-        user.config["currentOrganizationId"] = str(org.id)
-        user.save(update_fields=["config"])
+        user.update_config(
+            selected_organization_id=str(org.id),
+            currentOrganizationId=str(org.id),
+        )
 
         # Generate JWT tokens (same pattern as CustomTokenObtainPairView).
         AuthToken.objects.filter(
