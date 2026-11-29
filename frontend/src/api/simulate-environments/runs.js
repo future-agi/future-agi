@@ -174,9 +174,11 @@ export function useEnvironmentRuns(
   if (runTestId) {
     return {
       runs: query.data?.runs ?? [],
-      count: query.data?.count ?? 0,
+      count: query.data?.count ?? null,
       coveredScenarioCount: query.data?.coveredScenarioCount ?? null,
       isLoading: query.isLoading,
+      error: query.error,
+      refetch: query.refetch,
     };
   }
   const localRuns = envState?.runs ?? [];

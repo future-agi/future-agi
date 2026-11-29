@@ -280,6 +280,20 @@ describe("executionToRun", () => {
 });
 
 describe("useEnvironmentRuns", () => {
+  it("keeps a cold history failure distinct from a successful zero", async () => {
+    const failure = new Error("history unavailable");
+    axios.get.mockRejectedValueOnce(failure);
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(() => useEnvironmentRuns(env), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.count).toBeNull();
+    expect(result.current.error).toBe(failure);
+    axios.get.mockResolvedValueOnce({ data: { count: 0, results: [] } });
+    await result.current.refetch();
+    await waitFor(() => expect(result.current.count).toBe(0));
+    expect(result.current.error).toBeNull();
+  });
+
   it("fetches executions when the env carries platform.runTestId and maps them in the server's newest-first order", async () => {
     const env = {
       id: "env-1",
