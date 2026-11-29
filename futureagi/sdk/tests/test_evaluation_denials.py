@@ -2,10 +2,12 @@
 
 import json
 import sys
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
 from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
@@ -160,6 +162,51 @@ def test_background_runner_preserves_denial_ledger(
         ledger.save.assert_not_called()
         instance.run.assert_not_called()
         logger.exception.assert_not_called()
+
+
+def test_rate_limit_response_exposes_window_and_short_retry_after():
+    reset_at = timezone.now() + timedelta(seconds=30)
+    denial = EvaluationRateLimited(
+        details={
+            "window": "minute",
+            "limit": 10,
+            "reset_at": reset_at.isoformat(),
+            "message": "do not expose this",
+        }
+    )
+
+    from tfc.utils.general_methods import GeneralMethods
+
+    response = denial.response(GeneralMethods())
+
+    assert response.status_code == 429
+    assert response.data["window"] == "minute"
+    assert response.data["limit"] == 10
+    assert response.data["reset_at"] == reset_at.isoformat()
+    assert 0 <= int(response["Retry-After"]) <= 30
+
+
+def test_rate_limit_does_not_send_retry_after_for_long_wait_or_partial_batch():
+    from tfc.utils.general_methods import GeneralMethods
+
+    long_wait = EvaluationRateLimited(
+        details={
+            "window": "day",
+            "limit": 100,
+            "reset_at": (timezone.now() + timedelta(hours=1)).isoformat(),
+        }
+    )
+    assert "Retry-After" not in long_wait.response(GeneralMethods())
+
+    partial = EvaluationRateLimited(
+        details={
+            "window": "minute",
+            "limit": 10,
+            "reset_at": (timezone.now() + timedelta(seconds=30)).isoformat(),
+        }
+    )
+    partial.completed_results = [{"value": "done"}]
+    assert "Retry-After" not in partial.response(GeneralMethods())
 
 
 def test_batch_denial_exposes_completed_prefix():
