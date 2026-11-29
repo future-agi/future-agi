@@ -48,6 +48,11 @@ from tfc.utils.api_errors import (
     error_details,
     exception_code,
 )
+from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
+    _PRIVATE_IPV4_NETWORKS,
+    _parse_client_ip,
+    get_client_ip,
+)
 from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
@@ -120,9 +125,11 @@ def workspace_read_only(view_cls):
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
-    def __init__(self, action=None):
+    def __init__(self, action=None, advice=None):
         self.action = action
-        super().__init__(viewer_denied_message(action), code=VIEWER_READ_ONLY_CODE)
+        super().__init__(
+            viewer_denied_message(action, advice), code=VIEWER_READ_ONLY_CODE
+        )
 
 
 WORKSPACE_WRITE_DENIED = "Write access denied to this workspace"
@@ -172,9 +179,13 @@ def _with_viewer_refusal(schema):
     }
 
 
-def viewer_denied(action):
+def viewer_denied(action, *, advice=None):
+    """Name what a Viewer tried. ``advice`` says who can do it when the Member role
+    isn't enough."""
+
     def mark(handler):
         handler._viewer_denied_action = action
+        handler._viewer_denied_advice = advice
         schema = getattr(handler, "_swagger_auto_schema", None) or {}
         methods = [method for method in _WRITE_METHODS if method in schema]
         if methods:
@@ -193,11 +204,20 @@ def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
     if request.path.startswith(_VIEWER_REASON_PREFIX):
-        return ViewerReadOnly(_viewer_denied_action(request))
+        handler = _write_handler(request)
+        return ViewerReadOnly(
+            _handler_text(handler, "_viewer_denied_action"),
+            _handler_text(handler, "_viewer_denied_advice"),
+        )
     return PermissionDenied(WORKSPACE_WRITE_DENIED)
 
 
-def _viewer_denied_action(request):
+def _handler_text(handler, name):
+    value = getattr(handler, name, None)
+    return value if isinstance(value, str) else None
+
+
+def _write_handler(request):
     view_cls = _resolve_view_class(request)
     if view_cls is None:
         return None
@@ -210,10 +230,7 @@ def _viewer_denied_action(request):
         handler_name = method
     if not isinstance(handler_name, str):
         return None
-    action = getattr(
-        getattr(view_cls, handler_name, None), "_viewer_denied_action", None
-    )
-    return action if isinstance(action, str) else None
+    return getattr(view_cls, handler_name, None)
 
 
 def _resolve_view_class(request):
@@ -260,6 +277,20 @@ def is_coding_agent_key(request) -> bool:
     return org_api_key is not None and org_api_key.type == "coding_agent"
 
 
+def is_browser_session(request) -> bool:
+    """Whether ``request`` authenticated as a person's signed-in session: the JWT branch of
+    ``APIKeyAuthentication``, whose ``request.auth`` is the token. An allowlist, so a new
+    way in, a subclass included, is not a session: an API key's ``request.auth`` is None,
+    and an MCP call is forced in (``ForcedAuthentication``) with none either."""
+    authenticator = getattr(request, "successful_authenticator", None)
+    return (
+        type(authenticator) is APIKeyAuthentication
+        and isinstance(getattr(request, "auth", None), str)
+        and bool(request.auth)
+        and getattr(request, "org_api_key", None) is None
+    )
+
+
 class APIKeyAuthentication(BaseAuthentication):
     def authenticate_header(self, request):
         return "ApiKey"
@@ -299,6 +330,14 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
     def authenticate(self, request):
+        scheme = request.META.get("HTTP_AUTHORIZATION", "").split()
+        if scheme and scheme[0].lower() == "context":
+            # Only explicitly opted-in purpose views accept isolated credentials.
+            # Do not fall back to a broad key or select an organization's user.
+            raise AuthenticationFailed(
+                "Context credentials are not accepted on this endpoint.",
+                code="credential_operation_forbidden",
+            )
         # Check for JWT token first
         auth_token = (
             request.META.get("HTTP_AUTHORIZATION", "")
@@ -886,64 +925,12 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         return user, None
 
 
-def get_client_ip(request):
-    """
-    Get client IP address from request object.
-    Returns tuple of (ip_address, is_routable).
-    """
-    # Try to get IP from X-Forwarded-For header first
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-
-    if x_forwarded_for:
-        # X-Forwarded-For header can contain multiple IPs
-        # First IP is the client's, followed by proxy IPs
-        ip = x_forwarded_for.split(",")[0].strip()
-    else:
-        # If no X-Forwarded-For header, use REMOTE_ADDR
-        ip = request.META.get("REMOTE_ADDR")
-
-    # Check if IP is private/routable
-    is_routable = True
-
-    # Private IP ranges
-    private_ips = [
-        ("10.0.0.0", "10.255.255.255"),
-        ("172.16.0.0", "172.31.255.255"),
-        ("192.168.0.0", "192.168.255.255"),
-    ]
-
-    # Convert IP string to integer for range comparison
-    ip_parts = ip.split(".")
-    if len(ip_parts) == 4:
-        ip_int = (
-            (int(ip_parts[0]) << 24)
-            + (int(ip_parts[1]) << 16)
-            + (int(ip_parts[2]) << 8)
-            + int(ip_parts[3])
-        )
-
-        for start, end in private_ips:
-            start_parts = start.split(".")
-            end_parts = end.split(".")
-
-            start_int = (
-                (int(start_parts[0]) << 24)
-                + (int(start_parts[1]) << 16)
-                + (int(start_parts[2]) << 8)
-                + int(start_parts[3])
-            )
-            end_int = (
-                (int(end_parts[0]) << 24)
-                + (int(end_parts[1]) << 16)
-                + (int(end_parts[2]) << 8)
-                + int(end_parts[3])
-            )
-
-            if start_int <= ip_int <= end_int:
-                is_routable = False
-                break
-
-    return ip, is_routable
+def login_service_unavailable_result() -> dict[str, str]:
+    return {
+        "error": "Login temporarily unavailable",
+        "error_code": "LOGIN_SERVICE_UNAVAILABLE",
+        "message": get_error_message("LOGIN_SERVICE_UNAVAILABLE"),
+    }
 
 
 class AuthMonitoringMiddleware:
@@ -966,7 +953,90 @@ class AuthMonitoringMiddleware:
     def __call__(self, request):
         if is_oss():
             return self.get_response(request)
+        try:
+            refused = self._refuse_throttled(request)
+        except _CACHE_UNAVAILABLE_ERRORS as exc:
+            if _cache_transport_category(exc) is None:
+                raise
+            # Signup and reset rely on this middleware for their IP limit.
+            limit_required = request.method == "POST" and request.path_info in (
+                "/accounts/signup/",
+                "/accounts/password-reset-initiate/",
+            )
+            logger.warning(
+                "auth_rate_limit_cache_unavailable",
+                component="auth_rate_limit",
+                fallback="service_unavailable" if limit_required else "not_throttled",
+                **_cache_unavailable_metadata(exc),
+            )
+            if limit_required:
+                return JsonResponse(
+                    build_error_envelope(
+                        login_service_unavailable_result(), status_code=503
+                    ),
+                    status=503,
+                )
+            refused = None
+        if refused is not None:
+            return refused
+        response = self.get_response(request)
+        reserved = getattr(request, "_sign_in_reservation", None)
+        if reserved and not self._sign_in_failed(request, response):
+            # Only failed sign-ins count: refund the reservation for a success, a
+            # sign-in that continues to two-factor, or a server error.
+            try:
+                self._refund(reserved)
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="auth_rate_limit",
+                    fallback="not_refunded",
+                    **_cache_unavailable_metadata(exc),
+                )
+        return response
 
+    @staticmethod
+    def _is_sign_in(request):
+        return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _sign_in_failed(request, response):
+        if 400 <= response.status_code < 500:
+            return True
+        # The Django admin's login form redirects when it succeeds and shows the
+        # form again, with 200, when it fails.
+        return request.path.endswith("/admin/login/") and response.status_code == 200
+
+    @staticmethod
+    def _recent(key):
+        now = time.time()
+        return now, [
+            at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
+        ]
+
+    @staticmethod
+    def _reserve(key):
+        """Atomically take one slot in the address's window; returns the count."""
+        cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+        try:
+            return cache.incr(key)
+        except ValueError:
+            # The window expired between add and incr: start a new one.
+            cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+            return cache.incr(key)
+
+    @staticmethod
+    def _refund(key):
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
+
+    def _refuse_throttled(self, request):
+        """The 403 for a throttled IP, or None to let the request through."""
         client_ip, _ = get_client_ip(request)
 
         if request.path.endswith("password-reset-initiate/"):
@@ -998,40 +1068,43 @@ class AuthMonitoringMiddleware:
                 f"rate_limit_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS
             )
 
-        if (
-            request.path.endswith("login/")
-            or request.path.endswith("token/")
-            or request.path.endswith("signup/")
-        ):
-            # Check if IP is blocked
+        if self._is_sign_in(request) or request.path.endswith("signup/"):
             if cache.get(f"blocked_ip_{client_ip}"):
                 return self._json_forbidden(
                     "LOGIN_IP_BLOCKED",
-                    "IP address temporarily blocked due to multiple failed attempts",
+                    "IP address temporarily blocked after too many attempts",
                     blocked=True,
                 )
 
-            # Check rate limiting
-            requests = cache.get(f"ip_requests_{client_ip}", [])
-            now = time.time()
-
-            # Remove requests older than 1 hour
-            requests = [
-                req for req in requests if now - req < RATE_LIMIT_WINDOW_SECONDS
-            ]
-
-            if len(requests) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request) and request.method == "POST":
+            # Each sign-in reserves a slot before the view runs, so concurrent
+            # requests cannot overrun the limit; the slot is refunded afterwards
+            # unless the sign-in failed. Only failed sign-ins stay counted.
+            key = f"sign_in_failures_{client_ip}"
+            if self._reserve(key) > MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                self._refund(key)
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
-                    "Too many login attempts",
+                    "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
+            request._sign_in_reservation = key
+        elif request.path.endswith("signup/"):
+            # Every sign-up attempt counts, as before.
+            key = f"signup_requests_{client_ip}"
+            now, attempts = self._recent(key)
+            if len(attempts) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
+                return self._json_forbidden(
+                    "LOGIN_IP_RATE_LIMITED",
+                    "Too many sign-up attempts from this IP address",
+                    blocked=True,
+                )
+            attempts.append(now)
+            cache.set(key, attempts, RATE_LIMIT_WINDOW_SECONDS)
 
-            requests.append(now)
-            cache.set(f"ip_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS)
-
-        return self.get_response(request)
+        return None
 
 
 def generate_encrypted_message(key_value_pairs: dict) -> str:
