@@ -40,15 +40,19 @@ def _flatten_validation_errors(value, *, prefix="", errors=None):
     return errors
 
 
-def sdk_validation_error_response(errors):
-    """Return the SDK's typed validation-error envelope."""
+def sdk_validation_error_response(errors, *, code="invalid"):
+    """Return the SDK's typed validation-error envelope.
+
+    ``code`` defaults to the generic ``invalid``; a view passes a stable,
+    specific code when a client should be able to branch on the failure.
+    """
     flattened_errors = _flatten_validation_errors(errors)
     return Response(
         {
             **build_error_envelope(
                 "Validation failed",
                 status_code=status.HTTP_400_BAD_REQUEST,
-                code="invalid",
+                code=code,
                 error_type="validation_error",
                 details=flattened_errors,
             ),

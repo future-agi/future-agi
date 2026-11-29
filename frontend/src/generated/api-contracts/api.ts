@@ -1289,6 +1289,8 @@ import type {
   SAMLUrlResponseApi,
   SDKCICDEvaluationRunAcceptedResponseApi,
   SDKCICDEvaluationRunsResponseApi,
+  SDKCICDVerdictRequestApi,
+  SDKCICDVerdictResponseApi,
   SDKConfigureEvaluationsRequestApi,
   SDKConfigureEvaluationsResponseApi,
   SDKErrorResponseApi,
@@ -76961,6 +76963,131 @@ export const sdkApiV1EvaluatePipelineCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(cICDJobApi),
+    },
+  );
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponse200 = {
+  data: SDKCICDVerdictResponseApi;
+  status: 200;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponse400 = {
+  data: SDKErrorResponseApi;
+  status: 400;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponse404 = {
+  data: SDKErrorResponseApi;
+  status: 404;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponse500 = {
+  data: SDKErrorResponseApi;
+  status: 500;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponseSuccess =
+  sdkApiV1EvaluatePipelineVerdictCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type sdkApiV1EvaluatePipelineVerdictCreateResponseError = (
+  | sdkApiV1EvaluatePipelineVerdictCreateResponse400
+  | sdkApiV1EvaluatePipelineVerdictCreateResponse404
+  | sdkApiV1EvaluatePipelineVerdictCreateResponse500
+  | sdkApiV1EvaluatePipelineVerdictCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type sdkApiV1EvaluatePipelineVerdictCreateResponse =
+  | sdkApiV1EvaluatePipelineVerdictCreateResponseSuccess
+  | sdkApiV1EvaluatePipelineVerdictCreateResponseError;
+
+export const getSdkApiV1EvaluatePipelineVerdictCreateUrl = () => {
+  return `/sdk/api/v1/evaluate-pipeline/verdict/`;
+};
+
+/**
+ * ``POST /sdk/api/v1/evaluate-pipeline/verdict/`` compares a candidate
+version's results with optional thresholds and an optional baseline
+version. It only reads: polling it never creates, updates or starts any
+evaluation, so a CI job may call it until the runs finish.
+
+The request body rejects unknown fields, also inside a gate. It carries
+``project_name``, ``candidate_version``, optional ``baseline_version`` and
+``gates`` (1-50 of ``{eval_template, min?, max_drop?}``). ``min`` and
+``max_drop`` are JSON numbers in [0, 100] on the summaries' scale (a score
+template's average x 100, a Pass/Fail template's pass rate x 100); a gate
+needs at least one of them. ``max_drop`` is how far, in points, the
+candidate may fall below the baseline.
+
+Tenancy. The project and both versions resolve only inside the API key's
+organization and workspace. An unknown project, an unknown version and
+another tenant's project all return the same 404 body.
+
+Rules. Per gate,
+- it passes when candidate >= ``min`` (if set) and
+  candidate >= baseline - ``max_drop`` (if set);
+- it is inconclusive (``passed: null``) when the candidate has no
+  completed result for the template, or zero samples; when ``max_drop``
+  is set and the baseline has no completed result or zero samples; and
+  when ``max_drop`` is set without a ``baseline_version``. Missing data
+  never passes a gate.
+- a candidate below ``min`` fails the gate even if its ``max_drop`` side
+  is inconclusive.
+Overall, ``fail`` if any gate fails, otherwise ``inconclusive`` if any
+gate is inconclusive, otherwise ``pass``.
+
+Responses.
+- 200 ``{status: true, result: {status: "processing", message}}`` while
+  any evaluation of the candidate or baseline run is still pending.
+- 200 ``{status: true, result: {status: "completed", message, verdict,
+  candidate: {version, id}, baseline: {version, id} | null, gates: [
+  {eval_template, candidate, baseline, delta, min, max_drop, passed,
+  reason}]}}``. ``reason`` is one of ``met``, ``below_min``,
+  ``drop_exceeds_max``, ``below_min_and_drop_exceeds_max``,
+  ``candidate_missing_result``, ``candidate_zero_samples``,
+  ``baseline_required``, ``baseline_missing_result``,
+  ``baseline_zero_samples``.
+
+Error codes, in the ``code`` field of the SDK error envelope.
+- 400 ``invalid``: the body failed validation. ``errors`` maps each field
+  path (``gates.non_field_errors``, ``gates.0.min``, ``gates.0.non_field_errors``, ...) to
+  its messages: a missing or unknown field, a ``min``/``max_drop`` that is
+  not a number in [0, 100] (booleans and strings are refused), a gate
+  with neither, or no gates or more than 50.
+- 400 ``parse_error``: the body is not strict JSON, for example a
+  literal ``NaN``; it comes from the JSON parser, before validation.
+- 400 ``eval_template_no_results``: a gate's ``eval_template`` has no
+  results recorded in the project. ``errors`` is keyed ``gates.<i>.eval_template``.
+- 400 ``eval_template_not_numeric``: a gate's ``eval_template`` is a
+  choices template, whose summary has no single score to gate on.
+- 401 / 403: missing or invalid API key, or no access to the workspace.
+- 404 ``not_found``: unknown project or version, or another tenant's.
+- 429: the organization's API rate limit (``RateLimitMiddleware``), the
+  same one every SDK route carries. Its body is ``{status: false,
+  result: {code: "RATE_LIMITED", message, retry_after}}`` with a
+  ``Retry-After`` header.
+- 500 ``server_error``: unexpected failure.
+ * @summary Gate verdict for evaluate-pipeline runs. Read-only.
+ */
+export const sdkApiV1EvaluatePipelineVerdictCreate = async (
+  sDKCICDVerdictRequestApi: SDKCICDVerdictRequestApi,
+  options?: RequestInit,
+): Promise<sdkApiV1EvaluatePipelineVerdictCreateResponse> => {
+  return apiMutator<sdkApiV1EvaluatePipelineVerdictCreateResponse>(
+    getSdkApiV1EvaluatePipelineVerdictCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sDKCICDVerdictRequestApi),
     },
   );
 };

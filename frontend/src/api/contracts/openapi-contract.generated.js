@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1370,
+  endpointCount: 1371,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -36948,6 +36948,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKCICDEvaluationRunAcceptedResponse",
           },
           400: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/sdk/api/v1/evaluate-pipeline/verdict/": {
+      post: {
+        operationId: "sdk_api_v1_evaluate-pipeline_verdict_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SDKCICDVerdictRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SDKCICDVerdictResponse",
+          },
+          400: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           500: {
@@ -99611,6 +99639,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDVerdictRequest: {
+      required: ["project_name", "candidate_version", "gates"],
+      type: "object",
+      properties: {
+        project_name: {
+          title: "Project name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        candidate_version: {
+          title: "Candidate version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        baseline_version: {
+          title: "Baseline version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        gates: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDVerdictGate",
+          },
+        },
+      },
+    },
+    SDKCICDVerdictResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SDKCICDVerdictResult",
+        },
+      },
+    },
     SDKConfigureEvaluationsRequest: {
       required: ["eval_config", "platform"],
       type: "object",
@@ -142715,6 +142787,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDVerdictGate: {
+      required: ["eval_template"],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        min: {
+          title: "Min",
+          description:
+            "Lowest passing candidate score, 0-100: a score template's average x 100, or a Pass/Fail template's pass rate x 100.",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+        max_drop: {
+          title: "Max drop",
+          description:
+            "Most the candidate may fall below the baseline, in points (0-100). Needs baseline_version; without one the gate is inconclusive.",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+      },
+    },
+    SDKCICDVerdictResult: {
+      required: ["message", "status"],
+      type: "object",
+      properties: {
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["processing", "completed"],
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "fail", "inconclusive"],
+        },
+        candidate: {
+          $ref: "#/definitions/SDKCICDVerdictVersion",
+        },
+        baseline: {
+          $ref: "#/definitions/SDKCICDVerdictVersion",
+        },
+        gates: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDVerdictGateResult",
+          },
+        },
+      },
+    },
     ConfigureEvaluations: {
       required: ["eval_templates", "inputs"],
       type: "object",
@@ -170490,6 +170623,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             "x-nullable": true,
           },
+        },
+      },
+    },
+    SDKCICDVerdictGateResult: {
+      required: [
+        "eval_template",
+        "candidate",
+        "baseline",
+        "delta",
+        "min",
+        "max_drop",
+        "passed",
+        "reason",
+      ],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        candidate: {
+          title: "Candidate",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        min: {
+          title: "Min",
+          type: "number",
+          "x-nullable": true,
+        },
+        max_drop: {
+          title: "Max drop",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "met",
+            "below_min",
+            "drop_exceeds_max",
+            "below_min_and_drop_exceeds_max",
+            "candidate_missing_result",
+            "candidate_zero_samples",
+            "baseline_required",
+            "baseline_missing_result",
+            "baseline_zero_samples",
+          ],
+        },
+      },
+    },
+    SDKCICDVerdictVersion: {
+      required: ["version", "id"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
         },
       },
     },

@@ -24100,6 +24100,110 @@ export interface SDKCICDEvaluationRunAcceptedResponseApi {
   result: SDKCICDEvaluationRunAcceptedApi;
 }
 
+export interface SDKCICDVerdictGateApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  eval_template: string;
+  /**
+   * Lowest passing candidate score, 0-100: a score template's average x 100, or a Pass/Fail template's pass rate x 100.
+   * @minimum 0
+   * @maximum 100
+   */
+  min?: number;
+  /**
+   * Most the candidate may fall below the baseline, in points (0-100). Needs baseline_version; without one the gate is inconclusive.
+   * @minimum 0
+   * @maximum 100
+   */
+  max_drop?: number;
+}
+
+export interface SDKCICDVerdictRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  project_name: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  candidate_version: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  baseline_version?: string;
+  gates: SDKCICDVerdictGateApi[];
+}
+
+export type SDKCICDVerdictResultApiStatus =
+  (typeof SDKCICDVerdictResultApiStatus)[keyof typeof SDKCICDVerdictResultApiStatus];
+
+export const SDKCICDVerdictResultApiStatus = {
+  processing: "processing",
+  completed: "completed",
+} as const;
+
+export type SDKCICDVerdictResultApiVerdict =
+  (typeof SDKCICDVerdictResultApiVerdict)[keyof typeof SDKCICDVerdictResultApiVerdict];
+
+export const SDKCICDVerdictResultApiVerdict = {
+  pass: "pass",
+  fail: "fail",
+  inconclusive: "inconclusive",
+} as const;
+
+export interface SDKCICDVerdictVersionApi {
+  /** @minLength 1 */
+  version: string;
+  id: string;
+}
+
+export type SDKCICDVerdictGateResultApiReason =
+  (typeof SDKCICDVerdictGateResultApiReason)[keyof typeof SDKCICDVerdictGateResultApiReason];
+
+export const SDKCICDVerdictGateResultApiReason = {
+  met: "met",
+  below_min: "below_min",
+  drop_exceeds_max: "drop_exceeds_max",
+  below_min_and_drop_exceeds_max: "below_min_and_drop_exceeds_max",
+  candidate_missing_result: "candidate_missing_result",
+  candidate_zero_samples: "candidate_zero_samples",
+  baseline_required: "baseline_required",
+  baseline_missing_result: "baseline_missing_result",
+  baseline_zero_samples: "baseline_zero_samples",
+} as const;
+
+export interface SDKCICDVerdictGateResultApi {
+  /** @minLength 1 */
+  eval_template: string;
+  candidate: number;
+  baseline: number;
+  delta: number;
+  min: number;
+  max_drop: number;
+  passed: boolean;
+  reason: SDKCICDVerdictGateResultApiReason;
+}
+
+export interface SDKCICDVerdictResultApi {
+  /** @minLength 1 */
+  message: string;
+  status: SDKCICDVerdictResultApiStatus;
+  verdict?: SDKCICDVerdictResultApiVerdict;
+  candidate?: SDKCICDVerdictVersionApi;
+  baseline?: SDKCICDVerdictVersionApi;
+  gates?: SDKCICDVerdictGateResultApi[];
+}
+
+export interface SDKCICDVerdictResponseApi {
+  status: boolean;
+  result: SDKCICDVerdictResultApi;
+}
+
 export interface SDKGetEvalsResponseApi {
   status: boolean;
   result: SDKEvalTemplateApi[];

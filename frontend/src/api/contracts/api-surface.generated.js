@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1370,
+  endpointCount: 1371,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -997,6 +997,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/sdk/api/v1/eval/": ["post"],
       "/sdk/api/v1/eval/{eval_id}/": ["get"],
       "/sdk/api/v1/evaluate-pipeline/": ["get", "post"],
+      "/sdk/api/v1/evaluate-pipeline/verdict/": ["post"],
       "/sdk/api/v1/get-evals/": ["get"],
       "/sdk/api/v1/new-eval/": ["get", "post"],
       "/sdk/api/v1/simulation/analytics/": ["get"],
@@ -2676,6 +2677,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/sdk/api/v1/eval/": ["post"],
   "/sdk/api/v1/eval/{eval_id}/": ["get"],
   "/sdk/api/v1/evaluate-pipeline/": ["get", "post"],
+  "/sdk/api/v1/evaluate-pipeline/verdict/": ["post"],
   "/sdk/api/v1/get-evals/": ["get"],
   "/sdk/api/v1/new-eval/": ["get", "post"],
   "/sdk/api/v1/simulation/analytics/": ["get"],

@@ -5,7 +5,7 @@ from sdk.views.analytics import (
     SimulationMetricsView,
     SimulationRunsView,
 )
-from sdk.views.eval_ci_cd import CICDEvaluationsView
+from sdk.views.eval_ci_cd import CICDEvaluationsView, CICDEvaluationVerdictView
 from sdk.views.evaluations import (
     ConfigureEvaluationsView,
     GetEvalStructureEvalIdView,
@@ -40,6 +40,11 @@ urlpatterns = [
                     "evaluate-pipeline/",
                     CICDEvaluationsView.as_view(),
                     name="ci-cd-evals",
+                ),
+                path(
+                    "evaluate-pipeline/verdict/",
+                    CICDEvaluationVerdictView.as_view(),
+                    name="ci-cd-evals-verdict",
                 ),
                 path(
                     "simulation/metrics/",
