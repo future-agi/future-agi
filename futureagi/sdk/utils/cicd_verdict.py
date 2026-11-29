@@ -113,7 +113,7 @@ def project_template_output_types(project, template_names):
         .values("eval_template__name", "eval_template__config")
         .distinct()
     )
-    output_types = {}
+    output_types: dict[str, str | None] = {}
     for row in rows:
         config = row["eval_template__config"] or {}
         output_type = config.get("output", "score")

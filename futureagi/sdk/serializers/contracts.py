@@ -259,8 +259,10 @@ class SDKCICDVerdictRequestSerializer(serializers.Serializer):
     baseline_version = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
-    gates = SDKCICDVerdictGateSerializer(
-        many=True, allow_empty=False, max_length=MAX_VERDICT_GATES
+    gates = serializers.ListSerializer(
+        child=SDKCICDVerdictGateSerializer(),
+        allow_empty=False,
+        max_length=MAX_VERDICT_GATES,
     )
 
     class Meta:
