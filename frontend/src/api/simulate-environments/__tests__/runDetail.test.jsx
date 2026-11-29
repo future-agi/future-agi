@@ -1621,6 +1621,46 @@ describe("useRunDetail fed by the calls table", () => {
     expect(callsRequests()[0][1].params.page_size).toBe(100);
   });
 
+  it("keeps scoring pending state when the calls table owns the header cache", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const pending = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 2 } },
+    };
+    const cleared = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 0 } },
+    };
+    axios.get
+      .mockResolvedValueOnce({
+        data: { ...tablePage(pending), summary: pending.summary },
+      })
+      .mockResolvedValueOnce({
+        data: { ...tablePage(cleared), summary: cleared.summary },
+      });
+    const { result } = renderHook(
+      () => ({
+        header: useRunDetail("rt1", "ex-new", { callsShown: true }),
+        table: useRunCalls("ex-new", listQuery()),
+      }),
+      { wrapper: setup(queryClient).wrapper },
+    );
+
+    await waitFor(() => expect(result.current.header.identity).not.toBeNull());
+    expect(result.current.header.identity.scoringPending).toBe(true);
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1, 100],
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+  });
+
   it("fetches on its own when the table isn't mounted", async () => {
     axios.get.mockResolvedValue({ data: { execution: wholeRun() } });
     const { result } = renderHook(() => useRunDetail("rt1", "ex-new"), {
