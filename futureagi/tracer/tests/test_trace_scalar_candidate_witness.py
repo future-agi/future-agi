@@ -324,9 +324,7 @@ def test_user_detail_company_seeds_native_user_and_replays_both_filters(
     assert "matching_user_trace_identities" in sql
     assert "matching_scalar_trace_identities" not in sql
     child = sql.split(
-        "SELECT "
-        + ("project_id, " if org_scope else "")
-        + "trace_id, start_time",
+        "SELECT " + ("project_id, " if org_scope else "") + "trace_id, start_time",
         1,
     )[0]
     # The candidate CTE is bounded by the request window plus the adjacent-day
