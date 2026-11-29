@@ -345,6 +345,7 @@ def provider_sync(
     found on the parent; a later one that finds a change makes a version carrying
     the new document, and the parent stands when nothing changed."""
     from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.agent_setup import (
         AgentStoreError,
         store_agent,
@@ -357,7 +358,6 @@ def provider_sync(
         profile_document,
         read_profile,
     )
-    from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.voice_binding import (
         Bound,
         Reason,

@@ -796,3 +796,155 @@ def test_reentry_off_still_forks_a_destination_change(
     assert moved.status_code == 400
     assert agent.versions.count() == 1
     assert_marker(version, "vapi", "assistant-a")
+
+
+OPERATIONS = "/simulate/api/agent-definition-operations/{}/"
+
+
+@pytest.mark.parametrize("enforced", [True, False])
+def test_patch_provider_switch_without_a_key_saves_nothing(
+    auth_client, agent, version, settings, enforced
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    fresh(auth_client, agent)
+    before = assert_marker(version, "vapi", "assistant-a")
+    rows = ProviderCredentials.objects.filter(agent_version=version)
+    row_before = rows.values().get()
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.patch(
+            OPERATIONS.format(agent.pk),
+            {
+                "provider": "bland",
+                "assistant_id": "pathway",
+                "description": "must not persist",
+            },
+            format="json",
+        )
+    assert response.status_code == 400
+    assert (
+        "Enter the API key again to change the provider or assistant."
+        in response.content.decode()
+    )
+    assert_no_binding_writes(queries)
+    assert rows.values().get() == row_before
+    assert assert_marker(version, "vapi", "assistant-a") == before
+    assert agent.versions.count() == 1
+    agent.refresh_from_db()
+    assert (agent.provider, agent.assistant_id, agent.description) == (
+        "vapi",
+        "assistant-a",
+        "Initial settings",
+    )
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+@pytest.mark.parametrize("enforced", [True, False])
+def test_livekit_row_under_a_vapi_snapshot_and_definition_is_ambiguous(
+    auth_client, agent, version, settings, method, enforced
+):
+    from simulate.services.voice_binding import Reason, Refused
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    # Both mutable labels say Vapi, so nothing corroborates the LiveKit row.
+    assert agent.provider == "vapi"
+    assert version.configuration_snapshot["provider"] == "vapi"
+    rows = ProviderCredentials.objects.filter(agent_version=version)
+    ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="livekit",
+        server_url="wss://room.example",
+        agent_name="dispatch",
+        api_key="initial-example-key",
+        api_secret="initial-example-secret",
+    )
+    row_before = rows.values().get()
+    version_before = AgentVersion.objects.filter(pk=version.pk).values().get()
+    assert resolve(agent, expected_provider="livekit") == Refused(Reason.AMBIGUOUS)
+
+    url = (
+        f"/simulate/agent-definitions/{agent.pk}/edit/"
+        if method == "put"
+        else OPERATIONS.format(agent.pk)
+    )
+    with CaptureQueriesContext(connection) as queries:
+        response = getattr(auth_client, method)(
+            url, {"livekit_api_key": "rotated-example-key"}, format="json"
+        )
+    assert response.status_code == 400
+    assert (
+        "Enter the provider, assistant ID and API key again."
+        in response.content.decode()
+    )
+    assert_no_binding_writes(queries)
+    assert rows.values().get() == row_before
+    assert AgentVersion.objects.filter(pk=version.pk).values().get() == version_before
+    assert agent.versions.count() == 1
+    row = rows.get()
+    assert (row.get_api_key(), row.get_api_secret()) == (
+        "initial-example-key",
+        "initial-example-secret",
+    )
+
+
+@pytest.mark.parametrize(
+    ("dispatch_name", "target"),
+    [("", "dispatch-not-display-name"), ("dispatch", "dispatch")],
+)
+def test_patch_key_rotation_keeps_the_livekit_dispatch_target(
+    auth_client, agent, version, dispatch_name, target
+):
+    from simulate.services.voice_binding import Bound
+
+    agent.provider = "livekit"
+    agent.assistant_id = "dispatch-not-display-name"
+    agent.save(update_fields=["provider", "assistant_id"])
+    version.configuration_snapshot.update(
+        provider="livekit",
+        assistant_id="dispatch-not-display-name",
+        livekit_url="wss://room.example",
+        livekit_agent_name=dispatch_name,
+    )
+    version.save(update_fields=["configuration_snapshot"])
+    created = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="livekit",
+        server_url="wss://room.example",
+        agent_name=dispatch_name,
+        api_key="initial-example-key",
+        api_secret="initial-example-secret",
+    )
+
+    for key in ("first-rotated-key", "second-rotated-key"):
+        response = auth_client.patch(
+            OPERATIONS.format(agent.pk), {"livekit_api_key": key}, format="json"
+        )
+        assert response.status_code == 200, response.content
+        # A same-destination rotation stays on the version; nothing forks.
+        assert agent.versions.count() == 1
+        assert agent.active_version.pk == version.pk
+        assert assert_marker(version, "livekit", target)["row"] == str(created.pk)
+        row = version.credentials
+        assert (row.agent_name, row.assistant_id, row.server_url) == (
+            dispatch_name,
+            "",
+            "wss://room.example",
+        )
+        assert (row.get_api_key(), row.get_api_secret()) == (
+            key,
+            "initial-example-secret",
+        )
+        snapshot = version.configuration_snapshot
+        assert snapshot["assistant_id"] == "dispatch-not-display-name"
+        assert (snapshot.get("livekit_agent_name") or "") == dispatch_name
+        bound = resolve(agent, expected_provider="livekit")
+        assert isinstance(bound, Bound)
+        assert (bound.target, bound.server, bound.api_key) == (
+            target,
+            "wss://room.example",
+            key,
+        )
+    agent.refresh_from_db()
+    assert (agent.assistant_id, agent.agent_name) == (
+        "dispatch-not-display-name",
+        "Dispatch test",
+    )

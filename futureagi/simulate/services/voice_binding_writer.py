@@ -36,7 +36,6 @@ from simulate.services.voice_binding import (
 )
 from tfc.routers import primary_required
 
-
 MESSAGES = {
     Reason.SOURCE: "The selected agent version was not found.",
     Reason.OWNER: "These credentials belong to another version. Enter them again.",
@@ -321,6 +320,10 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
         and not (new_target and source.assistant and source.assistant != new_target)
+        # A row stored for another provider (say a LiveKit row under a Vapi
+        # snapshot and definition) is not a same-destination save: rewriting it
+        # would drop its secret and server.
+        and not (row and row.provider_type != STORAGE[provider])
     )
     if not proven and has_secrets and not legacy_compat:
         # A definition-only key has no provider/version stamp. The only repair is
@@ -371,7 +374,8 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     if legacy_compat:
         # Today's behaviour: an edit keeps the version's own stored key, and a copy
         # takes it only when the request resends it masked. It is never stamped.
-        own = row if row and row.agent_version_id == source.version.pk else None
+        own_pk = source.version.pk if source.version else None
+        own = row if row and row.agent_version_id == own_pk else None
         masked = bool((key and is_masked(key)) or (secret and is_masked(secret)))
         base = own if (not copying or masked) else None
         # A mask means "keep what is stored", as it did before bindings.

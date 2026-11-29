@@ -267,9 +267,9 @@ class AgentVersion(BaseModel):
         agent = AgentDefinition.no_workspace_objects.select_for_update(
             of=("self",)
         ).get(pk=self.agent_definition_id)
-        version = AgentVersion.no_workspace_objects.select_for_update(
-            of=("self",)
-        ).get(pk=self.pk, agent_definition=agent)
+        version = AgentVersion.no_workspace_objects.select_for_update(of=("self",)).get(
+            pk=self.pk, agent_definition=agent
+        )
         if not scope_matches(
             version, agent.organization_id, workspace or agent.workspace
         ):
