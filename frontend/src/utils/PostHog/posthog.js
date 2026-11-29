@@ -6,6 +6,10 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  projectEventPageAddresses,
+  projectFlagPersonAddresses,
+} from "src/utils/posthog-page-address";
 
 const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
 
@@ -59,6 +63,20 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      // Page addresses are sent as origin + path: screens keep filters and
+      // selections in the query string. The stored first page address is
+      // also sent with feature flag requests, so it is projected here too.
+      before_send: (event) => {
+        try {
+          projectFlagPersonAddresses(posthog);
+        } catch (error) {
+          logger.debug(
+            "PostHog: could not update flag person addresses",
+            error,
+          );
+        }
+        return projectEventPageAddresses(event);
+      },
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
