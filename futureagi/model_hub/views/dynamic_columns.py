@@ -17,7 +17,10 @@ from agentic_eval.core.embeddings.embedding_manager import (
     model_manager,
 )
 from agentic_eval.core.embeddings.serving_client import (
+    HUB_MODEL_ID_MESSAGE,
+    HUB_MODEL_PROVIDERS,
     SERVING_UNAVAILABLE_MESSAGE,
+    is_hub_model_id,
     require_serving,
     serving_available,
 )
@@ -479,6 +482,15 @@ class AddVectorDBColumnView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_COLUMN_ID_SUB_TYPE_AND_API_KEY")
                 )
+
+            embedding_config = config.get("embedding_config") or {}
+            if not isinstance(embedding_config, dict) or (
+                embedding_config.get("type") in HUB_MODEL_PROVIDERS
+                and not is_hub_model_id(
+                    embedding_config.get("model", "all-mpnet-base-v2")
+                )
+            ):
+                return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
             if not serving_available():
                 return self._gm.bad_request(SERVING_UNAVAILABLE_MESSAGE)
@@ -1923,7 +1935,9 @@ class RerunOperationView(APIView):
                 elif operation_type == "execute_code":
                     effective_metadata.update(
                         {
-                            "code": metadata.get("code", effective_metadata.get("code")),
+                            "code": metadata.get(
+                                "code", effective_metadata.get("code")
+                            ),
                             "concurrency": metadata.get(
                                 "concurrency", effective_metadata.get("concurrency", 5)
                             ),
@@ -1992,9 +2006,7 @@ class RerunOperationView(APIView):
                     api_config = metadata.get("config") or metadata
                     effective_metadata.update(
                         {
-                            "url": api_config.get(
-                                "url", effective_metadata.get("url")
-                            ),
+                            "url": api_config.get("url", effective_metadata.get("url")),
                             "method": api_config.get(
                                 "method", effective_metadata.get("method")
                             ),
@@ -2059,7 +2071,9 @@ class RerunOperationView(APIView):
                     column, effective_metadata, column.dataset.id
                 )
             elif operation_type == "api_call":
-                return self._rerun_api_call(column, effective_metadata, column.dataset.id)
+                return self._rerun_api_call(
+                    column, effective_metadata, column.dataset.id
+                )
 
         except Exception as e:
             logger.exception(f"Error in rerunning operation: {str(e)}")

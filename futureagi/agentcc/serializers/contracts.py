@@ -1,12 +1,13 @@
-from rest_framework import serializers
+from decimal import Decimal, InvalidOperation
 
-from tfc.utils.serializer_fields import JsonValueField
+from rest_framework import serializers
 
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
     StrictInputSerializer,
 )
+from tfc.utils.serializer_fields import JsonValueField
 
 API_FORMAT_HELP_TEXT = (
     "Gateway protocol adapter name. This intentionally remains a string because "
@@ -37,6 +38,12 @@ class GatewaySummaryResultSerializer(serializers.Serializer):
     name = serializers.CharField()
     base_url = serializers.URLField()
     status = serializers.CharField()
+    last_health_check = serializers.DateTimeField(
+        help_text=(
+            "Completion time of this request's live health probe, including "
+            "unreachable results."
+        )
+    )
     provider_count = serializers.IntegerField(required=False)
     model_count = serializers.IntegerField(required=False)
 
@@ -69,6 +76,9 @@ class GatewayConfiguredProvidersSerializer(serializers.Serializer):
 
 class GatewayHealthResultSerializer(serializers.Serializer):
     status = serializers.CharField()
+    last_health_check = serializers.DateTimeField(
+        help_text="Completion time of this request's live health probe."
+    )
     health = serializers.JSONField(required=False)
     providers = GatewayConfiguredProvidersSerializer()
     provider_count = serializers.IntegerField()
@@ -78,6 +88,43 @@ class GatewayHealthResultSerializer(serializers.Serializer):
 class GatewayHealthResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = GatewayHealthResultSerializer()
+
+
+class GatewayHealthErrorResultSerializer(serializers.Serializer):
+    """Legacy string error or the typed result of a failed live probe."""
+
+    status = serializers.ChoiceField(choices=["unreachable"])
+    error = serializers.CharField(allow_blank=True)
+    last_health_check = serializers.DateTimeField(
+        help_text="Completion time of this request's failed live health probe."
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            return data
+        return super().to_internal_value(data)
+
+    def to_representation(self, instance):
+        if isinstance(instance, str):
+            return instance
+        return super().to_representation(instance)
+
+    class Meta:
+        swagger_schema_fields = {"x-string-or-object": True}
+
+
+class GatewayHealthErrorResponseSerializer(AgentccErrorResponseSerializer):
+    result = GatewayHealthErrorResultSerializer()
+
+    class Meta:
+        swagger_schema_fields = {
+            "description": (
+                "Failed probes return a result object with status (unreachable), "
+                "error, and last_health_check (ISO 8601 completion time). Request "
+                "validation and other errors return a string result without a "
+                "probe timestamp."
+            )
+        }
 
 
 class GatewayConfigProviderSerializer(serializers.Serializer):
@@ -290,36 +337,85 @@ class GatewayMutationResponseSerializer(serializers.Serializer):
 
 
 class GatewayConfigPatchRequestSerializer(serializers.Serializer):
-    guardrails = serializers.DictField(
-        child=serializers.JSONField(), required=False
-    )
-    routing = serializers.DictField(child=serializers.JSONField(), required=False)
-    cache = serializers.DictField(child=serializers.JSONField(), required=False)
-    rate_limiting = serializers.DictField(
-        child=serializers.JSONField(), required=False
-    )
-    budgets = serializers.DictField(child=serializers.JSONField(), required=False)
-    cost_tracking = serializers.DictField(
-        child=serializers.JSONField(), required=False
-    )
-    ip_acl = serializers.DictField(child=serializers.JSONField(), required=False)
-    alerting = serializers.DictField(child=serializers.JSONField(), required=False)
-    privacy = serializers.DictField(child=serializers.JSONField(), required=False)
-    tool_policy = serializers.DictField(
-        child=serializers.JSONField(), required=False
-    )
-    mcp = serializers.DictField(child=serializers.JSONField(), required=False)
-    a2a = serializers.DictField(child=serializers.JSONField(), required=False)
-    audit = serializers.DictField(child=serializers.JSONField(), required=False)
+    guardrails = serializers.DictField(child=JsonValueField(), required=False)
+    routing = serializers.DictField(child=JsonValueField(), required=False)
+    cache = serializers.DictField(child=JsonValueField(), required=False)
+    rate_limiting = serializers.DictField(child=JsonValueField(), required=False)
+    budgets = serializers.DictField(child=JsonValueField(), required=False)
+    cost_tracking = serializers.DictField(child=JsonValueField(), required=False)
+    ip_acl = serializers.DictField(child=JsonValueField(), required=False)
+    alerting = serializers.DictField(child=JsonValueField(), required=False)
+    privacy = serializers.DictField(child=JsonValueField(), required=False)
+    tool_policy = serializers.DictField(child=JsonValueField(), required=False)
+    mcp = serializers.DictField(child=JsonValueField(), required=False)
+    a2a = serializers.DictField(child=JsonValueField(), required=False)
+    audit = serializers.DictField(child=JsonValueField(), required=False)
+    # Object values only, on purpose: the section's one key is the
+    # `overrides` map (the gateway's ModelDatabaseOrgConfig, and
+    # OrgConfigSerializer.validate_model_database requires an object).
     model_database = serializers.DictField(
         child=serializers.JSONField(), required=False
     )
-    model_map = serializers.DictField(child=serializers.JSONField(), required=False)
+    model_map = serializers.DictField(child=JsonValueField(), required=False)
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     config = serializers.DictField(child=JsonValueField())
+
+    def validate_config(self, config):
+        # If the name field rejects its input, there can be no stored row to
+        # compare against. Report the config error alongside the name error.
+        name_field = self.fields["name"]
+        try:
+            name_field.run_validation(name_field.get_value(self.initial_data))
+        except serializers.ValidationError:
+            if errors := self.limit_errors(config, None):
+                raise serializers.ValidationError(errors["config"]) from None
+        return config
+
+    def validate(self, attrs):
+        # Unknown fields stop the request before the view's row-aware check.
+        # Include its diagnostic in that response, but not for a stored echo.
+        if self.initial_data.keys() - self.fields.keys():
+            config = attrs["config"]
+            if errors := self.limit_errors(config, None):
+                providers = self.context.get("active_providers")
+                if providers is not None:
+                    stored = providers.filter(provider_name=attrs["name"]).first()
+                    errors = self.limit_errors(config, stored)
+                if errors:
+                    raise serializers.ValidationError(errors)
+        return attrs
+
+    @staticmethod
+    def limit_errors(config, stored):
+        """Allow a negative only when the same provider already stores it."""
+        for key in (
+            "default_timeout",
+            "default_timeout_seconds",
+            "max_concurrent",
+            "conn_pool_size",
+        ):
+            value = config.get(key)
+            if isinstance(value, str):
+                try:
+                    value = Decimal(value)
+                except InvalidOperation:
+                    continue
+                if not value.is_finite():
+                    continue
+            if isinstance(value, (int, float, Decimal)) and value < 0:
+                column = "default_timeout_seconds" if key == "default_timeout" else key
+                if stored is None or value != getattr(stored, column):
+                    return {
+                        "config": serializers.ValidationError(
+                            {key: "Must be greater than or equal to zero."}
+                        ).detail
+                    }
+                # Persist the already-stored integer, not a raw JSON number/string.
+                config[key] = getattr(stored, column)
+        return None
 
 
 class GatewayNameRequestSerializer(serializers.Serializer):
@@ -344,7 +440,7 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
 
 class GatewayBudgetSetRequestSerializer(serializers.Serializer):
     level = serializers.CharField()
-    config = serializers.DictField(child=serializers.JSONField())
+    config = serializers.DictField(child=JsonValueField())
 
 
 class GatewayBudgetRemoveRequestSerializer(serializers.Serializer):
@@ -353,7 +449,7 @@ class GatewayBudgetRemoveRequestSerializer(serializers.Serializer):
 
 class GatewayBatchSubmitRequestSerializer(serializers.Serializer):
     requests = serializers.ListField(
-        child=serializers.DictField(child=serializers.JSONField())
+        child=serializers.DictField(child=JsonValueField())
     )
     max_concurrency = serializers.IntegerField(required=False, min_value=1, default=5)
 
@@ -364,7 +460,7 @@ class GatewayBatchRequestSerializer(serializers.Serializer):
 
 class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     server_id = serializers.CharField()
-    config = serializers.DictField(child=serializers.JSONField())
+    config = serializers.DictField(child=JsonValueField())
 
 
 class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):
@@ -372,13 +468,13 @@ class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):
 
 
 class GatewayMCPGuardrailsUpdateRequestSerializer(serializers.Serializer):
-    config = serializers.DictField(child=serializers.JSONField())
+    config = serializers.DictField(child=JsonValueField())
 
 
 class GatewayMCPToolTestRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     arguments = serializers.DictField(
-        child=serializers.JSONField(), required=False, default=dict
+        child=JsonValueField(), required=False, default=dict
     )
 
 
@@ -476,6 +572,11 @@ class OrgConfigBulkItemSerializer(serializers.Serializer):
 class OrgConfigBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.DictField(child=OrgConfigBulkItemSerializer())
+    unbuilt_org_ids = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Orgs with an active config that could not be built. The "
+        "gateway keeps their last good config instead of dropping them.",
+    )
 
 
 class SpendSummaryQuerySerializer(serializers.Serializer):
