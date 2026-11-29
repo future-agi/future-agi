@@ -196,8 +196,10 @@ you apply it once:
 # Stop the span writers first (recommended): the collector and the services
 # that ingest traces. $COMPOSE is defined in the first-install steps above.
 $COMPOSE stop fi-collector backend worker worker-trace-ingestion
-$COMPOSE run --rm clickhouse-native-bootstrap --phase native --apply
-$COMPOSE run --rm clickhouse-native-bootstrap --phase native   # expect "ready": true
+$COMPOSE run --rm \
+  clickhouse-native-bootstrap --phase native --apply
+$COMPOSE run --rm \
+  clickhouse-native-bootstrap --phase native   # expect "ready": true
 $COMPOSE up -d
 ```
 
