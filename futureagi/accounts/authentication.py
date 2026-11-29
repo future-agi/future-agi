@@ -1050,7 +1050,7 @@ class AuthMonitoringMiddleware:
             return refused
         response = self.get_response(request)
         reserved = getattr(request, "_sign_in_reservation", None)
-        if reserved and not 400 <= response.status_code < 500:
+        if reserved and not self._sign_in_failed(request, response):
             # Only failed sign-ins count: refund the reservation for a success, a
             # sign-in that continues to two-factor, or a server error.
             try:
@@ -1069,6 +1069,14 @@ class AuthMonitoringMiddleware:
     @staticmethod
     def _is_sign_in(request):
         return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _sign_in_failed(request, response):
+        if 400 <= response.status_code < 500:
+            return True
+        # The Django admin's login form redirects when it succeeds and shows the
+        # form again, with 200, when it fails.
+        return request.path.endswith("/admin/login/") and response.status_code == 200
 
     @staticmethod
     def _recent(key):
