@@ -946,12 +946,14 @@ class TestFetchAndPersistCallResultActivity:
         ids=["updated-usage", "removed-usage"],
     )
     async def test_livekit_breakdown_uses_priced_usage(self, call_execution, usage):
-        activity = _ee_voice_large().fetch_and_persist_call_result
         from temporalio.testing import ActivityEnvironment
 
         from ee.voice.services.livekit import LivekitService
         from ee.voice.services.livekit.config import LiveKitConfig
         from ee.voice.services.livekit.pricing import calculate_call_costs
+        from ee.voice.temporal.activities.voice_large import (
+            fetch_and_persist_call_result,
+        )
         from simulate.temporal.types.activities import FetchAndPersistCallResultInput
 
         row = CallExecution.objects.filter(pk=call_execution.pk)
@@ -979,7 +981,7 @@ class TestFetchAndPersistCallResultActivity:
             patch.object(LivekitService, "extract_costs", interleave_usage_updates),
         ):
             result = await ActivityEnvironment().run(
-                activity,
+                fetch_and_persist_call_result,
                 FetchAndPersistCallResultInput(
                     call_id=str(call_execution.pk),
                     provider_call_id="livekit-call",
