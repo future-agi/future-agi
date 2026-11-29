@@ -1,13 +1,16 @@
 """Exercise the routed evaluator agreement API with real database rows."""
 
 from datetime import timedelta
+from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.models.annotation_queues import AnnotationQueue
+from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.choices import QueueItemSourceType
 from model_hub.models.score import Score
 from model_hub.tests.test_judge_human_agreement_integration import (
     _make_custom_eval_config,
@@ -18,7 +21,8 @@ from model_hub.tests.test_judge_human_agreement_integration import (
     _make_span,
     _make_trace,
 )
-from tracer.models.observation_span import EvalLogger
+from tracer.models.eval_task import EvalTask
+from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -146,6 +150,131 @@ def test_human_agreement_filters_by_judge_observation_window_and_label(
     if not expected_cells:
         assert report["accuracy"] is None
         assert report["kappa"] is None
+
+
+@pytest.fixture(params=["span", "trace"])
+def source_agreement(request, observe_project, organization, workspace):
+    project = observe_project
+    other = Project.no_workspace_objects.create(
+        name="Other source project",
+        workspace=workspace,
+        organization=organization,
+        model_type=project.model_type,
+        trace_type="observe",
+    )
+    config = _make_custom_eval_config(
+        project, _make_eval_template(organization, workspace)
+    )
+    label = _make_label(organization, workspace)
+    is_span = request.param == "span"
+    source_type = (
+        QueueItemSourceType.OBSERVATION_SPAN if is_span else QueueItemSourceType.TRACE
+    )
+    field = "observation_span_id" if is_span else "trace_id"
+
+    def add_item(ids, *, project=None):
+        queue = AnnotationQueue.objects.create(
+            name=f"Source review {uuid4()}",
+            custom_eval_config=config,
+            organization=organization,
+            workspace=workspace,
+            project=other,  # Metadata deliberately disagrees with the evaluator.
+            status="active",
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            source_type=source_type.value,
+            status="completed",
+            **{field: ids[field]},
+        )
+        Score.objects.create(
+            queue_item=item,
+            label=label,
+            organization=organization,
+            value={"selected": ["pass"]},
+        )
+
+    def verdict(ids, *, task_id=None, passed=True):
+        return EvalLogger.objects.create(
+            **ids,
+            target_type=EvalTargetType.SPAN if is_span else EvalTargetType.TRACE,
+            custom_eval_config=config,
+            eval_task_id=task_id,
+            output_bool=passed,
+        )
+
+    return project, other, config, field, add_item, verdict
+
+
+def test_legacy_item_uses_the_rendered_ch_source_project(
+    auth_client, monkeypatch, source_agreement, organization, user
+):
+    project, other, config, field, add_item, verdict = source_agreement
+    sibling = Workspace.no_workspace_objects.create(
+        organization=organization, name="Sibling source workspace", created_by=user
+    )
+    foreign_project = Project.no_workspace_objects.create(
+        name="Out-of-workspace source project",
+        workspace=sibling,
+        organization=organization,
+        model_type=project.model_type,
+        trace_type="observe",
+    )
+    ch_only = {"observation_span_id": f"span_{uuid4().hex[:16]}", "trace_id": uuid4()}
+    stale_trace = _make_trace(project)
+    stale_span = _make_span(project, stale_trace)
+    stale = {"observation_span_id": stale_span.pk, "trace_id": stale_trace.pk}
+    task = EvalTask.objects.create(project=project)
+    for ids in (ch_only, stale):
+        add_item(ids)
+        verdict(ids, task_id=str(task.pk), passed=ids == ch_only)
+
+    def newest(ids, projects):
+        assert str(project.pk) in projects
+        assert str(other.pk) in projects
+        assert str(foreign_project.pk) not in projects
+        copies = {
+            str(ch_only[field]): str(project.pk),
+            str(stale[field]): str(other.pk),
+        }
+        return {source_id: copies[source_id] for source_id in ids}
+
+    get_reader = MagicMock()
+    reader = get_reader.return_value.__enter__.return_value
+    reader.newest_span_projects.side_effect = newest
+    reader.newest_trace_projects.side_effect = newest
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
+
+    report = _report(auth_client, config, slice_by="project")
+    assert report["accuracy"] == 1.0
+    assert {s["value"]: (s["n"], s["excluded"]) for s in report["slices"]} == {
+        str(project.pk): (1, {}),
+        str(other.pk): (0, {"missing_judge": 1}),
+    }
+    get_reader.assert_called_once_with()
+
+
+def test_stamped_items_with_the_same_source_id_remain_project_scoped(
+    auth_client, monkeypatch, source_agreement
+):
+    project, other, config, _, add_item, verdict = source_agreement
+    ids = {"observation_span_id": f"span_{uuid4().hex[:16]}", "trace_id": uuid4()}
+    add_item(ids, project=project)
+    add_item(ids, project=other)
+    task = EvalTask.objects.create(project=project)
+    verdict(ids, task_id=str(task.pk))
+    get_reader = MagicMock()
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
+
+    report = _report(auth_client, config, slice_by="project")
+    assert {s["value"]: (s["n"], s["excluded"]) for s in report["slices"]} == {
+        str(project.pk): (1, {}),
+        str(other.pk): (0, {"missing_judge": 1}),
+    }
+    get_reader.assert_not_called()
 
 
 @pytest.mark.parametrize("foreign_org", [False, True], ids=["sibling", "foreign"])

@@ -98,6 +98,7 @@ def _make_queue_item(queue, span, organization):
         queue=queue,
         source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
         observation_span=span,
+        project=span.project,
         organization=organization,
     )
 

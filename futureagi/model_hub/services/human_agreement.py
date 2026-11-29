@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import UTC, timedelta
 from itertools import islice
+from types import SimpleNamespace
 
 from django.db.models import Q
 
@@ -15,6 +16,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _comparable_label_types,
     _majority_value,
     _matching_label_scale,
+    _newest_ch_source_projects,
     _normalize_eval_output,
     _normalize_human_score_value,
 )
@@ -23,6 +25,7 @@ from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTarg
 SLICE_DIMENSIONS = ("project", "queue", "label", "judge_verdict", "week")
 _SPAN = QueueItemSourceType.OBSERVATION_SPAN.value
 _TRACE = QueueItemSourceType.TRACE.value
+_SOURCE_FIELDS = {_SPAN: "observation_span_id", _TRACE: "trace_id"}
 
 
 def _latest_verdicts(config, items, output_type):
@@ -103,8 +106,6 @@ def _human_scores(config, items, label_id, output_type):
 
 
 def _completed_items(config, queue):
-    # Per-item project provenance wins over optional queue metadata. Old
-    # PG-backed items can lack a denormalized project: use their source FK.
     scope = Q(
         queue__custom_eval_config_id=config.pk,
         queue__deleted=False,
@@ -127,13 +128,50 @@ def _completed_items(config, queue):
             "id",
             "queue_id",
             "project_id",
+            "workspace_id",
             "source_type",
             "observation_span_id",
             "trace_id",
-            "observation_span__project_id",
-            "trace__project_id",
         )
     )
+
+
+def _item_projects(config, items):
+    """Resolve unstamped sources in the same scope as the annotator view."""
+    projects = {}
+    legacy = defaultdict(list)
+    for item in items:
+        if item["project_id"] is not None:
+            projects[item["id"]] = str(item["project_id"])
+        else:
+            legacy[item["workspace_id"]].append(item)
+
+    # Every item is already scoped to this organization and either this
+    # workspace or NULL. Keep the NULL group separate, as the renderer does.
+    for workspace_id, group in legacy.items():
+        ids = defaultdict(set)
+        for item in group:
+            source = item["source_type"]
+            ids[source].add(str(item[_SOURCE_FIELDS[source]]))
+        spans, traces = _newest_ch_source_projects(
+            ids[_SPAN],
+            ids[_TRACE],
+            item=SimpleNamespace(
+                project_id=None,
+                organization=config.project.organization,
+                workspace=config.project.workspace if workspace_id else None,
+            ),
+            caller="human_agreement",
+        )
+        by_source = {_SPAN: spans, _TRACE: traces}
+        for item in group:
+            source = item["source_type"]
+            # No CH copy (or unavailable CH) is unpaired. PG's soft FK can
+            # point at a stale copy that the annotator never saw.
+            projects[item["id"]] = by_source[source].get(
+                str(item[_SOURCE_FIELDS[source]])
+            )
+    return projects
 
 
 def _week_start(created):
@@ -169,21 +207,26 @@ def _report(config, *, queue=None, since=None, slice_by=None, label_id=None):
     label_stats = defaultdict(AgreementCounts)
     label_info = {}
     has_items = False
+    project_id = str(config.project_id)
     items = _completed_items(config, queue).iterator(chunk_size=500)
     while batch := list(islice(items, 500)):
         has_items = True
-        verdicts = _latest_verdicts(config, batch, output_type)
+        projects = _item_projects(config, batch)
+        verdicts = _latest_verdicts(
+            config,
+            [item for item in batch if projects[item["id"]] == project_id],
+            output_type,
+        )
         votes, labels = _human_scores(config, batch, label_id, output_type)
         if queue is not None:
             label_info.update(labels)
         for item in batch:
-            is_span = item["source_type"] == _SPAN
-            field = "observation_span" if is_span else "trace"
-            project = item["project_id"] or item[f"{field}__project_id"]
-            key = (item["source_type"], item[f"{field}_id"])
+            source = item["source_type"]
+            project = projects[item["id"]]
+            key = (source, item[_SOURCE_FIELDS[source]])
             judge, created = (
                 verdicts.get(key, (None, None))
-                if project == config.project_id
+                if project == project_id
                 else (None, None)
             )
             # Windows refer to the judge observation, not the queue creation
@@ -192,7 +235,7 @@ def _report(config, *, queue=None, since=None, slice_by=None, label_id=None):
                 continue
             dimensions = {
                 "queue": str(item["queue_id"]),
-                "project": str(project) if project else None,
+                "project": project,
                 "judge_verdict": judge,
                 "week": _week_start(created),
             }

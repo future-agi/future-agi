@@ -134,6 +134,7 @@ def _make_queue(
 
 
 def _make_queue_item(queue, observation_span, organization, **kwargs):
+    kwargs.setdefault("project", observation_span.project)
     return QueueItem.objects.create(
         status="completed",
         queue=queue,
@@ -709,6 +710,7 @@ class TestJudgeHumanAgreementIntegration:
             queue=queue,
             source_type=QueueItemSourceType.TRACE.value,
             trace=trace,
+            project=project,
             organization=organization,
         )
         label = _make_label(organization, workspace)
@@ -865,6 +867,7 @@ class TestJudgeHumanAgreementIntegration:
             queue=queue,
             source_type=QueueItemSourceType.TRACE.value,
             trace=trace,
+            project=project,
             organization=organization,
         )
         label = _make_label(organization, workspace)
