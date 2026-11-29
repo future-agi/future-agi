@@ -330,6 +330,14 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
     def authenticate(self, request):
+        scheme = request.META.get("HTTP_AUTHORIZATION", "").split()
+        if scheme and scheme[0].lower() == "context":
+            # Only explicitly opted-in purpose views accept isolated credentials.
+            # Do not fall back to a broad key or select an organization's user.
+            raise AuthenticationFailed(
+                "Context credentials are not accepted on this endpoint.",
+                code="credential_operation_forbidden",
+            )
         # Check for JWT token first
         auth_token = (
             request.META.get("HTTP_AUTHORIZATION", "")
@@ -969,7 +977,55 @@ class AuthMonitoringMiddleware:
                     status=503,
                 )
             refused = None
-        return refused if refused is not None else self.get_response(request)
+        if refused is not None:
+            return refused
+        response = self.get_response(request)
+        reserved = getattr(request, "_sign_in_reservation", None)
+        if reserved and not 400 <= response.status_code < 500:
+            # Only failed sign-ins count: refund the reservation for a success, a
+            # sign-in that continues to two-factor, or a server error.
+            try:
+                self._refund(reserved)
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="auth_rate_limit",
+                    fallback="not_refunded",
+                    **_cache_unavailable_metadata(exc),
+                )
+        return response
+
+    @staticmethod
+    def _is_sign_in(request):
+        return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _recent(key):
+        now = time.time()
+        return now, [
+            at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
+        ]
+
+    @staticmethod
+    def _reserve(key):
+        """Atomically take one slot in the address's window; returns the count."""
+        cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+        try:
+            return cache.incr(key)
+        except ValueError:
+            # The window expired between add and incr: start a new one.
+            cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+            return cache.incr(key)
+
+    @staticmethod
+    def _refund(key):
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
@@ -1004,38 +1060,41 @@ class AuthMonitoringMiddleware:
                 f"rate_limit_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS
             )
 
-        if (
-            request.path.endswith("login/")
-            or request.path.endswith("token/")
-            or request.path.endswith("signup/")
-        ):
-            # Check if IP is blocked
+        if self._is_sign_in(request) or request.path.endswith("signup/"):
             if cache.get(f"blocked_ip_{client_ip}"):
                 return self._json_forbidden(
                     "LOGIN_IP_BLOCKED",
-                    "IP address temporarily blocked due to multiple failed attempts",
+                    "IP address temporarily blocked after too many attempts",
                     blocked=True,
                 )
 
-            # Check rate limiting
-            requests = cache.get(f"ip_requests_{client_ip}", [])
-            now = time.time()
-
-            # Remove requests older than 1 hour
-            requests = [
-                req for req in requests if now - req < RATE_LIMIT_WINDOW_SECONDS
-            ]
-
-            if len(requests) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request) and request.method == "POST":
+            # Each sign-in reserves a slot before the view runs, so concurrent
+            # requests cannot overrun the limit; the slot is refunded afterwards
+            # unless the sign-in failed. Only failed sign-ins stay counted.
+            key = f"sign_in_failures_{client_ip}"
+            if self._reserve(key) > MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                self._refund(key)
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
-                    "Too many login attempts",
+                    "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
-
-            requests.append(now)
-            cache.set(f"ip_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS)
+            request._sign_in_reservation = key
+        elif request.path.endswith("signup/"):
+            # Every sign-up attempt counts, as before.
+            key = f"signup_requests_{client_ip}"
+            now, attempts = self._recent(key)
+            if len(attempts) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
+                return self._json_forbidden(
+                    "LOGIN_IP_RATE_LIMITED",
+                    "Too many sign-up attempts from this IP address",
+                    blocked=True,
+                )
+            attempts.append(now)
+            cache.set(key, attempts, RATE_LIMIT_WINDOW_SECONDS)
 
         return None
 

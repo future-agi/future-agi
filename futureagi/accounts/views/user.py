@@ -1,6 +1,5 @@
 # views.py
 from datetime import datetime, timedelta
-from functools import lru_cache
 
 import structlog
 from django.conf import settings as django_settings
@@ -8,7 +7,6 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.crypto import get_random_string
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -70,16 +68,10 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
-@lru_cache(maxsize=1)
-def _placeholder_login_hash():
-    # A usable hash: check_password returns early for an unusable one.
-    return make_password(get_random_string(32))
-
-
-def _check_unknown_account_password(password):
+def _hash_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
-    check would, so both cases do the same work."""
-    check_password(password, _placeholder_login_hash())
+    check would, so every case does the same work: one hash."""
+    make_password(password)
 
 
 def _local_host_request(request):
@@ -155,7 +147,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
-                _check_unknown_account_password(validated_data["password"])
+                _hash_unknown_account_password(validated_data["password"])
                 failed_attempts += 1
                 cache.set(
                     attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT

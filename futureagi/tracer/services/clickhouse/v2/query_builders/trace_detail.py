@@ -498,6 +498,8 @@ def retrieve_trace_detail_ch(
     for sid, entry in span_map.items():
         entry["eval_scores"] = eval_map.get(sid, [])
         entry["annotations"] = annotation_map.get(sid, [])
+        if detail_read.annotation_unavailable:
+            entry["annotation_unavailable"] = True
 
     # Build tree: link children to parents
     for entry in span_map.values():

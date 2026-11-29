@@ -154,6 +154,19 @@ def _members(issue, count=None, *, traces=None, sessions=False):
     return ids
 
 
+_NOUNS = (
+    "apple", "bread", "chair", "door", "egg", "fork", "glass", "hat",
+    "ink", "jar", "kite", "lamp", "map", "nut", "oar", "pen",
+)  # fmt: skip
+
+
+def _said_by(trace):
+    """A request of its own for ``trace``, in plain nouns: redaction may read a raw
+    id as a phone number, name or place, and two inputs redacted alike would then
+    fingerprint as one conversation."""
+    return "Refund order " + " ".join(_NOUNS[int(c, 16)] for c in trace[:8])
+
+
 def _roots(by_trace, *, said=None):
     """A stand-in ClickHouse reader whose roots are ``{trace: (type, session)}``: the
     sample reads their units, and an import reads each one as a trace with an
@@ -174,7 +187,7 @@ def _roots(by_trace, *, said=None):
         _root(
             one,
             kind=by_trace[one][0],
-            input=said or f"Refund order {one}",
+            input=said or _said_by(one),
             output="Refunded twice.",
         )
         for one in ids
