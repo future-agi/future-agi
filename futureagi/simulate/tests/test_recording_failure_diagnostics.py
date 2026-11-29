@@ -95,7 +95,11 @@ async def test_vapi_warning_does_not_log_redirect_signature(is_async):
         patch.object(storage, "_existing_rehosted_audio", return_value=None),
         capture_logs() as logs,
     ):
-        kwargs = dict(provider="vapi", api_key="dummy", artifact_type="mono-recording")
+        kwargs = {
+            "provider": "vapi",
+            "api_key": "dummy",
+            "artifact_type": "mono-recording",
+        }
         if is_async:
             result = await storage.convert_audio_url_to_s3_async_with_size(
                 "call", URL, **kwargs

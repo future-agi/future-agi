@@ -55,7 +55,7 @@ DEFAULT_TIMEOUT_SECONDS = 60.0
 class VapiArtifactHTTPError(Exception):
     """An artifact response with a provider-specific failure meaning."""
 
-    def __init__(self, *args: object, status_code: Optional[int] = None) -> None:
+    def __init__(self, *args: object, status_code: int | None = None) -> None:
         super().__init__(*args)
         self.status_code = status_code
 

@@ -43,7 +43,7 @@ _AUDIO_FORMAT_TO_EXTENSION = {
 _REHOST_AUDIO_EXTENSIONS = tuple(dict.fromkeys(_AUDIO_FORMAT_TO_EXTENSION.values()))
 
 
-def _log_rehost_failure(exc: Exception, url_type: str, provider: Optional[str]) -> None:
+def _log_rehost_failure(exc: Exception, url_type: str, provider: str | None) -> None:
     from tracer.utils.vapi_recording import VapiArtifactHTTPError
 
     status = None
