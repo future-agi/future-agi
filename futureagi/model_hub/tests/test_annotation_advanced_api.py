@@ -28,6 +28,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from conftest import create_categorical_label
 
@@ -621,6 +622,62 @@ class TestImportExportAnnotations:
         )
         assert score.annotator_id == other_annotator.id
         assert score.value == "Negative"
+        manager_client.stop_workspace_injection()
+
+    def test_delegated_import_logs_before_writes_when_a_later_entry_fails(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Imp Delegate Partial")
+        label = _create_label(organization, workspace, name="L-ImpPartial")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        manager = _second_user(organization, workspace)
+        other_annotator = _second_user(organization, workspace)
+        manager_client = self._member_client(
+            queue_id, manager, AnnotatorRole.MANAGER.value, workspace
+        )
+
+        with capture_logs() as logs:
+            resp = manager_client.post(
+                f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+                {
+                    "annotator_id": str(other_annotator.id),
+                    "annotations": [
+                        {"label_id": str(label.id), "value": "Negative"},
+                        {"label_id": str(label.id), "value": "Not An Option"},
+                    ],
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        score = Score.no_workspace_objects.get(
+            queue_item=item, label=label, deleted=False
+        )
+        assert score.annotator_id == other_annotator.id
+        assert score.value == "Negative"
+
+        events = [entry["event"] for entry in logs]
+        [started] = [
+            entry for entry in logs if entry["event"] == "annotation_import_delegated"
+        ]
+        assert started["importer_id"] == str(manager.id)
+        assert started["annotator_id"] == str(other_annotator.id)
+        assert started["queue_item_id"] == str(item.id)
+        assert started["requested"] == 2
+        [finished] = [
+            entry
+            for entry in logs
+            if entry["event"] == "annotation_import_delegated_finished"
+        ]
+        assert finished["importer_id"] == str(manager.id)
+        assert finished["annotator_id"] == str(other_annotator.id)
+        assert finished["imported"] == 1
+        assert events.index("annotation_import_delegated") < events.index(
+            "annotation_import_delegated_finished"
+        )
         manager_client.stop_workspace_injection()
 
     def test_import_duplicate_updates_existing(
