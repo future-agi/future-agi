@@ -542,7 +542,9 @@ def test_every_health_query_has_a_short_transport_timeout(
                     (
                         connection.send_receive_timeout,
                         connection.socket.gettimeout(),
-                        None if settings is None else settings.get("max_execution_time"),
+                        None
+                        if settings is None
+                        else settings.get("max_execution_time"),
                     )
                 )
                 execute("SELECT sleep(3)", settings=settings)
