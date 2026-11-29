@@ -20,6 +20,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -417,6 +418,32 @@ def user_logout(request):
         auth_token_obj.is_active = False
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
+
+        # The session's refresh credential, when the client sends it, ends with
+        # it. Only a refresh row of this same account is retired, so other
+        # sessions keep working; anything unreadable is ignored.
+        encrypted_refresh = request.validated_data.get("refresh")
+        if encrypted_refresh:
+            try:
+                refresh_id = decrypt_message(encrypted_refresh).get("id")
+                if refresh_id and AuthToken.objects.filter(
+                    id=refresh_id,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    user_id=auth_token_obj.user_id,
+                    is_active=True,
+                ).update(is_active=False):
+                    cache.delete(f"refresh_token_{refresh_id}")
+            except (
+                AuthenticationFailed,
+                AttributeError,
+                TypeError,
+                ValueError,
+                ValidationError,
+            ) as e:
+                # Not a refresh token of ours (undecryptable, or an id that is
+                # not a UUID): nothing to retire.
+                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
         logger.exception("Error in user logout")
@@ -601,8 +628,13 @@ def initiate_password_reset(request):
 
                 reset_link = build_password_reset_link(str(uidb64), token)
 
-                if settings.DEBUG:
-                    logger.info(f"Password reset link {reset_link}")
+                # The link sets the account's password, so it is never logged;
+                # the row id correlates this event with the confirmation.
+                logger.info(
+                    "password_reset_link_issued",
+                    user_id=str(user.id),
+                    reset_token_id=str(access_token.id),
+                )
                 if is_oss() and oss_reset_link_in_response():
                     return _gm.success_response(
                         {
@@ -717,26 +749,52 @@ def reset_password_confirm(request, uidb64, token):
         except ValidationError as e:
             return _gm.bad_request("\n".join(e.messages))
 
-        if check_password(new_password, user.password):
-            return _gm.bad_request(
-                "New password cannot be the same as the old password."
+        with transaction.atomic():
+            # Re-read the account under a lock so a deactivation or an SSO
+            # change since the link was issued is seen here. ``no_key`` still
+            # orders this against other updates of the account, but does not
+            # block a concurrent refresh from inserting an access row for it.
+            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+
+            # A deactivated account, or one that now signs in through SSO, has
+            # no password to set here. The link is spent and the account is
+            # left exactly as it was.
+            if not user.is_active or _signs_in_with_sso(user):
+                AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
+                return _gm.forbidden_response("Invalid token.")
+
+            if check_password(new_password, user.password):
+                return _gm.bad_request(
+                    "New password cannot be the same as the old password."
+                )
+
+            # Setting a password never reactivates an account an admin deactivated.
+            user.password = make_password(new_password)
+            user.save()
+
+            # A new password ends every existing session. Refresh credentials
+            # go first: this update waits for any refresh in progress, which
+            # holds its refresh row locked until its new access row commits.
+            refresh_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.REFRESH.value
+                ).values_list("id", flat=True)
             )
+            AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
 
-        # Setting a password never reactivates an account an admin deactivated.
-        user.password = make_password(new_password)
-        user.save()
+            # Read after the refresh rows are retired, so this also covers an
+            # access row a concurrent refresh created meanwhile.
+            access_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-        # invalidate all auth tokens for the user
-        token_ids = AuthToken.objects.filter(
-            user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
-        ).values_list("id", flat=True)
-
-        updated_token_ids = [f"access_token_{str(token_id)}" for token_id in token_ids]
-
-        for token_id in updated_token_ids:
-            cache.delete(token_id)
-
-        AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
+        for refresh_id in refresh_ids:
+            cache.delete(f"refresh_token_{refresh_id}")
+        for access_id in access_ids:
+            cache.delete(f"access_token_{access_id}")
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
