@@ -1693,3 +1693,36 @@ def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_clien
         ).status
         == InviteStatus.PENDING
     )
+
+
+@pytest.mark.django_db
+def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_them(
+    owner_client, org
+):
+    """A member whose original invite was never marked accepted is still
+    brought back by a re-invite after removal."""
+    member = _make_user(
+        org, "joined@example.com", OrganizationRoles.MEMBER, Level.MEMBER
+    )
+    stale = OrganizationInvite.objects.create(
+        organization=org,
+        target_email="joined@example.com",
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+    )
+
+    resp = owner_client.delete(
+        "/accounts/organization/members/remove/",
+        {"user_id": str(member.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    stale.refresh_from_db()
+    assert stale.status == InviteStatus.CANCELLED
+
+    resp = _invite_user(owner_client, ["joined@example.com"], Level.MEMBER)
+    assert resp.status_code == status.HTTP_200_OK
+    membership = OrganizationMembership.all_objects.get(
+        user=member, organization=org, deleted=False
+    )
+    assert membership.is_active is True

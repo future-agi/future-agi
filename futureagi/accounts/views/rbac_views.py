@@ -1022,6 +1022,14 @@ class MemberRemoveAPIView(APIView):
                     is_active=True,
                 ).update(is_active=False)
 
+                # Removal ends any invite still open for this person here, so
+                # a later invite starts fresh and brings a removed member back.
+                OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=target_user.email,
+                    status=InviteStatus.PENDING,
+                ).update(status=InviteStatus.CANCELLED)
+
                 # Invalidate session cache
                 from accounts.views.workspace_management import clear_user_redis_cache
 
