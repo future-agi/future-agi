@@ -115,47 +115,133 @@ class ExtendedOverlayTest(unittest.TestCase):
             "    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'\n",
             self.job,
         )
-        self.assertIn("        extended-overlay,\n", self.gate.split("    if:")[0])
+        self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])
+        self.assertIn('-m ""', self.job)
+        self.assertIn(
+            'python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" '
+            '.github/ee-overlay-failure-ceiling.txt >> "$GITHUB_STEP_SUMMARY"',
+            self.job,
+        )
         self.assertIn("CLOUD_DEPLOYMENT: DEV", self.job)
         self.assertIn("--ds=tfc.settings.test --create-db", self.job)
-        self.assertIn(" ee/cloud/tests > /dev/null 2>&1\n", self.job)
+        self.assertIn(f" ee/cloud/tests > {os.devnull} 2>&1\n", self.job)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("upload-artifact", self.job)
 
-    def test_summary_counts_only_complete_passes_and_rejects_vacuous_runs(self):
-        script = textwrap.dedent(self.job.rsplit("        run: |\n", 1)[1])
-        retention = "ee/cloud/tests/test_retention.py::test_example"
-        other = "ee/cloud/tests/test_other.py::test_example"
-        passed = [[phase, "passed"] for phase in ("setup", "call", "teardown")]
-        skipped = [["setup", "runtime-skip", "fixture detail"], ["teardown", "passed"]]
-        for rows, counts, ok in (
-            ([], (0, 0, 0), False),
-            ([(retention, skipped)], (1, 0, 0), False),
-            ([(retention, skipped), (other, passed)], (2, 1, 0), False),
-            # Collection includes one deselected case with no terminal record.
-            ([(retention, passed), (other, skipped)], (3, 1, 1), True),
-        ):
-            with self.subTest(counts=counts), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                summary = root / "summary"
-                (root / "cloud-ids.txt").write_text("id\n" * counts[0])
-                outcomes = [json.dumps(["key", *row]) + "\n" for row in rows]
-                (root / "cloud-terminal.jsonl").write_text("".join(outcomes))
-                result = subprocess.run(
-                    ["bash", "-ec", script],
-                    env={
-                        **os.environ,
-                        "RUNNER_TEMP": tmp,
-                        "GITHUB_STEP_SUMMARY": str(summary),
-                    },
-                    capture_output=True,
-                )
-                self.assertEqual(result.returncode == 0, ok, result.stderr)
-                collected, passes, covered = counts
+    def run_report(self, root):
+        return subprocess.run(
+            [
+                "python3", "-I", ROOT / "futureagi/.ci/cloud_suite_report.py",
+                root, root / "ceiling",
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    def receipts(self, root):
+        import hashlib
+
+        rows = []
+        for module, status in (("retention", "passed"), ("bad", "failed"), ("other", "runtime-skip")):
+            node = f"ee/cloud/tests/test_{module}.py::test_PRIVATE"
+            call = ["call", status]
+            if status == "runtime-skip":
+                call.append("PRIVATE fixture detail")
+            rows.append([hashlib.sha256(node.encode()).hexdigest(), node, [["setup", "passed"], call, ["teardown", "passed"]]])
+        (root / "cloud-ids.txt").write_text("".join(f"{key[:24]} {node}\n" for key, node, _ in rows))
+        (root / "cloud-terminal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        (root / "cloud-exit.txt").write_text("1\n")
+        (root / "ceiling").write_text("1\n")
+        return rows
+
+    def test_summary_reports_only_counts_and_failing_modules_at_both_ceilings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.receipts(root)
+            for ceiling in (1, 0):
+                (root / "ceiling").write_text(str(ceiling))
+                result = self.run_report(root)
+                self.assertEqual(result.returncode == 0, bool(ceiling))
+                self.assertEqual(result.stderr, "")
                 self.assertEqual(
-                    summary.read_text().strip(),
-                    f"Extended overlay: {collected} collected, {passes} passed ({covered} retention).",
+                    result.stdout,
+                    textwrap.dedent(f"""\
+                        Extended overlay: 3 collected, 1 passed, 1 failed, 1 skipped (1 retention).
+
+                        Failing modules:
+                        - `ee/cloud/tests/test_bad.py`
+
+                        Failure ceiling: {ceiling}.
+                        """),
                 )
+
+    def test_setup_skip_and_teardown_error_are_distinct_item_outcomes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            rows = self.receipts(root)
+            rows[1][2] = [["setup", "declared-skip"], ["teardown", "passed"]]
+            for status, exit_code, expected in (
+                ("passed", 0, "0 failed, 2 skipped"),
+                ("failed", 1, "1 failed, 1 skipped"),
+            ):
+                with self.subTest(status=status):
+                    rows[-1][2][-1] = ["teardown", status]
+                    (root / "cloud-terminal.jsonl").write_text(
+                        "".join(json.dumps(row) + "\n" for row in rows)
+                    )
+                    (root / "cloud-exit.txt").write_text(str(exit_code))
+                    result = self.run_report(root)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stdout)
+
+    def test_invalid_or_incomplete_receipts_fail_without_disclosure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for defect in (
+                "empty", "zero retention", "deselected", "duplicate", "duplicate inventory",
+                "unknown key", "wrong node", "incomplete", "unknown status", "unsafe module",
+                "exit mismatch", "crash", "missing exit", "bad ceiling", "bad json",
+            ):
+                with self.subTest(defect=defect):
+                    rows = self.receipts(root)
+                    if defect == "empty":
+                        rows.clear()
+                        (root / "cloud-ids.txt").write_text("")
+                    elif defect == "zero retention":
+                        rows[0][2][1][1] = "failed"
+                        (root / "ceiling").write_text("2")
+                    elif defect == "deselected":
+                        rows.pop()
+                    elif defect == "duplicate":
+                        rows[-1] = rows[1]
+                    elif defect == "duplicate inventory":
+                        inventory = root / "cloud-ids.txt"
+                        inventory.write_text(inventory.read_text() * 2)
+                    elif defect == "unknown key":
+                        rows[-1][0] = "0" * 64
+                    elif defect == "wrong node":
+                        rows[-1][1] = rows[1][1]
+                    elif defect == "incomplete":
+                        rows[-1][2].pop()
+                    elif defect == "unknown status":
+                        rows[-1][2][1] = ["call", "PRIVATE"]
+                    elif defect == "unsafe module":
+                        original = rows[1][1]
+                        rows[1][1] = original.replace("test_bad", "../PRIVATE")
+                        inventory = root / "cloud-ids.txt"
+                        inventory.write_text(inventory.read_text().replace(original, rows[1][1]))
+                    elif defect in ("exit mismatch", "crash"):
+                        (root / "cloud-exit.txt").write_text("0" if defect == "exit mismatch" else "2")
+                    elif defect == "missing exit":
+                        (root / "cloud-exit.txt").unlink()
+                    elif defect == "bad ceiling":
+                        (root / "ceiling").write_text("-1")
+                    terminal = root / "cloud-terminal.jsonl"
+                    terminal.write_text("PRIVATE" if defect == "bad json" else "".join(json.dumps(row) + "\n" for row in rows))
+                    result = self.run_report(root)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stderr, "")
+                    self.assertNotRegex(result.stdout, "PRIVATE|::|Traceback")
 
 
 if __name__ == "__main__":

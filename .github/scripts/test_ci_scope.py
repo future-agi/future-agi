@@ -664,6 +664,65 @@ class CandidateScope(unittest.TestCase):
         # No job keeps a narrower guard, so a stray label starts none.
         self.assertNotIn("!(" + edit + ")", text)
 
+    def test_backend_aggregate_ignores_optional_extended_overlay(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        aggregate = workflow_job(workflow, "backend-tests")
+        verdict = aggregate.split("          jq -e '\n", 1)[1].split(
+            "          ' <<<\"$NEEDS\"", 1
+        )[0]
+        required = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "backend": "true",
+                    "metrics": "true",
+                    "update_safety": "false",
+                    "executor_base": "false",
+                    "internal": "true",
+                },
+            },
+            "policy-self-test": {"result": "success"},
+            "update-safety": {"result": "success"},
+            "code-executor-base-pin": {"result": "skipped"},
+        }
+        for job in (
+            "plan",
+            "test",
+            "collection",
+            "terminal-parity",
+            "saml-multiworker",
+            "migrated-database",
+            "agentic-eval",
+            "slim-smoke",
+        ):
+            required[job] = {"result": "success"}
+        def accepts(needs):
+            return subprocess.run(
+                ["jq", "-e", verdict],
+                input=json.dumps(needs),
+                text=True,
+                capture_output=True,
+            ).returncode == 0
+
+        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        with self.subTest(case="required dependencies"):
+            self.assertEqual(set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required))
+        for overlay in (None, "success", "skipped", "failure", "cancelled"):
+            with self.subTest(extended_overlay=overlay):
+                needs = dict(required)
+                if overlay is not None:
+                    needs["extended-overlay"] = {"result": overlay}
+                self.assertTrue(accepts(needs))
+        for job, expected in required.items():
+            with self.subTest(wrong_result=job):
+                wrong = "success" if expected["result"] == "skipped" else "skipped"
+                self.assertFalse(accepts({**required, job: {**expected, "result": wrong}}))
+        changes = required["changes"]
+        for flag in changes["outputs"]:
+            with self.subTest(invalid_flag=flag):
+                invalid = {**changes["outputs"], flag: ""}
+                self.assertFalse(accepts({**required, "changes": {**changes, "outputs": invalid}}))
+
     def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         selector = workflow.split("      - id: overlay\n")[1].split(
