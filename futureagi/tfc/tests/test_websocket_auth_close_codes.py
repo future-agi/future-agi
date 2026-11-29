@@ -106,3 +106,33 @@ def test_valid_token_reaches_the_consumer():
     ):
         events = handshake(b"token=synthetic-token")
     assert events == [("websocket.accept", None)]
+
+
+@pytest.mark.parametrize("expiry", ["deactivated", "idle"])
+def test_expired_access_token_keeps_the_no_reconnect_code(user, expiry):
+    """A real expired access token, checked by the real decode_token, gets 4003."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import (
+        AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+        AuthToken,
+        AuthTokenType,
+    )
+
+    last_used_at = timezone.now()
+    if expiry == "idle":
+        last_used_at -= timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES + 5)
+    row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=expiry != "deactivated",
+        last_used_at=last_used_at,
+    )
+    token = generate_encrypted_message({"user_id": str(user.id), "id": str(row.id)})
+
+    events = handshake(f"token={token}".encode())
+
+    assert events == [("websocket.accept", None), ("websocket.close", REFUSED)]
