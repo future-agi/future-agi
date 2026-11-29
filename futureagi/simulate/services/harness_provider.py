@@ -316,17 +316,19 @@ def scope_jobs(queryset, request):
 
 def _scoped_job(request, pk):
     """One job, or None, resolved under the caller's organization and workspace."""
+    try:
+        job_id = uuid.UUID(str(pk))
+    except ValueError:
+        return None
     organization = request_organization(request)
     if organization is None:
         return None
-    return (
-        scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(organization=organization),
-            request,
-        )
-        .filter(id=pk)
-        .first()
-    )
+    return scope_jobs(
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization=organization
+        ),
+        request,
+    ).first()
 
 
 def _per_case_readable(job):
@@ -3668,17 +3670,7 @@ class HostedHarnessProvider:
         }
 
     def _job(self, request, pk):
-        try:
-            job_id = uuid.UUID(str(pk))
-        except ValueError:
-            return None
-        organization = request_organization(request)
-        return scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                id=job_id, organization=organization
-            ),
-            request,
-        ).first()
+        return _scoped_job(request, pk)
 
 
 class SandboxHarnessProvider:
