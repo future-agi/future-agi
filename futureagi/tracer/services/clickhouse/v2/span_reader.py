@@ -2309,7 +2309,7 @@ class CHSpanReader:
             return [
                 {
                     **{k: d[k] for k in columns if k in allowed},
-                    **_unavailable_marker(d),
+                    **_unavailable_marker(d, columns=allowed),
                 }
                 for d in dicts
             ]
@@ -4210,7 +4210,7 @@ class CHSpanReader:
             return {
                 d["trace_id"]: {
                     **{k: d[k] for k in columns},
-                    **_unavailable_marker(d),
+                    **_unavailable_marker(d, columns=set(columns)),
                 }
                 for d in dicts
             }
@@ -4693,11 +4693,18 @@ class CHSpanReader:
         }
 
 
-def _unavailable_marker(obj: Any) -> dict[str, list[str]]:
+def _unavailable_marker(
+    obj: Any, *, columns: set[str] | None = None
+) -> dict[str, list[str]]:
     """``{"content_unavailable": [...]}`` for a row or span with a missing
     side (its value is a preview), else ``{}``: a projection never drops
-    the state silently, and inline results are unchanged."""
+    the state silently, and inline results are unchanged. With ``columns``
+    (a column projection) a side is reported when its own column is
+    projected, or ``attributes_extra`` is (a missing side leaves its promoted
+    attribute absent there); a side the caller did not ask for is not."""
     sides = content_unavailable_sides(obj)
+    if columns is not None and "attributes_extra" not in columns:
+        sides = [side for side in sides if side in columns]
     return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
 
 

@@ -2,7 +2,8 @@
 from datetime import datetime, timedelta
 
 import structlog
-from django.contrib.auth.hashers import check_password
+from django.conf import settings as django_settings
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
@@ -19,6 +20,7 @@ from accounts.authentication import (
     decrypt_message,
     generate_encrypted_message,
     get_client_ip,
+    login_service_unavailable_result,
 )
 from accounts.models import User
 from accounts.models.auth_token import (
@@ -66,6 +68,23 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
+def _hash_unknown_account_password(password):
+    """Hash the submitted password for an address with no account, as a real
+    check would, so every case does the same work: one hash."""
+    make_password(password)
+
+
+def _local_host_request(request):
+    """A request to a local install (Host contains "localhost").
+
+    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
+    header cannot turn reCAPTCHA off there.
+    """
+    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
+        return False
+    return "localhost" in request.get_host()
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -109,10 +128,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            is_special_email = "futureagi" in email or "oodles" in email
-
-            if not (is_localhost or is_special_email):
+            if not _local_host_request(request):
                 if not verify_recaptcha(recaptcha_token):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
@@ -124,15 +140,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 else:
                     logger.debug("recaptcha verification passed")
             else:
-                logger.debug(
-                    "recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("login_recaptcha_skipped", reason="local_host")
 
             try:
-                # Query without is_active filter so we can distinguish
-                # "user not found" from "account deactivated".
+                # Query without an is_active filter: a deactivated account is
+                # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
+                _hash_unknown_account_password(validated_data["password"])
                 failed_attempts += 1
                 cache.set(
                     attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
@@ -161,25 +176,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                         "remaining_attempts": remaining_attempts,
                     }
                 )
-
-            if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
-                return self._gm.bad_request(
-                    {
-                        "error": "Account deactivated",
-                        "error_code": "LOGIN_ACCOUNT_DEACTIVATED",
-                        "message": "Your account has been deactivated. Please contact your organization admin.",
-                    }
-                )
-
-            try:
-                user.update_config(remember_me=remember_me)
-            except Exception:
-                logger.exception("login_config_save_failed", email=email)
 
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
@@ -212,6 +208,28 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                         "remaining_attempts": remaining_attempts,
                     }
                 )
+
+            # The account state is reported, and settings saved, only after the
+            # password has been verified, so every account answers a wrong
+            # password the same way.
+            if not user.is_active:
+                logger.warning(
+                    "login_deactivated_user",
+                    email=email,
+                    user_id=str(user.id),
+                )
+                return self._gm.bad_request(
+                    {
+                        "error": "Account deactivated",
+                        "error_code": "LOGIN_ACCOUNT_DEACTIVATED",
+                        "message": "Your account has been deactivated. Please contact your organization admin.",
+                    }
+                )
+
+            try:
+                user.update_config(remember_me=remember_me)
+            except Exception:
+                logger.exception("login_config_save_failed", email=email)
 
             # --- 2FA check ---
             if user.has_2fa_enabled:
@@ -378,11 +396,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                {
-                    "error": "Login temporarily unavailable",
-                    "error_code": "LOGIN_SERVICE_UNAVAILABLE",
-                    "message": get_error_message("LOGIN_SERVICE_UNAVAILABLE"),
-                },
+                login_service_unavailable_result(),
             )
 
         except Exception:
@@ -449,8 +463,8 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            # Only allow localhost_bypass in DEBUG mode (security fix)
+            is_localhost = _local_host_request(request)
+            # Only allow localhost_bypass in DEBUG mode
             localhost_bypass = (
                 validated_data.get("localhost_bypass", False) and settings.DEBUG
             )
@@ -462,9 +476,7 @@ class CustomTokenRefreshView(APIView):
                 else:
                     logger.debug("Refresh recaptcha verification passed")
             else:
-                logger.debug(
-                    "Refresh recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("refresh_recaptcha_skipped", reason="local_host")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
