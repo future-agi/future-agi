@@ -18,6 +18,13 @@ BOUNDED_SPAN_EXPORT_PAGE_SIZE = 20
 BOUNDED_SESSION_EXPORT_PAGE_SIZE = 20
 
 
+def escape_csv_formula(value: Any) -> Any:
+    """Prefix a text cell that a spreadsheet would read as a formula."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_TRIGGERS):
+        return "'" + value
+    return value
+
+
 def _format_csv_cell(value: Any) -> Any:
     if value is None:
         return ""
@@ -31,9 +38,7 @@ def _format_csv_cell(value: Any) -> Any:
             separators=(",", ":"),
             sort_keys=isinstance(value, dict),
         )
-    if isinstance(value, str) and value.startswith(_CSV_FORMULA_TRIGGERS):
-        return "'" + value
-    return value
+    return escape_csv_formula(value)
 
 
 def bounded_page_csv_response(
