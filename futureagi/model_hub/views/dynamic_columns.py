@@ -353,7 +353,7 @@ class AddVectorDBColumnView(APIView):
             return metadata_list
 
         except Exception as e:
-            raise ValueError(f"Failed to query Qdrant: {str(e)}")  # noqa: B904
+            raise ValueError(f"Failed to query Qdrant: {e}") from e
 
     def get_client(self, config, organization_id, workspace_id=None, use_hybrid=False):
         from tfc.utils.lazy_extras import load_extra
@@ -434,7 +434,7 @@ class AddVectorDBColumnView(APIView):
             return results
 
         except Exception as e:
-            raise ValueError(f"Failed to query Weaviate: {e}")  # noqa: B904
+            raise ValueError(f"Failed to query Weaviate: {e}") from e
 
     def _process_row(self, row, column, config, organization_id, workspace_id=None):
         try:
