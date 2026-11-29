@@ -1,4 +1,5 @@
 import math
+from typing import Any
 
 from rest_framework import serializers
 
@@ -259,7 +260,7 @@ class SDKCICDVerdictRequestSerializer(serializers.Serializer):
     baseline_version = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
-    gates = serializers.ListSerializer(
+    gates: serializers.ListSerializer[Any] = serializers.ListSerializer(
         child=SDKCICDVerdictGateSerializer(),
         allow_empty=False,
         max_length=MAX_VERDICT_GATES,
