@@ -48,8 +48,7 @@ const optionLabel = (version) =>
 
 /**
  * Pick the agent, environment and scenario versions a run uses, see what to
- * watch out for, and start it. Only the versions the user changed are sent;
- * the rest run the environment's defaults at submit time.
+ * watch out for, and start it with the versions shown here.
  */
 export default function RunDialog({
   open,

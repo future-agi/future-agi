@@ -85,7 +85,7 @@ function RunDialogStub({
           onSubmit(
             dialogPicks.current,
             scenarioIds,
-            dialogResolved.current,
+            { ...dialogResolved.current, ...dialogPicks.current },
             initialSeed ?? null,
           )
         }
@@ -263,7 +263,9 @@ describe("EnvironmentWorkspace run start", () => {
     getHarnessJob.mockResolvedValue(JOB);
     renderWorkspace();
 
-    const button = await screen.findByRole("button", { name: /Run simulation/ });
+    const button = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
     await expect(
       waitFor(() => expect(button).toBeEnabled(), { timeout: 1000 }),
     ).rejects.toThrow();
@@ -275,11 +277,12 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
-  it("asks for versions from the header and sends only the picks", async () => {
+  it("pins every version reviewed in the header dialog even when all were defaults", async () => {
     getHarnessJob.mockResolvedValue(VERSIONED_JOB);
     const user = userEvent.setup();
     renderWorkspace();
 
+    dialogPicks.current = {};
     await user.click(await headerRun());
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.getByTestId("run-dialog")).toHaveTextContent(
@@ -292,7 +295,9 @@ describe("EnvironmentWorkspace run start", () => {
         RUN_URL,
         {
           trials: 1,
+          agent_version_id: "a1",
           environment_version_id: "e1",
+          suite_version_id: "s1",
         },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
@@ -320,7 +325,13 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["k1", "k2"], trials: 2, suite_version_id: "s2" },
+        {
+          scenario_ids: ["k1", "k2"],
+          trials: 2,
+          agent_version_id: "a1",
+          environment_version_id: "e1",
+          suite_version_id: "s2",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -339,7 +350,13 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["k1", "k2"], trials: 2, agent_version_id: "a2" },
+        {
+          scenario_ids: ["k1", "k2"],
+          trials: 2,
+          agent_version_id: "a2",
+          environment_version_id: "e1",
+          suite_version_id: "s1",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -468,7 +485,9 @@ describe("EnvironmentWorkspace run start", () => {
     expect(axios.post.mock.calls[1][1]).toEqual({
       scenario_ids: ["k1", "k2"],
       trials: 2,
+      agent_version_id: "a2",
       environment_version_id: "e1",
+      suite_version_id: "s1",
     });
     expect(axios.post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
       "key-2",
