@@ -164,6 +164,39 @@ def test_detail_tied_time_pagination_is_disjoint_and_deterministic(detail_engine
 
 
 @pytest.mark.integration
+def test_detail_page_two_hydrates_every_prefix_of_selected_trace(detail_engine):
+    execute, insert = detail_engine
+    insert(id="first", trace_id="first", start_time=START - timedelta(hours=2))
+    insert(id="root", trace_id="selected", input="prompt", output="answer", cost=2)
+    insert(
+        id="child",
+        trace_id="selected",
+        parent_span_id="root",
+        service_name="other-service",
+        observation_type="llm",
+        start_time=START - timedelta(hours=1),
+        cost=3,
+    )
+    insert(
+        id="later",
+        trace_id="selected",
+        parent_span_id="root",
+        start_time=START + timedelta(hours=1),
+        trace_session_id=ALIAS,
+        cost=4,
+    )
+    insert(id="last", trace_id="last", start_time=START + timedelta(minutes=1))
+
+    (row,) = page(execute, limit=1, offset=1)
+    assert row["trace_id"] == "selected"
+    assert (row["input"], row["output"]) == ("prompt", "answer")
+    assert (row["total_cost"], row["total_tokens"]) == (9, 30)
+    assert row["trace_min_start_time"].startswith(
+        (START - timedelta(hours=1)).isoformat(sep=" ")
+    )
+
+
+@pytest.mark.integration
 def test_detail_without_root_uses_one_deterministic_child(detail_engine):
     execute, insert = detail_engine
     insert(id="b", parent_span_id="absent", input="b", output="out-b")
