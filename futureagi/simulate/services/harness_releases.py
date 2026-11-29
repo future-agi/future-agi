@@ -717,6 +717,7 @@ def create_composition(
     binding_proof: dict[str, Any] | None = None,
     trajectories: dict[str, Any] | None = None,
     parallelism: int | None = None,
+    request_digest: str | None = None,
 ) -> HostedHarnessJob:
     """A completed environment that runs `agent` against `suite` and its environment.
 
@@ -816,6 +817,7 @@ def create_composition(
         organization,
         json.loads(json.dumps(payload, default=str)),
         idempotency_key=idempotency_key,
+        request_digest=request_digest,
         workspace=workspace,
     )
     if not created:
@@ -927,24 +929,31 @@ def create_hosted_agent_composition(
     """Our own agent (a new text agent definition and version holding its spec) composed with
     `suite` through the binding the platform builds for it."""
     config = {"name": name, "instructions": instructions, "model": model}
-    existing = HostedHarnessJob.no_workspace_objects.filter(
-        organization=organization, idempotency_key=idempotency_key
-    ).first()
+    # The expanded job payload holds generated IDs and can change after a suite edit.
+    # Compare the submitted request instead, before creating an agent or version.
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+    from simulate.services.hosted_harness import (
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    request = {
+        "connector": HOSTED_AGENT,
+        "suite_id": str(suite.id),
+        "config": config,
+        "parallelism": parallelism,
+    }
+    request_digest = canonical_digest(request)
+    advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+    existing = find_replayed_job(
+        organization,
+        request,
+        idempotency_key=idempotency_key,
+        workspace=workspace,
+        lock=True,
+        request_digest=request_digest,
+    )
     if existing is not None:
-        payload = existing.payload or {}
-        if (
-            existing.workspace_id != getattr(workspace, "id", None)
-            or (payload.get("agent") or {}).get("config") != config
-            or (
-                parallelism
-                and (payload.get("runtime") or {}).get("parallelism") != parallelism
-            )
-        ):
-            raise _error(
-                "idempotency_conflict",
-                "the idempotency key was already used for a different request",
-                409,
-            )
         return existing
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
@@ -976,6 +985,7 @@ def create_hosted_agent_composition(
         name=name,
         idempotency_key=idempotency_key,
         parallelism=parallelism,
+        request_digest=request_digest,
         binding=hosted_agent_binding(version, config, chain[-1].digest),
         # It calls the environment's tools by their own names (attached servers' tools too).
         alignment={
