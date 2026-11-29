@@ -1642,6 +1642,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         trials = body.pop("trials")
         return Response(_selection_report(job, body, keys=keys, trials=trials))
 
+    # Only this POST carries read filters; other environment actions still require writes.
+    select_capabilities._read_query_post = True
+
     @validated_request(
         query_serializer=HarnessCapabilityHistoryQuerySerializer,
         responses={200: HarnessCertifiedPairingPageSerializer},
