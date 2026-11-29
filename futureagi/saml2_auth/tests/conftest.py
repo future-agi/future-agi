@@ -213,7 +213,10 @@ def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
 
     response = client.get("/saml2_auth/idp-login/", {"email": email})
     assert response.status_code == 200, response.content
-    url = response.json()["result"]["url"]
+    return parse_bound_attempt(response, response.json()["result"]["url"])
+
+
+def parse_bound_attempt(response, url: str) -> BoundAttempt:
     redirect_query = parse_qs(urlparse(url).query)
     relay_values = redirect_query.get("RelayState", [])
     request_values = redirect_query.get("SAMLRequest", [])
@@ -221,7 +224,11 @@ def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
     assert len(request_values) == 1, "initiation must emit one AuthnRequest"
     request_xml = zlib.decompress(base64.b64decode(request_values[0]), -zlib.MAX_WBITS)
     request_id = ElementTree.fromstring(request_xml).attrib["ID"]
-    binder_names = [name for name in response.cookies if name.startswith("fai_saml_b_")]
+    binder_names = [
+        name
+        for name, cookie in response.cookies.items()
+        if name.startswith("fai_saml_b_") and cookie.value
+    ]
     assert len(binder_names) == 1, (
         "new SAML initiation must set one browser binder cookie"
     )

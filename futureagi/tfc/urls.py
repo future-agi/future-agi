@@ -25,16 +25,18 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from accounts.admin_second_factor import verify_admin_second_factor
+from saml2_auth.admin_login import admin_saml_login
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
 from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
-from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.health import (
     AuthenticatedHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
+from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
 from tracer.views.clickhouse_health import ClickHouseHealthView
@@ -165,7 +167,23 @@ urlpatterns = [
 ]
 
 if settings.DJANGO_ADMIN_ENABLED:
-    urlpatterns.insert(0, path(settings.DJANGO_ADMIN_PATH, admin.site.urls))
+    urlpatterns.insert(
+        0,
+        path(
+            settings.DJANGO_ADMIN_PATH,
+            include(
+                [
+                    path(
+                        "verify-second-factor/",
+                        verify_admin_second_factor,
+                        name="admin-verify-second-factor",
+                    ),
+                    path("saml-login/", admin_saml_login, name="admin-saml-login"),
+                    path("", admin.site.urls),
+                ]
+            ),
+        ),
+    )
 
 if has_ee("ee.usage"):
     urlpatterns += [path("usage/", include("ee.usage.urls"))]

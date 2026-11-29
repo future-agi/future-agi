@@ -11,6 +11,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.http import HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from drf_yasg import openapi
@@ -37,6 +38,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from saml2_auth.admin_login import establish_admin_saml, get_admin_idp
 from saml2_auth.forms import IDPUploadForm
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel, SamlResponseCandidate
 from saml2_auth.permissions import SAMLConfigPermission
@@ -304,9 +306,14 @@ class CompleteView(APIView):
                 org_id=str(idp.organization_id),
                 user_id=str(user.id),
             )
-            response = HttpResponseRedirect(
-                f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
-            )
+            if token is None:
+                response = establish_admin_saml(
+                    request._request, user, idp, facts.not_on_or_after
+                )
+            else:
+                response = HttpResponseRedirect(
+                    f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
+                )
         except SamlDenied as exc:
             if claimed_attempt_id:
                 record_failure(claimed_attempt_id, exc.reason)
@@ -338,19 +345,29 @@ class IDPLoginView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, *args, **kwargs):
+        return self.start(
+            request,
+            request.validated_query_data.get("email", ""),
+            request.validated_query_data.get("next"),
+        )
+
+    def start(self, request, email, next_path=None, *, admin=False):
         msg = "SSO is not enabled for your organisation. Please contact to your administration."
         stale_cookie_names = []
         try:
             if not settings.SAML_LOGIN_ENABLED:
                 raise SamlDenied("idp_unavailable")
             stale_cookie_names = stale_binder_cookies(request.COOKIES)
-            work_email = request.validated_query_data.get("email", "")
-            user = resolve_login_user(work_email)
+            user = resolve_login_user(email)
             if user is None:
                 raise SamlDenied("identity_missing")
-            idp = resolve_login_idp(user)
+            idp = get_admin_idp() if admin else resolve_login_idp(user)
             if idp is None:
                 raise SamlDenied("idp_unavailable")
+            if admin:
+                if not user.is_staff:
+                    raise SamlDenied("user_inactive")
+                require_active_membership(user, idp.organization)
             cookie_names = [
                 name
                 for name in request.COOKIES
@@ -365,7 +382,8 @@ class IDPLoginView(APIView):
                 user=user,
                 idp=idp,
                 binder=binder,
-                next_path=validate_next_path(request.validated_query_data.get("next")),
+                next_path=validate_next_path(next_path),
+                admin=admin,
             )
             request_id, info = build_sp_client(idp).prepare_for_authenticate(
                 relay_state=attempt.relay_key
@@ -374,7 +392,11 @@ class IDPLoginView(APIView):
             redirect_url = next(
                 value for key, value in info["headers"] if key == "Location"
             )
-            response = self._gm.success_response({"url": redirect_url})
+            response = (
+                HttpResponseRedirect(redirect_url)
+                if admin
+                else self._gm.success_response({"url": redirect_url})
+            )
             response.set_cookie(
                 f"fai_saml_b_{attempt.id.hex[:16]}",
                 binder,
@@ -397,6 +419,16 @@ class IDPLoginView(APIView):
                 exc_type=type(exc).__name__,
             )
             response = self._gm.bad_request(msg)
+        if admin and response.status_code != 302:
+            response = render(
+                request,
+                "admin/saml_login.html",
+                {
+                    "title": "Admin SSO",
+                    "error": "Admin SSO sign-in could not be started.",
+                },
+                status=400,
+            )
         for name in stale_cookie_names:
             response.delete_cookie(name, path="/saml2_auth/")
         return response

@@ -1875,6 +1875,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Django debug pages. Never on for an instance others can reach. The production overlay turns it off."
 
     [[part.section.row]]
+    keys = ["DJANGO_ADMIN_REQUIRE_2FA"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Require staff to verify an enrolled authenticator code or passkey in their Django admin session, or sign in using configured admin SAML SSO. For first-run bootstrap on a private self-hosted instance only, set `false` in the Django backend environment. Restore `true` before exposing the admin. This does not change product sign-in."
+
+    [[part.section.row]]
+    keys = ["DJANGO_ADMIN_WEBAUTHN_ORIGIN"]
+    default = "`WEBAUTHN_ORIGIN`"
+    setups = ["S", "D", "H"]
+    text = "Exact admin browser origin (scheme, host, and port if nondefault), for passkey verification when the admin and product origins differ. Both hosts must be compatible with the `WEBAUTHN_RP_ID` used to enroll the passkey. Use HTTPS outside localhost."
+
+    [[part.section.row]]
+    keys = ["DJANGO_ADMIN_SAML_IDP", "DJANGO_ADMIN_SAML_METADATA_SHA256"]
+    default = "empty: admin SSO disabled"
+    setups = ["S", "D", "H"]
+    text = "To enable admin SSO, enable `SAML_LOGIN_ENABLED` and set both the operator-trusted IdP record ID and the SHA-256 of its stored XML metadata (exact UTF-8 bytes). Staff with active membership in that IdP's organization sign in at `saml-login/` under the Django admin mount. Ordinary product SSO does not create an admin session. Review metadata changes before updating the pin; mismatches deny admin SSO."
+
+    [[part.section.row]]
     keys = ["LOG_LEVEL"]
     default = "`INFO`"
     setups = ["S", "D", "H"]
