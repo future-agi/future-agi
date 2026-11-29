@@ -26,6 +26,7 @@ class HarnessRunReportManifestSerializer(serializers.Serializer):
 
 class HarnessRunReportComparabilitySerializer(serializers.Serializer):
     baseline_run_id = serializers.CharField()
+    baseline_trials = serializers.IntegerField()
     comparable = serializers.BooleanField()
     differing = serializers.ListField(child=serializers.CharField())
 

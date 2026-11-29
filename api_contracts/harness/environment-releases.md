@@ -935,7 +935,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 ```json
 {"run_mode": "tool_routed",
  "manifest": {"digest", "environment", "suite", "binding", "binding_proof", "agent", "selection", "simulator", "scorer", "runtime"},
- "comparability": {"baseline_run_id", "comparable": false, "differing": ["simulator"]},
+ "comparability": {"baseline_run_id", "baseline_trials": 3, "comparable": false, "differing": ["simulator"]},
  "coverage": {"runnable": 7, "suite_scenarios": 7, "base_scenarios": 8,
               "unscorable": ["intake-forms-fallback-to-email"], "extension_tools": []},
  "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67}],
@@ -953,7 +953,9 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
   environment fault is left out of `pass_k`.
 - `comparability` is `null` without `baseline`. `differing` applies §5 to the
   two runs' manifests (`environment`, `suite`, `simulator`, `scorer`,
-  `runtime`, `selection.scenario_keys`); `comparable` is true when it is empty.
+  `runtime`, `selection.scenario_keys`) and also compares `selection.trials`.
+  `comparable` is true when `differing` is empty. If only `selection.trials`
+  differs, `pass_1` remains comparable but `pass_k` deltas must not be shown.
 - The report reads what the run froze, never the composition's current state:
   the suite named by `manifest.suite`, and the binding and alignment from the
   composition copy on the run job. A later suite edit does not change an

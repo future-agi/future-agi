@@ -75682,6 +75682,7 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
   }),
   comparability: zod.object({
     baseline_run_id: zod.string().min(1),
+    baseline_trials: zod.number(),
     comparable: zod.boolean(),
     differing: zod.array(zod.string().min(1)),
   }),
