@@ -416,7 +416,7 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/compaction_ranges.py",
-      "before_sha256": "16137f64ab245ba2dea629ccae0a4b18356bea75c9b694ee742aee4b519050e5",
+      "before_sha256": null,
       "after_sha256": "9c99453cacaf5ad5bca6e3736a54d24b2e02e84b89ffdeff559630e62ed8a257",
       "declaration": {
         "schema_version": 1,
@@ -441,15 +441,15 @@
           "clickhouse:query_log",
           "clickhouse:processes"
         ],
-        "mitigation": "On a proven local ReplacingMergeTree destination, reconcile the original send, persist the cleanup intent, synchronously delete only its org/project/attempt/generation and sealed key range, then prove zero rows before replay. Ambiguous mutations block replay; do not assume disconnect or missing log proves completion. Only an unpublished namespace is deleted; shared parts can still incur rewrite I/O. Abort/replan from the committed parent; a DELETE has no inverse.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "On a proven local ReplacingMergeTree destination, reconcile the original send, persist the cleanup intent, synchronously delete only its org/project/attempt/generation and sealed key range, then prove zero rows before replay. Ambiguous mutations block replay; do not assume disconnect or missing log proves completion. Only an unpublished namespace is deleted; shared parts can still incur rewrite I/O. Abort/replan from the committed parent; a DELETE has no inverse. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731208769",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/frozen_relations.py",
-      "before_sha256": "a49afe527a561cbedc32a6d0eca621ef3a3bda4db02bc5685a59fdddcde10236",
+      "before_sha256": null,
       "after_sha256": "dafcb7c8f0556544087dd5c71ef6b4bd257902defbb0677f4ef8255c6a36f93d",
       "declaration": {
         "schema_version": 1,
@@ -470,8 +470,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "Only session-local Memory tables are written. SessionCapture checks count/bytes/content on replay of immutable inputs on a new socket; FrozenRelations cannot adopt a lost handle and requires replanning. Caps are 1M rows/128 MiB per SessionCapture and 250k rows/128 MiB cumulative per FrozenRelations registry, with at most 512 names. Overflow aborts rather than truncating. Drop on exit or disconnect; abort the unpublished attempt, not a durable table.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "Only session-local Memory tables are written. SessionCapture checks count/bytes/content on replay of immutable inputs on a new socket; FrozenRelations cannot adopt a lost handle and requires replanning. Caps are 1M rows/128 MiB per SessionCapture and 250k rows/128 MiB cumulative per FrozenRelations registry, with at most 512 names. Overflow aborts rather than truncating. Drop on exit or disconnect; abort the unpublished attempt, not a durable table. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731208837",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -538,7 +538,7 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/refresh.py",
-      "before_sha256": "223c473756882d3261f0a40aa2873ab17264200edcb2c913985fc23224621d0a",
+      "before_sha256": null,
       "after_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
       "declaration": {
         "schema_version": 1,
@@ -564,15 +564,15 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "RefreshWriter.begin's erasure fence now reads writer_fences(org): an outstanding erasure request, or a completed one certified as never installed, blocks a new writer for the same organization/project scope exactly as before; the metric/version branch still fences only while running. No ClickHouse statement in this file is added, removed or edited, and no table, mutation or setting changes. Rollback is a code revert; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4722#discussion_r4730308624",
+        "mitigation": "Both delete forms target all ten live stores, never raw telemetry. Lightweight DELETE synchronously masks only grace-aged, closed, unreachable attempt IDs (at most 100 by default) before marking collection. Heavy scrub synchronously removes unregistered rows no newer than a generation high-water frozen under the project lock. Empty probes avoid needless mutations; repetitive scrub reaps late excluded writes. New writers are refused while an organization/project erasure is pending (including one completed as certified never-installed) or a metric/version erasure for the project is running. Span fold-only quarters from the prior head are re-folded only after retirement evidence covers them. No down mutation; stop GC and use governed recovery if an incorrect deletion occurred. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731208941",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/retention.py",
-      "before_sha256": "75aa69f17cc5d419d25a87970360ada0aa2b2e7ca75add1eb4163d772069b820",
+      "before_sha256": null,
       "after_sha256": "e84c785657c9d967ed4af454e82c9f0b77417ff186a296967206cdf48387e868",
       "declaration": {
         "schema_version": 1,
@@ -583,15 +583,15 @@
           "clickhouse:metric_field_values",
           "clickhouse:metric_field_values_checkpoint"
         ],
-        "mitigation": "Read-only change to the span-owner cleanup probe: its span input selects one winner per logical key across the allowlisted committed field-value branches and the frozen draft capture instead of collapsing twice. Tenant, project and generation/attempt fences, the owner relation, the dependency probe and standalone expiry are unchanged; no DDL, insert, delete or setting change, and the 512 MiB per-query cap is unchanged. Million-field native CI measured the probe at 309 MB versus 534 MB before. Rollback is a code revert; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4374#discussion_r4688903614",
+        "mitigation": "Read-only change to the span-owner cleanup probe: its span input selects one winner per logical key across the allowlisted committed field-value branches and the frozen draft capture instead of collapsing twice. Tenant, project and generation/attempt fences, the owner relation, the dependency probe and standalone expiry are unchanged; no DDL, insert, delete or setting change, and the 512 MiB per-query cap is unchanged. Million-field native CI measured the probe at 309 MB versus 534 MB before. Rollback is a code revert; no stored state changes. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209037",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/service.py",
-      "before_sha256": "c8bd82efc797252b92b271bee285f01cf17f53e8c346ad174a5dfa6d6b22fe79",
+      "before_sha256": null,
       "after_sha256": "44302f30e2e3bae3a3120be7403a2f2465da5d34fbc79ed03b46411c158a954f",
       "declaration": {
         "schema_version": 1,
@@ -608,15 +608,15 @@
           "clickhouse:derived_metric_results",
           "clickhouse:derived_metric_commits"
         ],
-        "mitigation": "When a preview has eval inputs or requests evidence, materialize reduced rows once into a UUID-named Memory relation on the leased connection. Scoped reads, admission/cancellation and a shared 15s budget limit the preview. DROP TEMPORARY IF EXISTS is repeatable; disconnect on drop failure so private rows cannot return to the pool. Preview itself writes no persisted result; the separate legacy run path keeps its attempt/commit publication.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "When a preview has eval inputs or requests evidence, materialize reduced rows once into a UUID-named Memory relation on the leased connection. Scoped reads, admission/cancellation and a shared 15s budget limit the preview. DROP TEMPORARY IF EXISTS is repeatable; disconnect on drop failure so private rows cannot return to the pool. Preview itself writes no persisted result; the separate legacy run path keeps its attempt/commit publication. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209108",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/snapshots.py",
-      "before_sha256": "d8e5061f065c66b0bb1f384700c4d6f620071d659f124a554e4ab31f5ca03d49",
+      "before_sha256": null,
       "after_sha256": "15998bdfc1278ae698bb6aea1240d8429246aaf5cfb846211d84dc3c1ba050f2",
       "declaration": {
         "schema_version": 1,
@@ -639,15 +639,15 @@
           "clickhouse:processes",
           "clickhouse:query_log"
         ],
-        "mitigation": "Synchronous ALTER DELETE plus zero-row verification handles five snapshot stores. Retry cleanup is bound to its run and attempt snapshot/result; whole-run, project or org cleanup is distinct. Shared result/sketch namespaces require durable dispatch CAS and drain evidence before reuse. Repeated scoped deletes converge, but can rewrite shared parts. There is no inverse for purge; re-run only a permitted, retained capture, never an erased one.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "Synchronous ALTER DELETE plus zero-row verification handles five snapshot stores. Retry cleanup is bound to its run and attempt snapshot/result; whole-run, project or org cleanup is distinct. Shared result/sketch namespaces require durable dispatch CAS and drain evidence before reuse. Repeated scoped deletes converge, but can rewrite shared parts. There is no inverse for purge; re-run only a permitted, retained capture, never an erased one. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209179",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/span_evidence.py",
-      "before_sha256": "6c596666f8ef62cb015edfd4a2e524ab6f498a8becac4f1cf071f47ebe097633",
+      "before_sha256": null,
       "after_sha256": "6c52bafb2c3f90f27f283614b60fc4288db928a949e88e68506337e283a79f49",
       "declaration": {
         "schema_version": 1,
@@ -667,15 +667,15 @@
           "clickhouse:metric_bucket_totals_checkpoint",
           "clickhouse:metric_bucket_retired_parts"
         ],
-        "mitigation": "Capture bounded winning span-field pages in a same-socket Memory table, with 50,000 rows or 64 MiB maxima and fail-closed coverage/overflow checks. Writes within the capture are temporary; a retry allocates a fresh name, and a recoverable budget failure may subdivide the page. Drop in finally or disconnect; discard unverified preparation rather than publishing partial evidence or reversing durable data.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "Capture bounded winning span-field pages in a same-socket Memory table, with 50,000 rows or 64 MiB maxima and fail-closed coverage/overflow checks. Writes within the capture are temporary; a retry allocates a fresh name, and a recoverable budget failure may subdivide the page. Drop in finally or disconnect; discard unverified preparation rather than publishing partial evidence or reversing durable data. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209353",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/span_sampling.py",
-      "before_sha256": "b619e7a4c1335f3af652ccc1b2f377c4a226083ea54bf46fe977964212bd5d3b",
+      "before_sha256": null,
       "after_sha256": "ab7f1b01cf74d399630c87f541c88dd2d5c7ca29da2dd649851f110969b42b52",
       "declaration": {
         "schema_version": 1,
@@ -688,8 +688,8 @@
           "clickhouse:trace_session_id_remap",
           "clickhouse:sampling_replay"
         ],
-        "mitigation": "Store only ambiguous sampler span-ID/quarter keys in a fresh session Memory table; bounds are 50,000 rows and 64 MiB across populations. A recoverable page-budget retry can replay and compare the exact frozen rows from a query-local external table; unrelated session loss aborts. DROP TEMPORARY IF EXISTS or disconnect clears state, so no persistent rollback is needed.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "Store only ambiguous sampler span-ID/quarter keys in a fresh session Memory table; bounds are 50,000 rows and 64 MiB across populations. A recoverable page-budget retry can replay and compare the exact frozen rows from a query-local external table; unrelated session loss aborts. DROP TEMPORARY IF EXISTS or disconnect clears state, so no persistent rollback is needed. Large-volume: DDL and DELETE safety at volume is supported by the 29 Nov 2026 million-session erasure run (test_rollups_and_erasure_exceed_one_million_sessions passed on n2d-standard-16 at the fix head and at dev) and by the derived_metrics large-volume rehearsal's statement inventory (10M spans; mutations and parts recorded before and after, org/partition scope clean, Memory caps fail closed). Refresh throughput at volume is NOT QUALIFIED (the rehearsal's steady and burst targets failed; TH-11158), so Metrics ship disabled; with the flag off the scheduled cleanup performs only bounded metadata reads.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209412",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -807,7 +807,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "876b82bef037fd992beeaad8e4b7b67024422e92d8f27ad7d99e47af3cb3488c",
+      "before_sha256": "bf3746d9f5094d5149002f5bfc3f683b579465d17f14b039e15ae5a70bdeadca",
       "after_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
       "declaration": {
         "schema_version": 1,
@@ -852,8 +852,8 @@
           "clickhouse:simulate_test_execution_dict",
           "clickhouse:simulate_calls"
         ],
-        "mitigation": "Bootstrap applies cdc_003 through the existing versioned upgrade path and accepts the three nullable columns as additive; a source type mismatch fails closed before writes. Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448513",
+        "mitigation": "Release edge from v1.59.1: the CREATE TABLE, CREATE VIEW and CREATE [OR REPLACE] DICTIONARY statement text is unchanged; the span adds stricter inspection before any write (PostgreSQL type qualification before PeerDB takeover, the packaged additive-column check) and registers cdc_003, which adds three nullable agent-definition columns only if absent (metadata-only ADD COLUMN IF NOT EXISTS, no backfill or part rewrite). A source type mismatch fails closed before writes. Verified by a real v1.59.1 to head Distributed upgrade on retained volumes, a fresh Distributed install and an idempotent bootstrap rerun (#4720 CI). Older code may reject the extended schema; restore a tested backup before downgrading.",
+        "review": "https://github.com/future-agi/future-agi/pull/4749#discussion_r4731209473",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
