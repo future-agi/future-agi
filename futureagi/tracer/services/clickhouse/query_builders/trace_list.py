@@ -770,7 +770,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         after their visible root, so no relation is given an upper time bound.
         ``root_window`` is the root-start slice of the calling seed statement:
         a ``has_eval`` relation uses it to read only spans of that slice and
-        evals written since seven days before it (``filters.py``,
+        only evals of traces rooted in it (``filters.py``,
         ``_has_eval_root_window_clauses``), so the seed's cost follows the
         project and the slice rather than the project's whole history.
         ``strict_trace_project_correlation`` binds eval membership to configs

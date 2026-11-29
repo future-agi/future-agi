@@ -1268,19 +1268,26 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
 
     # Candidate discovery uses the latest/live relation with the endpoint's
     # already-resolved project config set, bounded by the seed's own root
-    # slice: spans of that slice only, and evals written since seven days
-    # before it (no upper bound - evals arrive after their root). There is no
-    # relation population LIMIT; only the semantic version collapse and
-    # ordered root page limit remain.
+    # slice: spans of that slice only, and evals of traces rooted in it. No
+    # eval date bound: an eval may be written any time relative to its root.
+    # There is no relation population LIMIT; only the semantic version
+    # collapse and ordered root page limit remain.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in seed_sql
     assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in seed_sql
     assert "ORDER BY eval_scan._version DESC" in seed_sql
     assert "LIMIT 1 BY eval_scan.id" in seed_sql
     assert "latest_eval.is_deleted = 0" in seed_sql
     assert "sp.project_id = %(project_id)s" in seed_sql
+    assert "eval_scan.created_at >=" not in seed_sql
     assert (
-        "AND eval_scan.created_at >= "
-        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) - INTERVAL 7 DAY"
+        "AND eval_scan.trace_id IN (SELECT toUUIDOrZero(eval_root.trace_id) "
+        "FROM spans AS eval_root PREWHERE eval_root.project_id = %(project_id)s "
+        "AND eval_root.is_deleted = 0 "
+        "AND (eval_root.parent_span_id IS NULL OR eval_root.parent_span_id = '') "
+        "AND eval_root.start_time >= "
+        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND eval_root.start_time < "
+        "fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s))"
     ) in seed_sql
     assert (
         "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
