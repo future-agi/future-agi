@@ -1,6 +1,5 @@
 import json
 import math
-import re
 import time
 
 import jinja2
@@ -9,7 +8,12 @@ from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.jinja_utils import (
+    PLACEHOLDER_PATTERN,
+    bind_spaced_placeholders,
+    nest_dotted_value,
+    replace_placeholders_literally,
+)
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
@@ -177,36 +181,34 @@ class CustomPromptEvaluator(LLM):
         """
         if not template_str:
             return template_str
-        fallback_kwargs = fallback_kwargs or {}
-        to_render = template_str
-
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", to_render)
-        for var_name in raw_vars:
-            stripped = var_name.strip()
-            if " " in stripped:
-                if stripped in safe_context:
-                    replacement = str(safe_context.pop(stripped))
-                else:
-                    replacement = str(
-                        fallback_kwargs.get(stripped, "{{" + stripped + "}}")
-                    )
-                to_render = to_render.replace("{{" + var_name + "}}", replacement)
-                to_render = to_render.replace("{{ " + stripped + " }}", replacement)
-            elif "." in stripped and stripped in safe_context:
-                parts = stripped.split(".")
-                value = safe_context.pop(stripped)
-                nest_dotted_value(safe_context, parts, value)
+        # Spaced names are not valid Jinja identifiers; bind their values as
+        # render variables so mapped data is never compiled as template text.
+        to_render, bindings = bind_spaced_placeholders(
+            template_str, safe_context, fallback_kwargs
+        )
+        self._nest_dotted_keys(to_render, safe_context)
 
         try:
-            return self.env.from_string(to_render).render(**safe_context)
+            return self.env.from_string(to_render).render(
+                **{**safe_context, **bindings}
+            )
         except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
             # Sandbox rejection or parse failure: str.replace fallback so the
             # payload reaches the LLM as literal text instead of crashing.
-            rendered = to_render
-            for key, value in safe_context.items():
-                rendered = rendered.replace("{{" + key + "}}", str(value))
-                rendered = rendered.replace("{{ " + key + " }}", str(value))
-            return rendered
+            return replace_placeholders_literally(to_render, safe_context, bindings)
+
+    @staticmethod
+    def _nest_dotted_keys(template_str: str, safe_context: dict) -> None:
+        """Nest flat ``a.b`` keys so Jinja resolves ``{{a.b}}`` as attribute access.
+
+        Numeric segments become list indices.
+        """
+        for var_name in PLACEHOLDER_PATTERN.findall(template_str):
+            stripped = var_name.strip()
+            if " " not in stripped and "." in stripped and stripped in safe_context:
+                parts = stripped.split(".")
+                value = safe_context.pop(stripped)
+                nest_dotted_value(safe_context, parts, value)
 
     @staticmethod
     def _normalize_choice(value, choices):
@@ -345,35 +347,14 @@ class CustomPromptEvaluator(LLM):
         # Render the rule prompt with the template context using Jinja2
         # IMPORTANT: Use a local variable to avoid mutating self.rule_prompt (which would break reuse)
         try:
-            # Pre-process: handle variable names with spaces (e.g., {{TTS Testing}})
-            # Jinja2 doesn't allow spaces in variable names, so we do simple string
-            # replacement for these before Jinja2 parsing.
-            prompt_to_render = self.rule_prompt
+            # Pre-process: variable names with spaces (e.g., {{TTS Testing}})
+            # are not valid Jinja identifiers. Point them at generated render
+            # variables so their values are output as data, never compiled.
             safe_context = dict(template_context)
-
-            # Find all {{...}} variables and check for ones with spaces
-            raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt_to_render)
-            for var_name in raw_vars:
-                stripped = var_name.strip()
-                if " " in stripped:
-                    if stripped in safe_context:
-                        replacement = str(safe_context.pop(stripped))
-                    else:
-                        # Variable has a space but isn't mapped — substitute it
-                        # as literal text so Jinja2 doesn't crash trying to parse it.
-                        replacement = str(kwargs.get(stripped, "{{" + stripped + "}}"))
-                    prompt_to_render = prompt_to_render.replace(
-                        "{{" + var_name + "}}", replacement
-                    )
-                    prompt_to_render = prompt_to_render.replace(
-                        "{{ " + stripped + " }}", replacement
-                    )
-                elif "." in stripped and stripped in safe_context:
-                    # Jinja parses dots as nested access; numeric segments
-                    # become list indices.
-                    parts = stripped.split(".")
-                    value = safe_context.pop(stripped)
-                    nest_dotted_value(safe_context, parts, value)
+            prompt_to_render, spaced_bindings = bind_spaced_placeholders(
+                self.rule_prompt, safe_context, kwargs
+            )
+            self._nest_dotted_keys(prompt_to_render, safe_context)
 
             # In Jinja mode, parse JSON strings to native objects right
             # before rendering so {% for %} loops work correctly.
@@ -392,17 +373,12 @@ class CustomPromptEvaluator(LLM):
 
             try:
                 template = self.env.from_string(prompt_to_render)
-                rendered_prompt = template.render(**safe_context)
+                rendered_prompt = template.render(**{**safe_context, **spaced_bindings})
             except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
                 # Parse failure or sandbox rejection: str.replace fallback.
-                rendered_prompt = prompt_to_render
-                for key, value in safe_context.items():
-                    rendered_prompt = rendered_prompt.replace(
-                        "{{" + key + "}}", str(value)
-                    )
-                    rendered_prompt = rendered_prompt.replace(
-                        "{{ " + key + " }}", str(value)
-                    )
+                rendered_prompt = replace_placeholders_literally(
+                    prompt_to_render, safe_context, spaced_bindings
+                )
 
             # Append data section with XML-tagged values for clarity
             if template_context:

@@ -150,6 +150,69 @@ class TestRenderTemplateEdgeCases:
         assert "{{missing}}" in out
         assert "{% if" in out
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "{{ 7*7 }}",
+            "{% if true %}X{% endif %}",
+            "{{ ''.__class__ }}",
+            "{{ 7*7 }} {% if true %}X{% endif %} {{ ''.__class__ }}",
+        ],
+    )
+    def test_spaced_field_value_renders_literally(self, stub_evaluator, value):
+        """A mapped spaced-name value is output as data; template syntax
+        inside it is not evaluated."""
+        out = stub_evaluator._render_template(
+            "Result: [{{Field Name}}]", {"Field Name": value}
+        )
+        assert out == f"Result: [{value}]"
+
+    def test_spaced_field_value_with_other_placeholder_stays_literal(
+        self, stub_evaluator
+    ):
+        out = stub_evaluator._render_template(
+            "[{{Field Name}}] [{{input}}]",
+            {"Field Name": "{{input}}", "input": "real-input"},
+        )
+        assert out == "[{{input}}] [real-input]"
+
+    @pytest.mark.parametrize(
+        "placeholder", ["{{Field Name}}", "{{ Field Name }}", "{{  Field Name  }}"]
+    )
+    def test_spaced_field_inner_whitespace_variants(self, stub_evaluator, placeholder):
+        out = stub_evaluator._render_template(
+            f"Result: {placeholder}", {"Field Name": "ok"}
+        )
+        assert out == "Result: ok"
+
+    def test_spaced_field_repeated_substitutes_everywhere(self, stub_evaluator):
+        out = stub_evaluator._render_template(
+            "{{Field Name}} / {{ Field Name }}", {"Field Name": "{{ 7*7 }}"}
+        )
+        assert out == "{{ 7*7 }} / {{ 7*7 }}"
+
+    def test_spaced_field_fallback_value_renders_literally(self, stub_evaluator):
+        out = stub_evaluator._render_template(
+            "Result: {{Field Name}}", {}, {"Field Name": "{{ 7*7 }}"}
+        )
+        assert out == "Result: {{ 7*7 }}"
+
+    def test_spaced_field_in_syntax_error_fallback_stays_literal(self, stub_evaluator):
+        """In the str.replace fallback the spaced value is filled last, so
+        placeholders inside it are not substituted again."""
+        out = stub_evaluator._render_template(
+            '{% if {{input}} == "yes" %}Y{% endif %} [{{Field Name}}]',
+            {"input": "yes", "Field Name": "{{input}}"},
+        )
+        assert out == '{% if yes == "yes" %}Y{% endif %} [{{input}}]'
+
+    def test_spaced_field_alongside_jinja_expressions(self, stub_evaluator):
+        out = stub_evaluator._render_template(
+            "{{ name | upper }} {{Field Name}} {% if flag %}on{% endif %}",
+            {"name": "karthik", "Field Name": "{{ name }}", "flag": True},
+        )
+        assert out == "KARTHIK {{ name }} on"
+
 
 class TestRenderTemplateContextMutation:
     """Path 1 (rule_prompt) mutates safe_context before paths 2/3 run.
@@ -163,6 +226,13 @@ class TestRenderTemplateContextMutation:
         ctx = {"TTS Testing": "ok"}
         stub_evaluator._render_template("Result: {{TTS Testing}}", ctx)
         assert "TTS Testing" not in ctx
+
+    def test_spaced_name_binding_does_not_enter_context(self, stub_evaluator):
+        """Generated render names stay local to one render call."""
+        ctx = {"TTS Testing": "ok", "other": "x"}
+        stub_evaluator._render_template("{{TTS Testing}} {{other}}", ctx)
+        assert ctx == {"other": "x"}
+        assert not any(key.startswith("fi_spaced_field_") for key in ctx)
 
     def test_dotted_flat_key_replaced_by_nested_form(self, stub_evaluator):
         """After flattening, the flat 'obj.field' key is removed from

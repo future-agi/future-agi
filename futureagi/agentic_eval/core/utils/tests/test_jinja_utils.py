@@ -11,9 +11,13 @@ when the surrounding eval pipeline changes.
 
 import pytest
 from jinja2 import Environment
+from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
-
+from agentic_eval.core.utils.jinja_utils import (
+    bind_spaced_placeholders,
+    nest_dotted_value,
+    replace_placeholders_literally,
+)
 
 # ── Backward compatibility (the TH-4715 word-only path) ─────────────────
 
@@ -152,3 +156,106 @@ def test_jinja_bracket_access_also_works():
     nest_dotted_value(out, ["spans", "0", "kind"], "X")
     rendered = _render("{{ spans[0].kind }}", **out)
     assert rendered == "X"
+
+
+# ── Spaced field names are bound as render values ───────────────────────
+
+
+def test_bind_spaced_rewrites_mapped_placeholder_and_pops_key():
+    ctx = {"Field Name": "v", "other": "o"}
+    out, bindings = bind_spaced_placeholders("A {{Field Name}} {{other}}", ctx)
+    assert out == "A {{ fi_spaced_field_0 }} {{other}}"
+    assert bindings == {"fi_spaced_field_0": "v"}
+    assert ctx == {"other": "o"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["{{Field Name}}", "{{ Field Name }}", "{{  Field Name  }}", "{{Field Name }}"],
+)
+def test_bind_spaced_accepts_any_inner_whitespace(template):
+    out, bindings = bind_spaced_placeholders(template, {"Field Name": "v"})
+    assert out == "{{ fi_spaced_field_0 }}"
+    assert bindings == {"fi_spaced_field_0": "v"}
+
+
+def test_bind_spaced_repeated_field_shares_one_binding():
+    out, bindings = bind_spaced_placeholders(
+        "{{Field Name}} and {{ Field Name }}", {"Field Name": "v"}
+    )
+    assert out == "{{ fi_spaced_field_0 }} and {{ fi_spaced_field_0 }}"
+    assert bindings == {"fi_spaced_field_0": "v"}
+
+
+def test_bind_spaced_uses_fallback_when_context_lacks_key():
+    ctx = {}
+    out, bindings = bind_spaced_placeholders(
+        "{{Field Name}}", ctx, {"Field Name": "from-fallback"}
+    )
+    assert out == "{{ fi_spaced_field_0 }}"
+    assert bindings == {"fi_spaced_field_0": "from-fallback"}
+    assert ctx == {}
+
+
+def test_bind_spaced_internal_name_avoids_context_key():
+    ctx = {"fi_spaced_field_0": "existing", "Field Name": "v"}
+    out, bindings = bind_spaced_placeholders("{{Field Name}}", ctx)
+    assert out == "{{ fi_spaced_field_1 }}"
+    assert bindings == {"fi_spaced_field_1": "v"}
+    assert ctx == {"fi_spaced_field_0": "existing"}
+
+
+def test_bind_spaced_internal_name_avoids_name_in_template():
+    out, bindings = bind_spaced_placeholders(
+        "{{fi_spaced_field_0}} {{Field Name}}", {"Field Name": "v"}
+    )
+    assert out == "{{fi_spaced_field_0}} {{ fi_spaced_field_1 }}"
+    assert bindings == {"fi_spaced_field_1": "v"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{TTS Testing}}",
+        "{{ TTS Testing }}",
+        "{{ name | upper }}",
+        "{{ a if b else c }}",
+        "{% if x %}{{ y }}{% endif %}",
+        "{{obj.field}}",
+    ],
+)
+def test_bind_spaced_leaves_other_placeholders_unchanged(template):
+    ctx = {"name": "n", "a": 1, "b": True, "c": 2, "x": 1, "y": 2}
+    out, bindings = bind_spaced_placeholders(template, ctx, {})
+    assert out == template
+    assert bindings == {}
+
+
+def test_bind_spaced_stringifies_values():
+    _, bindings = bind_spaced_placeholders("{{Field Name}}", {"Field Name": 7})
+    assert bindings == {"fi_spaced_field_0": "7"}
+
+
+def test_bound_value_renders_as_text():
+    value = "{{ 7*7 }} {% if true %}X{% endif %} {{ ''.__class__ }}"
+    template, bindings = bind_spaced_placeholders(
+        "[{{Field Name}}]", {"Field Name": value}
+    )
+    rendered = SandboxedEnvironment().from_string(template).render(**bindings)
+    assert rendered == f"[{value}]"
+
+
+def test_replace_literally_fills_bound_values_last():
+    out = replace_placeholders_literally(
+        "{{input}} | {{ fi_spaced_field_0 }}",
+        {"input": "yes"},
+        {"fi_spaced_field_0": "{{input}}"},
+    )
+    assert out == "yes | {{input}}"
+
+
+def test_replace_literally_without_bindings_matches_plain_replace():
+    out = replace_placeholders_literally(
+        "{% if {{input}} %}{{ input }}{% endif %} {{missing}}", {"input": "yes"}
+    )
+    assert out == "{% if yes %}yes{% endif %} {{missing}}"

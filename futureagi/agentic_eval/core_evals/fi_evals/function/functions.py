@@ -8,6 +8,7 @@ from typing import Any, List
 
 import Levenshtein
 import numpy as np
+import regex as _bounded_re
 import requests
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -24,6 +25,10 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+
+# Upper bound for one Regex function match; a pattern that backtracks past it
+# reports an evaluation error instead of holding the worker.
+REGEX_MATCH_TIMEOUT_SECONDS = 2.0
 
 
 def _standardize_url(url):
@@ -79,7 +84,13 @@ def regex(pattern, text, **kwargs):
     Returns:
         dict: A dictionary containing the result of the regex search and the reason for the result.
     """
-    match = re.search(pattern, text)
+    # Compile with the standard engine first so accepted syntax and
+    # invalid-pattern errors stay the same; the match itself is time-bounded.
+    re.compile(pattern)
+    try:
+        match = _bounded_re.search(pattern, text, timeout=REGEX_MATCH_TIMEOUT_SECONDS)
+    except TimeoutError as err:
+        raise ValueError("regex evaluation exceeded the time limit") from err
     if match:
         return {"result": True, "reason": f"regex pattern {pattern} found in output"}
     else:

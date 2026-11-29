@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+# ``{{ ... }}`` placeholder; group 1 is the inner text.
+PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+_SPACED_FIELD_PREFIX = "fi_spaced_field_"
 
 
 def nest_dotted_value(container: dict, parts: list[str], value: Any) -> None:
@@ -52,3 +58,87 @@ def nest_dotted_value(container: dict, parts: list[str], value: Any) -> None:
         target[idx] = value
     else:
         target[leaf] = value
+
+
+def bind_spaced_placeholders(
+    template: str, safe_context: dict, fallback: dict | None = None
+) -> tuple[str, dict[str, str]]:
+    """Point mapped ``{{Field Name}}`` placeholders at generated render variables.
+
+    Jinja variable names cannot contain spaces, so each placeholder whose
+    stripped name contains a space and is mapped in ``safe_context`` (or, when
+    an earlier render consumed it, in ``fallback``) is rewritten to
+    ``{{ fi_spaced_field_<n> }}``. The value is returned in ``bindings`` and is
+    passed to ``render()``, so it is output as data: braces or tags inside the
+    value are never parsed as template source.
+
+    The spaced key is popped from ``safe_context``. Every other placeholder,
+    including unmapped spaced names and expressions such as
+    ``{{ name | upper }}``, is left byte-for-byte unchanged.
+    """
+    fallback = fallback or {}
+    bindings: dict[str, str] = {}
+    internal_names: dict[str, str] = {}
+    counter = 0
+
+    def next_internal_name() -> str:
+        nonlocal counter
+        while True:
+            name = f"{_SPACED_FIELD_PREFIX}{counter}"
+            counter += 1
+            if (
+                name not in safe_context
+                and name not in fallback
+                and name not in bindings
+                and name not in template
+            ):
+                return name
+
+    def bind(match: re.Match[str]) -> str:
+        stripped = match.group(1).strip()
+        if " " not in stripped:
+            return match.group(0)
+        if stripped not in internal_names:
+            if stripped in safe_context:
+                value = safe_context.pop(stripped)
+            elif stripped in fallback:
+                value = fallback[stripped]
+            else:
+                return match.group(0)
+            name = next_internal_name()
+            internal_names[stripped] = name
+            bindings[name] = str(value)
+        return "{{ " + internal_names[stripped] + " }}"
+
+    return PLACEHOLDER_PATTERN.sub(bind, template), bindings
+
+
+def replace_placeholders_literally(
+    template: str, context: dict, bindings: dict[str, str] | None = None
+) -> str:
+    """Plain-text substitution for templates Jinja could not render.
+
+    Known ``{{key}}`` / ``{{ key }}`` placeholders are replaced with
+    ``str(value)``. Placeholders created by ``bind_spaced_placeholders`` are
+    split out first and filled last, so their values are never scanned for
+    further placeholders.
+    """
+
+    def replace_known(text: str) -> str:
+        for key, value in context.items():
+            text = text.replace("{{" + key + "}}", str(value))
+            text = text.replace("{{ " + key + " }}", str(value))
+        return text
+
+    if not bindings:
+        return replace_known(template)
+
+    tokens = {"{{ " + name + " }}": value for name, value in bindings.items()}
+    alternatives = sorted(tokens, key=len, reverse=True)
+    splitter = re.compile("(" + "|".join(map(re.escape, alternatives)) + ")")
+    pieces = splitter.split(template)
+    # re.split with one capture group alternates text, token, text, ...
+    return "".join(
+        tokens[piece] if index % 2 else replace_known(piece)
+        for index, piece in enumerate(pieces)
+    )
