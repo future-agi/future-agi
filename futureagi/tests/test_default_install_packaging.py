@@ -532,8 +532,20 @@ def test_installer_build_args_are_declared_in_the_standalone_dockerfile(
     passed = set(re.findall(build_arg, standalone))
     assert {"BACKEND_IMAGE", "FI_COLLECTOR_IMAGE", "AGENTCC_GATEWAY_IMAGE"} <= passed
     assert passed <= _dockerfile_args()
+    # The frontend build takes only arguments frontend/Dockerfile declares.
+    frontend = set(
+        re.findall(
+            build_arg,
+            "\n".join(
+                re.findall(
+                    r"^(?!.*FRONTEND_IMAGE=).*futureagi/frontend:.*$", text, re.M
+                )
+            ),
+        )
+    )
+    assert frontend <= _dockerfile_args(ROOT / "frontend" / "Dockerfile")
     # The rest go to the backend build (futureagi/Dockerfile.oss).
-    backend = set(re.findall(build_arg, text)) - passed
+    backend = set(re.findall(build_arg, text)) - passed - frontend
     assert backend == {"IMAGE_VARIANT"}
     assert backend <= _dockerfile_args(ROOT / "futureagi" / "Dockerfile.oss")
 
@@ -748,7 +760,7 @@ def test_start_gives_the_ui_the_api_on_backend_port(tmp_path, env, expected) -> 
 
 def test_app_urls_have_working_defaults_in_both_setups() -> None:
     """APP_URL builds invite and reset links (unset: 'None/...');
-    FI_COLLECTOR_PUBLIC_URL is the FI_BASE_URL the UI tells SDKs to use."""
+    FI_COLLECTOR_PUBLIC_URL is the FI_TRACES_URL the UI tells SDKs to use."""
     public_url = (
         "${FI_COLLECTOR_PUBLIC_URL:-http://localhost:"
         "${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}}"
@@ -787,7 +799,6 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_URL": "bin/start points it at the nsjail executor when asked",
     # Choices of the setup.
     "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
-    "FUTURE_AGI_TELEMETRY_BUFFER_DIR": "/tmp is writable by the in-app sandbox",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
