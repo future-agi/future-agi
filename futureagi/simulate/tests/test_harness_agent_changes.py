@@ -2352,5 +2352,8 @@ def test_drawer_scanned_commit_with_branch_ref_remains_watched(
     gh.heads[("acme/agent", "main")] = HEAD_Y
 
     assert _observe(environment) == {str(environment.id): "created"}
-    assert _push_rows(environment)
-    assert _defaults(environment) != [a1.id]
+    [row] = _push_rows(environment)
+    assert row.source["commit_sha"] == HEAD_Y
+    assert _defaults(environment) == [a1.id]
+    assert _preflight(row.agent_version).status == "passed"
+    assert _defaults(environment) == [row.agent_version_id]
