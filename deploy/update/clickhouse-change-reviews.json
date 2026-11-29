@@ -853,7 +853,7 @@
           "clickhouse:simulate_calls"
         ],
         "mitigation": "Bootstrap applies cdc_003 through the existing versioned upgrade path and accepts the three nullable columns as additive; a source type mismatch fails closed before writes. Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
-        "review": "REVIEW_PENDING",
+        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448513",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -872,7 +872,7 @@
           "clickhouse:schema_versions"
         ],
         "mitigation": "Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
-        "review": "REVIEW_PENDING",
+        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448184",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -890,7 +890,7 @@
           "clickhouse:simulate_agent_definition"
         ],
         "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
-        "review": "REVIEW_PENDING",
+        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448272",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -910,7 +910,7 @@
           "clickhouse:columns"
         ],
         "mitigation": "No ClickHouse statement is added or edited. Landing definitions are now computed (and an unsupported source type rejected) before PeerDB takeover or capture can discard slots or write, then passed to ensure_landing_tables unchanged; the existing CREATE TABLE IF NOT EXISTS / ADD COLUMN statements and their order are the same.",
-        "review": "REVIEW_PENDING",
+        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448378",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }

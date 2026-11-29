@@ -1,7 +1,7 @@
 """Qualify fresh and retained PeerDB landing shapes against PostgreSQL and CH25."""
 
-from contextlib import closing
 import os
+from contextlib import closing
 
 import pytest
 from django.db import connection
@@ -61,10 +61,11 @@ def test_bootstrap_agent_fields(organization, workspace, retained):
         _ch_test_owned_database("test_cdc_agent_") as db,
         closing(_open_ch_test_http_client(database=db)) as ch,
     ):
-        credentials = dict(
-            ch_user=os.getenv("CH25_USER") or "default",
-            ch_password=os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or "",
-        )
+        password = os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or ""
+        credentials = {
+            "ch_user": os.getenv("CH25_USER") or "default",
+            "ch_password": password,
+        }
         bootstrap_native(ch, database=db, **credentials)
         # Materialize the PeerDB transport shape separately from the bootstrap under test.
         for ddl in landing_definitions(source(), include_usage_schema=False).values():
