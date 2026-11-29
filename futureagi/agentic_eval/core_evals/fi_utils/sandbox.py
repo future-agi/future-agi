@@ -612,7 +612,11 @@ def _executor_error(language: str, message: str, error: str) -> dict:
 
 
 def _call_executor_service(
-    code: str, input_data: dict, language: str, timeout: int
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    organization_id: str | None = None,
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
@@ -635,7 +639,7 @@ def _call_executor_service(
         # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
         # cleanly. The eval body still gets a string for those keys, which
         # matches what `str(kwargs.get(...))` already expects in every system eval.
-        network = code_eval_network_allowed()
+        network = code_eval_network_allowed(organization_id)
         payload = json.dumps(
             {
                 "code": code,
@@ -715,7 +719,10 @@ def _local_fallback_allowed(language: str) -> bool:
 
 
 def execute_sandboxed_python(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    organization_id: str | None = None,
 ) -> dict:
     """
     Execute Python code in a production-grade sandbox.
@@ -724,7 +731,9 @@ def execute_sandboxed_python(
     Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
     is unreachable and the local fallback is enabled.
     """
-    result = _call_executor_service(code, input_data, "python", timeout)
+    result = _call_executor_service(
+        code, input_data, "python", timeout, organization_id
+    )
     if result is not None:
         return result
     if not _local_fallback_allowed("python"):
@@ -810,7 +819,10 @@ def execute_sandboxed_python(
 
 
 def execute_sandboxed_javascript(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    organization_id: str | None = None,
 ) -> dict:
     """
     Execute JavaScript code in a sandboxed subprocess.
@@ -819,7 +831,9 @@ def execute_sandboxed_javascript(
     Function() sandbox (Tier 2) only when the executor is unreachable and the
     local fallback is enabled.
     """
-    result = _call_executor_service(code, input_data, "javascript", timeout)
+    result = _call_executor_service(
+        code, input_data, "javascript", timeout, organization_id
+    )
     if result is not None:
         return result
     if not _local_fallback_allowed("javascript"):

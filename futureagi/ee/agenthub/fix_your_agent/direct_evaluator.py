@@ -506,6 +506,8 @@ class DirectEvaluator:
 
         try:
             config = template_config.copy()
+            if eval_type_id == "CustomCodeEval" and self.organization is not None:
+                config["organization_id"] = str(self.organization.id)
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

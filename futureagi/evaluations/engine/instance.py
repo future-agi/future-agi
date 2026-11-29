@@ -802,6 +802,14 @@ def create_eval_instance(
         config.pop("workspace_id", None)
         config.pop("user_id", None)
 
+    # Code evals run in the code executor, whose network access can be set per
+    # organization: hand it the org this run belongs to (background runs have
+    # no request context to read it from).
+    if eval_type_id == "CustomCodeEval":
+        run_org_id = organization_id or getattr(org, "id", None)
+        if run_org_id:
+            config = {**(config or {}), "organization_id": str(run_org_id)}
+
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         if "template_format" not in config:

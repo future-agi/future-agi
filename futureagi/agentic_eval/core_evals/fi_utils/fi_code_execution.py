@@ -11,6 +11,10 @@ from agentic_eval.core_evals.fi_utils.fi_code_base import Step
 
 logger = structlog.get_logger(__name__)
 
+# The run's organization, carried to custom_code_eval among the evaluator's own
+# arguments (never the user's inputs) and removed before the code runs.
+CODE_EVAL_ORG_KEY = "_fi_code_eval_organization_id"
+
 
 # Entry-point signatures: every code eval must define `evaluate(...)` or `main(...)`.
 _PY_ENTRY = re.compile(r"\bdef\s+(evaluate|main)\s*\(")
@@ -35,6 +39,7 @@ class CodeExecution(Step):
     code: str
     language: str | None = None
     name: str | None = None
+    organization_id: str | None = None
 
     def detect_language(self, code: str) -> str:
         """Detect language by entry-point shape (`def evaluate` vs `function evaluate`).
@@ -69,6 +74,7 @@ class CodeExecution(Step):
                 code=self.code,
                 input_data=input_data,
                 timeout=30,
+                organization_id=self.organization_id,
             )
         except Exception as e:
             logger.error("Sandboxed Python execution failed", error=str(e))
@@ -96,6 +102,7 @@ class CodeExecution(Step):
                 code=self.code,
                 input_data=input_data,
                 timeout=30,
+                organization_id=self.organization_id,
             )
         except Exception as e:
             logger.error("Sandboxed JS execution failed", error=str(e))
