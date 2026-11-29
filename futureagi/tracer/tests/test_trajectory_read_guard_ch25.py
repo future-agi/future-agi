@@ -26,7 +26,7 @@ import pytest
 from django.test import override_settings
 
 from conftest import (
-    _ch_test_apply_v2_schema,
+    _ch_test_http_port,
     _ch_test_native_client,
     _ch_test_owned_database,
     _open_ch_test_http_client,
@@ -116,6 +116,33 @@ def _schema_files(*, with_040: bool) -> list[str]:
     ]
 
 
+def _apply_schema_files(database: str, files: list[str]) -> None:
+    """Apply only ``files`` of the v2 schema to one owned test database.
+
+    The shared conftest helper applies every file; this runs the same sidecar
+    proof (_open_ch_test_http_client) before any DDL, then a partial apply."""
+    _open_ch_test_http_client(database=database).close()
+    rc = apply_schema.main(
+        [
+            "--schema-dir",
+            str(SCHEMA_DIR),
+            "--ch-host",
+            os.environ.get("CH25_HOST", "127.0.0.1"),
+            "--ch-http-port",
+            str(_ch_test_http_port().port),
+            "--ch-user",
+            os.environ.get("CH25_USER") or os.environ.get("CH_USERNAME") or "default",
+            "--ch-password",
+            os.environ.get("CH25_PASSWORD") or os.environ.get("CH_PASSWORD") or "",
+            "--ch-database",
+            database,
+            "--files",
+            *files,
+        ]
+    )
+    assert rc == 0, f"v2 schema apply of {len(files)} files failed with rc={rc}"
+
+
 @pytest.fixture(scope="module")
 def ch():
     """``open(schema, items=...)`` -> (database, http, native) for private
@@ -127,9 +154,7 @@ def ch():
                 database = stack.enter_context(
                     _ch_test_owned_database("test_traj_guard_")
                 )
-                _ch_test_apply_v2_schema(
-                    database, files=_schema_files(with_040=schema == "040")
-                )
+                _apply_schema_files(database, _schema_files(with_040=schema == "040"))
                 http = _open_ch_test_http_client(database=database)
                 stack.callback(http.close)
                 native = stack.enter_context(_ch_test_native_client(database=database))
