@@ -18,7 +18,10 @@ def test_result_cleanup_routes_to_worker_queue(deployment, queue):
         [
             sys.executable,
             "-c",
-            "from tfc.celery import celery_app; "
+            "from celery import Celery; "
+            "from tfc.settings import settings; "
+            "celery_app = Celery(set_as_current=False); "
+            "celery_app.config_from_object(settings, namespace='CELERY'); "
             "route = celery_app.amqp.router.route; "
             "print(route({}, 'celery.backend_cleanup')['queue'].name, "
             "route({}, 'unrelated.task')['queue'].name)",
