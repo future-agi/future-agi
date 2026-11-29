@@ -58,8 +58,8 @@ def test_local_function_schemas_and_structured_replies_remain_part_of_the_quote(
     [
         ("anthropic/claude-opus-5.5", 64_000, "2.72"),
         ("anthropic/claude-sonnet-5.5", 64_000, "1.36"),
-        ("openai/gpt-6.1-sol", 32_000, "0.96"),
-        ("openai/gpt-6-luna", 32_000, "0.05"),
+        ("openai/gpt-6.1-sol", 64_000, "1.36"),
+        ("openai/gpt-6-luna", 64_000, "0.07"),
         ("deepseek/deepseek-v4.1-flash", 32_000, "0.18"),
     ],
 )
