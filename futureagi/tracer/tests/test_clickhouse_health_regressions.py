@@ -518,11 +518,12 @@ def test_every_health_query_has_a_short_transport_timeout(
             client.execute_read("SELECT 1")
         assert checker.get_health_status().status == "healthy"
 
-    from tracer.services.clickhouse.health_client import HealthCheckClient
+    from tracer.services.clickhouse.health_client import HealthCheckClient, is_timeout
 
     original_create = HealthCheckClient._create_client
     drivers = []
     observed_timeouts = []
+    stalled_query_outcomes = []
     needle = {
         "metadata": "system.columns",
         "parts": "FROM system.parts",
@@ -547,7 +548,13 @@ def test_every_health_query_has_a_short_transport_timeout(
                         else settings.get("max_execution_time"),
                     )
                 )
-                execute("SELECT sleep(3)", settings=settings)
+                try:
+                    execute("SELECT sleep(3)", settings=settings)
+                except Exception as exc:
+                    stalled_query_outcomes.append(exc)
+                    raise
+                else:
+                    stalled_query_outcomes.append(None)
             return execute(sql, *args, **kwargs)
 
         monkeypatch.setattr(driver, "execute", execute_with_delay)
@@ -565,6 +572,10 @@ def test_every_health_query_has_a_short_transport_timeout(
         assert server_timeout is None  # The server profile forbids overrides.
     else:
         assert server_timeout is not None and 0 < server_timeout <= cap
+    # A later health statement can time out even if the injected one finishes.
+    (outcome,) = stalled_query_outcomes
+    assert outcome is not None, f"The stalled {stage} query returned without timing out"
+    assert is_timeout(outcome), f"The stalled {stage} query raised {outcome!r}"
     assert result.status_code == 200
     assert result.data["status"] == "degraded", result.data
     assert result.data["clickhouse_connected"] is True, result.data
