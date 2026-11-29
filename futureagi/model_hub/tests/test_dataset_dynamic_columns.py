@@ -53,6 +53,9 @@ from tfc.middleware.workspace_context import set_workspace_context
 class DynamicColumnsBaseTestCase(APITestCase):
     """Base test case for Dynamic Columns API tests."""
 
+    organization: Organization
+    workspace: Workspace
+
     @classmethod
     def setUpTestData(cls):
         """Set up test data for the entire test class."""
@@ -1427,7 +1430,7 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
         }[failure]
 
         def submit(fn, *args):
-            future = Future()
+            future: Future[object] = Future()
             future.set_result(fn(*args))
             return future
 
@@ -1479,6 +1482,7 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
                 ] * len(rows)
                 assert all(
                     cell.value is None
+                    and isinstance(cell.value_infos, str)
                     and json.loads(cell.value_infos) == {"reason": reason}
                     for cell in cells
                 )
