@@ -285,7 +285,12 @@ INSTALLED_APPS = [
 # EE apps.
 #   - ee.usage: gated on presence only — it implements DeploymentMode.
 #   - ee feature modules: gated on presence AND deployment mode (EE/Cloud).
-from tfc.ee_loader import ee_feature_enabled, has_ee, is_cloud_env  # noqa: E402
+from tfc.ee_loader import (  # noqa: E402
+    api_schema_public,
+    ee_feature_enabled,
+    has_ee,
+    is_cloud_env,
+)
 
 if ee_feature_enabled("ee.falcon_ai"):
     INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
@@ -799,8 +804,17 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
 CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
+
+# Serve the API schema (/swagger.json, /swagger.yaml, /docs/) without signing
+# in. On by default for self-hosted installs, off on Future AGI Cloud.
+API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
+
+# Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
+# API. When set, the client address is read from X-Forwarded-For only through
+# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options
 
@@ -1651,6 +1665,15 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
@@ -1838,6 +1861,14 @@ del _runtime_numeric_settings
 # CH-direct stacks set it to `tracer_eval_logger_v2`). See
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
+
+# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
+# Default False so deploying application code BEFORE an operator applies 040
+# emits zero references to the 6 additive `spans` pointer columns or the
+# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
+FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
+    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+).strip().lower() in ("1", "true", "yes", "on")
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401

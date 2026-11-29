@@ -9,6 +9,7 @@ import React, {
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -912,6 +913,9 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      {flatList.some(({ entry }) => entry.annotation_unavailable) && (
+        <Alert severity="warning">Annotations couldn&apos;t be loaded</Alert>
+      )}
       {/* Toolbar: Search | Markdown/JSON | Align | Expand | Copy */}
       <Stack
         direction="row"

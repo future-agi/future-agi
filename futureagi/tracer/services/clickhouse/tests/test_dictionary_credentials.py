@@ -975,6 +975,7 @@ def test_outbox_install_passes_its_connection_credentials(monkeypatch, password)
         "advisory_lock": lock,
         "writer": writer,
         "install_capture": lambda pg, tables: {"armed": [], "new_state": list(tables)},
+        "landing_definitions": lambda source, **_: {},
         "ensure_landing_tables": lambda ch, source, **_: ([], []),
         "_ch_max_version": lambda ch, tables: 0,
         "_reset_snapshots": lambda pg, tables: None,
