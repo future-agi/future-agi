@@ -18,7 +18,8 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     sub_goal_result,
 )
-from simulate.services.run_results_v3 import call_outcome
+from simulate.services.run_results_v3 import call_outcome, call_row_metadata
+from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 
 # A finding about our own test caller is our bug, not the user's agent.
 _CALLER_FAULT = re.compile(
@@ -64,15 +65,21 @@ def build_diagnosis(
         ).order_by("created_at", "id")
     )
     order = {call.id: index for index, call in enumerate(calls)}
-    # The run page's own reading of an errored call (the harness verdict, else the
-    # call status), so the drawer and the page count the same calls. Eval ids only
-    # matter past that point, so none are needed here.
+    # Match Debug failures eligibility: only hosted environment errors are excluded.
+    # Ordinary errored calls have no grade but can still have a useful finding.
     infra: set = set()
     verdicts: dict = {}
     for call in calls:
         outcome = call_outcome(call, {})
         if outcome == "error":
-            infra.add(call.id)
+            # Agent-attributed hosted errors already read as failed, not error.
+            metadata = call_row_metadata(call)
+            if (
+                isinstance(metadata, dict)
+                and str(metadata.get("harness_outcome_status") or "").lower()
+                in HARNESS_ERROR
+            ):
+                infra.add(call.id)
             continue
         # A cancelled call is never graded, so it is not measured. It did not
         # error either, so it is not excluded as one.

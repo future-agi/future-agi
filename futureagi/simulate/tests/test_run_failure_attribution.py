@@ -51,6 +51,7 @@ def hosted(run, organization, workspace):
         max_artifact_bytes=1024,
         deadline_at=deadline,
         scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
     )
     attempt = HostedHarnessAttempt.objects.create(
         job=job,
@@ -81,9 +82,10 @@ def _call(run, *, status="completed", metadata=None, eval_outputs=None):
         ("errored", {"domain": "world", "code": "evidence_unmeasured"}, 0),
         ("errored", None, 0),
         ("errored", {"domain": "agent", "code": "agent_stalled"}, 1),
+        # Legacy sealed receipts can retain `failed` after their call is graded `errored`.
         ("failed", {"domain": "world", "code": "evidence_unmeasured"}, 0),
     ],
-    ids=["world", "unattributed", "agent", "world-graded-after-seal"],
+    ids=["world", "unattributed", "agent", "legacy-world-graded-after-seal"],
 )
 def test_hosted_errors_only_count_against_the_agent_when_attributed(
     auth_client, run, hosted, receipt_status, failure, expected
