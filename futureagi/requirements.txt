@@ -134,7 +134,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   tqdm
 cron-descriptor==2.0.6
     # via django-celery-beat
-cryptography==46.0.5
+cryptography==50.0.2
     # via
     #   pdfminer-six
     #   pyjwt
@@ -216,7 +216,7 @@ fi-instrumentation-otel==0.1.16
     #   traceai-google-genai
     #   traceai-litellm
     #   traceai-openai
-filelock==3.20.3
+filelock==4.3.2
     # via huggingface-hub
 filetype==1.2.0
     # via core-backend
@@ -321,7 +321,7 @@ huggingface-hub==0.36.0
     # via tokenizers
 humanize==4.15.0
     # via core-backend
-idna==3.11
+idna==3.20
     # via
     #   anyio
     #   django-anymail
@@ -329,9 +329,7 @@ idna==3.11
     #   requests
     #   yarl
 importlib-metadata==8.7.1
-    # via
-    #   litellm
-    #   opentelemetry-api
+    # via litellm
 inflection==0.5.1
     # via drf-yasg
 jinja2==3.1.6
@@ -408,7 +406,7 @@ mixpanel==5.0.0
     # via core-backend
 msgpack==1.2.4
     # via channels-redis
-multidict==6.7.0
+multidict==7.2.1
     # via
     #   aiohttp
     #   core-backend
@@ -434,12 +432,13 @@ openai==2.54.0
     #   traceai-openai
 openpyxl==3.1.5
     # via core-backend
-opentelemetry-api==1.39.1
+opentelemetry-api==1.45.2
     # via
     #   core-backend
     #   fi-instrumentation-otel
     #   google-cloud-pubsub
     #   langfuse
+    #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-instrumentation
@@ -465,25 +464,31 @@ opentelemetry-api==1.39.1
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
     #   temporalio
-opentelemetry-exporter-otlp==1.39.1
+opentelemetry-exporter-http-transport==0.66b2
+    # via opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp==1.45.2
     # via
     #   core-backend
     #   langfuse
-opentelemetry-exporter-otlp-proto-common==1.39.1
+opentelemetry-exporter-otlp-common==0.66b2
+    # via
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-proto-common==1.45.2
     # via
     #   core-backend
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.39.1
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
     # via
     #   core-backend
     #   opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.39.1
+opentelemetry-exporter-otlp-proto-http==1.45.2
     # via
     #   core-backend
     #   fi-instrumentation-otel
     #   opentelemetry-exporter-otlp
-opentelemetry-instrumentation==0.60b1
+opentelemetry-instrumentation==0.66b2
     # via
     #   core-backend
     #   fi-instrumentation-otel
@@ -504,60 +509,61 @@ opentelemetry-instrumentation==0.60b1
     #   opentelemetry-instrumentation-requests
     #   opentelemetry-instrumentation-urllib3
     #   opentelemetry-instrumentation-wsgi
-opentelemetry-instrumentation-aiohttp-client==0.60b1
+opentelemetry-instrumentation-aiohttp-client==0.66b2
     # via core-backend
-opentelemetry-instrumentation-asgi==0.60b1
+opentelemetry-instrumentation-asgi==0.66b2
     # via core-backend
-opentelemetry-instrumentation-asyncio==0.60b1
+opentelemetry-instrumentation-asyncio==0.66b2
     # via core-backend
-opentelemetry-instrumentation-botocore==0.60b1
+opentelemetry-instrumentation-botocore==0.66b2
     # via core-backend
-opentelemetry-instrumentation-celery==0.60b1
+opentelemetry-instrumentation-celery==0.66b2
     # via core-backend
-opentelemetry-instrumentation-dbapi==0.60b1
+opentelemetry-instrumentation-dbapi==0.66b2
     # via opentelemetry-instrumentation-psycopg
-opentelemetry-instrumentation-django==0.60b1
+opentelemetry-instrumentation-django==0.66b2
     # via core-backend
-opentelemetry-instrumentation-grpc==0.60b1
+opentelemetry-instrumentation-grpc==0.66b2
     # via core-backend
-opentelemetry-instrumentation-httpx==0.60b1
+opentelemetry-instrumentation-httpx==0.66b2
     # via core-backend
-opentelemetry-instrumentation-jinja2==0.60b1
+opentelemetry-instrumentation-jinja2==0.66b2
     # via core-backend
-opentelemetry-instrumentation-logging==0.60b1
+opentelemetry-instrumentation-logging==0.66b2
     # via core-backend
-opentelemetry-instrumentation-pika==0.60b1
+opentelemetry-instrumentation-pika==0.66b2
     # via core-backend
-opentelemetry-instrumentation-psycopg==0.60b1
+opentelemetry-instrumentation-psycopg==0.66b2
     # via core-backend
-opentelemetry-instrumentation-redis==0.60b1
+opentelemetry-instrumentation-redis==0.66b2
     # via core-backend
-opentelemetry-instrumentation-requests==0.60b1
+opentelemetry-instrumentation-requests==0.66b2
     # via core-backend
-opentelemetry-instrumentation-urllib3==0.60b1
+opentelemetry-instrumentation-urllib3==0.66b2
     # via core-backend
-opentelemetry-instrumentation-wsgi==0.60b1
+opentelemetry-instrumentation-wsgi==0.66b2
     # via opentelemetry-instrumentation-django
 opentelemetry-propagator-aws-xray==1.0.2
     # via opentelemetry-instrumentation-botocore
-opentelemetry-propagator-b3==1.39.1
+opentelemetry-propagator-b3==1.45.2
     # via core-backend
-opentelemetry-proto==1.39.1
+opentelemetry-proto==1.45.2
     # via
     #   core-backend
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.39.1
+opentelemetry-sdk==1.45.2
     # via
     #   core-backend
     #   fi-instrumentation-otel
     #   google-cloud-pubsub
     #   langfuse
+    #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   temporalio
-opentelemetry-semantic-conventions==0.60b1
+opentelemetry-semantic-conventions==0.66b2
     # via
     #   core-backend
     #   opentelemetry-instrumentation
@@ -570,12 +576,14 @@ opentelemetry-semantic-conventions==0.60b1
     #   opentelemetry-instrumentation-django
     #   opentelemetry-instrumentation-grpc
     #   opentelemetry-instrumentation-httpx
+    #   opentelemetry-instrumentation-logging
+    #   opentelemetry-instrumentation-pika
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-requests
     #   opentelemetry-instrumentation-urllib3
     #   opentelemetry-instrumentation-wsgi
     #   opentelemetry-sdk
-opentelemetry-util-http==0.60b1
+opentelemetry-util-http==0.66b2
     # via
     #   core-backend
     #   opentelemetry-instrumentation-aiohttp-client
@@ -689,7 +697,7 @@ pyjwt==2.15.1
     #   djangorestframework-simplejwt
     #   livekit-api
     #   mcp
-pyopenssl==26.0.0
+pyopenssl==26.4.0
     # via
     #   pysaml2
     #   webauthn
@@ -754,7 +762,7 @@ regex==2026.1.15
     # via
     #   nltk
     #   tiktoken
-requests==2.32.5
+requests==2.34.2
     # via
     #   django-anymail
     #   fi-instrumentation-otel
@@ -766,6 +774,7 @@ requests==2.32.5
     #   langfuse
     #   langsmith
     #   mixpanel
+    #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2
@@ -973,6 +982,7 @@ wrapt==1.17.3
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-aiohttp-client
     #   opentelemetry-instrumentation-asyncio
+    #   opentelemetry-instrumentation-botocore
     #   opentelemetry-instrumentation-dbapi
     #   opentelemetry-instrumentation-grpc
     #   opentelemetry-instrumentation-httpx
