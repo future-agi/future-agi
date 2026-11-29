@@ -108,7 +108,8 @@ RunDialogStub.propTypes = {
   error: PropTypes.object,
   submitting: PropTypes.bool,
 };
-vi.mock("../run/RunDialog", () => ({ default: RunDialogStub }));
+vi.mock("../run/RunDialog", () => ({ default: vi.fn(RunDialogStub) }));
+const { default: dialog } = await import("../run/RunDialog");
 
 const { getHarnessJob } = await import("src/api/harness/harness");
 const { enqueueSnackbar } = await import("notistack");
@@ -192,6 +193,7 @@ describe("EnvironmentWorkspace run start", () => {
     resetEnvironmentsStore();
     keySeq = 0;
     access.current = { canEdit: true, canRun: true };
+    dialog.mockImplementation(RunDialogStub);
     dialogPicks.current = { environment: "e1" };
     dialogResolved.current = { agent: "a1", environment: "e1", suite: "s1" };
     enqueueSnackbar.mockReset();
@@ -273,6 +275,45 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(screen.getByRole("tooltip")).toHaveTextContent(
         WORKSPACE_COPY.viewer.run,
+      ),
+    );
+  });
+
+  it("starts without version ids when only the agent has a default", async () => {
+    const { default: RunDialog } = await vi.importActual("../run/RunDialog");
+    dialog.mockImplementation(RunDialog);
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const get = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, ...args) => {
+      if (url.endsWith("/versions/")) {
+        return Promise.resolve({
+          data: {
+            agent: [
+              { id: "a1", status: "active", is_default: true, pickable: true },
+            ],
+            environment: [],
+            suite: [],
+          },
+        });
+      }
+      if (url.endsWith("/run-plan/")) {
+        return Promise.resolve({
+          data: { runnable: true, blocked_tools: [], warnings: [] },
+        });
+      }
+      return get(url, ...args);
+    });
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await headerRun());
+    const run = await screen.findByRole("button", { name: /^Run$/ });
+    await waitFor(() => expect(run).toBeEnabled());
+    await user.click(run);
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        RUN_URL,
+        { trials: 1 },
+        { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
   });

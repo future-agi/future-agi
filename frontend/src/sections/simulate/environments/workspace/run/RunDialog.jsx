@@ -275,11 +275,12 @@ export default function RunDialog({
     setRerun("done");
   };
 
-  // The resolved versions ride along so a resubmit after the defaults moved is
-  // a new request.
   const submit = () => {
     if (!canSubmit) return;
-    onSubmit?.(picks, runIds, selected, seedValue);
+    // An agent default can exist before the environment and suite are built.
+    // Until both defaults exist, send only the user's explicit picks.
+    const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
+    onSubmit?.(picks, runIds, canPinRuns ? selected : picks, seedValue);
   };
 
   const pickerField = (piece) => (
