@@ -1305,11 +1305,23 @@ jobs:
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
         run: bin/e2e up
+      - name: Verify failure screenshot masking and selection
+        if: matrix.cohort == 'host'
+        run: node --test e2e/stack/skills-failure-screenshot.test.mjs
       # The native matrix entry requires 021 (runtime enabled), 022 and 108 in its receipt.
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
+      - name: Upload redacted Skills failure screenshots
+        if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-failure-screenshots-${{ matrix.cohort }}-${{ github.run_attempt }}
+          path: ${{ steps.suite.outputs.screenshots }}/*.png
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload Skills execution receipt
         if: ${{ !cancelled() && steps.suite.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -1565,11 +1577,23 @@ jobs:
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
         run: bin/e2e up
+      - name: Verify failure screenshot masking and selection
+        if: matrix.cohort == 'host'
+        run: node --test e2e/stack/skills-failure-screenshot.test.mjs
       # The native matrix entry requires 021 (runtime enabled), 022 and 108 in its receipt.
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
+      - name: Upload redacted Skills failure screenshots
+        if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-failure-screenshots-${{ matrix.cohort }}-${{ github.run_attempt }}
+          path: ${{ steps.suite.outputs.screenshots }}/*.png
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload Skills execution receipt
         if: ${{ !cancelled() && steps.suite.outcome == 'success' }}
         uses: actions/upload-artifact@v4
