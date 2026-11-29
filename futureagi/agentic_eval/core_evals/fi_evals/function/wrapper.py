@@ -570,6 +570,13 @@ class CustomCodeEval(FunctionEvaluator):
             display_name=display_name,
         )
 
+    def to_config(self) -> dict | None:
+        # Logged with eval results: the run's organization is not part of it.
+        config = super().to_config()
+        if config is None:
+            return None
+        return {k: v for k, v in config.items() if k != CODE_EVAL_ORG_KEY}
+
 
 class JsonSchema(FunctionEvaluator):
     def __init__(self, schema: str, display_name: str | None = None):

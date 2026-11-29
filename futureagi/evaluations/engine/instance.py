@@ -806,9 +806,18 @@ def create_eval_instance(
     # organization: hand it the org this run belongs to (background runs have
     # no request context to read it from).
     if eval_type_id == "CustomCodeEval":
+        from agentic_eval.core_evals.fi_utils.fi_code_execution import (
+            CODE_EVAL_ORG_KEY,
+        )
+
+        config = dict(config or {})
+        # Only the org resolved here counts; anything a template or caller put
+        # in the config under these names is discarded.
+        config.pop("organization_id", None)
+        config.pop(CODE_EVAL_ORG_KEY, None)
         run_org_id = organization_id or getattr(org, "id", None)
         if run_org_id:
-            config = {**(config or {}), "organization_id": str(run_org_id)}
+            config["organization_id"] = str(run_org_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

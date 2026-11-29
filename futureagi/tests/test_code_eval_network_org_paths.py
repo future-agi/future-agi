@@ -164,3 +164,111 @@ class TestOrganizationReachesTheExecutor:
         assert instance._function_arguments[CODE_EVAL_ORG_KEY] == str(
             template.organization_id
         )
+
+
+@pytest.mark.django_db
+class TestTheOrganizationCannotBeSupplied:
+    """Only the organization the run belongs to counts; a template's stored
+    config, a run's inputs and the template API cannot set it."""
+
+    def test_a_template_config_naming_an_allowed_org_is_ignored(
+        self, settings, template, executor, user
+    ):
+        _network_off_except(settings, user.organization_id)
+        template.config = {
+            **template.config,
+            "organization_id": str(user.organization_id),
+            CODE_EVAL_ORG_KEY: str(user.organization_id),
+        }
+        template.save(update_fields=["config"])
+
+        _run_r1(template, OTHER_ORG)
+        _run_r2(template, organization_id=OTHER_ORG)
+
+        assert [r["network"] for r in executor] == [False, False]
+
+    def test_a_run_input_naming_an_allowed_org_is_ignored(
+        self, settings, template, executor, user
+    ):
+        from evaluations.engine.runner import EvalRequest, run_eval
+
+        _network_off_except(settings, user.organization_id)
+        run_eval(
+            EvalRequest(
+                eval_template=template,
+                inputs={
+                    "output": "a",
+                    "expected": "a",
+                    CODE_EVAL_ORG_KEY: str(user.organization_id),
+                },
+                organization_id=OTHER_ORG,
+            )
+        )
+
+        [request] = executor
+        assert request["network"] is False
+        assert CODE_EVAL_ORG_KEY not in request["input_data"]
+
+    def test_the_template_api_rejects_the_reserved_key(self, auth_client, template):
+        create = auth_client.post(
+            "/model-hub/eval-templates/create-v2/",
+            {
+                "name": "spoof",
+                "eval_type": "code",
+                "code": CODE,
+                "code_language": "python",
+                CODE_EVAL_ORG_KEY: OTHER_ORG,
+            },
+            format="json",
+        )
+        update = auth_client.put(
+            f"/model-hub/eval-templates/{template.id}/update/",
+            {CODE_EVAL_ORG_KEY: OTHER_ORG},
+            format="json",
+        )
+        assert create.status_code == 400
+        assert update.status_code in (400, 405)
+        template.refresh_from_db()
+        assert CODE_EVAL_ORG_KEY not in template.config
+
+
+@pytest.mark.django_db
+def test_the_organization_is_not_logged_with_the_eval_config(template, user):
+    from evaluations.engine.instance import create_eval_instance
+    from evaluations.engine.registry import get_eval_class
+
+    instance, _ = create_eval_instance(
+        eval_class=get_eval_class("CustomCodeEval"),
+        eval_template=template,
+        organization_id=str(user.organization_id),
+    )
+    assert instance._function_arguments[CODE_EVAL_ORG_KEY] == str(user.organization_id)
+    assert CODE_EVAL_ORG_KEY not in (instance.to_config() or {})
+    assert str(user.organization_id) not in json.dumps(instance.to_config() or {})
+
+
+@pytest.mark.django_db
+def test_a_background_evaluation_run_keeps_its_orgs_network_setting(
+    settings, template, executor, user, workspace
+):
+    """The worker path itself: the SDK evaluation activity, with no request
+    context, runs an allow-listed org's code eval with network and a
+    non-listed org's without."""
+    from model_hub.models.evaluation import Evaluation
+    from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+    _network_off_except(settings, user.organization_id)
+    evaluation = Evaluation.objects.create(
+        user=user,
+        organization=user.organization,
+        workspace=workspace,
+        eval_template=template,
+        input_data={"output": "a", "expected": "a"},
+        eval_config={},
+    )
+
+    _run_single_evaluation_sync(str(evaluation.id))
+    settings.CODE_EVAL_NETWORK_ENABLED_ORGS = OTHER_ORG
+    _run_single_evaluation_sync(str(evaluation.id))
+
+    assert [r["network"] for r in executor] == [True, False]
