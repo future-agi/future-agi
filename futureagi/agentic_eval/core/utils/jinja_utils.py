@@ -110,7 +110,7 @@ _COMMENT_FILLER = "_"
 
 def _probe_names(template: str, count: int) -> list[str]:
     """``count`` identifiers absent from ``template``; none contains another."""
-    probes = []
+    probes: list[str] = []
     counter = 0
     while len(probes) < count:
         probe = f"{_PROBE_PREFIX}{counter}x"
@@ -184,7 +184,7 @@ def _placeholder_positions(
             and token.type == "name"
             and after.type == "variable_end"
         }
-        seen = set()
+        seen: set[str] = set()
         for token in tokens:
             if isinstance(token.value, str):
                 seen.update(p for p in probes if p in token.value)
