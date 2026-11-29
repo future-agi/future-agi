@@ -45,13 +45,14 @@ def _source_hash(scope) -> str:
 
 def _take(key: str, limit: int) -> bool:
     if cache.add(key, 1, WINDOW_SECONDS):
-        return True
-    try:
-        count = cache.incr(key)
-    except ValueError:
-        # The window ended between add and incr: this is its first request.
-        cache.add(key, 1, WINDOW_SECONDS)
-        return True
+        count = 1
+    else:
+        try:
+            count = cache.incr(key)
+        except ValueError:
+            # The window ended between add and incr: this is its first request.
+            cache.add(key, 1, WINDOW_SECONDS)
+            count = 1
     return count <= limit
 
 
