@@ -372,7 +372,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(pk)
         if identifier is None:
             return None
-        return self._queryset(request).filter(id=identifier).first()
+        return self._scoped_jobs(request).filter(id=identifier).first()
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):

@@ -51,8 +51,8 @@ from simulate.services import agent_fix_github
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
-    annotate_for_list,
     environment_row,
+    environment_run_counts,
     run_summaries,
 )
 from simulate.services.hosted_harness import hash_secret
@@ -3218,11 +3218,7 @@ class TestCheckRunsStayOutOfTheUsersRuns:
         assert Execution.objects.filter(id=execution_id, deleted=False).exists()
 
     def test_the_environments_run_count(self, environment, runs):
-        annotated = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-
-        assert annotated.simulation_run_count == 2
+        assert environment_run_counts([environment.id]) == {environment.id: 2}
         assert environment_row(environment)["runs_count"] == 2
 
     def test_the_run_history(self, auth_client, environment, runs):
