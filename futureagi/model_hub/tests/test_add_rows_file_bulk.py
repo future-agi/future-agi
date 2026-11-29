@@ -114,6 +114,61 @@ def test_media_values_are_final_when_import_returns(auth_client, dataset, monkey
     ) == ["stored-image", None]
 
 
+@pytest.mark.django_db(transaction=True)
+def test_import_prepares_newly_retyped_media_outside_write_transaction(
+    auth_client, dataset, monkeypatch
+):
+    Column.objects.create(
+        dataset=dataset,
+        name="picture",
+        data_type=DataTypeChoices.IMAGE.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    uploads = []
+
+    def store(value, bucket, key):
+        if not uploads:
+            # Simulate a concurrent schema change after the first pending list
+            # was read. The next pass must discover this formerly text column.
+            Column.objects.filter(dataset=dataset, name="missing").update(
+                data_type=DataTypeChoices.AUDIO.value
+            )
+        kind = key.split("/", 1)[0]
+        uploads.append((kind, value, connection.in_atomic_block))
+        return f"stored-{kind}-{value}"
+
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.validate_file_url", lambda *_: None
+    )
+    monkeypatch.setattr("model_hub.views.develop_dataset.upload_image_to_s3", store)
+    monkeypatch.setattr("model_hub.views.develop_dataset.upload_audio_to_s3", store)
+    response = auth_client.post(
+        "/model-hub/develops/add_rows_from_file/",
+        {
+            "dataset_id": str(dataset.pk),
+            "file": SimpleUploadedFile("media.csv", b"picture,missing\ni1,a1\ni2,a2\n"),
+        },
+        format="multipart",
+    )
+    assert response.status_code == 200, response.data
+    assert uploads == [
+        ("images", "i1", False),
+        ("images", "i2", False),
+        ("audio", "a1", False),
+        ("audio", "a2", False),
+    ]
+    assert list(
+        Cell.objects.filter(dataset=dataset)
+        .order_by("row__order", "column__name")
+        .values_list("column__name", "value")
+    ) == [
+        ("missing", "stored-audio-a1"),
+        ("picture", "stored-images-i1"),
+        ("missing", "stored-audio-a2"),
+        ("picture", "stored-images-i2"),
+    ]
+
+
 def test_failed_import_rolls_back_new_column_backfill_and_rows(auth_client, dataset):
     def reject_imported_cells(execute, sql, params, many, context):
         if sql.startswith('INSERT INTO "model_hub_cell"') and "item-1" in params:
