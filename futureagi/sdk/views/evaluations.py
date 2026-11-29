@@ -19,7 +19,7 @@ from analytics.utils import (
     MixpanelSources,
     MixpanelTypes,
     get_mixpanel_properties,
-    track_mixpanel_event,
+    track_mixpanel_event_in_background,
 )
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
@@ -255,7 +255,9 @@ class StandaloneEvalView(APIView):
                 eval_id=eval_id,
                 source=MixpanelSources.SDK.value,
             )
-            track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
+            track_mixpanel_event_in_background(
+                MixpanelEvents.EVAL_RUN_STARTED.value, properties
+            )
             response = _run_protect(
                 inputs,
                 new_config,
@@ -272,7 +274,9 @@ class StandaloneEvalView(APIView):
                 eval_id=eval_id,
                 source=MixpanelSources.SDK.value,
             )
-            track_mixpanel_event(MixpanelEvents.EVAL_RUN_COMPLETED.value, properties)
+            track_mixpanel_event_in_background(
+                MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
+            )
 
             logger.info("Successfully completed all evaluations")
             return self._gm.success_response(output_entries)
@@ -442,7 +446,9 @@ class StandaloneEvalView_v2(APIView):
                     eval=eval_template,
                     count=len(list(inputs.values())[0]),
                 )
-                track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
+                track_mixpanel_event_in_background(
+                    MixpanelEvents.EVAL_RUN_STARTED.value, properties
+                )
 
             if is_async:
                 result = _handle_async_eval(
@@ -484,7 +490,9 @@ class StandaloneEvalView_v2(APIView):
                     eval=eval_template,
                     count=1,
                 )
-                track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
+                track_mixpanel_event_in_background(
+                    MixpanelEvents.EVAL_RUN_STARTED.value, properties
+                )
                 result = _run_standalone_eval(
                     eval_template=eval_template,
                     inputs=inputs,
@@ -507,7 +515,9 @@ class StandaloneEvalView_v2(APIView):
                 eval=eval_template,
                 count=len(output_entries[0].get("evaluations", [])),
             )
-            track_mixpanel_event(MixpanelEvents.EVAL_RUN_COMPLETED.value, properties)
+            track_mixpanel_event_in_background(
+                MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
+            )
 
             return self._gm.success_response(output_entries)
 
