@@ -132867,7 +132867,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["passed", "failed", "errored", "skipped"],
+            enum: ["passed", "failed", "errored", "skipped", "no_score"],
             "x-nullable": true,
           },
         },

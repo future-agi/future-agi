@@ -198745,7 +198745,8 @@
                             "passed",
                             "failed",
                             "errored",
-                            "skipped"
+                            "skipped",
+                            "no_score"
                         ],
                         "x-nullable": true
                     }
