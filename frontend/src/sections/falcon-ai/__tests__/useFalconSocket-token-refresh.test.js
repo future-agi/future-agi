@@ -183,7 +183,7 @@ describe("useFalconSocket token handling", () => {
     }
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().token).toBe("token-2");
+    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
   });
 
   it("stops when refresh definitively refuses the credential", async () => {

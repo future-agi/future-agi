@@ -25,13 +25,19 @@ import logger from "src/utils/logger";
 import { WebSocketContext, WebSocketProvider } from "./use-socket";
 
 const sockets = [];
+// The credential travels in the bearer subprotocol, never in the URL.
+const tokenOf = (socket) => {
+  const offer = socket.protocols?.find((p) => p.startsWith("bearer."));
+  return offer ? decodeURIComponent(offer.slice("bearer.".length)) : null;
+};
 class Socket {
   static OPEN = 1;
   static CONNECTING = 0;
   static CLOSING = 2;
   static CLOSED = 3;
-  constructor(url) {
+  constructor(url, protocols) {
     this.url = url;
+    this.protocols = protocols;
     this.readyState = Socket.OPEN;
     this.listeners = {};
     this.close = vi.fn(() => {
@@ -146,7 +152,7 @@ it("opens a fresh socket when the refused credential is replaced", () => {
     rerender(tree());
   });
   expect(sockets).toHaveLength(2);
-  expect(new URL(sockets[1].url).searchParams.get("token")).toBe(
+  expect(tokenOf(sockets[1])).toBe(
     "synthetic-token-2",
   );
 });
@@ -195,7 +201,7 @@ it("backs off while the server cannot complete authentication", () => {
   failHandshake();
   waitFor(5000);
   expect(sockets).toHaveLength(2);
-  expect(new URL(sockets[1].url).searchParams.get("token")).toBe(
+  expect(tokenOf(sockets[1])).toBe(
     "synthetic-token",
   );
   failHandshake();
@@ -253,7 +259,7 @@ it("keeps retrying unavailable authentication slowly after the reconnect limit",
     waitFor(1);
     expect(sockets).toHaveLength(expected);
   }
-  expect(new URL(sockets.at(-1).url).searchParams.get("token")).toBe(
+  expect(tokenOf(sockets.at(-1))).toBe(
     "synthetic-token",
   );
 
@@ -395,6 +401,6 @@ it("gives a replaced credential the full retry budget during an outage", () => {
   expect(sockets).toHaveLength(14);
   expect(sockets[13].close).not.toHaveBeenCalled();
   expect(
-    sockets.slice(11).map((s) => new URL(s.url).searchParams.get("token")),
+    sockets.slice(11).map((s) => tokenOf(s)),
   ).toEqual(Array(3).fill("synthetic-token-2"));
 });
