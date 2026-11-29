@@ -318,24 +318,28 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it.each(["vapi", "retell"])("%s phone drafts cannot request an agent-originated call", (provider) => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({
-        provider,
-        contact: {
-          mode: "phone",
-          countryCode: "+1",
-          number: "4155550100",
-          inboundCalls: false,
-          agentSpeaksFirst: false,
-        },
-        callDirection: "outbound",
-      }),
-    );
-    expect(payload.agent).toMatchObject({
-      connector: provider,
-      call_direction: "inbound",
-      config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+  describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
+
+    it.each([
+      ["call direction", { callDirection: "outbound", contact }],
+      ["contact setting", { contact: { ...contact, inboundCalls: false } }],
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
+
+    it("builds an inbound payload for a new phone draft", () => {
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
+      expect(payload.agent).toMatchObject({
+        connector: provider,
+        call_direction: "inbound",
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+      });
     });
   });
 

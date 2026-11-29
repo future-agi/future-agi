@@ -201,6 +201,9 @@ function repoPayload(draft, name) {
   };
 }
 
+export const OUTBOUND_PHONE_UNSUPPORTED =
+  "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.";
+
 function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
   if (!connector) return { skipped: `\`${draft.provider}\` is not a preflight connector yet` };
@@ -210,6 +213,14 @@ function platformPayload(draft, name) {
   const phoneNumber = usesPhone ? e164(contact) : "";
   if (usesPhone && !phoneNumber) {
     return { skipped: "A phone call needs the agent's number" };
+  }
+
+  if (
+    phoneNumber &&
+    (connector === PREFLIGHT_CONNECTOR.VAPI || connector === PREFLIGHT_CONNECTOR.RETELL) &&
+    (draft.callDirection === "outbound" || contact.inboundCalls === false)
+  ) {
+    return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
   }
 
   let config;
@@ -240,7 +251,7 @@ function platformPayload(draft, name) {
       ...(phoneNumber ? { phone_number: phoneNumber } : {}),
     };
   }
-  // The platform dials the agent's phone number, even if an older draft says outbound.
+  // Supported phone tests dial the agent; Web keeps the selected direction.
   const callDirection = usesPhone ? "inbound" : draft.callDirection;
   const base = envelope(draft, name);
   // The provider's own name for the agent (read back by preflight) labels the
