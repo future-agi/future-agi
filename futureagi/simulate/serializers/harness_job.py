@@ -665,6 +665,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     def validate_metadata(self, value):
         reserved = {
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
