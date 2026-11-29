@@ -64,9 +64,9 @@ from tracer.services.observability_switch import (
 )
 
 
-def _error_response(message, status_code):
+def _error_response(message, status_code, *, code=None):
     return Response(
-        build_error_envelope(message, status_code=status_code),
+        build_error_envelope(message, status_code=status_code, code=code),
         status=status_code,
     )
 
@@ -235,9 +235,13 @@ class CreateAgentVersionView(APIView):
                     description=agent.description,
                     commit_message=commit_message,
                     status=AgentVersion.StatusChoices.ACTIVE,
+                    organization_id=agent.organization_id,
+                    workspace=workspace,
                 )
                 plan.apply(version)
-                version.activate()
+                version.activate(
+                    organization_id=agent.organization_id, workspace=workspace
+                )
 
                 if observability_enabled is None:
                     # An absent field leaves a code agent's switch as it is.
@@ -272,7 +276,9 @@ class CreateAgentVersionView(APIView):
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
-            return _error_response(error.message, status.HTTP_400_BAD_REQUEST)
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except Exception as e:
             return _error_response(
                 f"Failed to create agent version: {str(e)}",
@@ -358,7 +364,9 @@ class ActivateAgentVersionView(APIView):
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )
-                version.activate(workspace=workspace)
+                version.activate(
+                    organization_id=agent.organization_id, workspace=workspace
+                )
 
             response_data = {
                 "message": "Agent version activated successfully",
@@ -408,7 +416,9 @@ class RestoreAgentVersionView(APIView):
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )
-                restored_agent = version.restore_from_snapshot(workspace=workspace)
+                restored_agent = version.restore_from_snapshot(
+                    organization_id=agent.organization_id, workspace=workspace
+                )
 
             response_data = {
                 "message": "Agent definition restored successfully from version",

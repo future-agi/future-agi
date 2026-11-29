@@ -64,7 +64,7 @@ def _save_credentials(version, creds_input):
     try:
         sync_provider_credentials(version, creds_input)
     except CredentialsNeedReentry as error:
-        raise serializers.ValidationError(error.message) from error
+        raise serializers.ValidationError(error.message, code=error.code) from error
 
 
 @contextmanager
@@ -76,7 +76,7 @@ def _edit_credentials(instance, values, submitted):
                     values.pop(key)
             yield
     except CredentialsNeedReentry as error:
-        raise serializers.ValidationError(error.message) from error
+        raise serializers.ValidationError(error.message, code=error.code) from error
 
 
 def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
@@ -85,7 +85,7 @@ def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
             data, instance.websocket_url, instance.websocket_headers
         )
     except CredentialsNeedReentry as error:
-        raise serializers.ValidationError(error.message) from error
+        raise serializers.ValidationError(error.message, code=error.code) from error
 
 
 class AgentDefinitionOperationSerializer(serializers.Serializer):
@@ -480,6 +480,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 description="",
                 commit_message="Initial version",
                 status="draft",
+                organization_id=instance.organization_id,
+                workspace=instance.workspace,
             )
         _save_credentials(version, creds_input)
         return instance
@@ -487,7 +489,9 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     @primary_required
     @transaction.atomic
     def update(self, instance, validated_data):
-        instance = definitions_for_edit().get(pk=instance.pk)
+        instance = definitions_for_edit(
+            organization_id=instance.organization_id, workspace=instance.workspace
+        ).get(pk=instance.pk)
         validated_data.update(_merged_websocket(validated_data, instance))
 
         with _edit_credentials(instance, validated_data, self.initial_data):
@@ -648,7 +652,9 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
     @primary_required
     @transaction.atomic
     def update(self, instance, validated_data):
-        instance = definitions_for_edit().get(pk=instance.pk)
+        instance = definitions_for_edit(
+            organization_id=instance.organization_id, workspace=instance.workspace
+        ).get(pk=instance.pk)
         with _edit_credentials(instance, validated_data, self.initial_data):
             return super().update(instance, validated_data)
 

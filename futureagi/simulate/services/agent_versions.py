@@ -398,7 +398,9 @@ def provider_sync(
         Reason.AMBIGUOUS,
         Reason.KEY,
     }:
-        legacy = False
+        # An agent saved before workspaces has no workspace to scope a binding
+        # read by; it is synced as before too.
+        legacy = legacy and workspace is None and before.reason == Reason.OWNER
     if not isinstance(before, Bound) and not legacy:
         raise HostedHarnessError(
             "credentials_need_reentry",
@@ -425,8 +427,10 @@ def provider_sync(
     digest = profile_digest(profile)
     document = profile_document(provider, assistant_id, profile, modality=modality)
     with transaction.atomic():
+        # Not the request's workspace filter; the scope is checked just below.
         locked = (
-            AgentDefinition.objects.select_for_update(of=("self",))
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
             .filter(pk=definition.pk)
             .first()
         )

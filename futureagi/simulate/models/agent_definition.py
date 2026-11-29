@@ -8,6 +8,8 @@ from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.utils.base_model import BaseModel
 from tracer.models.observability_provider import ObservabilityProvider
 
+_UNSET_WORKSPACE = object()
+
 
 class AgentDefinitionAuthenticationChoices(models.TextChoices):
     API_KEY = "api_key", "Api Key"
@@ -237,15 +239,37 @@ class AgentDefinition(BaseModel):
         release_notes=None,
         status="draft",
         version_number=None,
+        *,
+        organization_id=None,
+        workspace=_UNSET_WORKSPACE,
     ):
-        """Create a new version of this agent"""
-        from .agent_version import AgentVersion
+        """Create a version only after an explicit organization/workspace re-fetch.
 
-        # The caller already holds this definition; the request's workspace filter
-        # must not hide it (a job or another workspace may create the version).
-        definition = AgentDefinition.no_workspace_objects.select_for_update(
-            of=("self",)
-        ).get(pk=self.pk)
+        The caller already holds this definition; the request's workspace filter
+        must not hide it (a job or another workspace may create the version).
+        """
+        from simulate.models.agent_version import AgentVersion
+        from simulate.services.voice_binding import workspace_scope_q
+
+        organization_id = organization_id or self.organization_id
+        workspace = self.workspace if workspace is _UNSET_WORKSPACE else workspace
+        definition = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.pk, organization_id=organization_id)
+            .filter(workspace_scope_q(workspace, organization_id))
+            .first()
+        )
+        if definition is None:
+            raise AgentDefinition.DoesNotExist
+        if version_number is None:
+            # Numbered over every row of the locked agent, in any workspace, so a
+            # caller outside the agent's workspace cannot reuse a taken number.
+            numbers = AgentVersion._base_manager.using("default").filter(
+                agent_definition_id=definition.pk
+            )
+            top = numbers.aggregate(top=models.Max("version_number"))["top"]
+            version_number = (top or 0) + 1
         version = AgentVersion.objects.create(
             agent_definition=definition,
             organization=definition.organization,

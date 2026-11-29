@@ -225,6 +225,22 @@ def lock_source(agent, version):
     return Source(agent, version, own or next(iter(rows), None))
 
 
+def workspace_scope_q(workspace, organization_id):
+    """Workspace predicate for explicit, no-workspace-manager re-fetches."""
+    if workspace is None:
+        return Q(workspace__isnull=True)
+    if workspace.organization_id != organization_id:
+        return Q(pk__in=[])
+    scope = Q(workspace_id=workspace.pk)
+    if workspace.is_default:
+        scope |= Q(workspace__isnull=True, organization_id=organization_id)
+        scope |= Q(
+            workspace__is_default=True,
+            workspace__organization_id=organization_id,
+        )
+    return scope
+
+
 def scope_matches(instance, organization_id, workspace):
     if instance.organization_id != organization_id:
         return False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -33,6 +34,7 @@ from simulate.services.voice_binding import (
     marker,
     read_secret,
     scope_matches,
+    workspace_scope_q,
 )
 from tfc.routers import primary_required
 
@@ -49,7 +51,7 @@ MESSAGES = {
 
 
 def refuse(reason, message=None):
-    raise CredentialsNeedReentry(message or MESSAGES[reason])
+    raise CredentialsNeedReentry(message or MESSAGES[reason], reason.value)
 
 
 def reentry_enforced():
@@ -61,7 +63,11 @@ def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=Fal
     """Select under the definition lock, never default an explicit bad selection."""
     if lock_siblings:
         # Activation and the edit switch also update sibling snapshots/statuses.
-        list(agent.versions.only("pk").select_for_update(of=("self",)).order_by("pk"))
+        # Not the related manager: the request's workspace filter must not hide one.
+        siblings = AgentVersion.no_workspace_objects.using("default").filter(
+            agent_definition_id=agent.pk
+        )
+        list(siblings.only("pk").select_for_update(of=("self",)).order_by("pk"))
     version = locked_version(agent, selection)
     if version is None and selection is not CURRENT:
         refuse(Reason.SOURCE)
@@ -70,18 +76,29 @@ def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=Fal
     return lock_source(agent, version)
 
 
-def definitions_for_edit():
+def definitions_for_edit(*, organization_id, workspace):
     # The subqueries see the PostgreSQL statement snapshot, before any wait on
     # the definition lock. An omitted source can re-plan, but not fork twice.
-    versions = AgentVersion.no_workspace_objects.filter(
-        agent_definition_id=OuterRef("pk")
-    ).order_by("-version_number")
-    return AgentDefinition.objects.annotate(
-        edit_base_id=Coalesce(
-            Subquery(versions.filter(status="active").values("pk")[:1]),
-            Subquery(versions.values("pk")[:1]),
+    # The definition is scoped by the explicit organization and workspace, not by
+    # the request's workspace filter. Its edit base is chosen over every version,
+    # exactly as locked_version() chooses it.
+    versions = (
+        AgentVersion.no_workspace_objects.using("default")
+        .filter(agent_definition_id=OuterRef("pk"))
+        .order_by("-version_number")
+    )
+    return (
+        AgentDefinition.no_workspace_objects.using("default")
+        .filter(organization_id=organization_id)
+        .filter(workspace_scope_q(workspace, organization_id))
+        .annotate(
+            edit_base_id=Coalesce(
+                Subquery(versions.filter(status="active").values("pk")[:1]),
+                Subquery(versions.values("pk")[:1]),
+            )
         )
-    ).select_for_update(of=("self",))
+        .select_for_update(of=("self",))
+    )
 
 
 def _destination_change(source, *, copying, fresh, message=None):
@@ -144,6 +161,10 @@ class WritePlan:
     stamp: bool = False
     clear_fallback: bool = False
     successor: AgentVersion | None = None
+    # Set when re-entry is off and an unstamped stored key is kept as it was
+    # before bindings: the row whose values were carried, if any.
+    legacy_compat: bool = False
+    legacy_base: ProviderCredentials | None = field(default=None, repr=False)
 
     def apply(self, version):
         if self.successor is not None:
@@ -220,8 +241,41 @@ def _unbound_plan(plan, source, data, authored, *, key, label, copy):
     return plan
 
 
-def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False):
-    """Never turn a mask, a mutable label or an omitted field into provenance."""
+_ROW_FIELDS = (
+    "provider_type",
+    "api_key",
+    "api_secret",
+    "assistant_id",
+    "agent_name",
+    "server_url",
+    "config_json",
+    "max_concurrency",
+)
+
+
+def _copy_unstamped(plan, row, label):
+    """Today's harness copy of a version's own unstamped row: the same stored
+    values on a new row of the child, never stamped as a binding."""
+    plan.row_values = {name: getattr(row, name) for name in _ROW_FIELDS}
+    plan.row_values["config_json"] = deepcopy(row.config_json)
+    plan.provider = logical(label) or plan.provider
+    plan.legacy_compat = True
+    plan.legacy_base = row
+    return plan
+
+
+def plan_write(
+    source: Source,
+    data: ProviderCredentialsInput,
+    *,
+    copying=False,
+    keep_unstamped=False,
+):
+    """Never turn a mask, a mutable label or an omitted field into provenance.
+
+    ``keep_unstamped`` is for harness version copies, which carried the parent's
+    own stored key before bindings; with re-entry off they still do.
+    """
     row = source.row
     authored = data.model_fields_set - {"provider", "provider_was_provided"}
     identity = source.provenance(repair=not copying)
@@ -253,9 +307,28 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     owner_error = source.owner_error()
     if owner_error in {Reason.OWNER, Reason.SOURCE}:
         refuse(owner_error)
-    # An unrelated edit doesn't adopt, alter or stamp ambiguous history.
-    if not copying and not authored and not data.provider_was_provided:
-        if not (row and not row.agent_version_id and proven and row.api_key):
+    # An unrelated save or version copy carries no credential authorship. Keep
+    # ambiguous history untouched rather than making settings-only changes fail.
+    # A harness copy is always planned in full (it refuses an unproven parent once
+    # re-entry is enforced); until then it keeps the parent's own unstamped row.
+    if not authored and not data.provider_was_provided and keep_unstamped:
+        if (
+            copying
+            and not proven
+            and not reentry_enforced()
+            and row is not None
+            and source.version is not None
+            and row.agent_version_id == source.version.pk
+            and (row.api_key or row.api_secret)
+        ):
+            return _copy_unstamped(plan, row, data.provider)
+    elif not authored and not data.provider_was_provided:
+        if not (
+            row
+            and proven
+            and (copying or not row.agent_version_id)
+            and (row.api_key or row.api_secret)
+        ):
             return plan
     lk = provider == "livekit"
     key = _value(data.livekit_api_key if lk else data.api_key)
@@ -312,10 +385,10 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         refuse(Reason.AMBIGUOUS)
     # Until re-entry is enforced, a same-destination edit or copy of unstamped
     # history keeps today's behaviour; it is written unstamped, never as a binding.
+    # That includes an agent saved before versions, whose key is on the definition.
     legacy_compat = bool(
         not proven
         and has_secrets
-        and source.version is not None
         and not reentry_enforced()
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
@@ -373,11 +446,24 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     base = row if inherit else None
     if legacy_compat:
         # Today's behaviour: an edit keeps the version's own stored key, and a copy
-        # takes it only when the request resends it masked. It is never stamped.
-        own_pk = source.version.pk if source.version else None
-        own = row if row and row.agent_version_id == own_pk else None
+        # takes it only when the request resends it masked (a harness copy always
+        # took the parent's own key). It is never stamped.
+        own_pk = source.version.pk if source.version is not None else None
+        own = row if row and own_pk and row.agent_version_id == own_pk else None
         masked = bool((key and is_masked(key)) or (secret and is_masked(secret)))
-        base = own if (not copying or masked) else None
+        base = own if (not copying or masked or keep_unstamped) else None
+        if (
+            base is None
+            and copying
+            and masked
+            and row is not None
+            and row.agent_definition_id == source.agent.pk
+            and row.provider_type == STORAGE[provider]
+        ):
+            # As the masked copy read it before: the agent's legacy row.
+            base = row
+        plan.legacy_compat = True
+        plan.legacy_base = base
         # A mask means "keep what is stored", as it did before bindings.
         key = key if _fresh(key) else ""
         secret = secret if _fresh(secret) else ""
@@ -387,7 +473,9 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         try:
             parts = urlsplit(server)
         except ValueError:
-            raise CredentialsNeedReentry(MESSAGES[Reason.AMBIGUOUS]) from None
+            raise CredentialsNeedReentry(
+                MESSAGES[Reason.AMBIGUOUS], Reason.AMBIGUOUS.value
+            ) from None
         if (
             parts.username is not None
             or parts.password is not None
@@ -479,12 +567,18 @@ def lock_request_agent(request, agent_id, *, editing=False):
     workspace = getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
     )
-    definitions = (
-        definitions_for_edit()
-        if editing
-        else AgentDefinition.objects.select_for_update(of=("self",))
-    )
-    agent = definitions.get(pk=agent_id, organization=organization)
+    if editing:
+        definitions = definitions_for_edit(
+            organization_id=organization.pk, workspace=workspace
+        )
+    else:
+        definitions = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .filter(organization_id=organization.pk)
+            .filter(workspace_scope_q(workspace, organization.pk))
+            .select_for_update(of=("self",))
+        )
+    agent = definitions.get(pk=agent_id)
     if not scope_matches(agent, organization.pk, workspace):
         raise AgentDefinition.DoesNotExist
     return agent, workspace
@@ -525,6 +619,8 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
             description=agent.description,
             commit_message="Initial version",
             status="active",
+            organization_id=agent.organization_id,
+            workspace=workspace,
         )
     if version is not None:
         plan.apply(version)
@@ -533,10 +629,11 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
 @primary_required
 @transaction.atomic
 def sync_locked(version, data):
-    agent = definitions_for_edit().get(pk=version.agent_definition_id)
-    source = writer_source(
-        agent, version.pk, workspace=agent.workspace, lock_siblings=True
-    )
+    workspace = version.workspace or version.agent_definition.workspace
+    agent = definitions_for_edit(
+        organization_id=version.organization_id, workspace=workspace
+    ).get(pk=version.agent_definition_id)
+    source = writer_source(agent, version.pk, workspace=workspace, lock_siblings=True)
     plan = plan_write(source, data)
     if plan.successor is not None:
         values = {"api_key": data.api_key or ""}

@@ -8,6 +8,8 @@ from accounts.models import Organization
 from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
 from tfc.utils.base_model import BaseModel
 
+_UNSET_WORKSPACE = object()
+
 
 def merged_snapshot(**fields):
     """Patch only the named facts on the live PostgreSQL snapshot, not a stale copy."""
@@ -163,26 +165,49 @@ class AgentVersion(BaseModel):
         )
         return self == latest if latest else False
 
-    @transaction.atomic
-    def activate(self, *, workspace=None):
-        """Only switch statuses. Do not write back the caller's stale snapshot."""
-        from simulate.models.agent_definition import AgentDefinition
-        from simulate.services.voice_binding import lock_source, scope_matches
+    def _scope_workspace(self, workspace):
+        # Omitted means the agent's own workspace, as for the request that owns it.
+        if workspace is _UNSET_WORKSPACE:
+            return self.agent_definition.workspace
+        return workspace
 
-        agent = AgentDefinition.no_workspace_objects.select_for_update(
-            of=("self",)
-        ).get(pk=self.agent_definition_id)
-        versions = AgentVersion.no_workspace_objects.filter(agent_definition=agent)
+    @transaction.atomic
+    def activate(self, *, organization_id=None, workspace=_UNSET_WORKSPACE):
+        """Only switch statuses; never write back the caller's stale snapshot."""
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import (
+            lock_source,
+            scope_matches,
+            workspace_scope_q,
+        )
+
+        organization_id = organization_id or self.organization_id
+        requested_workspace = self._scope_workspace(workspace)
+        # Re-fetch without the request's workspace filter, scoped by the explicit
+        # organization and workspace instead.
+        agent = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.agent_definition_id, organization_id=organization_id)
+            .filter(workspace_scope_q(requested_workspace, organization_id))
+            .first()
+        )
+        if agent is None:
+            raise AgentVersion.DoesNotExist
+        # Every sibling of the authorized agent is archived, as before.
+        versions = AgentVersion.no_workspace_objects.using("default").filter(
+            agent_definition=agent
+        )
         siblings = list(versions.select_for_update(of=("self",)).order_by("pk"))
-        scope = workspace or agent.workspace
-        if not any(v.pk == self.pk for v in siblings) or not all(
-            scope_matches(v, agent.organization_id, scope) for v in siblings
+        selected = next((item for item in siblings if item.pk == self.pk), None)
+        if selected is None or not scope_matches(
+            selected, organization_id, requested_workspace
         ):
             raise AgentVersion.DoesNotExist
-        lock_source(agent, self)
-        versions.exclude(pk=self.pk).update(status=self.StatusChoices.ARCHIVED)
-        self.refresh_from_db(using="default")
-        # Save the status alone so activation listeners still run.
+        lock_source(agent, selected)
+        versions.exclude(pk=selected.pk).update(status=self.StatusChoices.ARCHIVED)
+        # Save the status alone so the post_save activation receiver still runs
+        # (it gives back harness drafts this activation archived).
         self.status = self.StatusChoices.ACTIVE
         self.save(update_fields=["status", "updated_at"])
 
@@ -259,20 +284,36 @@ class AgentVersion(BaseModel):
         return snake
 
     @transaction.atomic
-    def restore_from_snapshot(self, *, workspace=None):
+    def restore_from_snapshot(
+        self, *, organization_id=None, workspace=_UNSET_WORKSPACE
+    ):
         """Restore configuration, never historical secrets, ownership or status."""
         from simulate.models.agent_definition import AgentDefinition
-        from simulate.services.voice_binding import lock_source, logical, scope_matches
-
-        agent = AgentDefinition.no_workspace_objects.select_for_update(
-            of=("self",)
-        ).get(pk=self.agent_definition_id)
-        version = AgentVersion.no_workspace_objects.select_for_update(of=("self",)).get(
-            pk=self.pk, agent_definition=agent
+        from simulate.services.voice_binding import (
+            lock_source,
+            logical,
+            workspace_scope_q,
         )
-        if not scope_matches(
-            version, agent.organization_id, workspace or agent.workspace
-        ):
+
+        organization_id = organization_id or self.organization_id
+        requested_workspace = self._scope_workspace(workspace)
+        agent = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.agent_definition_id, organization_id=organization_id)
+            .filter(workspace_scope_q(requested_workspace, organization_id))
+            .first()
+        )
+        if agent is None:
+            raise AgentVersion.DoesNotExist
+        version = (
+            AgentVersion.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.pk, agent_definition=agent, organization_id=organization_id)
+            .filter(workspace_scope_q(requested_workspace, organization_id))
+            .first()
+        )
+        if version is None:
             raise AgentVersion.DoesNotExist
         lock_source(agent, version)
         snapshot = version.configuration_snapshot

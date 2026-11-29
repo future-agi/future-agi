@@ -405,7 +405,7 @@ class CreateAgentDefinitionView(APIView):
             return Response(response_data, status=status.HTTP_201_CREATED)
 
         except CredentialsNeedReentry as error:
-            return self._gm.bad_request(error.message)
+            return self._gm.bad_request(error)
         except ReplaySession.DoesNotExist:
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
         except ResourceLimitError:
@@ -870,7 +870,7 @@ class EditAgentDefinitionView(APIView):
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
-            return self._gm.bad_request(error.message)
+            return self._gm.bad_request(error)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
         except Exception as e:

@@ -10,6 +10,7 @@ from django.db import DatabaseError, connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
+from accounts.models import Workspace
 from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup, RunTest
 from simulate.models import TestExecution as SimulationExecution
 from simulate.models.agent_definition import ProviderCredentials
@@ -685,6 +686,58 @@ def test_parallel_create_edit_activate_restore(
         assert isinstance(resolve(agent, selection=item.pk, purpose="call_logs"), Bound)
 
 
+def test_version_reloads_use_explicit_organization_and_workspace(
+    agent, version, organization, workspace, user
+):
+    from simulate.services.voice_binding_writer import definitions_for_edit
+    from tfc.middleware.workspace_context import workspace_context
+
+    other_workspace = Workspace.objects.create(
+        name="Other workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    with workspace_context(other_workspace, organization=organization):
+        reloaded = definitions_for_edit(
+            organization_id=organization.pk, workspace=workspace
+        ).get(pk=agent.pk)
+        assert reloaded.pk == agent.pk
+
+        made = agent.create_version(
+            description="Scoped version",
+            commit_message="Scoped version",
+            organization_id=organization.pk,
+            workspace=workspace,
+        )
+        assert made.workspace_id == workspace.pk
+        version.activate(organization_id=organization.pk, workspace=workspace)
+        assert version.refresh_from_db() is None
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        restored = version.restore_from_snapshot(
+            organization_id=organization.pk, workspace=workspace
+        )
+        assert restored.pk == agent.pk
+
+        with pytest.raises(AgentDefinition.DoesNotExist):
+            definitions_for_edit(
+                organization_id=organization.pk, workspace=other_workspace
+            ).get(pk=agent.pk)
+        with pytest.raises(AgentDefinition.DoesNotExist):
+            agent.create_version(
+                description="Wrong scope",
+                commit_message="Wrong scope",
+                organization_id=uuid4(),
+                workspace=workspace,
+            )
+        with pytest.raises(AgentVersion.DoesNotExist):
+            version.activate(organization_id=organization.pk, workspace=other_workspace)
+        with pytest.raises(AgentVersion.DoesNotExist):
+            version.restore_from_snapshot(
+                organization_id=organization.pk, workspace=other_workspace
+            )
+
+
 def test_default_workspace_can_read_legacy_null_version(
     auth_client, agent, version, workspace
 ):
@@ -765,6 +818,117 @@ def test_provider_sync_rechecks_before_recording_remote_results(
     assert not AgentVersionSetup.objects.filter(agent_version=version).exists()
 
 
+def test_existing_unstamped_key_survives_save_and_version_sync(
+    auth_client, agent, version, settings, monkeypatch
+):
+    # An agent saved before bindings resends its own mask on the same provider and
+    # assistant: Save and Version Sync both keep working, and nothing is stamped.
+    from agentcc.services.credential_manager import mask_key
+    from simulate.services import provider_profile
+    from simulate.services.agent_versions import provider_sync
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider="vapi", assistant_id="assistant-a"
+    )
+    agent.refresh_from_db()
+    version.configuration_snapshot.update(provider="vapi", assistant_id="assistant-a")
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="assistant-a",
+        api_key="existing-customer-key",
+    )
+
+    saved = edit(
+        auth_client,
+        agent,
+        provider="vapi",
+        assistant_id="assistant-a",
+        api_key=mask_key("existing-customer-key"),
+    )
+    assert saved.status_code == 200, saved.content
+    assert agent.versions.count() == 1
+    version.refresh_from_db()
+    stored = ProviderCredentials.objects.get(agent_version=version)
+    assert stored.pk == row.pk
+    assert stored.get_api_key() == "existing-customer-key"
+    assert stored.assistant_id == "assistant-a"
+    assert MARKER not in version.configuration_snapshot
+
+    calls = []
+
+    def read(provider, *, assistant_id, api_key, modality):
+        calls.append((provider, assistant_id, api_key))
+        return {}
+
+    def document(*args, **kwargs):
+        return {}
+
+    def digest(profile):
+        return "same-digest"
+
+    monkeypatch.setattr(provider_profile, "read_profile", read)
+    monkeypatch.setattr(provider_profile, "profile_digest", digest)
+    monkeypatch.setattr(provider_profile, "profile_document", document)
+    synced = provider_sync(
+        agent,
+        version,
+        {
+            "provider": "vapi",
+            "assistant_id": "assistant-a",
+            "profile_digest": "same-digest",
+        },
+    )
+    assert synced.pk == version.pk
+    assert calls == [("vapi", "assistant-a", "existing-customer-key")]
+    assert agent.versions.count() == 1
+    stored.refresh_from_db()
+    assert stored.get_api_key() == "existing-customer-key"
+
+
+def test_agent_saved_before_versions_keeps_its_key_on_save(
+    auth_client, organization, workspace, settings
+):
+    # A definition-only key with no version: a Save that resends its mask for the
+    # same provider and assistant, and a new version, both succeed unchanged.
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent = AgentDefinition.objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="vapi",
+        assistant_id="assistant-a",
+        api_key="definition-customer-key",
+        agent_type="voice",
+        agent_name="Saved before versions",
+        description="Initial settings",
+        contact_number="+12025550123",
+        inbound=True,
+    )
+
+    saved = edit(
+        auth_client,
+        agent,
+        provider="vapi",
+        assistant_id="assistant-a",
+        api_key=mask_key("definition-customer-key"),
+        description="Edited settings",
+    )
+    assert saved.status_code == 200, saved.content
+    agent.refresh_from_db()
+    assert agent.api_key == "definition-customer-key"
+    assert (agent.provider, agent.assistant_id) == ("vapi", "assistant-a")
+    assert agent.description == "Edited settings"
+
+    made = create_version(auth_client, agent, commit_message="Next")
+    assert made.status_code == 201, made.content
+    agent.refresh_from_db()
+    assert agent.api_key == "definition-customer-key"
+
+
 def test_reentry_off_keeps_todays_save_for_an_unstamped_key(
     auth_client, agent, version, settings
 ):
@@ -821,9 +985,9 @@ def test_patch_provider_switch_without_a_key_saves_nothing(
             format="json",
         )
     assert response.status_code == 400
-    assert (
+    assert response.json()["code"] == "credential_destination_changed"
+    assert response.json()["message"] == (
         "Enter the API key again to change the provider or assistant."
-        in response.content.decode()
     )
     assert_no_binding_writes(queries)
     assert rows.values().get() == row_before
@@ -871,9 +1035,9 @@ def test_livekit_row_under_a_vapi_snapshot_and_definition_is_ambiguous(
             url, {"livekit_api_key": "rotated-example-key"}, format="json"
         )
     assert response.status_code == 400
-    assert (
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert response.json()["message"] == (
         "Enter the provider, assistant ID and API key again."
-        in response.content.decode()
     )
     assert_no_binding_writes(queries)
     assert rows.values().get() == row_before

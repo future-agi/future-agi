@@ -829,7 +829,7 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
             values["assistant_id"] = target_identity({"config": config})[0]
     data = ProviderCredentialsInput.from_request(values, values, label)
     try:
-        plan = plan_write(source, data, copying=True)
+        plan = plan_write(source, data, copying=True, keep_unstamped=True)
     except CredentialsNeedReentry as error:
         raise HostedHarnessError(
             "credentials_need_reentry", error.message, status_code=422
@@ -1107,11 +1107,10 @@ def create_agent_version(
                 supplied,
                 explicit_provider=bool(connector),
             )
-            parent_row = (
-                source_tuple.row
-                if isinstance(source_tuple.provenance(), tuple)
-                else None
-            )
+            proven_parent = isinstance(source_tuple.provenance(), tuple)
+            # With re-entry off, the parent's own unstamped key is carried as
+            # before, so its fingerprint is the parent's too.
+            parent_row = source_tuple.row if proven_parent else voice_plan.legacy_base
             if parent_row:
                 parent_aliases = _PROVIDER_ALIASES.get(parent_row.provider_type, ())
                 if set(parent_aliases).issubset(replaced):
@@ -1167,14 +1166,14 @@ def create_agent_version(
         if voice_plan is not None and not connector:
             # Include the planned destination in deduplication even when no
             # connector payload supplied it. Old unbound drafts must not match.
+            # A plan that keeps an unstamped copy as is names no new identity.
+            planned = voice_plan.identity_fields
             source_facts.update(
-                provider=voice_plan.identity_fields.get("provider"),
+                provider=planned.get("provider"),
                 assistant_id=voice_plan.assistant,
             )
             if voice_plan.provider == "livekit":
-                source_facts["agent_name"] = voice_plan.identity_fields[
-                    "livekit_agent_name"
-                ]
+                source_facts["agent_name"] = planned.get("livekit_agent_name", "")
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
@@ -3423,7 +3422,10 @@ def ensure_environment_agent(
     on its assistant; any other agent is the environment's own. Its columns are
     written when it is made, never when it is reused.
     """
-    from simulate.services.agent_definition import sync_provider_credentials
+    from simulate.services.agent_definition import (
+        CredentialsNeedReentry,
+        sync_provider_credentials,
+    )
     from simulate.services.harness_versioning.backfill import legacy_agent_payload
     from simulate.services.hosted_harness import _derive_name_from_job
 
@@ -3531,7 +3533,12 @@ def ensure_environment_agent(
         and row is not None
         and row.provider_type == _CONNECTOR_PROVIDERS.get(connector)
     ):
-        sync_provider_credentials(version, identifiers)
+        try:
+            sync_provider_credentials(version, identifiers)
+        except CredentialsNeedReentry as error:
+            raise HostedHarnessError(
+                "credentials_need_reentry", error.message, status_code=422
+            ) from error
         resnapshot_version(version.id)
     mirror_default_status(version)
     metadata.update(
