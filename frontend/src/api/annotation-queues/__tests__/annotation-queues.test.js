@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import axios from "src/utils/axios";
 import {
   annotationQueueEndpoints,
@@ -17,6 +18,7 @@ import {
   useAddQueueItems,
   useCreateAutomationRule,
   useCreateAnnotationQueue,
+  useCustomEvalConfigList,
   useEvaluateRule,
   useBulkReviewItems,
   useCreateDiscussionComment,
@@ -51,7 +53,15 @@ vi.mock("src/utils/axios", () => ({
     post: vi.fn(),
     put: vi.fn(),
   },
+  endpoints: {
+    project: {
+      getEvalTaskConfig: () =>
+        "/tracer/custom-eval-config/list_custom_eval_configs/",
+    },
+  },
 }));
+
+vi.mock("src/contexts/WorkspaceContext", () => ({ useWorkspace: vi.fn() }));
 
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
@@ -89,6 +99,40 @@ describe("Annotation Queues API", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe("workspace evaluator list", () => {
+    it("does not request evaluator choices until there is an active workspace", () => {
+      useWorkspace.mockReturnValue({ currentWorkspaceId: null });
+      const { result } = renderHook(() => useCustomEvalConfigList(), {
+        wrapper: createQueryWrapper(),
+      });
+      expect(result.current.fetchStatus).toBe("idle");
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    it("requests workspace-wide choices and keeps each workspace's cache separate", async () => {
+      useWorkspace.mockReturnValue({ currentWorkspaceId: "workspace-a" });
+      const a = [{ id: "judge-a" }];
+      const b = [{ id: "judge-b" }];
+      axios.get.mockResolvedValueOnce({ data: { result: a } });
+      axios.get.mockResolvedValueOnce({ data: { result: b } });
+      const queryClient = createTestQueryClient();
+      const { result, rerender } = renderHook(() => useCustomEvalConfigList(), {
+        wrapper: createQueryWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.data).toEqual(a));
+      useWorkspace.mockReturnValue({ currentWorkspaceId: "workspace-b" });
+      rerender();
+      await waitFor(() => expect(result.current.data).toEqual(b));
+      expect(axios.get.mock.calls).toEqual([
+        ["/tracer/custom-eval-config/list_custom_eval_configs/"],
+        ["/tracer/custom-eval-config/list_custom_eval_configs/"],
+      ]);
+      expect(
+        queryClient.getQueryData(["custom-eval-configs", "workspace-a"]),
+      ).toEqual({ data: { result: a } });
+    });
   });
 
   describe("queue endpoints", () => {
