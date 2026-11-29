@@ -497,7 +497,7 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
-        scannedEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
         name: defaultName(manual ? null : picked, scanSource),
       });

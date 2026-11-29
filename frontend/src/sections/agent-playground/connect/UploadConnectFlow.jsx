@@ -145,7 +145,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
         source,
         folderName: folder?.name || "",
         entry: chosenEntry,
-        scannedEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
         name: defaultName(manual ? null : picked, folder),
       });

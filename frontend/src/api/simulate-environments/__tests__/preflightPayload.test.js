@@ -369,6 +369,17 @@ describe("code build entry selection", () => {
 });
 
 describe("draftToPreflightPayload — upload", () => {
+  it("allows a whole-source upload without an entry selection", () => {
+    const { payload, skipped } = draftToPreflightPayload({
+      kind: "upload",
+      archive_artifact_id: "art_1",
+      entry: "",
+      scannedEntry: null,
+    });
+    expect(skipped).toBeUndefined();
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+  });
+
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",

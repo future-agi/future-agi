@@ -1,8 +1,8 @@
-import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Box, Typography } from "@mui/material";
+import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import { shownEnvValues } from "src/sections/agent-playground/connect/connectDraft";
@@ -16,7 +16,7 @@ import TextLink from "./shared/TextLink";
 
 const draftFor = (kind, picked, form) => {
   const shared = {
-    scannedEntry: picked.scannedEntry ?? null,
+    scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
     envValues: shownEnvValues(
       { values: form.values, extra: form.extra },
@@ -109,7 +109,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     );
   }
 
-  const selectionError = codeSelectionError({ entry: picked.entry, scannedEntry: picked.scannedEntry ?? null });
+  const selectionError = codeSelectionError(picked);
   const set = (field) => (value) => {
     setForm((f) => ({
       ...f,
