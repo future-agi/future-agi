@@ -2664,7 +2664,9 @@ class TestAutomationRulesE2E:
     # -----------------------------------------------------------------------
     # 33. Default queues can add from a selected source outside their default
     # -----------------------------------------------------------------------
-    @pytest.mark.parametrize("linked", [False, True], ids=["default", "evaluator-linked"])
+    @pytest.mark.parametrize(
+        "linked", [False, True], ids=["default", "evaluator-linked"]
+    )
     def test_workspace_queue_rule_scope_can_target_selected_project(
         self, auth_client, organization, workspace, linked
     ):
@@ -2679,7 +2681,14 @@ class TestAutomationRulesE2E:
             _make_custom_eval_config,
             _make_eval_template,
         )
-        config = _make_custom_eval_config(project_b, _make_eval_template(organization, workspace)) if linked else None
+
+        config = (
+            _make_custom_eval_config(
+                project_b, _make_eval_template(organization, workspace)
+            )
+            if linked
+            else None
+        )
         AnnotationQueue.objects.filter(pk=queue_id).update(
             project=project_a,
             is_default=not linked,

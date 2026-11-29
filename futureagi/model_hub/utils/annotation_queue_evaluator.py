@@ -17,6 +17,8 @@ def available_queue_evaluators(organization_id, workspace_id):
 def usable_queue_evaluator(queue):
     if not queue.custom_eval_config_id:
         return None
-    return available_queue_evaluators(queue.organization_id, queue.workspace_id).filter(
-        pk=queue.custom_eval_config_id
-    ).first()
+    return (
+        available_queue_evaluators(queue.organization_id, queue.workspace_id)
+        .filter(pk=queue.custom_eval_config_id)
+        .first()
+    )
