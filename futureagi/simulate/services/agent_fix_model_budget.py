@@ -47,10 +47,9 @@ def _money(value: Decimal) -> Fraction:
 
 
 def _text_bytes(text: str) -> int:
-    try:
-        return len(text.encode("utf-8"))
-    except UnicodeEncodeError as exc:
-        raise _invalid("invalid message text") from exc
+    # JSON accepts escaped lone surrogates and the gateway replaces them while
+    # decoding; size them without rejecting an otherwise valid engine request.
+    return len(text.encode("utf-8", errors="surrogatepass"))
 
 
 def plan(request: dict, available: Decimal, markup: Decimal) -> tuple[dict, Decimal]:

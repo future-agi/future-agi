@@ -24,6 +24,17 @@ def test_quote_includes_text_bytes_framing_and_markup():
     assert request["max_tokens"] == 8
 
 
+def test_unpaired_surrogate_is_priced_instead_of_rejected():
+    request = {
+        "model": "anthropic/claude-opus-5.5",
+        "messages": [{"role": "user", "content": "thanks \ud83d"}],
+        "max_tokens": 64_000,
+    }
+    bounded, hold = plan(request, Decimal("15"), Decimal("1"))
+    assert bounded == request
+    assert hold > 0
+
+
 def test_local_function_schemas_and_structured_replies_remain_part_of_the_quote():
     request = {
         "model": "engine",
