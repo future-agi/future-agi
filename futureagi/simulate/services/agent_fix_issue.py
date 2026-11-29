@@ -198,7 +198,8 @@ def create_issue_job(
                 "This issue already has an epoch in progress. Open it.",
                 job_id=str(held.id),
             )
-        # Overlapping picks share their read reservation, not the whole environment.
+        # Lock order is issue advisory -> sorted source advisories -> environment row.
+        # No path may take the environment row before its source advisory.
         for source in sorted(sources):
             advisory_xact_lock(
                 f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
