@@ -159,7 +159,9 @@ def measure(client, project, spans, hours, filter_count, repeats):
     from tracer.services.clickhouse.application_read_policy import (
         application_read_settings,
     )
-    from tracer.services.clickhouse.query_builders.filters import SKILL_REPLAY_BATCH_SIZE
+    from tracer.services.clickhouse.query_builders.filters import (
+        SKILL_REPLAY_BATCH_SIZE,
+    )
 
     sql, params = statement(project, hours, filter_count)
     expected = expected_traces(spans, hours, filter_count)
