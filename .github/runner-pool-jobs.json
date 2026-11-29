@@ -1,0 +1,225 @@
+{
+ "backend-ci.yml": {
+  "agentic-eval": {
+   "github_runs_on": "ubuntu-24.04",
+   "name": "Evaluator test setup and offline suite",
+   "permissions": [],
+   "secrets": []
+  },
+  "backend-tests": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Backend Tests Pass",
+   "permissions": [],
+   "secrets": []
+  },
+  "candidate-receipt": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Record the tested merge candidate",
+   "permissions": [],
+   "secrets": []
+  },
+  "changes": {
+   "github_runs_on": "ubuntu-latest",
+   "name": null,
+   "permissions": [],
+   "secrets": []
+  },
+  "code-executor-base-pin": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "code-executor base pin is new",
+   "permissions": [],
+   "secrets": []
+  },
+  "collection": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Every shard collected the same tests",
+   "permissions": [],
+   "secrets": []
+  },
+  "migrated-database": {
+   "github_runs_on": "ubuntu-24.04",
+   "name": "Fresh migrate and database dump",
+   "permissions": [],
+   "secrets": []
+  },
+  "plan": {
+   "github_runs_on": "ubuntu-24.04",
+   "name": null,
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "actions: read # read the dev timing and database dump artifacts"
+   ],
+   "secrets": []
+  },
+  "policy-self-test": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Scope policy fixtures",
+   "permissions": [
+    "permissions:",
+    "contents: read"
+   ],
+   "secrets": []
+  },
+  "saml-multiworker": {
+   "github_runs_on": "ubuntu-24.04",
+   "name": "SAML multiworker races",
+   "permissions": [],
+   "secrets": []
+  },
+  "slim-smoke": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Slim image boot smoke (no extras)",
+   "permissions": [],
+   "secrets": []
+  },
+  "terminal-parity": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Backend terminal inventory qualification",
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "actions: read"
+   ],
+   "secrets": []
+  },
+  "test": {
+   "github_runs_on": "ubuntu-24.04",
+   "name": "${{ matrix.name }} shard ${{ matrix.group }}",
+   "permissions": [],
+   "secrets": [
+    "EE_REPO_READ_TOKEN"
+   ]
+  },
+  "timings": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Save test timings (dev pushes)",
+   "permissions": [],
+   "secrets": []
+  },
+  "update-safety": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "OSS migrations and unattended update safety",
+   "permissions": [],
+   "secrets": []
+  }
+ },
+ "backend-queue-ci.yml": {
+  "backend": {
+   "github_runs_on": null,
+   "name": "backend",
+   "permissions": [],
+   "secrets": []
+  },
+  "backend-tests": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Backend Tests Pass",
+   "permissions": [],
+   "secrets": []
+  }
+ },
+ "e2e-ci.yml": {
+  "application-wheels": {
+   "github_runs_on": "ubuntu-latest",
+   "name": null,
+   "permissions": [],
+   "secrets": []
+  },
+  "campaign-executor": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "skills (${{ matrix.cohort }})",
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "packages: read"
+   ],
+   "secrets": [
+    "GITHUB_TOKEN"
+   ]
+  },
+  "candidate-receipt": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Record the tested merge candidate",
+   "permissions": [],
+   "secrets": []
+  },
+  "changes": {
+   "github_runs_on": "ubuntu-latest",
+   "name": null,
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "actions: read # immutable creation date for partial reruns",
+    "issues: read # the pull request's current labels (e2e-standalone)"
+   ],
+   "secrets": []
+  },
+  "e2e": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "e2e (${{ matrix.stack }}, ${{ matrix.shard }}/${{ matrix.total }})",
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "packages: read # The push-only cache publisher has its own token."
+   ],
+   "secrets": [
+    "GITHUB_TOKEN"
+   ]
+  },
+  "e2e-tests": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "E2E Tests Pass",
+   "permissions": [],
+   "secrets": []
+  },
+  "lock-wheels": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Fetch and verify lock wheels",
+   "permissions": [],
+   "secrets": []
+  },
+  "report": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "e2e report (${{ matrix.stack }})",
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "actions: read"
+   ],
+   "secrets": []
+  },
+  "skill-packages": {
+   "github_runs_on": "ubuntu-latest",
+   "name": null,
+   "permissions": [],
+   "secrets": []
+  },
+  "skills": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "skills (${{ matrix.cohort }})",
+   "permissions": [
+    "permissions:",
+    "contents: read",
+    "packages: read # The same read-only build cache as the ordinary legs."
+   ],
+   "secrets": [
+    "GITHUB_TOKEN"
+   ]
+  },
+  "skills-journeys": {
+   "github_runs_on": null,
+   "name": null,
+   "permissions": [
+    "permissions:",
+    "contents: read"
+   ],
+   "secrets": []
+  },
+  "skills-receipts": {
+   "github_runs_on": "ubuntu-latest",
+   "name": "Skills E2E receipts",
+   "permissions": [],
+   "secrets": []
+  }
+ }
+}

@@ -72,7 +72,7 @@ env:
 jobs:
   policy-self-test:
     name: Scope policy fixtures
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -86,9 +86,11 @@ jobs:
         run: python3 -I .github/scripts/test_ci_base_gate.py
       - name: Registry pull retries on a fake registry
         run: python3 -I .github/scripts/test_registry_retry.py
+      - name: Merge-queue runner pool keeps check names, labels, permissions and secrets
+        run: python3 -I .github/scripts/test_runner_pool.py
 
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
@@ -215,7 +217,7 @@ jobs:
     name: OSS migrations and unattended update safety
     needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -290,7 +292,7 @@ jobs:
     permissions:
       contents: read
       actions: read # read the dev timing and database dump artifacts
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     # 12, not 5: room for the bounded Temporal (180 s) and lock wheel (4 min
     # step cap) fetches on a cold cache when GitHub is failing.
     timeout-minutes: 12
@@ -449,7 +451,7 @@ jobs:
     name: ${{ matrix.name }} shard ${{ matrix.group }}
     needs: [changes, plan]
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -655,7 +657,7 @@ jobs:
     # plan: this run's verified lock wheels (en-core-web-sm).
     needs: [changes, plan]
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -730,7 +732,7 @@ jobs:
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     env: *backend_database_env
     steps:
@@ -766,7 +768,7 @@ jobs:
     # plan: this run's verified lock wheels (en-core-web-sm).
     needs: [changes, plan]
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -831,7 +833,7 @@ jobs:
     name: Slim image boot smoke (no extras)
     needs: changes
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -953,7 +955,7 @@ jobs:
     name: code-executor base pin is new
     needs: changes
     if: needs.changes.outputs.executor_base == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -1027,7 +1029,7 @@ jobs:
     name: Every shard collected the same tests
     needs: [changes, test]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -1056,7 +1058,7 @@ jobs:
     name: Backend terminal inventory qualification
     needs: [changes, test]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
     # producer fails naming it rather than on this timeout.
@@ -1101,7 +1103,7 @@ jobs:
     # other selected-out jobs are skipped, so the receipt was never recorded
     # (run 45819635797: suites passed, receipt skipped).
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.backend-tests.result == 'success' && needs.changes.outputs.backend == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Read the merge candidate this run tested
@@ -1151,7 +1153,7 @@ jobs:
         code-executor-base-pin,
       ]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       verdict: ${{ steps.verdict.outcome }}

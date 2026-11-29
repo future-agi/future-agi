@@ -72,7 +72,7 @@ env:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -344,7 +344,7 @@ jobs:
   skill-packages:
     needs: changes
     if: needs.changes.outputs.any == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 45
     outputs:
       sdk: ${{ fromJSON(steps.refs.outputs.sources).sdk.commit }}
@@ -406,7 +406,7 @@ jobs:
           if-no-files-found: error
   application-wheels:
     needs: skill-packages
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       sha256: ${{ steps.application.outputs.sha256 }}
@@ -460,7 +460,7 @@ jobs:
     # installs it with --require-hashes against the same uv.lock sha256. It
     # runs beside the changes job, so it adds nothing to the critical path.
     name: Fetch and verify lock wheels
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The script stops retrying after 180 s; the step below caps a stalled
     # transfer at 4 minutes.
     timeout-minutes: 6
@@ -518,7 +518,7 @@ jobs:
       # The last shard, because the longest spec file always goes to shard 1.
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.legs) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # One job is the image builds, the stack boot and the suite; the unsharded
     # job (a fallibility dispatch) also runs the whole suite. The longest
     # single test, DASH-E2E-017, waits out a 5-minute metric settle on one
@@ -579,7 +579,7 @@ jobs:
         # every shard, and nothing later reads them).
         env:
           RECLAIM_DELETE: background
-        run: scripts/reclaim-runner-disk.sh
+        run: scripts/reclaim-runner-disk.sh ${{ github.event_name == 'merge_group' && '--ordinary' || '' }}
 
       - uses: docker/setup-buildx-action@v3
 
@@ -707,7 +707,7 @@ jobs:
         # cache lives in the registry, so the local one is free to drop.
         run: |
           docker buildx prune -af || true
-          df -h / /mnt
+          df -h / /mnt || df -h /
 
       - uses: actions/setup-node@v4
         with:
@@ -1037,7 +1037,7 @@ jobs:
       - name: Dump stack state on failure
         if: failure()
         run: |
-          df -h / /mnt
+          df -h / /mnt || df -h /
           cat /tmp/e2e-pull.log || true
           bin/e2e ps
           bin/e2e logs --tail 200
@@ -1052,7 +1052,7 @@ jobs:
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' }}
     name: skills (${{ matrix.cohort }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -1118,7 +1118,7 @@ jobs:
         # every shard, and nothing later reads them).
         env:
           RECLAIM_DELETE: background
-        run: scripts/reclaim-runner-disk.sh
+        run: scripts/reclaim-runner-disk.sh ${{ github.event_name == 'merge_group' && '--ordinary' || '' }}
 
       - uses: docker/setup-buildx-action@v3
 
@@ -1246,7 +1246,7 @@ jobs:
         # cache lives in the registry, so the local one is free to drop.
         run: |
           docker buildx prune -af || true
-          df -h / /mnt
+          df -h / /mnt || df -h /
 
       - uses: actions/setup-node@v4
         with:
@@ -1325,7 +1325,7 @@ jobs:
     needs: [changes, lock-wheels]
     if: needs.changes.outputs.any == 'true'
     name: skills (${{ matrix.cohort }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -1378,7 +1378,7 @@ jobs:
         # every shard, and nothing later reads them).
         env:
           RECLAIM_DELETE: background
-        run: scripts/reclaim-runner-disk.sh
+        run: scripts/reclaim-runner-disk.sh ${{ github.event_name == 'merge_group' && '--ordinary' || '' }}
 
       - uses: docker/setup-buildx-action@v3
 
@@ -1506,7 +1506,7 @@ jobs:
         # cache lives in the registry, so the local one is free to drop.
         run: |
           docker buildx prune -af || true
-          df -h / /mnt
+          df -h / /mnt || df -h /
 
       - uses: actions/setup-node@v4
         with:
@@ -1602,7 +1602,7 @@ jobs:
     name: Skills E2E receipts
     needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Every Skills job finished as this run requires
@@ -1660,7 +1660,7 @@ jobs:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -1750,7 +1750,7 @@ jobs:
     name: E2E Tests Pass
     needs: [changes, e2e, report, skills-receipts]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Fail closed unless the suite and its report passed, or nothing needed to run
@@ -1800,7 +1800,7 @@ jobs:
     name: Record the tested merge candidate
     needs: [changes, e2e-tests]
     if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Read the merge candidate this run tested
