@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { parse } from 'yaml';
+
+const file = '.github/workflows/api-contracts.yml';
+const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+const workflow = parse(source);
+const { jobs } = workflow;
+const filter = jobs.changes.steps.find(step => step.id === 'filter');
+const queue = jobs.changes.steps.find(step => step.id === 'queue');
+const provenance = jobs.changes.steps.find(step => step.name === 'Verify merge group provenance');
+const workers = ['frontend-contracts', 'backend-contracts'];
+
+test('every PR reports and relevant queue candidates use EE from the queue target', () => {
+  assert.deepEqual(workflow.on.merge_group.types, ['checks_requested']);
+  assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened'] });
+  const queuePaths = [...filter.run.matchAll(/^\s*'([^']+)'\s*$/gm)].map(match => match[1]);
+  assert.deepEqual(queuePaths, workflow.on.push.paths);
+  assert.equal(filter.env.BASE_SHA, '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}');
+  assert.equal(filter.env.HEAD_SHA, '${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}');
+  assert.equal(filter.env.PR_HEAD_REPO, '${{ github.event.pull_request.head.repo.full_name }}');
+  assert.equal(jobs.changes.outputs.contracts, '${{ steps.filter.outputs.contracts }}');
+  assert.equal(jobs.changes.outputs.queue_target, '${{ steps.queue.outputs.target }}');
+  assert.equal(queue.if, "github.event_name == 'merge_group'");
+  assert.equal(queue.env.BASE_REF, '${{ github.event.merge_group.base_ref }}');
+  assert.equal(provenance.if, "github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'");
+  assert.ok(jobs.changes.steps.indexOf(provenance) > jobs.changes.steps.indexOf(filter));
+  assert.notEqual(provenance['continue-on-error'], true);
+  for (const name of workers) {
+    const job = jobs[name];
+    assert.equal(job.needs, 'changes');
+    assert.equal(job.if, "needs.changes.outputs.contracts == 'true'");
+    assert.equal(job.env.EE_REPO_READ_TOKEN, undefined);
+    assert.equal(job.env.EE_REPO_BRANCH, "${{ needs.changes.outputs.queue_target || github.head_ref || github.ref_name }}");
+    assert.equal(job.env.EE_BASE_REF, "${{ needs.changes.outputs.queue_target || github.base_ref || 'dev' }}");
+    const requireToken = job.steps.find(step => step.name === 'Require private EE checkout token');
+    assert.equal(requireToken.env.EE_REPO_READ_TOKEN, '${{ secrets.EE_REPO_READ_TOKEN }}');
+    const ee = job.steps.find(step => step.uses?.includes('/.github/actions/checkout-ee@'));
+    assert.match(ee.uses, /@[a-f0-9]{40}$/);
+    assert.equal(ee.if, undefined);
+    assert.deepEqual(job.steps.filter(step => JSON.stringify(step).includes('secrets.EE_REPO_READ_TOKEN')), [requireToken, ee]);
+    assert.equal(ee.with.token, '${{ secrets.EE_REPO_READ_TOKEN }}');
+    assert.equal(ee.with.branch, '${{ env.EE_REPO_BRANCH }}');
+    assert.equal(ee.with['base-ref'], '${{ env.EE_BASE_REF }}');
+  }
+});
+
+test('queue diff ignores docs alone but checks a serializer from an earlier queued change', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'contract-queue-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const origin = path.join(dir, 'origin');
+  const checkout = path.join(dir, 'candidate');
+  const output = path.join(dir, 'outputs');
+  mkdirSync(origin);
+  const git = (...args) => execFileSync('git', ['-C', origin, ...args], { encoding: 'utf8' }).trim();
+  function commit(name, content) {
+    mkdirSync(path.dirname(path.join(origin, name)), { recursive: true });
+    writeFileSync(path.join(origin, name), content);
+    git('add', '--', name);
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-qm', name);
+    return git('rev-parse', 'HEAD');
+  }
+  git('init', '-q');
+  const base = commit(file, source);
+  const serializer = commit('futureagi/accounts/serializers/nested/view.py', 'contract');
+  const combined = commit('README.md', 'docs');
+  execFileSync('git', ['clone', '--quiet', '--depth=1', `file://${origin}`, checkout]);
+  function plan(baseSha, env = {}) {
+    writeFileSync(output, '');
+    return spawnSync('bash', ['-c', filter.run], { cwd: checkout, encoding: 'utf8', env: {
+      ...process.env, GITHUB_EVENT_NAME: 'merge_group', GITHUB_REPOSITORY: 'org/repo',
+      PR_HEAD_REPO: 'org/repo', BASE_SHA: baseSha, HEAD_SHA: combined, GITHUB_SHA: combined,
+      GITHUB_OUTPUT: output, ...env,
+    } });
+  }
+  function expectPlan(baseSha, env, expected) {
+    const result = plan(baseSha, env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8').trim(), `contracts=${expected}`);
+  }
+  // Start shallow. A serializer in an earlier entry matters unless already on the base.
+  expectPlan(base, {}, true);
+  expectPlan(serializer, {}, false);
+  assert.notEqual(plan('0'.repeat(40)).status, 0);
+  assert.notEqual(plan(base, { GITHUB_SHA: serializer }).status, 0);
+
+  // GITHUB_SHA on a PR is its test merge commit, not its head.
+  const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: 'different' };
+  expectPlan(base, pr, true);
+  expectPlan(serializer, pr, false);
+  expectPlan(base, { ...pr, PR_HEAD_REPO: 'fork/repo' }, false);
+  for (const event of ['push', 'workflow_dispatch']) {
+    expectPlan('', { GITHUB_EVENT_NAME: event, HEAD_SHA: '' }, true);
+  }
+});
+
+test('queue refs must be valid target branches', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'contract-target-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, 'output');
+  const run = ref => spawnSync('bash', ['-e', '-c', queue.run], {
+    env: { ...process.env, BASE_REF: ref, GITHUB_OUTPUT: output }, encoding: 'utf8',
+  });
+  const valid = run('refs/heads/release/next');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(readFileSync(output, 'utf8').trim(), 'target=release/next');
+  for (const ref of ['dev', 'refs/tags/dev', 'refs/heads/dev..next']) assert.notEqual(run(ref).status, 0);
+});
+
+test('private checkout requires a unique internal PR head for every merge back to the event base', async () => {
+  const run = Object.getPrototypeOf(async function () {}).constructor('github', 'context', provenance.with.script);
+  const repo = 'org/repo';
+  const ctx = { repo: { owner: 'org', repo: 'repo' }, payload: {
+    merge_group: { head_sha: 'second', base_sha: 'base', base_ref: 'refs/heads/dev' },
+    repository: { full_name: repo },
+  } };
+  const pr = (sha, fullName = repo) => ({ head: { sha, repo: { full_name: fullName } }, base: { ref: 'dev', repo: { full_name: repo } } });
+  const parents = { second: ['first', 'pr2'], first: ['base', 'pr1'] };
+  async function verify(earlierPulls, links = parents) {
+    const lookup = () => {};
+    await run({ rest: {
+      git: { async getCommit({ commit_sha: sha }) {
+        return { data: { sha, parents: links[sha].map(parent => ({ sha: parent })) } };
+      } }, repos: { listPullRequestsAssociatedWithCommit: lookup },
+    }, async paginate(endpoint, { commit_sha: sha }) {
+      assert.equal(endpoint, lookup);
+      if (sha === 'pr2') return [pr('pr2')];
+      assert.equal(sha, 'pr1');
+      return earlierPulls;
+    } }, ctx);
+  }
+  await verify([pr('pr1')]);
+  for (const earlier of [[], [pr('pr1', 'fork/repo')], [pr('stale')], [pr('pr1'), pr('pr1', 'fork/repo')],
+    [{ ...pr('pr1'), head: { sha: 'pr1', repo: null } }]]) {
+    await assert.rejects(verify(earlier), /unique same-repository PR/);
+  }
+  await assert.rejects(verify([pr('pr1')], { ...parents, first: ['base'] }), /Cannot identify merge group member/);
+});
+
+test('the final check accepts only successful work or an intentional skip', () => {
+  const verdict = jobs['contracts-pass'];
+  assert.equal(verdict.if, '${{ always() }}');
+  assert.deepEqual(verdict.needs, ['changes', ...workers]);
+  for (const [changes, contracts, frontend, backend, expected] of [
+    ['success', 'false', 'skipped', 'skipped', 0], ['success', 'true', 'success', 'success', 0],
+    ['success', 'true', 'success', 'skipped', 1], ['success', 'true', 'failure', 'success', 1],
+    ['success', 'true', 'success', 'cancelled', 1], ['failure', '', 'skipped', 'skipped', 1],
+  ]) {
+    const result = spawnSync('bash', ['-c', verdict.steps[0].run], { env: {
+      ...process.env, CHANGES: changes, CONTRACTS: contracts, FRONTEND: frontend, BACKEND: backend,
+    } });
+    assert.equal(result.status, expected, result.stdout.toString());
+  }
+});
