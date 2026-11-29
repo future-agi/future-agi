@@ -636,24 +636,33 @@ class TestSDKTokenEndpointCodeReplay:
         assert response.status_code == 201, response.text
         return response.json()
 
+    # b"" and b"not json" fail to parse, and the registration middleware answers.
+    # b"[]" is valid JSON; the SDK's own metadata validation rejects it, so it
+    # pins that both layers speak the same OAuth error.
     @pytest.mark.parametrize("body", [b"", b"not json", b"[]"])
+    @pytest.mark.parametrize("prefix", ["", "/oauth"])
     async def test_invalid_registration_json_returns_oauth_error(
-        self, monkeypatch, body
+        self, monkeypatch, body, prefix
     ):
         import httpx
+        from starlette.applications import Starlette
+        from starlette.routing import Mount
 
         app = self._app(monkeypatch)
+        if prefix:
+            # A mounted app keeps the prefix in scope["path"].
+            app = Starlette(routes=[Mount(prefix, app=app)])
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
             response = await http.post(
-                "/register",
+                f"{prefix}/register",
                 content=body,
                 headers={"content-type": "application/json"},
             )
 
-        assert response.status_code == 400
+        assert response.status_code == 400, response.text
         assert response.json()["error"] == "invalid_client_metadata"
         assert response.json()["error_description"]
 

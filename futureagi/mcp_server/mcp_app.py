@@ -415,13 +415,17 @@ _oauth_app = None
 
 
 class _OAuthRegistrationJSONErrorMiddleware:
-    """Turn malformed registration JSON into an OAuth metadata error."""
+    """Turn malformed registration JSON into an OAuth metadata error.
+
+    Wraps only the registration route's app, so the route has already matched;
+    no path check here, because a mounted app keeps its prefix in scope["path"].
+    """
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] != "/register":
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
