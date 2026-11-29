@@ -90,7 +90,7 @@ def _hub_offline() -> bool:
 
 def _cache_dir() -> str | None:
     # The folder SentenceTransformer itself caches Hub downloads in, so files
-    # fetched here are the ones an offline load finds later.
+    # fetched here share the deployment's model cache.
     return os.getenv("SENTENCE_TRANSFORMERS_HOME") or None
 
 
