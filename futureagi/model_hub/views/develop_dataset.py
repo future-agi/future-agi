@@ -7336,7 +7336,7 @@ class DownloadDatasetView(APIView):
             return response
 
         except Exception as e:
-            logger.exception(f"Error in downloading the dataset: {str(e)}")
+            logger.exception("dataset_download_failed", error=str(e))
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DOWNLOAD_DATASET")
             )
@@ -15056,7 +15056,7 @@ class DownloadComparisonDatasetView(APIView):
             return response
 
         except Exception as e:
-            logger.exception(f"Error in downloading the dataset: {str(e)}")
+            logger.exception("dataset_download_failed", error=str(e))
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DOWNLOAD_DATASET")
             )
@@ -17125,5 +17125,5 @@ class GetJsonColumnSchemaView(APIView):
             return self._gm.success_response(result)
 
         except Exception as e:
-            logger.exception(f"Error getting JSON schema: {e}", dataset_id=dataset_id)
+            logger.exception("json_schema_failed", dataset_id=dataset_id, error=str(e))
             return self._gm.bad_request(str(e))
