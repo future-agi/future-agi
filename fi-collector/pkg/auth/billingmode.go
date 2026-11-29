@@ -19,7 +19,7 @@ const staleBillingModeRetry = 3 * time.Second
 const coldBillingModePGTimeout = 2 * time.Second
 
 func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), coldBillingModePGTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*redisRequestTimeout)
 	defer cancel()
 	return u.tracingBillingMode(ctx, orgID)
 }
@@ -73,7 +73,12 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 
 	mode := "storage"
 	var got string
-	if err := u.pg.QueryRow(ctx, q, orgID).Scan(&got); err != nil {
+	// A cold lookup is rare and authoritative; don't let the short Redis
+	// request budget turn a slow read into a guessed storage dimension. Preserve
+	// cancellation only through the explicit lookup timeout.
+	pgCtx, pgCancel := context.WithTimeout(context.WithoutCancel(ctx), coldBillingModePGTimeout)
+	defer pgCancel()
+	if err := u.pg.QueryRow(pgCtx, q, orgID).Scan(&got); err != nil {
 		if err != pgx.ErrNoRows {
 			// Transient PG error: don't pin the storage fallback in the shared cache.
 			u.log.Warn("tracing_billing_mode lookup failed", "err", err, "org", orgID)
