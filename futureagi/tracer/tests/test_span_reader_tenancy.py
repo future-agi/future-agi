@@ -819,7 +819,7 @@ def test_deep_analysis_reads_and_dispatches_in_the_clusters_project(
     from tracer.tests.test_error_analysis import make_feed_group
 
     trace_id = str(uuid.uuid4())
-    cluster = make_feed_group(project, "tenancy-deep-analysis")
+    cluster = make_feed_group(project, "tenancy-deep")
     ErrorClusterTraces.objects.create(cluster=cluster, trace_id=trace_id)
     TraceErrorAnalysis.objects.create(
         trace_id=trace_id, project=_foreign_org_project(project)

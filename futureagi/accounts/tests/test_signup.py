@@ -1609,25 +1609,39 @@ class TestAcceptInvitationEdgeCases:
 @pytest.mark.integration
 @pytest.mark.api
 class TestInitiatePasswordResetSSO:
-    """SSO guard for POST /accounts/password-reset-initiate/."""
+    """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
-    def test_sso_user_rejected(self, api_client, user, db):
-        """Password reset is rejected for SSO-enabled organization users."""
+    def test_sso_user_gets_the_standard_response(self, api_client, user, db):
+        """No reset for an SSO organization's user, but no distinct answer
+        either: the standard response, and no email."""
         from saml2_auth.models import SAMLMetadataModel
 
         SAMLMetadataModel.objects.create(
             organization=user.organization,
             identity_type=SAMLMetadataModel.IDENTITY_OKTA,
             relay_state="test-saml-relay",
+            is_enabled=True,
         )
 
-        response = api_client.post(
-            "/accounts/password-reset-initiate/",
-            {"email": user.email},
-            format="json",
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "sso" in response.json()["message"].lower()
+        unknown = "reset-nobody@futureagi.com"
+        with patch("accounts.views.signup.email_helper") as mail:
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+            nobody = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": unknown},
+                format="json",
+            )
+        # Whatever the install's reset mode, the answer matches an address
+        # with no account.
+        assert response.status_code == nobody.status_code
+        assert str(response.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(unknown, "<address>")
+        mail.assert_not_called()
 
 
 OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
