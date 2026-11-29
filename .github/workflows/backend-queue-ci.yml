@@ -21,7 +21,7 @@ jobs:
     name: Backend Tests Pass
     needs: backend
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - env:
           BACKEND_RESULT: ${{ needs.backend.result }}
