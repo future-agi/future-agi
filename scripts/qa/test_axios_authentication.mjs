@@ -75,9 +75,12 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     checkResponseContract: mock.fn((value) => value),
   };
   const imports = {
-    axios: { default: axios },
+    axios: { default: axios, AxiosHeaders: axios.AxiosHeaders },
     notistack: { enqueueSnackbar: () => assert.fail("Unexpected snackbar path") },
     "src/auth/context/jwt/utils": auth,
+    "src/auth/context/jwt/refresh-error": {
+      isTransientRefreshError: () => false,
+    },
     "src/config-global": { HOST_API: "http://offline.invalid" },
     "src/api/contracts/api-surface": { apiPath: (path) => path },
     "src/api/contracts/openapi-contract-lazy": contracts,
@@ -89,7 +92,7 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
   };
   const module = new SourceTextModule(source, { context, identifier: sourcePath });
   await module.link((specifier) => {
-    if (["./constants", "./sessionKeys"].includes(specifier)) {
+    if (["./constants", "./sessionKeys", "./retryAfter"].includes(specifier)) {
       const path = `${root}/frontend/src/utils/${specifier.slice(2)}.js`;
       return new SourceTextModule(readFileSync(path, "utf8"), { context, identifier: path });
     }
