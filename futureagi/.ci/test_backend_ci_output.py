@@ -107,17 +107,17 @@ class CloudTestUrlconfIsolationTest(unittest.TestCase):
         ci = ROOT / "futureagi/.ci"
         self.assertTrue((ci / "cloud_test_urls.py").is_file())
         self.assertTrue((ci / "cloud_test_settings.py").is_file())
-        for path in (ROOT / "futureagi").rglob("*.py"):
-            if "/.ci/" in str(path):
+        from test_cloud_urlconf_isolation import public_files
+
+        for path in public_files():
+            if path.suffix != ".py" or ROOT / "futureagi" not in path.parents:
+                continue
+            if ci in path.parents:
                 continue
             text = path.read_text()
-            self.assertNotIn("cloud_test_urls", text, path)
-            self.assertNotIn("cloud_test_settings", text, path)
-        settings = ROOT / "futureagi/tfc/settings"
-        for path in settings.glob("*.py"):
-            text = path.read_text()
-            self.assertNotIn("cloud_test_urls", text, path)
-            self.assertNotIn("cloud_test_settings", text, path)
+            # Report only a public filename, never the contents of a module.
+            self.assertFalse("cloud_test_urls" in text, path)
+            self.assertFalse("cloud_test_settings" in text, path)
 
 
 class ExtendedOverlayTest(unittest.TestCase):
