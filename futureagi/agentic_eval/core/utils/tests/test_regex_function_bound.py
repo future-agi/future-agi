@@ -192,6 +192,13 @@ _BRACE_PARITY_CASES = [
     (r"\{2\}", "aa"),
     (r"\\{2}", "\\\\"),
     (r"\\{x}", "\\{x}"),
+    # Named characters keep their braces.
+    (r"\N{EM DASH}", "a—b"),
+    (r"\N{EM DASH}", "N{EM DASH}"),
+    (r"x\N{DIGIT TWO}{2}", "x22"),
+    (r"x\N{DIGIT TWO}{2}", "x2"),
+    (r"\N{LEFT CURLY BRACKET}{x}", "{{x}"),
+    (r"[\N{LEFT CURLY BRACKET}]", "a{b"),
     # Repeat counts.
     ("a{2}", "aaa"),
     ("a{2}", "a"),
@@ -258,6 +265,8 @@ def test_escaped_pattern_matches_like_standard_engine(pattern, text):
         ("[^]{]", "[^]{]"),
         (r"\{x}", r"\{x}"),
         (r"\\{2}", r"\\{2}"),
+        (r"\N{EM DASH}{x}", r"\N{EM DASH}\{x}"),
+        (r"\N{DIGIT TWO}{2}", r"\N{DIGIT TWO}{2}"),
         ("no braces", "no braces"),
     ],
 )

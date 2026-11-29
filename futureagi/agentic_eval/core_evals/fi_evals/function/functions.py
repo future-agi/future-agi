@@ -40,7 +40,8 @@ def _escape_literal_braces(pattern):
     The match engine gives some of those braces other meanings (for example
     fuzzy-match constraints such as ``{e<=1}``), so they are escaped to keep
     the matched text the same as the standard engine's. Braces inside a
-    character class, escaped braces and repeat counts are left as written.
+    character class, escaped braces, named characters (``\\N{NAME}``) and
+    repeat counts are left as written.
     """
     if not isinstance(pattern, str) or "{" not in pattern:
         return pattern
@@ -50,8 +51,14 @@ def _escape_literal_braces(pattern):
     while i < n:
         ch = pattern[i]
         if ch == "\\":
-            out.append(pattern[i : i + 2])
-            i += 2
+            # A named character (\N{NAME}) is copied whole; other escapes are
+            # two characters.
+            end = i + 2
+            if pattern.startswith("N{", i + 1):
+                close = pattern.find("}", i + 3)
+                end = n if close < 0 else close + 1
+            out.append(pattern[i:end])
+            i = end
         elif in_class:
             in_class = ch != "]"
             out.append(ch)
