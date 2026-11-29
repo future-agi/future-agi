@@ -28,6 +28,7 @@ from simulate.models import (
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
+    RunTest,
 )
 from simulate.models import TestExecution as Execution
 from simulate.pydantic_schemas.agent_fix import (
@@ -1864,6 +1865,59 @@ class TestUserApi:
         assert [(run["run_id"], run["label"]) for run in body["check_runs"]] == [
             (str(baseline.run_test_id), "baseline")
         ]
+
+    @pytest.mark.parametrize("deleted", ["run", "execution"])
+    def test_check_runs_of_a_deleted_run_open_no_results(
+        self, auth_client, source_run, deleted
+    ):
+        failed = _fix_run(source_run)
+        reused = _check(failed, label="baseline")
+        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        fix_run = _fix_run(source_run, retried_from=failed)
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run, label="c1-target", version_id=candidate.agent_version_id
+        )
+        # Every check run belongs to the environment's run, each with its execution.
+        assert screen.run_test_id and screen.run_test_id == reused.run_test_id
+        assert screen.test_execution_id and reused.test_execution_id
+        if deleted == "run":
+            RunTest.no_workspace_objects.filter(id=screen.run_test_id).update(
+                deleted=True
+            )
+        else:
+            Execution.no_workspace_objects.filter(id=screen.test_execution_id).update(
+                deleted=True
+            )
+
+        body = auth_client.get(f"{BASE}/{fix_run.id}/").json()
+
+        # Its results page would not open, so the read leads to none of it: the
+        # base's reused run, read from the earlier fix, and the candidate's own.
+        [base_run] = body["check_runs"]
+        [shown] = body["candidates"]
+        [screen_run] = shown["check_runs"]
+        if deleted == "run":
+            assert (base_run["run_id"], base_run["test_execution_id"]) == (None, None)
+            assert (screen_run["run_id"], screen_run["test_execution_id"]) == (
+                None,
+                None,
+            )
+        else:
+            assert (base_run["run_id"], base_run["test_execution_id"]) == (
+                str(reused.run_test_id),
+                str(reused.test_execution_id),
+            )
+            assert (screen_run["run_id"], screen_run["test_execution_id"]) == (
+                str(screen.run_test_id),
+                None,
+            )
+        assert (base_run["label"], screen_run["label"]) == ("baseline", "c1-target")
 
     def test_http_patch_is_not_an_action_of_a_fix(self, auth_client, source_run):
         fix_run = _fix_run(source_run)
