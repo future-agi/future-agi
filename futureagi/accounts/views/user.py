@@ -129,7 +129,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
             if not _local_host_request(request):
-                if not verify_recaptcha(recaptcha_token):
+                if not verify_recaptcha(recaptcha_token, action="login"):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
                         {
@@ -470,7 +470,7 @@ class CustomTokenRefreshView(APIView):
             )
 
             if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token):
+                if not verify_recaptcha(recaptcha_token, action="refresh"):
                     logger.error("Refresh recaptcha verification failed")
                     return self._gm.bad_request("Verification failed.")
                 else:
