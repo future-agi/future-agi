@@ -1026,6 +1026,89 @@ class TestFetchAndPersistCallResultActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("bulk_reset", [False, True], ids=["save", "bulk"])
+    @pytest.mark.parametrize(
+        ("usage", "status"),
+        [
+            pytest.param({}, CallExecution.CallStatus.FAILED, id="empty-usage"),
+            pytest.param(
+                {"stt": {"duration": 120}},
+                CallExecution.CallStatus.CANCELLED,
+                id="fewer-stages",
+            ),
+        ],
+    )
+    async def test_livekit_rerun_breakdown_is_attempt_scoped(
+        self, call_execution, bulk_reset, usage, status
+    ):
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.services.livekit import LivekitService
+        from ee.voice.services.livekit.config import LiveKitConfig
+        from ee.voice.services.livekit.pricing import calculate_call_costs
+        from ee.voice.temporal.activities.voice_large import (
+            fetch_and_persist_call_result,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        prior_usage = {
+            "stt": {"duration": 60},
+            "llm": {"prompt_tokens": 100, "completion_tokens": 50},
+            "tts": {"characters": 200},
+        }
+        prior_costs = calculate_call_costs(prior_usage)
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.provider_call_data = {"livekit": {"usage": prior_usage}}
+        call_execution.customer_cost_breakdown = {
+            stage: {**quantities, "cost": float(prior_costs[stage])}
+            for stage, quantities in prior_usage.items()
+        }
+        call_execution.customer_cost_cents = round(float(prior_costs["total"]) * 100)
+        await call_execution.asave()
+
+        if bulk_reset:
+            call_execution.reset_to_default(save=False)
+            await CallExecution.objects.abulk_update(
+                [call_execution], [*CallExecution.RESET_FIELDS, "call_metadata"]
+            )
+        else:
+            await sync_to_async(clear_call_for_rerun)(call_execution)
+        await call_execution.arefresh_from_db()
+        customer_cost_cents_after_reset = call_execution.customer_cost_cents
+        await CallExecution.objects.filter(pk=call_execution.pk).aupdate(
+            provider_call_data={"livekit": {"usage": usage}}
+        )
+
+        with (
+            patch.object(LiveKitConfig, "from_env"),
+            patch.object(LivekitService, "_create_api", return_value=AsyncMock()),
+        ):
+            result = await ActivityEnvironment().run(
+                fetch_and_persist_call_result,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="livekit-rerun",
+                    status=status,
+                    provider="livekit",
+                    call_type=CallType.INBOUND,
+                ),
+            )
+
+        assert result.success, result.error
+        await call_execution.arefresh_from_db()
+        costs = calculate_call_costs(usage)
+        assert call_execution.customer_cost_breakdown == (
+            {
+                stage: {**quantities, "cost": float(costs[stage])}
+                for stage, quantities in usage.items()
+            }
+            or None
+        )
+        assert customer_cost_cents_after_reset is None
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
     async def test_fetch_and_persist_call_result_updates_call_execution(
         self, call_execution
     ):
