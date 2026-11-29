@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   Box,
   Stack,
@@ -7,6 +7,7 @@ import {
   Button,
   TextField,
   Checkbox,
+  Radio,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 
@@ -81,6 +82,7 @@ export default function AskUserQuestionCard({
   answerText,
   answerFailed,
 }) {
+  const groupName = useId();
   const [answer, setAnswer] = useState({ pick: null, picks: [], other: "" });
   const [resolved, setResolved] = useState(null);
 
@@ -191,6 +193,7 @@ export default function AskUserQuestionCard({
             multi={question.multiSelect}
             index={i + 1}
             onSelect={() => pick(i)}
+            groupName={groupName}
           />
         ))}
         {!question.optionsOnly && (
@@ -272,10 +275,11 @@ function AskOptionRow({
   index,
   onSelect,
   bottomChildren,
+  groupName,
 }) {
   return (
     <Box
-      onClick={onSelect}
+      component={bottomChildren ? "div" : "label"}
       sx={{
         p: 1.5,
         borderRadius: "8px",
@@ -300,14 +304,28 @@ function AskOptionRow({
           )}
         </Box>
         {multi ? (
-          // The theme's checkbox as a display: the row owns the click.
           <Checkbox
             checked={Boolean(selected)}
-            tabIndex={-1}
+            tabIndex={bottomChildren ? -1 : undefined}
             size="small"
-            onChange={() => {}}
-            inputProps={{ "aria-hidden": true }}
-            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+            onChange={bottomChildren ? undefined : onSelect}
+            inputProps={
+              bottomChildren ? { "aria-hidden": true } : { "aria-label": label }
+            }
+            sx={{
+              p: 0,
+              flexShrink: 0,
+              ...(bottomChildren ? { pointerEvents: "none" } : {}),
+            }}
+          />
+        ) : !bottomChildren ? (
+          <Radio
+            checked={Boolean(selected)}
+            size="small"
+            name={groupName}
+            onChange={onSelect}
+            inputProps={{ "aria-label": label }}
+            sx={{ p: 0, flexShrink: 0 }}
           />
         ) : (
           <Box
@@ -343,6 +361,7 @@ AskOptionRow.propTypes = {
   index: PropTypes.number,
   onSelect: PropTypes.func,
   bottomChildren: PropTypes.node,
+  groupName: PropTypes.string,
 };
 
 /**
