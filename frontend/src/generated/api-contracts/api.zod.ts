@@ -55231,10 +55231,16 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -55252,11 +55258,13 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           .min(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMin)
           .max(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMax)
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -63101,10 +63109,16 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -63126,11 +63140,13 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
             simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax,
           )
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -89130,8 +89146,15 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
         outcome_failed: zod
           .number()
           .optional()
-          .describe("Failed plus errored receipts."),
-        outcome_errored: zod.number().optional(),
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
+        outcome_errored: zod
+          .number()
+          .optional()
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number().optional(),
         outcome_cancelled: zod.number().optional(),
         outcome_no_score: zod.number().optional(),
@@ -89147,9 +89170,14 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .max(simulateRunTestsExecutionsListResponseResultsItemPassRateMax)
           .optional()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none.",
+            "Passed as a whole percent of scored calls; null if none are scored.",
           ),
-        scored: zod.number().optional().describe("The pass rate's base."),
+        scored: zod
+          .number()
+          .optional()
+          .describe(
+            "Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
+          ),
         environment_version: zod
           .object({
             id: zod.string().uuid().optional(),

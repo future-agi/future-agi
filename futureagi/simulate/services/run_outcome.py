@@ -53,8 +53,7 @@ class ReceiptTally(TypedDict):
 class RunOutcome(TypedDict):
     # None for a run with no counts: no verdict was computed.
     outcome_status: OutcomeStatus | None
-    # Passed over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; None when
-    # there is none or the run has no counts.
+    # Passed over scored calls (passed, failed, skipped); infrastructure errors are reported separately and excluded.
     pass_rate: int | None
     # The pass rate's base; None for a run with no counts.
     scored: int | None
@@ -101,19 +100,24 @@ def pass_rate(*, passed: int, base: int) -> int | None:
 def run_outcome(*, status: str, counts: OutcomeCounts | None) -> RunOutcome:
     """A run's verdict and pass rate from its lifecycle status and its calls' outcomes.
 
-    The rate is passed over passed, failed, errored and skipped; ``counts`` None gives no verdict and no rate."""
+    Infrastructure errors are outside the pass-rate denominator; ``counts`` None gives no verdict and no rate."""
     if counts is None:
         return {"outcome_status": None, "pass_rate": None, "scored": None}
     lifecycle = status.lower()
     passed = counts["passed"]
-    not_passed = counts["failed"] + counts["errored"] + counts["skipped"]
+    not_passed = counts["failed"] + counts["skipped"]
     completed = lifecycle == TestExecution.ExecutionStatus.COMPLETED
     verdict: OutcomeStatus
     if lifecycle not in _TERMINAL:
         verdict = "running"
     elif lifecycle == TestExecution.ExecutionStatus.CANCELLED:
         verdict = "cancelled"
-    elif completed and not_passed == 0 and not passed and counts["no_score"]:
+    elif (
+        completed
+        and not_passed == 0
+        and not passed
+        and (counts["no_score"] or counts["errored"])
+    ):
         verdict = "no_score"
     elif completed and not_passed == 0:
         verdict = "passed"
@@ -167,7 +171,7 @@ def outcome_fields(
 ) -> OutcomeFields:
     """A run payload's outcome counts and verdict.
 
-    Hosted runs count ``receipts`` (``outcome_failed`` includes errored); others are judged by ``calls``, if given."""
+    Infrastructure errored receipts are reported separately and excluded from failure counts and scoring."""
     if receipts is not None:
         counts: OutcomeCounts | None = receipt_counts(receipts)
     elif calls is not None:
@@ -184,7 +188,7 @@ def outcome_fields(
             else None
         ),
         "outcome_failed": (
-            by_status.get("failed", 0) + by_status.get("errored", 0)
+            by_status.get("failed", 0)
             if by_status is not None
             else None
         ),
@@ -235,6 +239,13 @@ def receipt_outcome_counts(
                 Value(""),
                 output_field=CharField(),
             ),
+            failure_domain=Coalesce(
+                KeyTextTransform(
+                    "domain", KeyTextTransform("failure", "body")
+                ),
+                Value(""),
+                output_field=CharField(),
+            ),
             # A call the user stopped is its own count, never an error; a skipped scenario stays skipped.
             outcome=Case(
                 When(
@@ -247,6 +258,12 @@ def receipt_outcome_counts(
                     )
                     & ~Q(status__in=SKIPPED_HARNESS_STATUSES),
                     then=Value("cancelled"),
+                ),
+                # An errored receipt explicitly attributed to the agent is a failed verdict. Other errors are
+                # infrastructure health data and remain errored, outside the pass-rate base.
+                When(
+                    Q(status="errored") & Q(failure_domain="agent"),
+                    then=Value("failed"),
                 ),
                 # A failed receipt its call has no score for (only checks its proof never verified failed) is not the
                 # agent's failure: counted with the no-score calls, outside the pass rate.

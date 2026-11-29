@@ -117073,13 +117073,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         outcome_failed: {
           title: "Outcome failed",
-          description: "Failed plus errored receipts.",
+          description:
+            "Failed verdicts, including errors attributed to the agent.",
           type: "integer",
           "x-nullable": true,
         },
         outcome_errored: {
           title: "Outcome errored",
-          description: "Errored receipts, also counted in outcome_failed.",
+          description:
+            "Non-agent errors, excluded from failed verdicts and scoring.",
           type: "integer",
           "x-nullable": true,
         },
@@ -117111,7 +117113,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pass_rate: {
           title: "Pass rate",
           description:
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           type: "integer",
           maximum: 100,
           minimum: 0,
@@ -117119,7 +117121,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scored: {
           title: "Scored",
-          description: "The pass rate's base; null for a run without receipts.",
+          description:
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
           type: "integer",
           "x-nullable": true,
         },
@@ -142443,13 +142446,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         outcome_failed: {
           title: "Outcome failed",
-          description: "Failed plus errored receipts.",
+          description:
+            "Failed verdicts, including errors attributed to the agent.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,
         },
         outcome_errored: {
           title: "Outcome errored",
+          description:
+            "Non-agent errors, excluded from failed verdicts and scoring.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,
@@ -142483,7 +142489,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pass_rate: {
           title: "Pass rate",
           description:
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none.",
+            "Passed as a whole percent of scored calls; null if none are scored.",
           type: "integer",
           readOnly: true,
           maximum: 100,
@@ -142492,7 +142498,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scored: {
           title: "Scored",
-          description: "The pass rate's base.",
+          description:
+            "Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
           type: "integer",
           readOnly: true,
         },

@@ -7,8 +7,8 @@ from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
-# The run outcomes a diagnosis explains. The run page's failing count adds the same two.
-FAILING_OUTCOMES = ("failed", "error")
+# Only agent-graded failures are useful to a diagnosis; infrastructure errors are health data.
+FAILING_OUTCOMES = ("failed",)
 
 _TEXT = CallExecution.SimulationCallType.TEXT
 # A chat connected when it completed; a voice call when it ran for any time. Read per

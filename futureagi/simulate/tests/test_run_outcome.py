@@ -39,9 +39,10 @@ def _counts(passed=0, failed=0, errored=0, skipped=0, no_score=0) -> OutcomeCoun
         ("completed", _counts(passed=3), "passed"),
         # An empty completed run passes, as the runs list has always read it.
         ("completed", _counts(), "passed"),
-        # Anything failed, errored or skipped fails the run.
+        # Failed and skipped calls count against the grade, infrastructure errors do not.
         ("completed", _counts(passed=3, failed=1), "failed"),
-        ("completed", _counts(passed=3, errored=1), "failed"),
+        ("completed", _counts(passed=3, errored=1), "passed"),
+        ("completed", _counts(errored=1), "no_score"),
         ("completed", _counts(skipped=1, no_score=2), "failed"),
         # A run that ended failed is a failure even with nothing failed.
         ("failed", _counts(passed=2), "failed"),
@@ -69,21 +70,20 @@ def test_the_pass_rate_rounds_half_up(passed, base, rate):
     assert pass_rate(passed=passed, base=base) == rate
 
 
-def test_errored_and_skipped_calls_count_against_the_rate_and_unscored_ones_do_not():
+def test_skips_count_against_the_rate_but_errors_and_unscored_calls_do_not():
     outcome = run_outcome(
         status="completed",
         counts=_counts(passed=2, failed=1, errored=1, skipped=1, no_score=5),
     )
 
-    assert (outcome["pass_rate"], outcome["scored"]) == (40, 5)
+    assert (outcome["pass_rate"], outcome["scored"]) == (50, 4)
 
 
 def _tally(by_status, no_score_by_status=None):
     return {"by_status": by_status, "no_score_by_status": no_score_by_status or {}}
 
 
-def test_a_run_with_errored_calls_keeps_the_dev_counts_and_rate():
-    # 8 passed and 2 errored: outcome_failed counts the errored calls, and the rate is 80%, as before.
+def test_environment_faults_are_reported_apart_from_agent_grades():
     fields = outcome_fields(
         status="completed",
         receipts=_tally({"passed": 8, "errored": 2}),
@@ -92,14 +92,14 @@ def test_a_run_with_errored_calls_keeps_the_dev_counts_and_rate():
 
     assert fields == {
         "outcome_passed": 8,
-        "outcome_failed": 2,
+        "outcome_failed": 0,
         "outcome_errored": 2,
         "outcome_skipped": 0,
         "outcome_cancelled": 0,
         "outcome_no_score": 0,
-        "outcome_status": "failed",
-        "pass_rate": 80,
-        "scored": 10,
+        "outcome_status": "passed",
+        "pass_rate": 100,
+        "scored": 8,
     }
 
 
