@@ -10,7 +10,6 @@ from structlog.testing import capture_logs
 from simulate.temporal.utils import async_storage as storage
 from tracer.utils.vapi_recording import VapiRecordingService
 
-
 URL = "https://recordings.invalid/audio?signature=synthetic-private"
 
 
