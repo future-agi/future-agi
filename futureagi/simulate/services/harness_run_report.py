@@ -145,7 +145,7 @@ def run_report(
     trials = manifest["selection"]["trials"]
     statuses: dict[str, dict[int, str]] = {}
     if run.test_execution is not None:
-        trials_with_receipts = (
+        trials_with_receipts: Any = (
             run_calls_queryset(run.test_execution)
             .filter(
                 hosted_harness_execution__receipt__job=run,
