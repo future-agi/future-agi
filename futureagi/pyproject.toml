@@ -438,6 +438,5 @@ constraint-dependencies = [
     "multidict>=6.9.1",
     "mako>=1.4.2",
     "filelock>=4.2.1",
-    "fsspec>=2026.6.0",
     "oauthlib>=4.0.1",
 ]
