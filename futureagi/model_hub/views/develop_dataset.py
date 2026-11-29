@@ -9451,8 +9451,11 @@ class PreviewRunEvalView(APIView):
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
                 # The dataset's organization decides org settings such as
-                # whether code evals may use the network.
+                # whether code evals may use the network; its workspace
+                # scopes ground truth and dataset few-shot examples, as in a
+                # saved run.
                 organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
             )
             runtime_config = normalize_eval_runtime_config(eval_template.config, config)
             data_config = runtime_config.get("config")
@@ -15640,6 +15643,9 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
+            request_workspace = (
+                getattr(request, "workspace", None) or get_current_workspace()
+            )
             runner = EvaluationRunner(
                 eval_id,
                 is_only_eval=is_only_eval,
@@ -15653,6 +15659,7 @@ class ComparePreviewRunEvalView(APIView):
                     "id",
                     None,
                 ),
+                workspace_id=getattr(request_workspace, "id", None),
             )
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
