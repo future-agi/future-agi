@@ -159,10 +159,12 @@ def run_report(
             )
         )
         for key, trial_index, sealed, outcome in trials_with_receipts:
-            if sealed in {"skipped", ENVIRONMENT_FAULT}:
+            if sealed == "skipped":
                 classification = sealed
             elif outcome in {"passed", "failed"}:
                 classification = outcome
+            elif sealed == ENVIRONMENT_FAULT:
+                classification = sealed
             else:
                 classification = "no_score"
             statuses.setdefault(key, {})[trial_index] = classification
