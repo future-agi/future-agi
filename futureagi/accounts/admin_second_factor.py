@@ -4,6 +4,7 @@ import json
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import structlog
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.signals import user_logged_in
@@ -38,6 +39,8 @@ SAML = "admin_saml_grant"
 CHALLENGE = "admin_second_factor_challenge"
 PASSKEY = "admin_passkey_challenge"
 SETUP_REQUIRED = "Set up a second factor first before using the Django admin."
+
+logger = structlog.get_logger(__name__)
 
 
 def _return_to(request):
@@ -148,6 +151,7 @@ def verify_admin_second_factor(request):
                 expected_origin=settings.DJANGO_ADMIN_WEBAUTHN_ORIGIN,
             )
         except Exception:
+            logger.warning("admin_passkey_verification_failed", exc_info=True)
             return page("Passkey verification failed.", status=400)
     elif method == "totp" and "totp" in methods:
         code = request.POST.get("code", "")
