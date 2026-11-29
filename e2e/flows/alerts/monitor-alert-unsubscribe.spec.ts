@@ -81,8 +81,8 @@ test('ALERT-E2E-004: an alert recipient unsubscribes from one monitor and an ope
         await listed.click({ timeout: 5_000 });
         rowClicked = true;
       }
-      await expect(editRule).toBeVisible({ timeout: 0 });
-      await expect(editRule).toBeEnabled({ timeout: 0 });
+      await expect(editRule).toBeVisible({ timeout: 2_000 });
+      await expect(editRule).toBeEnabled({ timeout: 2_000 });
     }).toPass({ timeout: UI_READY });
     await editRule.click({ timeout: UI_READY });
     await expect(page.getByPlaceholder('Enter alert name', { exact: true })).toHaveValue(current, { timeout: UI_READY });
