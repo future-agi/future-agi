@@ -1513,7 +1513,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["SERVING_PORT"]
     default = "`8080`"
     setups = ["D"]
-    text = "Embedding model server."
+    text = "Embedding model server, `127.0.0.1`."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_PORT"]
@@ -1555,7 +1555,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["TEMPORAL_UI_PORT"]
     default = "`8085`"
     setups = ["D"]
-    text = "Temporal UI (`all` or `observability` profile, or `./bin/dev --distributed`)."
+    text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PEERDB_PORT"]
@@ -1567,7 +1567,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["PEERDB_UI_PORT"]
     default = "`3001`"
     setups = ["D"]
-    text = "PeerDB UI (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
+    text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
@@ -1899,6 +1899,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]
@@ -1909,6 +1915,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
+
+    [[part.section.row]]
+    keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
