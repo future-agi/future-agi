@@ -228,6 +228,8 @@ CORS_ALLOW_HEADERS = (
         # before the POST because this is a non-simple header, so omitting it
         # here prevents the create request from ever reaching Django.
         "idempotency-key",
+        # Immutable Context continuations carry the credential-bound lease.
+        "x-context-resolution",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -284,7 +286,12 @@ INSTALLED_APPS = [
 # EE apps.
 #   - ee.usage: gated on presence only — it implements DeploymentMode.
 #   - ee feature modules: gated on presence AND deployment mode (EE/Cloud).
-from tfc.ee_loader import ee_feature_enabled, has_ee, is_cloud_env  # noqa: E402
+from tfc.ee_loader import (  # noqa: E402
+    api_schema_public,
+    ee_feature_enabled,
+    has_ee,
+    is_cloud_env,
+)
 
 if ee_feature_enabled("ee.falcon_ai"):
     INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
@@ -339,6 +346,12 @@ SWAGGER_SETTINGS = {
     "DEFAULT_INFO": "tfc.urls.info_api",
     "DEFAULT_AUTO_SCHEMA_CLASS": "tfc.utils.api_contracts.ManagementAPIAutoSchema",
     "SECURITY_DEFINITIONS": {
+        "ContextCredential": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Context <credential-id>.<secret>; never combine with API/secret keys.",
+        },
         "X-Api-Key": {"type": "apiKey", "in": "header", "name": "X-Api-Key"},
         "X-Secret-Key": {
             "type": "apiKey",
@@ -346,6 +359,8 @@ SWAGGER_SETTINGS = {
             "name": "X-Secret-Key",
         },
     },
+    # Keep the existing default schemes; Context is view-opt-in only.
+    "SECURITY_REQUIREMENTS": [{"X-Api-Key": []}, {"X-Secret-Key": []}],
     "USE_SESSION_AUTH": False,
 }
 
@@ -790,8 +805,17 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
 CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
+
+# Serve the API schema (/swagger.json, /swagger.yaml, /docs/) without signing
+# in. On by default for self-hosted installs, off on Future AGI Cloud.
+API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
+
+# Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
+# API. When set, the client address is read from X-Forwarded-For only through
+# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 
 # Celery Configuration Options
 
@@ -1642,6 +1666,15 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
@@ -1839,6 +1872,14 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
+# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
+# Default False so deploying application code BEFORE an operator applies 040
+# emits zero references to the 6 additive `spans` pointer columns or the
+# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
+FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
+    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+).strip().lower() in ("1", "true", "yes", "on")
+
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_AUDIT_RETENTION_DAYS,
@@ -1925,3 +1966,66 @@ INSIGHTS_EVIDENCE_CACHE_MAX_BYTES = max(
 INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+
+
+# Skills v1.1 operational rollout (core OSS, not license gates). Protection
+# always remains enforced, including while paid tests/GitHub are disabled.
+# Before enabling: verify provider transports, provision tasks_l in the same
+# Temporal namespace as the API, and install the model_hub schedules. The
+# standalone supervisor enables FI_EMBEDDED_TEMPORAL_WORKER; embedded.py polls
+# all generic queues including tasks_l and registers schedules on reconnect.
+# Do not exclude tasks_l via TEMPORAL_EXCLUDED_QUEUES or set
+# REGISTER_TEMPORAL_SCHEDULES=false. Distributed deployments need the existing
+# tasks_l worker (start_temporal_worker --queue tasks_l) and schedule registration;
+# default-only workers cannot execute Skills jobs. No new container is required.
+SKILLS_TESTING_ENABLED = os.getenv("SKILLS_TESTING_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Independent from model testing: keep paid assistance off until original-key
+# recovery and non-destructive apply/delete journeys are qualified. Enabling
+# text comparisons must never enable paid generation as a side effect.
+SKILLS_ASSIST_ENABLED = os.getenv("SKILLS_ASSIST_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+# Enable only after isolated-credential SDK/CLI conformance. Disabling this
+# never disables legacy label protection, quarantine checks or credential revoke.
+SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CONSUMPTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Campaign persistence does not qualify the repository executor or enable rollouts.
+SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
+    "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Approved standard catalog IDs only, after live credential/tool/usage/deadline
+# verification. Empty by default; no managed/global/environment-key fallback.
+SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")
+# Exact wire shape is model_hub.services.skills_hub.v11.limits.DEFAULT_LIMITS:
+# profiles.quick/repeated contain integer *_seconds, *_bytes, *_tokens ceilings;
+# global admission ceilings are integers; max_estimated_cost_usd is an 18,8
+# decimal STRING (default "25.00000000"). Overrides lower integer ceilings;
+# repetitions are fixed. Invalid overrides fail closed at local plan validation.
+SKILLS_TEST_LIMITS = json.loads(os.getenv("SKILLS_TEST_LIMITS", "{}"))
+SKILLS_PAYLOAD_RETENTION_DAYS = _bounded_env_int(
+    "SKILLS_PAYLOAD_RETENTION_DAYS", 30, minimum=7, maximum=90
+)
+# Anonymous egress shares harness:gh-calls:<UTC hour>, capped globally at 50.
+# Distributed Redis/Memcached is required; cache failure disables GitHub work.
+SKILLS_GITHUB_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_HOURLY_BUDGET", 10, minimum=0, maximum=10
+)
+SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
+    "SKILLS_GITHUB_ORG_HOURLY_BUDGET", 3, minimum=0, maximum=3
+)
+# Migration notice: existing Skills retain unprotected labels ([]); only newly
+# created identities default to protected production. Admin opt-in is audited.
+# System keys retain published reads/unprotected pushes, but never inherit the
+# authenticator's synthetic user's private drafts/jobs or protected privileges.

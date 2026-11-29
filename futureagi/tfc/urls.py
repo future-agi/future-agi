@@ -29,6 +29,7 @@ from drf_yasg.views import get_schema_view
 
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
+from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
@@ -58,7 +59,9 @@ info_api = openapi.Info(
     ),
 )
 SWAGGER_URL = "http://localhost:8000"
-schema_view = get_schema_view(info_api, public=True, url=SWAGGER_URL)
+schema_view = get_schema_view(
+    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+)
 
 
 def _cache_public_schema(view_factory, *args):
