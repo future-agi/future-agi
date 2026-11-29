@@ -1,4 +1,5 @@
 import json
+import uuid
 from pathlib import Path
 
 import pytest
@@ -414,11 +415,13 @@ def test_workspace_filter_matches_request_workspace_filter():
         workspace_filter,
     )
 
-    default_workspace = SimpleNamespace(
-        id="default-ws", is_default=True, organization_id="org-1"
+    # Unsaved model instances: hashable, so Q equality can compare them.
+    organization_id = uuid.uuid4()
+    default_workspace = Workspace(
+        id=uuid.uuid4(), organization_id=organization_id, is_default=True
     )
-    other_workspace = SimpleNamespace(
-        id="other-ws", is_default=False, organization_id="org-1"
+    other_workspace = Workspace(
+        id=uuid.uuid4(), organization_id=organization_id, is_default=False
     )
 
     for candidate in (default_workspace, other_workspace):
