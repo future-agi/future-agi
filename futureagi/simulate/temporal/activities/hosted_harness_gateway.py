@@ -47,6 +47,7 @@ async def launch_hosted_harness_job(
                 "domain": "infrastructure"
                 if exc.retryable
                 else _refusal_domain(exc.code),
+                "retryable": exc.retryable,
             },
             type=exc.code,
             non_retryable=not exc.retryable,
@@ -106,6 +107,9 @@ async def record_hosted_harness_launch_failure(
                 else "The hosted run could not launch after its bounded retries; no call was attempted."
             ),
         }
+        if input.code and not input.retryable:
+            # A refusal reads in its own words, not as a stop to run again.
+            job.failure["retryable"] = False
         job.terminal_at = timezone.now()
         with transaction.atomic():
             job.save(

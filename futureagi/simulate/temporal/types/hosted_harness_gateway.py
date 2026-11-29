@@ -33,6 +33,8 @@ class HostedHarnessLaunchFailureInput:
     code: str = ""
     message: str = ""
     domain: str = ""
+    # False for a refusal no retry changes, whose own words a person then reads.
+    retryable: bool = True
 
 
 @dataclass(frozen=True)

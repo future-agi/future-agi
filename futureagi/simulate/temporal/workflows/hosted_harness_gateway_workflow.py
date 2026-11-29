@@ -60,6 +60,7 @@ class HostedHarnessGatewayWorkflow:
                         code=str(cause.get("code") or ""),
                         message=str(cause.get("message") or ""),
                         domain=str(cause.get("domain") or ""),
+                        retryable=cause.get("retryable") is not False,
                     ),
                     task_queue=QUEUE_RUNNER,
                     start_to_close_timeout=timedelta(minutes=1),

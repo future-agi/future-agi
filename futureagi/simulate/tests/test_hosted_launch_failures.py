@@ -15,6 +15,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.models import HostedHarnessJob
+from simulate.selectors.held_back import person_failure_message
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import github_checkout, run_git
 from simulate.temporal.activities import hosted_harness_gateway as activities
@@ -167,6 +168,7 @@ def test_the_launch_activity_ends_a_refused_source_at_once(organization, workspa
             "code": "github_ref_not_found",
             "message": "main is not a branch, tag or commit of acme/agent",
             "domain": "agent",
+            "retryable": False,
         },
     )
 
@@ -186,6 +188,7 @@ def test_the_launch_activity_leaves_a_transient_failure_to_retry(
 
     assert raised.value.non_retryable is False
     assert raised.value.details[0]["domain"] == "infrastructure"
+    assert raised.value.details[0]["retryable"] is True
 
 
 class RefusedSourceActivities:
@@ -242,6 +245,7 @@ async def test_a_refused_source_fails_on_its_first_launch_with_its_cause(
         "code": "github_repository_not_found",
         "message": "repository acme/agent was not found",
         "domain": "agent",
+        "retryable": False,
     }
     refused = RefusedSourceActivities(
         ApplicationError(
@@ -266,6 +270,7 @@ async def test_a_transient_launch_failure_is_retried_and_its_last_cause_kept(
         "code": "github_clone_timed_out",
         "message": "git fetch did not finish in 5 minutes",
         "domain": "infrastructure",
+        "retryable": True,
     }
     transient = RefusedSourceActivities(
         ApplicationError(cause["message"], cause, type=cause["code"])
@@ -308,6 +313,7 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
                 code="github_ref_not_found",
                 message="release-2 is not a branch, tag or commit of acme/agent",
                 domain="agent",
+                retryable=False,
             )
         )
     )
@@ -320,7 +326,59 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
         "code": "github_ref_not_found",
         "message": "The hosted run could not launch: release-2 is not a branch, "
         "tag or commit of acme/agent",
+        "retryable": False,
     }
+    assert person_failure_message(job.failure) == job.failure["message"]
+
+
+# The platform's own refusal (an image without the sandbox SDK) is infrastructure, but
+# no run again changes it: a person reads what is missing, not "run it again".
+@pytest.mark.django_db(transaction=True)
+def test_a_refused_launch_on_our_side_reads_in_its_own_words(organization, workspace):
+    job = _job(organization, workspace)
+
+    asyncio.run(
+        activities.record_hosted_harness_launch_failure(
+            HostedHarnessLaunchFailureInput(
+                job_id=str(job.id),
+                code="sandbox_sdk_missing",
+                message="the E2B SDK (`e2b`) is not installed in this backend image",
+                domain="infrastructure",
+                retryable=False,
+            )
+        )
+    )
+
+    job.refresh_from_db()
+    assert job.failure["retryable"] is False
+    assert person_failure_message(job.failure) == (
+        "The hosted run could not launch: the E2B SDK (`e2b`) is not installed in "
+        "this backend image"
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_transient_launch_failure_keeps_the_run_again_wording(
+    organization, workspace
+):
+    job = _job(organization, workspace)
+
+    asyncio.run(
+        activities.record_hosted_harness_launch_failure(
+            HostedHarnessLaunchFailureInput(
+                job_id=str(job.id),
+                code="github_clone_timed_out",
+                message="git fetch did not finish in 5 minutes",
+                domain="infrastructure",
+            )
+        )
+    )
+
+    job.refresh_from_db()
+    assert "retryable" not in job.failure
+    assert person_failure_message(job.failure).startswith(
+        "Stopped — an issue occurred while running this."
+    )
 
 
 @pytest.mark.django_db(transaction=True)
