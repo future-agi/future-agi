@@ -287,6 +287,7 @@ _CUTOFF_SETTINGS = {
     "ignore_data_skipping_indices": "auto_minmax_index_created_at",
 }
 _FEED_TRACE_BATCH_SIZE = 1000
+_SESSION_TRACE_IDS_BATCH_SIZE = 1000
 # trace_units runs on the shared tables when someone opens Run Epoch on an issue: it
 # may not run long or take much memory, whatever the project's size.
 _TRACE_UNIT_SETTINGS = {
@@ -3150,9 +3151,8 @@ class CHSpanReader:
         # after expansion: a single requested ID may have thousands of aliases.
         raw_ids = list(aliases)
         by_survivor: dict[str, set[str]] = {}
-        batch_size = 1000  # 4 * 1000 quoted UUIDs < 160 KiB
-        for start in range(0, len(raw_ids), batch_size):
-            raw = raw_ids[start : start + batch_size]
+        for start in range(0, len(raw_ids), _SESSION_TRACE_IDS_BATCH_SIZE):
+            raw = raw_ids[start : start + _SESSION_TRACE_IDS_BATCH_SIZE]
             survivors = [aliases[r] for r in raw]
             rows = self._client.query(
                 f"SELECT DISTINCT toString({resolved}) AS sid, toString(spans.trace_id) AS tid "

@@ -246,6 +246,24 @@ def test_large_root_start_time_lookup_merges_bounded_reads(world):
 
 
 @pytest.mark.integration
+def test_split_consolidation_group_matches_unbatched_read(world):
+    from unittest.mock import patch
+
+    from tracer.services.clickhouse.v2 import get_reader
+    import tracer.services.clickhouse.v2.span_reader as span_reader
+
+    group_a, group_b, group_new = world["group"]
+    session_ids = [group_a, group_b, group_new]
+    with get_reader() as reader:
+        expected = reader.session_trace_ids_map(world["project"], session_ids)
+        with patch.object(span_reader, "_SESSION_TRACE_IDS_BATCH_SIZE", 2):
+            got = reader.session_trace_ids_map(world["project"], session_ids)
+    assert {sid: set(tids) for sid, tids in got.items()} == {
+        sid: set(tids) for sid, tids in expected.items()
+    }
+
+
+@pytest.mark.integration
 def test_session_trace_ids_matches_the_shipped_read(world):
     from tracer.services.clickhouse.v2 import get_reader
 
