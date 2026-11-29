@@ -7502,7 +7502,7 @@ def named_uploads(monkeypatch):
     return fake
 
 
-@pytest.mark.parametrize("path", ["/sample", "a\\x00b", r"a\b", "."])
+@pytest.mark.parametrize("path", ["/sample", "foo.py\x00bar", r"a\b", "."])
 def test_source_member_requires_relative_posix_filename(path):
     with pytest.raises(HostedHarnessError) as exc:
         _safe_source_member(path)
