@@ -13,9 +13,9 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedHarnessJob,
-    HostedHarnessReceipt,
 )
 from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.hosted_harness import current_run_receipts
 
 MANIFEST_FIELDS = (
     "digest",
@@ -145,10 +145,14 @@ def run_report(
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
     statuses: dict[str, dict[int, str]] = {}
-    for key, trial_index, outcome in HostedHarnessReceipt.no_workspace_objects.filter(
-        job=run, execution__isnull=False
-    ).values_list(
-        "execution__source_scenario__scenario_key", "execution__trial_index", "status"
+    for key, trial_index, outcome in (
+        current_run_receipts(run)
+        .filter(execution__isnull=False)
+        .values_list(
+            "execution__source_scenario__scenario_key",
+            "execution__trial_index",
+            "status",
+        )
     ):
         statuses.setdefault(key, {})[trial_index] = outcome
     scenarios = [
