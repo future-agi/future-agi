@@ -842,6 +842,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                                 **_PROJECT_ACTIVITY_READ_SETTINGS,
                                 "use_query_cache": 1,
                                 "query_cache_ttl": 30,
+                                # CH25 rejects cached reads if any overflow mode
+                                # allows partial results, including profile defaults.
+                                "read_overflow_mode_leaf": "throw",
+                                "group_by_overflow_mode": "throw",
+                                "sort_overflow_mode": "throw",
+                                "set_overflow_mode": "throw",
+                                "join_overflow_mode": "throw",
+                                "transfer_overflow_mode": "throw",
+                                "distinct_overflow_mode": "throw",
                             },
                         )
                         for row in activity_result.data:
