@@ -1899,6 +1899,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["API_SCHEMA_PUBLIC"]
+    default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]
