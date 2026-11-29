@@ -162,16 +162,32 @@ class Migration(migrations.Migration):
                 related_name="+",
             ),
         ),
-        migrations.AlterField(
-            "metricerasurerequest",
-            "organization",
-            models.ForeignKey(
-                "accounts.organization",
-                on_delete=django.db.models.deletion.SET_NULL,
-                null=True,
-                blank=True,
-                related_name="+",
-            ),
+        # Only the NOT NULL changes in the database. A plain AlterField would
+        # drop and re-add the foreign key, which locks accounts_organization
+        # (ACCESS EXCLUSIVE) until this migration commits. The constraint, its
+        # name and its deferral are unchanged.
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    'ALTER TABLE "tracer_metricerasurerequest" '
+                    'ALTER COLUMN "organization_id" DROP NOT NULL',
+                    'ALTER TABLE "tracer_metricerasurerequest" '
+                    'ALTER COLUMN "organization_id" SET NOT NULL',
+                ),
+            ],
+            state_operations=[
+                migrations.AlterField(
+                    "metricerasurerequest",
+                    "organization",
+                    models.ForeignKey(
+                        "accounts.organization",
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        null=True,
+                        blank=True,
+                        related_name="+",
+                    ),
+                ),
+            ],
         ),
         migrations.AlterField(
             "metricerasurerequest",
