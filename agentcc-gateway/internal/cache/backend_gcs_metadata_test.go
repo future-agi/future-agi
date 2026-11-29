@@ -29,7 +29,7 @@ func TestGCSMetadataAuthorization(t *testing.T) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				fmt.Fprint(w, `{"access_token":"gcs-fixture","expires_in":3600}`)
+				_, _ = fmt.Fprint(w, `{"access_token":"gcs-fixture","expires_in":3600}`)
 			}))
 			defer meta.Close()
 			t.Setenv("GCE_METADATA_HOST", meta.Listener.Addr().String())

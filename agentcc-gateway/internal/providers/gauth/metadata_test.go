@@ -19,7 +19,7 @@ func TestMetadataTokenRefresh(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/computeMetadata/v1/instance/service-accounts/default/token" || r.Header.Get("Metadata-Flavor") != "Google" || r.URL.Query().Get("scopes") != ScopeCloudPlatform {
 			t.Error("unexpected metadata request")
 		}
-		fmt.Fprintf(w, `{"access_token":"fixture-%d","expires_in":3600}`, hits.Add(1))
+		_, _ = fmt.Fprintf(w, `{"access_token":"fixture-%d","expires_in":3600}`, hits.Add(1))
 	}))
 	defer server.Close()
 	t.Setenv("GCE_METADATA_HOST", server.Listener.Addr().String())
@@ -28,7 +28,8 @@ func TestMetadataTokenRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := time.Now()
-	if tp.Token() != "fixture-1" || tp.Token() != "fixture-1" || hits.Load() != 1 {
+	first, cached := tp.Token(), tp.Token()
+	if first != "fixture-1" || cached != first || hits.Load() != 1 {
 		t.Fatal("expected one exchange and a cache hit")
 	}
 	if tp.tokenExpiry.Before(before.Add(3540*time.Second)) || tp.tokenExpiry.After(time.Now().Add(3540*time.Second)) {
@@ -51,7 +52,7 @@ func TestMetadataFailureBackoff(t *testing.T) {
 			http.Error(w, "fixture-sensitive-body", http.StatusForbidden)
 			return
 		}
-		fmt.Fprint(w, `{"access_token":"recovered","expires_in":120}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"recovered","expires_in":120}`)
 	}))
 	defer server.Close()
 	t.Setenv("GCE_METADATA_HOST", server.Listener.Addr().String())
@@ -63,7 +64,8 @@ func TestMetadataFailureBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tp.Token() != "" || tp.Token() != "" || hits.Load() != 1 {
+	first, backedOff := tp.Token(), tp.Token()
+	if first != "" || backedOff != "" || hits.Load() != 1 {
 		t.Fatal("failed exchange was not cached")
 	}
 	if !strings.Contains(logs.String(), "metadata") || strings.Contains(logs.String(), "fixture-sensitive-body") {

@@ -19,7 +19,7 @@ func TestVertexRegistryMetadataSelection(t *testing.T) {
 	var hits atomic.Int32
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		fmt.Fprint(w, `{"access_token":"fixture","expires_in":3600}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"fixture","expires_in":3600}`)
 	}))
 	defer metadata.Close()
 	t.Setenv("GCE_METADATA_HOST", metadata.Listener.Addr().String())

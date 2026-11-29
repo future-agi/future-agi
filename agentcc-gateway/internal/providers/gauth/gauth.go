@@ -30,7 +30,7 @@ const (
 // Metadata is a link-local service: do not proxy or follow redirects.
 var metadataClient = &http.Client{
 	Timeout:       5 * time.Second,
-	Transport:     &http.Transport{},
+	Transport:     &http.Transport{Proxy: nil},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -194,7 +194,7 @@ func (t *TokenProvider) metadataToken(now time.Time) string {
 		slog.Warn("gauth: metadata server unavailable")
 		return ""
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		slog.Warn("gauth: metadata token request rejected", "status", resp.StatusCode)
 		return ""
