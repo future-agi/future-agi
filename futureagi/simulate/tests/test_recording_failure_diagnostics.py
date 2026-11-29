@@ -79,3 +79,29 @@ def test_transport_error_has_no_invented_status_or_freeform_provider():
     assert logs[-1]["provider"] == "unknown"
     assert logs[-1]["status_code"] is None
     assert URL not in str(logs)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_vapi_warning_does_not_log_redirect_signature(is_async):
+    def artifact(request):
+        if request.url.host == "api.vapi.ai":
+            return httpx.Response(302, headers={"location": URL})
+        return httpx.Response(503)
+
+    client_type = httpx.AsyncClient if is_async else httpx.Client
+    client = client_type(transport=httpx.MockTransport(artifact), follow_redirects=True)
+    with (
+        patch.object(httpx, client_type.__name__, return_value=client),
+        patch.object(storage, "_existing_rehosted_audio", return_value=None),
+        capture_logs() as logs,
+    ):
+        kwargs = dict(provider="vapi", api_key="dummy", artifact_type="mono-recording")
+        if is_async:
+            result = await storage.convert_audio_url_to_s3_async_with_size(
+                "call", URL, **kwargs
+            )
+        else:
+            result = storage.convert_audio_url_to_s3_sync("call", URL, **kwargs)
+    assert result == (URL, 0)
+    assert [log["status_code"] for log in logs if log["log_level"] == "error"] == [503]
+    assert "synthetic-private" not in str(logs)

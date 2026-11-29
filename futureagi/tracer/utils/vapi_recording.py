@@ -262,7 +262,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
@@ -290,7 +295,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
