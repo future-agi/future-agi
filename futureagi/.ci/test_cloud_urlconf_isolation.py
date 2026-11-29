@@ -190,18 +190,28 @@ class CloudIsolationTest(unittest.TestCase):
         # Neither selector belongs in workflow/job env or an unrelated step.
         remaining = workflow[: match.start()] + workflow[match.end() :]
         self.assertIsNone(PRIVATE.search(remaining))
-        for other in steps:
-            if other == step or not PRIVATE.search(other):
-                continue
-            if "test_cloud_routes.py" in other:
-                self.assertIn("pytest", other)
-                self.assertNotIn("python -m django shell", other)
-            else:
-                self.assertIn("python -m django shell", other)
-            self.assertRegex(other, r"(?m)^          PYTHONPATH: \.ci$")
-            self.assertRegex(
-                other, r"(?m)^          DJANGO_SETTINGS_MODULE: cloud_test_settings$"
-            )
+        probes = [
+            other
+            for other in steps
+            if other.startswith("name: Cloud routes reachable\n")
+        ]
+        self.assertEqual(len(probes), 1)
+        probe = probes[0]
+        self.assertLess(steps.index(probe), steps.index(step))
+        self.assertNotRegex(probe, r"(?m)^        (?:if|continue-on-error):")
+        self.assertRegex(probe, r"(?m)^          CLOUD_DEPLOYMENT: DEV$")
+        self.assertRegex(probe, r"(?m)^          PYTHONPATH: \.ci$")
+        self.assertRegex(
+            probe, r"(?m)^          DJANGO_SETTINGS_MODULE: cloud_test_settings$"
+        )
+        self.assertRegex(
+            probe,
+            r"(?m)^          uv run --no-sync pytest -c pytest\.ini --ds=cloud_test_settings"
+            r" --create-db -q \.ci/cloud_route_probe\.py$",
+        )
+        self.assertEqual(
+            [other for other in steps if PRIVATE.search(other)], [probe, step]
+        )
 
 
 if __name__ == "__main__":

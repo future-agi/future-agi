@@ -850,7 +850,7 @@ jobs:
         # proves the route is present without needing a user, paid plan, or
         # cloud secret; keep the status visible in the job log.
         run: |
-          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/test_cloud_routes.py
+          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/cloud_route_probe.py
       - name: Run the cloud suite on a fresh test database
         id: cloud-suite
         working-directory: futureagi

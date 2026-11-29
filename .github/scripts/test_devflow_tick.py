@@ -41,31 +41,6 @@ class Breaker(unittest.TestCase):
     def test_different_jobs_do_not_add_up(self):
         self.assertEqual(t.detect_breaker([fail("a", 1), fail("b", 2), fail("c", 3)], NOW), [])
 
-    def test_report_only_overlay_does_not_trip_but_backend_still_does(self):
-        runs = [
-            {
-                "id": pr,
-                "head_branch": f"gh-readonly-queue/dev/pr-{pr}-{'a' * 40}",
-                "created_at": "2026-11-26T11:00:00Z",
-                "updated_at": "2026-11-26T11:30:00Z",
-                "path": ".github/workflows/backend-queue-ci.yml",
-            }
-            for pr in (1, 2, 3)
-        ]
-        jobs = {
-            run["id"]: [
-                {"name": "Extended overlay cloud tests", "status": "completed", "conclusion": "failure"},
-                {"name": "backend", "status": "completed", "conclusion": "failure"},
-            ]
-            for run in runs
-        }
-        failures = t.queue_failures(runs, jobs)
-        self.assertEqual([failure["job"] for failure in failures], ["backend"] * 3)
-        self.assertEqual(
-            t.detect_breaker(failures, NOW),
-            [{"job": "backend", "prs": [1, 2, 3]}],
-        )
-
     def test_pr_number_from_queue_branch(self):
         self.assertEqual(t.pr_number({"head_branch": "gh-readonly-queue/dev/pr-4412-abc"}), 4412)
         self.assertIsNone(t.pr_number({"head_branch": "feat/x"}))
@@ -118,6 +93,30 @@ class Cascade(unittest.TestCase):
                 group(3, 12, "3" * 40, created="2026-11-26T11:20:00Z")]
         jobs = {r["id"]: shard_failed() for r in runs}
         self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [10, 11, 12]}])
+
+    def test_report_only_overlay_does_not_trip_but_shard_still_does(self):
+        runs = [group(pr, pr, str(pr) * 40) for pr in (1, 2, 3)]
+        overlay = {**shard_failed()[0], "name": "backend / Extended overlay cloud tests"}
+        jobs = {run["id"]: [overlay, *shard_failed()] for run in runs}
+        self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
+
+    def test_report_only_overlay_on_dev_push_is_not_a_base_signal(self):
+        runs = [
+            {**group(run_id, run_id, str(run_id) * 40), "head_branch": "dev"}
+            for run_id in (1, 2)
+        ]
+        jobs = [
+            {**shard_failed()[0], "name": name}
+            for name in ("Extended overlay cloud tests", "pytest shard 3")
+        ]
+        failures = [
+            failure
+            for i, run in enumerate(runs)
+            for failure in t.queue_failures(
+                [run], {run["id"]: jobs}, "backend / ", dev=True, prior=bool(i)
+            )
+        ]
+        self.assertEqual(self.trips([], {}, failures), [{"job": SHARD, "prs": [], "dev": 2}])
 
     def dev_failures(self, run_id=50, at="2026-11-26T11:30:00Z", prior=False):
         dev_run = {"id": run_id, "path": ".github/workflows/backend-ci.yml", "conclusion": "failure",
