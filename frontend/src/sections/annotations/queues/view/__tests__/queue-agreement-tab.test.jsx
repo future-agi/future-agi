@@ -361,6 +361,71 @@ function mockAgreement(overrides = {}) {
 }
 
 describe("QueueAgreementTab — judge vs human section", () => {
+  const rerunNotice =
+    "Earlier results aren't included; re-run the evaluator on these items to compare them.";
+  const linkedQueue = { custom_eval_config: "cfg-1", status: "in_progress" };
+
+  test.each([3, 0])(
+    "shows the evaluator re-run notice for missing judge data with %i comparable pairs",
+    (n) => {
+      mockAgreement({
+        judge_vs_human: {
+          evaluator_name: "Review evaluator",
+          accuracy: n ? 2 / 3 : null,
+          n,
+          excluded: { missing_judge: 2 },
+          labels: {},
+        },
+      });
+
+      render(<QueueAgreementTab queueId="q-1" queue={linkedQueue} />);
+
+      expect(screen.getByText("missing judge: 2")).toBeInTheDocument();
+      expect(screen.getByText(rerunNotice)).toBeVisible();
+    },
+  );
+
+  test.each([
+    ["only human data is missing", { missing_human: 2, missing_judge: 0 }],
+    ["no exclusions are reported", {}],
+  ])(
+    "omits the re-run notice with zero comparable pairs when %s",
+    (_, excluded) => {
+      mockAgreement({
+        judge_vs_human: {
+          evaluator_name: "Review evaluator",
+          accuracy: null,
+          n: 0,
+          excluded,
+          labels: {},
+        },
+      });
+
+      render(<QueueAgreementTab queueId="q-1" queue={linkedQueue} />);
+
+      expect(screen.getByText("Evaluator: Review evaluator")).toBeInTheDocument();
+      expect(screen.queryByText(rerunNotice)).not.toBeInTheDocument();
+    },
+  );
+
+  test("omits the re-run notice when an unlinked queue still has a judge report", () => {
+    mockAgreement({
+      judge_vs_human: {
+        evaluator_name: "Review evaluator",
+        accuracy: null,
+        n: 0,
+        excluded: { missing_judge: 2 },
+        labels: {},
+      },
+    });
+
+    render(
+      <QueueAgreementTab queueId="q-1" queue={{ custom_eval_config: null }} />,
+    );
+
+    expect(screen.queryByText(rerunNotice)).not.toBeInTheDocument();
+  });
+
   test.each([0.25, 0.65, 0.85, null])(
     "keeps judge per-label values neutral at %s agreement",
     (value) => {
@@ -465,6 +530,7 @@ describe("QueueAgreementTab — judge vs human section", () => {
         "Only completed items with both judge scores and human labels can be compared. The queue can stay active.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(rerunNotice)).not.toBeInTheDocument();
   });
 
   test("prompts no comparable data when evaluator is linked and queue is completed", () => {

@@ -314,6 +314,12 @@ export default function QueueAgreementTab({
                 ))}
             </Box>
           )}
+          {judge_vs_human.excluded?.missing_judge > 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Earlier results aren&apos;t included; re-run the evaluator on these
+              items to compare them.
+            </Typography>
+          )}
           {(judge_vs_human.accuracy ?? judge_vs_human.overall_agreement) ==
             null && (
             <Typography variant="body2" color="text.secondary">
