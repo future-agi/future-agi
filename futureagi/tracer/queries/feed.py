@@ -1039,8 +1039,8 @@ def _session_traces_map(
         # returns an unordered DISTINCT set; callers require the latest turn
         # first). Cross-store PG ``Trace.created_at`` is gone post-cutover.
         # Single-project (see docstring) — pin the tenant so FINAL prunes by PK.
-        start_times = reader.per_trace_root_span_start_times(
-            list(all_trace_ids), [project_id]
+        start_times: dict[str, datetime | None] = (
+            reader.per_trace_root_span_start_times(list(all_trace_ids), [project_id])
         )
 
     def _rank(tid: str) -> datetime:
