@@ -129,6 +129,17 @@ class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
 account_activation_token = AccountActivationTokenGenerator()
 
 
+def _recaptcha_refused(reason, level="warning", **fields):
+    """Log one ``recaptcha_rejected`` event naming why a token was refused, and
+    return False so callers can ``return _recaptcha_refused(...)``.
+
+    ``fields`` carry only the verdict's own fields (action, score, hostname,
+    error codes); never the token, the secret, an email or an IP address.
+    """
+    getattr(logger, level)("recaptcha_rejected", reason=reason, **fields)
+    return False
+
+
 def verify_recaptcha(token, action=None):
     """Verify the reCAPTCHA (v3) token with Google.
 
@@ -140,6 +151,11 @@ def verify_recaptcha(token, action=None):
     passes without a network call. Enabled without a secret it fails closed:
     RECAPTCHA_ENABLED=true was asked for explicitly, so a missing key is a
     misconfiguration rather than a reason to skip the check.
+
+    Every refusal logs one ``recaptcha_rejected`` event with a ``reason``:
+    ``missing_secret``, ``missing_token``, ``verification_error`` (Google
+    unreachable or an unreadable answer, logged at error level), ``invalid``,
+    ``action``, ``score`` or ``hostname``.
     """
     if not RECAPTCHA_ENABLED:
         logger.debug("recaptcha verification skipped (disabled)")
@@ -147,14 +163,13 @@ def verify_recaptcha(token, action=None):
 
     secret_key = RECAPTCHA_SECRET_KEY
     if not secret_key:
-        logger.error(
-            "recaptcha enabled but RECAPTCHA_SECRET_KEY is missing; set the key "
-            "or RECAPTCHA_ENABLED=false",
+        return _recaptcha_refused(
+            "missing_secret",
+            level="error",
+            hint="set RECAPTCHA_SECRET_KEY or RECAPTCHA_ENABLED=false",
         )
-        return False
     if not token:
-        logger.warning("recaptcha token missing")
-        return False
+        return _recaptcha_refused("missing_token")
 
     url = "https://www.google.com/recaptcha/api/siteverify"
 
@@ -164,33 +179,39 @@ def verify_recaptcha(token, action=None):
         response = requests.post(url, data=data, timeout=10)
         response.raise_for_status()
         result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("reCAPTCHA answer is not a JSON object")
     except Exception:
-        logger.exception("recaptcha verification request failed")
+        # Google unreachable, an HTTP error status, a body that is not JSON or
+        # not a JSON object: fail closed, at error level so a spike alerts.
+        logger.exception("recaptcha_rejected", reason="verification_error")
         return False
 
-    logger.info("recaptcha result", result=result)
+    logger.info(
+        "recaptcha_checked",
+        success=result.get("success"),
+        action=result.get("action"),
+        score=result.get("score"),
+        hostname=result.get("hostname"),
+    )
 
-    if not result.get("success", False):
-        return False
-    if action and result.get("action") != action:
-        logger.warning(
-            "recaptcha_rejected",
-            reason="action",
-            expected=action,
-            actual=result.get("action"),
+    if result.get("success") is not True:
+        error_codes = result.get("error-codes")
+        return _recaptcha_refused(
+            "invalid",
+            error_codes=error_codes if isinstance(error_codes, list) else None,
         )
-        return False
+    if action and result.get("action") != action:
+        return _recaptcha_refused(
+            "action", expected=action, actual=result.get("action")
+        )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
     if not isinstance(score, int | float) or score < minimum:
-        logger.warning("recaptcha_rejected", reason="score", score=score)
-        return False
+        return _recaptcha_refused("score", score=score, minimum=minimum)
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
     if hostnames and str(result.get("hostname") or "").lower() not in hostnames:
-        logger.warning(
-            "recaptcha_rejected", reason="hostname", hostname=result.get("hostname")
-        )
-        return False
+        return _recaptcha_refused("hostname", hostname=result.get("hostname"))
     return True
 
 
