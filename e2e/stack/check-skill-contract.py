@@ -212,26 +212,61 @@ def _map_child_covered(before, after, key):
         if after_kind == 'none':
             return True  # the narrowing is reported at the map itself
         # Opening the map is a pure widening only if every field the product now declares
-        # directly under it still accepts what the shipped map value accepted: a struct whose
-        # fields are typed differently is a replacement, not a widening.
-        value = before.get((*map_key, '{}'))
+        # directly under it accepts everything the shipped map value accepted, at any depth:
+        # its whole input tree is compared against the map value's, as the guard compares
+        # two operations. A struct whose fields differ anywhere is a replacement.
+        value = (*map_key, '{}')
         added = [k for k in after if len(k) == index + 1 and k[:index] == map_key and k not in before]
-        if value is None or all(_accepts_map_value(value, after[k]) for k in added):
+        if all(not _input_tree_problems(_rebased(before, value, field), _subtree(after, field), field)
+               for field in added):
             return True
     return False
 
 
-def _accepts_map_value(value, field):
-    """Whether a declared field accepts every value the shipped map value schema accepted."""
-    _, value_type, value_format, value_enum, value_nullable, _ = value
-    _, field_type, field_format, field_enum, field_nullable, _ = field
-    if field_type is not None and field_type != value_type:
-        return False
-    if field_format is not None and field_format != value_format:
-        return False
-    if field_enum is not None and (value_enum is None or not set(value_enum) <= set(field_enum)):
-        return False
-    return field_nullable or not value_nullable
+def _subtree(inputs, root):
+    return {k: v for k, v in inputs.items() if k[:len(root)] == root}
+
+
+def _rebased(inputs, root, new_root):
+    """The inputs under `root`, renamed to sit under `new_root`."""
+    return {(*new_root, *k[len(root):]): v for k, v in inputs.items() if k[:len(root)] == root}
+
+
+def _input_tree_problems(before, after, top=None):
+    """What a client of `before` would break on in `after`, for one operation's inputs.
+    Keys are input paths; `top` is the root of a rebased subtree, whose own required flag
+    counts (a map value is never required, but a declared field can be)."""
+    name = lambda key: f'{key[0]} input ' + repr('.'.join(key[1:]) or key[0])
+    problems = []
+    for key, (required, *kind) in sorted(before.items()):
+        if key not in after:
+            if _map_child_covered(before, after, key):
+                continue
+            if parent_of(key) not in after and parent_of(key) and key != top:
+                continue  # reported once, at the outermost input that is gone
+            problems.append(f'{"required" if required else "optional"} {name(key)} was removed or renamed')
+            continue
+        _, kind_type, kind_format, values, nullable, extra = after[key]
+        if kind_type is not None and kind_type != kind[0]:
+            problems.append(f'{name(key)} changed type')
+        elif kind_format is not None and kind_format != kind[1]:
+            problems.append(f'{name(key)} changed format')
+        elif values is not None and (kind[2] is None or not set(kind[2]) <= set(values)):
+            problems.append(f'{name(key)} accepts fewer values')
+        elif kind[3] and not nullable:
+            problems.append(f'{name(key)} no longer accepts null')
+        elif (kind[4] == 'any' and extra in ('none', 'typed')) or (kind[4] == 'typed' and extra == 'none'):
+            problems.append(f'{name(key)} accepts fewer keys')
+    for key, (required, *_) in sorted(after.items()):
+        # A new required field matters when the client already sends its parent object.
+        parent = parent_of(key)
+        if key == top:
+            if required:
+                problems.append(f'{name(key)} is newly required')
+            continue
+        if required and not (before.get(key) or (False,))[0] and (not parent or parent in before):
+            problems.append(f'{name(key)} is newly required')
+    return problems
 
 
 def breaking_skills_changes(shipped, product, exposed=None):
@@ -255,31 +290,7 @@ def breaking_skills_changes(shipped, product, exposed=None):
             if after is None:
                 problems.append(f'{where} is no longer served')
                 continue
-            name = lambda key: f'{key[0]} input ' + repr('.'.join(key[1:]) or key[0])
-            for key, (required, *kind) in sorted(before.items()):
-                if key not in after:
-                    if _map_child_covered(before, after, key):
-                        continue
-                    if parent_of(key) not in after and parent_of(key):
-                        continue  # reported once, at the outermost input that is gone
-                    problems.append(f'{where}: {"required" if required else "optional"} {name(key)} was removed or renamed')
-                    continue
-                _, kind_type, kind_format, values, nullable, extra = after[key]
-                if kind_type is not None and kind_type != kind[0]:
-                    problems.append(f'{where}: {name(key)} changed type')
-                elif kind_format is not None and kind_format != kind[1]:
-                    problems.append(f'{where}: {name(key)} changed format')
-                elif values is not None and (kind[2] is None or not set(kind[2]) <= set(values)):
-                    problems.append(f'{where}: {name(key)} accepts fewer values')
-                elif kind[3] and not nullable:
-                    problems.append(f'{where}: {name(key)} no longer accepts null')
-                elif (kind[4] == 'any' and extra in ('none', 'typed')) or (kind[4] == 'typed' and extra == 'none'):
-                    problems.append(f'{where}: {name(key)} accepts fewer keys')
-            for key, (required, *_) in sorted(after.items()):
-                # A new required field matters when the client already sends its parent object.
-                parent = parent_of(key)
-                if required and not (before.get(key) or (False,))[0] and (not parent or parent in before):
-                    problems.append(f'{where}: {name(key)} is newly required')
+            problems += [f'{where}: {problem}' for problem in _input_tree_problems(before, after)]
     return problems
 
 

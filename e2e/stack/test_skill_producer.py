@@ -513,6 +513,27 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(breaking(shipped, struct({'type': 'string'})), [])
         self.assertEqual(breaking(shipped, struct({'type': 'string', 'enum': ['a']})), [
             "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        # The same holds below the top level: the new field's whole schema is compared with
+        # the shipped map value's.
+        removed = ["POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"]
+        nested_cases = [
+            ({'type': 'array', 'items': {'type': 'string'}},
+             {'type': 'array', 'items': {'type': 'integer'}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'integer'}}}, removed),
+            ({'type': 'object'}, {'type': 'object', 'additionalProperties': False}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'required': ['a'], 'properties': {'a': {'type': 'string'}}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'integer'}}}, []),
+        ]
+        for value, field, expected in nested_cases:
+            with self.subTest(value=value, field=field):
+                self.assertEqual(breaking(contract(value), struct(field)), expected)
+        required_field = struct({'type': 'string'})
+        required_field['paths'][path]['post']['parameters'][0]['schema']['required'] = ['x']
+        self.assertEqual(breaking(shipped, required_field), [
+            *removed, "POST /model-hub/skills/maps/: body input 'x' is newly required"])
         node = {'$ref': '#/definitions/Node'}
         recursive = contract(node)
         recursive['definitions']['Node'] = {'type': 'object', 'additionalProperties': node}
