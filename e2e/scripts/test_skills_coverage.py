@@ -184,6 +184,16 @@ class FailureSummaryTests(unittest.TestCase):
                          'Error: locator.fill: token [redacted]')
         self.assertEqual(coverage['safe_detail']('Error: request to https://x?key=abc failed'), '')
 
+    def test_detail_names_a_driver_assertion_code_but_not_tokens(self):
+        detail = coverage['safe_detail']
+        self.assertEqual(detail('j5_public_api_503'), 'j5_public_api_503')
+        self.assertEqual(detail('AssertionError [ERR_ASSERTION]: candidate_review_subject_mismatch\n+ actual'),
+                         'candidate_review_subject_mismatch')
+        self.assertEqual(detail('AssertionError: binding_order'), 'binding_order')
+        for unsafe in ('0123456789abcdef0123456789abcdef', 'sk' + '_live_' + '0a1b2c3d' * 4, 'sk' + '_live_' + 'Mixed9Case' * 2,
+                       'abc_0123456789abcdef0123456789abcdef', 'Expected values to be strictly equal:', 'plainword'):
+            self.assertEqual(detail(unsafe), '', unsafe)
+
     def test_observations_print_only_allowlisted_status_lines_pass_or_fail(self):
         note = lambda text: {'type': 'skills-observation', 'description': text}
         report = {'suites': [{'specs': [
