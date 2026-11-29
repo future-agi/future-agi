@@ -27,6 +27,7 @@ from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
     CallExecution,
+    HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
     TestExecution,
@@ -60,6 +61,7 @@ from simulate.services.hosted_harness import (
     fail_unscheduled,
     run_idempotency_key,
 )
+from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -243,9 +245,49 @@ def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
     return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
 
 
+def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
+    return candidate.patch_object_key == _object_key(
+        candidate.fix_run, f"candidate-{candidate.attempt}.patch"
+    )
+
+
+def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
+    org = candidate.fix_run.organization_id
+    source = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=candidate.agent_version_id,
+            organization_id=org,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        )
+        .values_list("source", flat=True)
+        .first()
+    )
+    try:
+        return archive_files(
+            load_source_archive(org, (source or {}).get("archive_artifact_id"))
+        )
+    except HostedHarnessError as exc:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The candidate's checked source archive is missing or unreadable.",
+            status_code=409,
+        ) from exc
+
+
 def verified_candidate_patch(candidate: AgentFixCandidate) -> bytes:
-    """Only release bytes bound to the checked version. Old attempt-only keys have no proof."""
+    """Read a digest-bound patch, or rebuild an old one from the two pinned trees."""
     key = candidate.patch_object_key
+    if _has_legacy_key(candidate):
+        files = _checked_files(candidate)
+        # Do not reacquire a missing base from a repository that may have moved.
+        base = _load_if_stored(_object_key(candidate.fix_run, BASE_SOURCE))
+        if base is None:
+            raise HostedHarnessError(
+                "fix_patch_unverified",
+                "The fix's base source archive is missing.",
+                status_code=409,
+            )
+        return _patch(archive_files(base), files)
     body = _load_if_stored(key)
     if body is None or _patch_key(candidate.fix_run, candidate.attempt, body) != key:
         raise HostedHarnessError(
@@ -260,8 +302,8 @@ def add_candidate(
     fix_run: AgentFixRun, *, attempt: int, summary: str, tree: bytes
 ) -> tuple[AgentFixCandidate, str]:
     """Store one candidate as a new agent version that is never made the default, check it,
-    and return it with its check status. The same attempt again returns the candidate made
-    the first time, checked again if its check never finished."""
+    and return it with its check status. Only a replay of the checked tree may reuse the
+    same attempt; check again if its check never finished."""
     kind = agent_kind(fix_run.environment)
     # Before the same attempt's candidate is returned: a relaunched verify run sends the
     # submitted tree again as attempt 1, and gets the candidate it made.
@@ -297,7 +339,9 @@ def add_candidate(
                     attempt=attempt,
                     agent_version=str(candidate.agent_version_id),
                 )
-    if candidate.patch_object_key != patch_key:
+    if candidate.patch_object_key != patch_key and not (
+        _has_legacy_key(candidate) and _checked_files(candidate) == files
+    ):
         raise HostedHarnessError(
             "fix_candidate_conflict",
             "This attempt already has a candidate with a different or unverified patch.",
