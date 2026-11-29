@@ -2,8 +2,7 @@ import json
 import math
 import traceback
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from math import ceil
@@ -13,7 +12,7 @@ import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
@@ -1170,9 +1169,11 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             return False, {}
 
         logger.info(
-            f"API CALL LIMITS FOUND: {rate_limit.minute_limit} "
-            f"{rate_limit.hour_limit} {rate_limit.day_limit} "
-            f"{rate_limit.month_limit}"
+            "api_call_limits_found",
+            minute_limit=rate_limit.minute_limit,
+            hour_limit=rate_limit.hour_limit,
+            day_limit=rate_limit.day_limit,
+            month_limit=rate_limit.month_limit,
         )
         windows = (
             ("minute", "minutely", timedelta(minutes=1), rate_limit.minute_limit),
@@ -1214,7 +1215,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                         count - limit : count - limit + 1
                     ]
                 )
-            except Exception:
+            except DatabaseError:
                 # Counting already established the denial. A failed timestamp
                 # lookup must not turn it into an allowed call or a guessed
                 # retry time.
@@ -1236,7 +1237,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
 
         # The latest window is the one that determines when all blocking
         # windows admit a call.  Keep the legacy keys for existing consumers.
-        unknown_reset = datetime.max.replace(tzinfo=dt_timezone.utc)
+        unknown_reset = datetime.max.replace(tzinfo=UTC)
         chosen = max(blocked, key=lambda item: item.reset_at or unknown_reset)
         config: dict[str, Any] = {
             "api_call_type": limited_type,
@@ -1249,7 +1250,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         if chosen.reset_at is not None and all(
             item.reset_at is not None for item in blocked
         ):
-            reset_time = chosen.reset_at.astimezone(dt_timezone.utc)
+            reset_time = chosen.reset_at.astimezone(UTC)
             config["reset_at"] = reset_time.isoformat()
         return True, config
     except Exception as e:

@@ -1,9 +1,9 @@
 """A fix's check runs neither meet an organization's eval limits nor count towards them."""
 
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.db import DatabaseError
 from django.utils import timezone
 
 from ee.usage.models.usage import APICallLog, APICallType, RateLimit
@@ -183,9 +183,7 @@ def test_reset_metadata_uses_latest_blocking_window(organization, call_type):
     assert limited is True
     assert config["window"] == "hour"
     assert config["limit"] == 2
-    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(
-        dt_timezone.utc
-    )
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(UTC)
     assert reset_at > now + timedelta(minutes=55)
     assert reset_at < now + timedelta(hours=1, seconds=1)
 
@@ -211,7 +209,7 @@ def test_reset_lookup_failure_preserves_denial_without_guessing(
             return self.queryset.count()
 
         def order_by(self, *args):
-            raise RuntimeError("reset timestamp unavailable")
+            raise DatabaseError("reset timestamp unavailable")
 
     monkeypatch.setattr(
         APICallLog.objects,
@@ -244,7 +242,7 @@ def test_reset_metadata_accounts_for_calls_above_limit(organization, call_type):
         )
         for _ in (50, 40, 30)
     ]
-    for row, seconds_ago in zip(call_rows, (50, 40, 30)):
+    for row, seconds_ago in zip(call_rows, (50, 40, 30), strict=True):
         APICallLog.objects.filter(pk=row.pk).update(
             created_at=now - timedelta(seconds=seconds_ago)
         )
@@ -254,9 +252,7 @@ def test_reset_metadata_accounts_for_calls_above_limit(organization, call_type):
     )
 
     assert limited is True
-    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(
-        dt_timezone.utc
-    )
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(UTC)
     # The newest of the three calls must age out before a fourth call fits.
     assert reset_at > now + timedelta(seconds=29)
     assert reset_at < now + timedelta(seconds=32)
