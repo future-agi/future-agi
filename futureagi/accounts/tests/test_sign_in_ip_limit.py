@@ -167,3 +167,26 @@ def test_an_unreachable_cache_while_refunding_still_returns_the_response():
         response = succeeding(_post())
 
     assert response.status_code == 200
+
+
+@pytest.mark.unit
+def test_failed_admin_sign_ins_count_although_the_form_answers_200():
+    # The admin re-renders its form with 200 on a wrong password.
+    failing = _middleware(200)
+    for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR):
+        assert failing(_post("/admin/login/")).status_code == 200
+
+    refused = failing(_post("/admin/login/"))
+
+    assert refused.status_code == 403
+    assert _body(refused)["error_code"] == "LOGIN_IP_RATE_LIMITED"
+    assert cache.get(f"blocked_ip_{ADDRESS}") is True
+
+
+@pytest.mark.unit
+def test_successful_admin_sign_ins_redirect_and_are_refunded():
+    succeeding = _middleware(302)
+    for _ in range(MAX_LOGIN_ATTEMPTS_PER_HOUR * 2):
+        assert succeeding(_post("/admin/login/")).status_code == 302
+    assert not cache.get(FAILURES)
+    assert cache.get(f"blocked_ip_{ADDRESS}") is None

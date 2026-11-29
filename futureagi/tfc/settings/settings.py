@@ -811,6 +811,11 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
+# API. When set, the client address is read from X-Forwarded-For only through
+# them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
+AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
+
 # Celery Configuration Options
 
 # Tasks run on Temporal (tfc.temporal.drop_in) and no compose file starts a
