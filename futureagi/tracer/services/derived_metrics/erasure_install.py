@@ -116,7 +116,7 @@ def _inventory(store, database):
     if spans != {"spans"}:
         raise MetricStateConflict("base catalog visibility is unproven")
     # An empty access-filtered catalog, or a dropped install, is not absence.
-    if store.execute("CHECK GRANT SHOW TABLES ON *") != [(1,)]:
+    if not _catalog_visible(store, database):
         raise MetricStateConflict("metric catalog visibility is unproven")
     if store.execute(
         "SELECT 1 FROM schema_versions WHERE filename IN %(files)s LIMIT 1",
@@ -126,12 +126,47 @@ def _inventory(store, database):
     return server, False
 
 
+_SHOW_GRANTS = ("ALL", "SHOW", "SHOW TABLES")
+_USER_OR_ROLE = (
+    "(user_name = currentUser() OR role_name IN "
+    "(SELECT granted_role_name FROM system.role_grants WHERE user_name = currentUser()))"
+)
+
+
+def _catalog_visible(store, database):
+    """Whether this user sees every table of ``database`` (version-safe).
+
+    Read from ``system.grants`` rather than ``CHECK GRANT``, which older servers
+    do not parse. A global grant or one on the whole database counts, direct or
+    through a role; a table-scoped grant, or any revoke covering the database or
+    one of its tables, does not.
+    """
+    params = {"database": database, "types": _SHOW_GRANTS}
+    [(granted,)] = store.execute(
+        f"SELECT count() FROM system.grants WHERE {_USER_OR_ROLE} "
+        "AND access_type IN %(types)s AND is_partial_revoke = 0 "
+        "AND table IS NULL AND (database IS NULL OR database = %(database)s)",
+        params,
+    )
+    [(revoked,)] = store.execute(
+        f"SELECT count() FROM system.grants WHERE {_USER_OR_ROLE} "
+        "AND access_type IN %(types)s AND is_partial_revoke = 1 "
+        "AND (database IS NULL OR database = %(database)s)",
+        params,
+    )
+    return granted > 0 and revoked == 0
+
+
 def _replicas(store, cluster):
     return store.execute(
         "SELECT shard_num, replica_num, host_name, port, is_local FROM system.clusters "
         "WHERE cluster = %(cluster)s ORDER BY shard_num, replica_num",
         {"cluster": cluster},
     )
+
+
+def _pairs(replicas, *, local_only=False):
+    return {(row[0], row[1]) for row in replicas if row[4] or not local_only}
 
 
 def _replica_inventories(store, database, cluster, replicas):
@@ -153,10 +188,12 @@ def _replica_inventories(store, database, cluster, replicas):
         {**params, "files": FILES},
     ):
         files.setdefault(server, set()).add(filename)
-    # Each listed replica must answer as a distinct server. A silent replica,
-    # or one server listed twice, leaves the count short and proves nothing.
+    # Each replica (shard, replica pair) must answer as a distinct server. Two
+    # rows naming one pair are one replica: a Replicated database lists its own
+    # implicit member beside the configured one. A silent replica, or two pairs
+    # answering as one server, leaves the count short and proves nothing.
     servers = tables.keys() | files.keys()
-    if len(servers) != len(replicas):
+    if len(servers) != len(_pairs(replicas)):
         raise MetricStateConflict("metric replica fan-out is incomplete")
     states: dict[str, bool] = {}
     for server in servers:
@@ -192,7 +229,7 @@ def absence_proof(store, request):
         if os.environ.get("CH_CLUSTER_NAME"):
             raise MetricStateConflict("metric erasure topology is unknown")
     else:
-        if sum(row[4] for row in replicas) != 1:
+        if len(_pairs(replicas, local_only=True)) != 1:
             raise MetricStateConflict("metric erasure target is not a cluster member")
         states = _replica_inventories(store, database, cluster, replicas)
         if local not in states:

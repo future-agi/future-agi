@@ -242,6 +242,106 @@ def test_all_configured_members_must_prove_absence(
         assert not request.receipts and request.status == "failed"
 
 
+@pytest.mark.parametrize(
+    ("shape", "cluster", "members", "certifies"),
+    [
+        # Hosted EU today: CH_CLUSTER_NAME unset, so the pinned "cluster" name
+        # lists the one local replica.
+        (
+            "eu_cluster_1x1",
+            None,
+            [(1, 1, "chi-futureagi-clickhouse-cluster-cluster-0-0", 9000, 1)],
+            True,
+        ),
+        # A Replicated database lists its implicit member beside the configured
+        # one: two rows, one shard/replica pair, one server.
+        (
+            "replicated_database_two_rows",
+            "default",
+            [
+                (1, 1, "localhost", 9000, 1),
+                (1, 1, "chi-futureagi-clickhouse-0-0.clickhouse.svc", 9000, 1),
+            ],
+            True,
+        ),
+        # Two distinct pairs both claiming to be this server is not a topology.
+        (
+            "two_local_pairs",
+            "metric_test",
+            [(1, 1, "replica-a", 9000, 1), (1, 2, "replica-b", 9000, 1)],
+            False,
+        ),
+    ],
+)
+def test_replicas_are_counted_by_shard_and_replica(
+    pre_metrics, observe_project, monkeypatch, shape, cluster, members, certifies
+):
+    request = hard_delete(observe_project, "project")
+    execute = pre_metrics.execute
+    [(local_server,)] = execute("SELECT toString(serverUUID())")
+    if cluster is None:
+        monkeypatch.delenv("CH_CLUSTER_NAME", raising=False)
+    else:
+        monkeypatch.setenv("CH_CLUSTER_NAME", cluster)
+    expected = {"cluster": cluster or "cluster"}
+
+    def cluster_store(sql, params=None):
+        if "FROM system.clusters" in sql:
+            assert params == expected
+            return members
+        if "clusterAllReplicas" in sql:
+            if "system.tables" not in sql:
+                return []
+            # Every listed row answers from the local server.
+            return [(host, local_server, "spans") for _s, _r, host, *_ in members]
+        return execute(sql, params)
+
+    monkeypatch.setattr(pre_metrics, "execute", cluster_store)
+    assert erasure.sweep() == int(certifies)
+    request.refresh_from_db()
+    if certifies:
+        assert request.status == "done"
+        assert request.receipts["live_metric_rows"]["replicas_checked"] == 1
+    else:
+        assert not request.receipts and request.status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("grants", "certifies"),
+    [
+        ("global", True),
+        ("database", True),
+        ("table_only", False),
+        ("partial_revoke", False),
+    ],
+)
+def test_catalog_visibility_is_read_from_grants(
+    pre_metrics, observe_project, monkeypatch, grants, certifies
+):
+    request = hard_delete(observe_project, "project")
+    execute = pre_metrics.execute
+    seen = []
+
+    def grant_store(sql, params=None):
+        if "FROM system.grants" in sql:
+            seen.append(sql)
+            assert params["types"] == ("ALL", "SHOW", "SHOW TABLES")
+            assert "role_grants" in sql
+            if "is_partial_revoke = 1" in sql:
+                return [(int(grants == "partial_revoke"),)]
+            return [(int(grants != "table_only"),)]
+        return execute(sql, params)
+
+    monkeypatch.setattr(pre_metrics, "execute", grant_store)
+    assert erasure.sweep() == int(certifies)
+    assert seen and not any("CHECK GRANT" in sql for sql in seen)
+    request.refresh_from_db()
+    if certifies:
+        assert request.status == "done"
+    else:
+        assert not request.receipts and request.status == "failed"
+
+
 def test_fan_out_query_runs_on_a_real_cluster(
     pre_metrics, observe_project, monkeypatch
 ):
