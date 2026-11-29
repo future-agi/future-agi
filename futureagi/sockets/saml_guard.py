@@ -16,10 +16,9 @@ from accounts.saml_credential import SamlCredentialInvalid, validate_saml_creden
 security_logger = structlog.get_logger("saml2_auth.security")
 
 
-# Close code when the credential could not be checked for longer than the
-# unavailable window (database or cache outage). On the first check this is
-# sent after accepting the transport; after a prior success it is sent when
-# the unavailable window expires. The client may retry according to its policy.
+# An unavailable first check closes immediately with 1011; after a prior success,
+# the same code is sent when the unavailable window expires. The credential was
+# not refused: retry is possible, according to the client's policy.
 UNAVAILABLE_CLOSE_CODE = 1011
 DEFAULT_UNAVAILABLE_CLOSE_SECONDS = 60
 
@@ -124,7 +123,7 @@ class SamlSocketGuard:
         return True
 
     async def _check_unavailable(self, error_type: str) -> None:
-        """Keep the socket pending, closing it with 1011 after the window."""
+        """Close with 1011 at connect; allow a recovery window after admission."""
 
         # Nothing may reuse an earlier result while the credential is unchecked.
         self._last_validated_at = None

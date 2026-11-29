@@ -4,9 +4,9 @@ When the database cannot be read, a SAML credential or membership check has no
 answer. After a prior successful check, the socket stays open but pending:
 nothing is delivered or answered until a check succeeds, subscription requests
 are kept and answered afterwards, and only an outage that outlasts its window
-closes the socket with 1011. If the first check cannot complete, the transport
-is accepted solely to deliver 1011; no group is joined or application frame is
-sent. A refused credential still closes with 4001.
+closes the socket with 1011. If the consumer's first SAML check cannot complete,
+the transport is accepted solely to deliver 1011; no group is joined and no
+application frame is sent. A refused credential still closes with 4001.
 """
 
 import asyncio
