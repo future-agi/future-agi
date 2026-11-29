@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { render, waitFor } from "src/utils/test-utils";
+import { act, render, waitFor } from "src/utils/test-utils";
 import TraceGrid from "../TraceGrid";
 
 vi.mock("../LLMTracingTraceDetailDrawer", () => ({ default: () => null }));
@@ -16,6 +16,49 @@ vi.mock(
 );
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("restores annotation metrics when the same grid grows from 390px to 1440px", async () => {
+  let width = 390;
+  const listeners = new Set();
+  vi.stubGlobal("matchMedia", (query) => ({
+    get matches() {
+      return width <= Number(/max-width:\s*([\d.]+)px/.exec(query)?.[1]);
+    },
+    addListener: (listener) => listeners.add(listener),
+    removeListener: (listener) => listeners.delete(listener),
+    addEventListener: (_, listener) => listeners.add(listener),
+    removeEventListener: (_, listener) => listeners.delete(listener),
+  }));
+  const ref = React.createRef();
+  render(
+    <TraceGrid
+      ref={ref}
+      columns={[
+        { id: "trace_name", name: "Name", isVisible: true },
+        {
+          id: "quality",
+          name: "Quality",
+          groupBy: "Annotation Metrics",
+          isVisible: true,
+        },
+      ]}
+      setColumns={vi.fn()}
+      filters={[]}
+      setLoading={vi.fn()}
+      enabled={false}
+      hideDetailDrawer
+    />,
+  );
+  await waitFor(() =>
+    expect(ref.current?.api?.getColumn("quality")?.isVisible()).toBe(false),
+  );
+  const api = ref.current.api;
+  act(() => {
+    width = 1440;
+    for (const notify of [...listeners]) notify();
+  });
+  await waitFor(() => expect(api.getColumn("quality").isVisible()).toBe(true));
+});
 
 it.each([390, 1440])(
   "shows the configured trace columns for a %ipx viewport",

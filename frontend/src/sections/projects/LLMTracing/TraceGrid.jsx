@@ -839,13 +839,18 @@ const TraceGrid = React.forwardRef(
         const priorityVisible = definitions.some(
           (col) => !col.hide && PHONE_COLUMN_SIZES.has(col.field),
         );
-        const fallback = !priorityVisible && definitions.find((col) => !col.hide);
+        const fallback =
+          !priorityVisible && definitions.find((col) => !col.hide);
         return definitions.map((col) => ({
           ...col,
-          ...(isPhone && {
-            hide: Boolean(col.hide || (!PHONE_COLUMN_SIZES.has(col.field) && col !== fallback)),
-            ...PHONE_COLUMN_SIZES.get(col.field),
-          }),
+          // AG Grid retains the previous visibility when hide is undefined.
+          hide: Boolean(
+            col.hide ||
+              (isPhone &&
+                !PHONE_COLUMN_SIZES.has(col.field) &&
+                col !== fallback),
+          ),
+          ...(isPhone && PHONE_COLUMN_SIZES.get(col.field)),
           sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(col.field),
         }));
       };
