@@ -1038,8 +1038,11 @@ func TestUsageEmitterEmitIngestionNil(t *testing.T) {
 
 func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
 	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), ContextTimeoutEnabled: true})
+	rdb := NewRedisClient(mr.Addr(), "")
 	defer rdb.Close()
+	if !rdb.Options().ContextTimeoutEnabled {
+		t.Fatal("Redis client must enable context timeouts")
+	}
 	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
 	defer u.Close()
 	setTracingMode(t, rdb, "org", "storage")

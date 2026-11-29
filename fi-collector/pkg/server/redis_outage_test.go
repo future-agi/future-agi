@@ -9,15 +9,17 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/redis/go-redis/v9"
 )
 
 // Hold all replies, including to new sockets. Quota must fail open while the
 // dependency is still hung, not after a successful retry or a TCP refusal.
 func TestAuthenticatedIngestWithHungQuotaRedis(t *testing.T) {
 	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), ContextTimeoutEnabled: true})
+	rdb := auth.NewRedisClient(mr.Addr(), "")
 	defer rdb.Close()
+	if !rdb.Options().ContextTimeoutEnabled {
+		t.Fatal("Redis client must enable context timeouts")
+	}
 	quota := auth.NewMetering(rdb, nil, slog.Default())
 	a := realTestAuth(t, &ingestResolver{}, time.Minute)
 	s := New(Config{}, nil, a, NoopUsageEmitter{}, quota)
