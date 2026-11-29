@@ -221,7 +221,11 @@ UploadGroup.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-function SearchBox({ value, onChange }) {
+function SearchBox({ value, onChange, items }) {
+  const examples = items
+    .slice(0, 2)
+    .map((item) => item.name)
+    .join(", ");
   return (
     <Stack
       direction="row"
@@ -237,7 +241,11 @@ function SearchBox({ value, onChange }) {
       <InputBase
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search ways to connect: GitHub, Vapi, LangGraph, endpoint…"
+        placeholder={
+          examples
+            ? `Search ways to connect: ${examples}`
+            : "Search ways to connect"
+        }
         inputProps={{ "aria-label": "Search ways to connect" }}
         sx={{ flex: 1, ...T13 }}
       />
@@ -245,6 +253,7 @@ function SearchBox({ value, onChange }) {
   );
 }
 SearchBox.propTypes = {
+  items: PropTypes.array.isRequired,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
 };
@@ -313,7 +322,7 @@ export default function ConnectSection({
         />
       )}
       <Stack spacing={1.5}>
-        <SearchBox value={query} onChange={setQuery} />
+        <SearchBox value={query} onChange={setQuery} items={items} />
         {!searching && (
           <Stack direction="row" alignItems="center" spacing={2}>
             <Stack
