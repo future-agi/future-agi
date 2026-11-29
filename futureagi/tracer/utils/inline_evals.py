@@ -2,7 +2,6 @@ import structlog
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
-logger = structlog.get_logger(__name__)
 from model_hub.models.error_localizer_model import (
     ErrorLocalizerStatus,
 )
@@ -15,6 +14,8 @@ from tracer.models.custom_eval_config import (
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.services.eval_result_provenance import stamp_execution_project
+
+logger = structlog.get_logger(__name__)
 
 
 @temporal_activity(

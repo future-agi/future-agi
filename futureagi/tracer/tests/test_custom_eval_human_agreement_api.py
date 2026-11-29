@@ -314,7 +314,11 @@ def test_moved_evaluator_does_not_pair_pre_move_verdict(
     assert report["excluded"] == {"missing_judge": 1}
     assert report["confusion_matrix"] == []
 
-    verdict(ids, task_id=str(task.pk), execution_project=other)
+    # A separate run can coexist with the moved task's live historic result.
+    new_task = EvalTask.objects.create(project=other)
+    verdict(ids, task_id=str(new_task.pk), execution_project=other)
+    delayed_task = EvalTask.objects.create(project=project)
+    verdict(ids, task_id=str(delayed_task.pk), passed=False, execution_project=project)
     report = _report(auth_client, config)
     assert report["n"] == 1
     assert report["excluded"] == {}

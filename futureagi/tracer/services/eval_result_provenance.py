@@ -16,7 +16,11 @@ def stamp_execution_project(fields):
         return
 
     metadata = fields.get("output_metadata")
-    project_id = getattr(source, "project_id", None)
+    project_id = (
+        getattr(source, "project_id", None)
+        if not fields.get("error") and fields.get("skipped_reason") is None
+        else None
+    )
     if project_id is None and not (
         isinstance(metadata, dict) and EXECUTION_PROJECT_KEY in metadata
     ):

@@ -37,3 +37,15 @@ def test_missing_source_does_not_trust_an_evaluator_supplied_project():
     fields = {"output_metadata": {EXECUTION_PROJECT_KEY: "untrusted"}}
     stamp_execution_project(fields)
     assert fields["output_metadata"] == {}
+
+
+@pytest.mark.parametrize("outcome", [{"error": True}, {"skipped_reason": "no input"}])
+def test_non_verdict_metadata_is_unchanged(outcome):
+    metadata = {"error": "existing diagnostic"}
+    fields = {
+        **outcome,
+        "observation_span": SimpleNamespace(project_id=uuid4()),
+        "output_metadata": metadata,
+    }
+    stamp_execution_project(fields)
+    assert fields["output_metadata"] is metadata
