@@ -39,6 +39,12 @@ vi.mock("src/api/integrations", () => ({
   useSourceBranches: () => ({ data: [] }),
 }));
 
+const scan = vi.hoisted(() => ({ data: null }));
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAgentScan: () => scan,
+}));
+
 vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
@@ -150,6 +156,7 @@ const connect = (name) =>
   fireEvent.click(screen.getByRole("button", { name: `Connect ${name}` }));
 
 beforeEach(() => {
+  scan.data = null;
   sessionStorage.clear();
   resetEnvironmentsStore();
   preflightHarnessJob.mockReset();
@@ -399,6 +406,76 @@ describe("BuildEnvironmentDrawer setup", () => {
     expect(screen.getByPlaceholderText("sk-…")).toHaveValue("");
   });
 
+  const chooseScannedAgent = (way, entries, name, overrides = {}) => {
+    const source = { kind: "github", repository: "acme/agent", ref: "main" };
+    scan.data = {
+      status: "found",
+      commitSha: "a".repeat(40),
+      agents: entries.map((entry) => ({ name: entry, entry: `${entry}.py`, subfolder: "", envNames: [] })),
+      ...overrides,
+    };
+    sessionStorage.setItem(`environments.build.${way}.flow`, JSON.stringify({
+      stage: "agents", scanId: "scan-1", scanSource: source,
+      folder: { name: "agents", files: 2, sourceId: "archive-1" },
+    }));
+    render({ way });
+    fireEvent.click(within(screen.getByTestId(`found-agent-${name}`)).getByRole("radio"));
+    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    return screen.getByRole("button", { name: "Run preflight" });
+  };
+
+  it.each([["upload", "billing"], ["upload", "support"], ["github", "billing"]])(
+    "blocks a %s build for %s when another agent shares the source",
+    (way, name) => {
+      expect(chooseScannedAgent(way, ["support", "billing"], name)).toBeDisabled();
+      expect(screen.getByText(/single agent/i)).toBeInTheDocument();
+      expect(preflightHarnessJob).not.toHaveBeenCalled();
+      expect(createHarnessJob).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["upload", "github"])("allows a %s build for the sole scanned entry", (way) => {
+    expect(chooseScannedAgent(way, ["support"], "support")).toBeEnabled();
+  });
+
+  it.each([
+    ["upload", "Connect the uploaded folder anyway"],
+    ["github", "Not in the list? Name its folder"],
+  ])("preflights and builds a manual %s source after an empty scan", async (way, label) => {
+    scan.data = { status: "found", agents: [] };
+    sessionStorage.setItem(`environments.build.${way}.flow`, JSON.stringify({
+      stage: "agents", scanId: "scan-1",
+      scanSource: { kind: "github", repository: "acme/agent", ref: "main" },
+      folder: { name: "agents", files: 2, sourceId: "archive-1" },
+    }));
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 2, requirements: [], probe: [] },
+    });
+    createHarnessJob.mockReturnValue(new Promise(() => {}));
+    render({ way });
+    fireEvent.click(screen.getByText(label));
+    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "Manual agent" },
+    });
+    const preflight = screen.getByRole("button", { name: "Run preflight" });
+    expect(preflight).toBeEnabled();
+    fireEvent.click(preflight);
+    await screen.findByText("Ready to build");
+    fireEvent.click(screen.getByRole("button", { name: /Connect and build environment/ }));
+    await waitFor(() => expect(createHarnessJob).toHaveBeenCalledOnce());
+    const { source } = preflightHarnessJob.mock.calls[0][0];
+    expect(source).toMatchObject(way === "upload"
+      ? { kind: "archive", archive_artifact_id: "archive-1" }
+      : { kind: "github", repository: "acme/agent" });
+    expect(createHarnessJob.mock.calls[0][0].source).toEqual(source);
+  });
+
+  it("does not treat a truncated scan as a single-agent source", () => {
+    expect(chooseScannedAgent("upload", ["support"], "support", { truncated: true })).toBeDisabled();
+  });
+
   it("reopens GitHub on its details with the name, and asks for values again", () => {
     sessionStorage.setItem(
       "environments.build.github.form",
@@ -420,6 +497,7 @@ describe("BuildEnvironmentDrawer setup", () => {
       }),
     );
     render({ way: "github" });
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
     expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
     expect(
