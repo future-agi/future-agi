@@ -74,6 +74,7 @@ from simulate.tests.test_agent_fix_services import (
     _check,
     _executions,
     _fix_run,
+    _legacy_objects,
     _measured_by_the_sandbox,
     _receipt,
     _receipts,
@@ -1807,13 +1808,7 @@ class TestUserApi:
 
     def test_a_candidates_patch_downloads(self, auth_client, source_run, storage):
         fix_run = _fix_run(source_run)
-        candidate = AgentFixCandidate.no_workspace_objects.create(
-            fix_run=fix_run,
-            attempt=3,
-            agent_version_id=fix_run.base_agent_version_id,
-            patch_object_key="agent-fix/candidate-3.patch",
-        )
-        storage.objects[candidate.patch_object_key] = PATCH
+        candidate = _candidate(fix_run, attempt=3)
 
         response = auth_client.get(
             f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
@@ -2018,6 +2013,69 @@ class TestUserApi:
                 format="json",
             )
         return response, calls
+
+    @pytest.mark.parametrize("action", ["download", "ship"])
+    def test_legacy_patch_comes_from_checked_source(
+        self, auth_client, source_run, storage, github, action
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        with _legacy_objects(candidate, storage):
+            if action == "download":
+                response = auth_client.get(
+                    f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+                )
+                assert response.status_code == 200, response.content
+                assert response.content == PATCH
+            else:
+                with patch.object(
+                    agent_fix_github, "_push", wraps=agent_fix_github._push
+                ) as push:
+                    response, _ = self._ship(
+                        auth_client,
+                        fix_run,
+                        candidate,
+                        [(201, {"html_url": self.PULL})],
+                    )
+                assert response.status_code == 200, response.content
+                assert push.call_args.args[3] == PATCH
+                branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
+                assert (
+                    _git(github.bare, "show", f"{branch}:agent.py")
+                    == "PROMPT = 'refund first'"
+                )
+
+    def test_legacy_patch_without_checked_source_is_refused(
+        self, auth_client, source_run, storage, github
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        with _legacy_objects(candidate, storage, missing_source=True):
+            download = auth_client.get(
+                f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+            )
+            shipped, calls = self._ship(auth_client, fix_run, candidate, [])
+        for response in (download, shipped):
+            assert response.status_code == 409, response.content
+            assert response.json()["error"] == "fix_patch_unverified"
+            assert "source" in response.json()["message"].lower()
+        assert calls == []
+
+    def test_digest_mismatch_is_not_downloaded_or_shipped(
+        self, auth_client, source_run, storage, github
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        storage.objects[candidate.patch_object_key] = b""
+
+        download = auth_client.get(
+            f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+        )
+        shipped, calls = self._ship(auth_client, fix_run, candidate, [])
+
+        for response in (download, shipped):
+            assert (response.status_code, response.json()["error"]) == (
+                409,
+                "fix_patch_unverified",
+            )
+        assert calls == []
 
     def test_a_github_winner_ships_as_one_pull_request(
         self, auth_client, source_run, github
