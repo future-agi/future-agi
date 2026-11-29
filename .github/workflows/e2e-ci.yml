@@ -1059,7 +1059,12 @@ jobs:
       packages: read # The same read-only build cache as the ordinary legs.
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Merge groups run all eight cohorts at once: the cohorts use the mock
+      # model, Slack and sandbox services, so the cap only spaces out runner
+      # use. With four, the last wave started about 30 minutes in and set the
+      # queue's E2E wall time. Pull-request runs keep four, which keeps their
+      # share of the account's concurrent-job limit unchanged.
+      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
       matrix:
         include:
           - {cohort: host, stack: distributed}
