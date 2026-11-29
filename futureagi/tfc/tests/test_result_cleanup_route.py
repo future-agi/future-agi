@@ -10,9 +10,22 @@ import pytest
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "deployment,queue", [("US", "default"), ("EU", "default"), ("", "celery")]
+    "deployment,configured,queue",
+    [
+        ("US", None, "celery"),
+        ("EU", None, "celery"),
+        ("DEV", None, "celery"),
+        ("", None, "celery"),
+        ("US", "default", "default"),
+        ("EU", "default", "default"),
+        ("DEV", "cleanup", "cleanup"),
+    ],
 )
-def test_result_cleanup_routes_to_worker_queue(deployment, queue):
+def test_result_cleanup_routes_to_worker_queue(deployment, configured, queue):
+    env = os.environ.copy()
+    env.pop("CELERY_RESULT_CLEANUP_QUEUE", None)
+    if configured is not None:
+        env["CELERY_RESULT_CLEANUP_QUEUE"] = configured
     # Load deployment-dependent settings and Celery's cached router afresh.
     result = subprocess.run(
         [
@@ -28,7 +41,7 @@ def test_result_cleanup_routes_to_worker_queue(deployment, queue):
         ],
         cwd=Path(__file__).resolve().parents[2],
         env={
-            **os.environ,
+            **env,
             "DJANGO_SETTINGS_MODULE": "tfc.settings.settings",
             "CLOUD_DEPLOYMENT": deployment,
             "CELERY_BROKER_URL": "redis://localhost/0",

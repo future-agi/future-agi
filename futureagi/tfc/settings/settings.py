@@ -835,10 +835,11 @@ if all(
     for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 ):
     CELERY_RESULT_EXPIRES = None
-# Hosted workers consume `default`; the self-hosted entrypoint consumes `celery`.
-# Route only the built-in cleanup, without changing other tasks or its schedule.
-if is_cloud_env(CLOUD_DEPLOYMENT):
-    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": "default"}}
+# Opt in on beat only after workers with bounded cleanup consume this queue.
+# Without an override, Celery routes cleanup to its normal default queue.
+_cleanup_queue = os.getenv("CELERY_RESULT_CLEANUP_QUEUE", "").strip()
+if _cleanup_queue:
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": _cleanup_queue}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
