@@ -6,6 +6,7 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 
 import secrets
 import time
+from contextvars import ContextVar
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -29,6 +30,8 @@ CODE_PREFIX = "mcp_oauth_code:"
 APPROVE_PREFIX = "mcp_oauth_approve:"
 ACCESS_PREFIX = "mcp_oauth_access:"
 REFRESH_PREFIX = "mcp_oauth_refresh:"
+# Who registered a client and which account first used it.
+CLIENT_META_PREFIX = "mcp_oauth_client_meta:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -36,6 +39,47 @@ CODE_TTL = 10 * 60  # 10 minutes
 ACCESS_TTL = 3600  # 1 hour
 REFRESH_TTL = 30 * 24 * 3600  # 30 days
 APPROVE_TTL = 10 * 60  # 10 minutes
+
+# Set by the registration limit around a /register request: a short hash of the
+# address the request came from, recorded with the client it creates.
+registration_source: ContextVar[str | None] = ContextVar(
+    "mcp_oauth_registration_source", default=None
+)
+
+
+def _principal_is_active(user_id, organization_id) -> bool:
+    """Whether a token's user is still active and still a member of the
+    token's organization. Tokens outlive both, so every load checks."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+
+    try:
+        user = User.objects.filter(id=user_id).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError):
+        return False
+    if user is None or not user.is_active or organization is None:
+        return False
+    return user.get_membership_level(organization) is not None
+
+
+def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
+    key = f"{CLIENT_META_PREFIX}{client_id}"
+    meta = cache.get(key) or {}
+    owner = meta.get("owner_user_id")
+    if owner is None:
+        meta["owner_user_id"] = str(user_id)
+        meta["owner_organization_id"] = str(organization_id)
+        cache.set(key, meta, CLIENT_TTL)
+    elif owner != str(user_id):
+        logger.warning(
+            "oauth_client_used_by_another_account",
+            client_id=client_id,
+            owner_user_id=owner,
+            user_id=str(user_id),
+        )
 
 
 class FutureAGIAuthorizationCode(AuthorizationCode):
@@ -104,7 +148,13 @@ class FutureAGIOAuthProvider:
             client_info.model_dump(mode="json"),
             CLIENT_TTL,
         )
-        logger.info("oauth_client_registered", client_id=client_id)
+        source = registration_source.get()
+        await sync_to_async(cache.set)(
+            f"{CLIENT_META_PREFIX}{client_id}",
+            {"registered_at": int(time.time()), "source": source},
+            CLIENT_TTL,
+        )
+        logger.info("oauth_client_registered", client_id=client_id, source=source)
 
     # ── Authorization ────────────────────────────────────────────────
 
@@ -303,6 +353,11 @@ class FutureAGIOAuthProvider:
             REFRESH_TTL,
         )
 
+        await sync_to_async(_record_client_owner)(
+            authorization_code.client_id,
+            authorization_code.user_id,
+            authorization_code.organization_id,
+        )
         logger.info(
             "oauth_code_exchanged",
             client_id=authorization_code.client_id,
@@ -324,6 +379,19 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        access = await self._load_access_token(token)
+        if access is None:
+            return None
+        if not await sync_to_async(_principal_is_active)(
+            access.user_id, access.organization_id
+        ):
+            logger.warning(
+                "oauth_access_token_principal_inactive", user_id=access.user_id
+            )
+            return None
+        return access
+
+    async def _load_access_token(self, token: str) -> FutureAGIAccessToken | None:
         # Try cache first
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
@@ -373,12 +441,17 @@ class FutureAGIOAuthProvider:
             return None
         try:
             rt = FutureAGIRefreshToken.model_validate(data)
-            if rt.client_id != client.client_id:
-                return None
-            return rt
         except Exception:
             logger.exception("oauth_load_refresh_failed")
             return None
+        if rt.client_id != client.client_id:
+            return None
+        if not await sync_to_async(_principal_is_active)(
+            rt.user_id, rt.organization_id
+        ):
+            logger.warning("oauth_refresh_token_principal_inactive", user_id=rt.user_id)
+            return None
+        return rt
 
     async def exchange_refresh_token(
         self,
