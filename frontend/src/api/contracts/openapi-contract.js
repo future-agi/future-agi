@@ -185,6 +185,13 @@ const JSON_VALUE_SCHEMA = z.lazy(() =>
 function schemaToZod(schema, options = {}) {
   if (!schema || typeof schema !== "object") return z.any();
 
+  if (schema["x-anyOf"]) {
+    return nullableIfNeeded(
+      z.union(schema["x-anyOf"].map((alternative) => schemaToZod(alternative, options))),
+      schema,
+    );
+  }
+
   if (schema["x-string-or-object"]) {
     const { "x-string-or-object": _extension, ...objectSchema } = schema;
     return nullableIfNeeded(
@@ -554,6 +561,14 @@ export function validateContractedResponse(response) {
     response?.config?.method,
   );
   if (!endpoint) return { ok: true, skipped: true };
+
+  // An empty 204 has no body to check, whatever success schema the endpoint declares.
+  if (
+    Number(response?.status) === 204 &&
+    (response.data == null || response.data === "")
+  ) {
+    return { ok: true, skipped: true, endpoint };
+  }
 
   const schema = responseSchemaFor(endpoint, response?.status);
   if (!schema) return { ok: true, skipped: true, endpoint };

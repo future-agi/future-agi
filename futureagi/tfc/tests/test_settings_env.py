@@ -113,3 +113,140 @@ def test_only_a_cloud_region_turns_on_cloud_defaults(
     )
     assert loaded.returncode == 0, loaded.stderr
     assert loaded.stdout.splitlines()[-1] == f"{recaptcha} {channel_layer}"
+
+
+# Celery beat schedules a daily celery.backend_cleanup task while results expire
+# and the backend cannot expire them itself, as django-db cannot. No worker can
+# run it from the in-process memory:// broker, so beat must not schedule it there.
+_BROKERS = ("CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
+
+
+@pytest.mark.parametrize(
+    "brokers, entries",
+    [
+        ({"CELERY_BROKER_URL": "memory://"}, "[]"),
+        ({"CELERY_BROKER_URL": "amqp://u:p@mq:5672//"}, "['celery.backend_cleanup']"),
+        (dict.fromkeys(_BROKERS[1:], "amqp://mq//"), "['celery.backend_cleanup']"),
+    ],
+)
+def test_beat_schedules_result_cleanup_only_with_a_real_broker(brokers, entries):
+    env = {k: v for k, v in os.environ.items() if k not in _BROKERS}
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import importlib, os; from celery import Celery; "
+            "from celery.beat import Scheduler; "
+            "s = importlib.import_module(os.environ['DJANGO_SETTINGS_MODULE']); "
+            # A stand-in backend that, like django-db, cannot expire results.
+            "s.CELERY_RESULT_BACKEND = 'disabled'; "
+            "app = Celery(set_as_current=False); "
+            "app.config_from_object(s, namespace='CELERY'); "
+            "beat = Scheduler(app, lazy=True); beat.install_default_entries({}); "
+            "print(sorted(beat.schedule))",
+        ],
+        env={**env, "CELERY_RESULT_BACKEND": "disabled", **brokers},
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == entries
+
+
+# RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: orgs created at or after it see only
+# Environments in Simulate. Unset means the first release with the restriction,
+# so self-hosted installs get it too; blank means no org is restricted, and a
+# value that is not a date-time refuses to start rather than silently
+# restricting nobody.
+
+
+def test_unset_simulate_cutoff_is_the_first_release_with_it(monkeypatch):
+    monkeypatch.delenv("RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", raising=False)
+    loaded = _load_settings(["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"])
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "2026-10-28 00:00:00+00:00"
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_blank_simulate_cutoff_restricts_nobody(value):
+    loaded = _load_settings(
+        ["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"],
+        RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF=value,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "None"
+
+
+def test_a_simulate_cutoff_is_read_as_an_aware_date_time():
+    loaded = _load_settings(
+        ["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"],
+        RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF="2026-10-14T18:00:00+05:30",
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "2026-10-14 18:00:00+05:30"
+
+
+def test_a_simulate_cutoff_that_is_not_a_date_time_refuses_to_load():
+    loaded = _load_settings(
+        ["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"],
+        RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF="tomorrow",
+    )
+    assert loaded.returncode != 0
+    assert (
+        "ImproperlyConfigured: RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF must be"
+        in loaded.stderr
+    )
+
+
+# SAML_LOGIN_ENABLED is the SAML kill switch. Production settings (not the test
+# settings, which force it on) must keep tenant-scoped SAML on when the
+# variable is unset or blank, honour an explicit off, and refuse a value that
+# is neither, so a typo cannot silently leave the switch in either state.
+
+
+def _load_production_saml_switch(**env):
+    environ = {k: v for k, v in os.environ.items() if k != "SAML_LOGIN_ENABLED"}
+    environ.update(env, DJANGO_SETTINGS_MODULE="tfc.settings.settings")
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import importlib; "
+            "s = importlib.import_module('tfc.settings.settings'); "
+            "print(s.SAML_LOGIN_ENABLED)",
+        ],
+        env=environ,
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_saml_login_is_on_when_the_switch_is_unset():
+    loaded = _load_production_saml_switch()
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "True"
+
+
+@pytest.mark.parametrize("value", ["", " ", "true", "1", "Yes", "on"])
+def test_saml_login_is_on_for_blank_or_true(value):
+    loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "True"
+
+
+@pytest.mark.parametrize("value", ["false", "0", "No", "off"])
+def test_saml_login_is_off_when_switched_off(value):
+    loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("value", ["flase", "disabled"])
+def test_an_unreadable_saml_switch_refuses_to_load(value):
+    loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
+    assert loaded.returncode != 0
+    assert "SAML_LOGIN_ENABLED" in loaded.stderr

@@ -19,9 +19,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from tracer.services.clickhouse.eval_logger_table import (
+    count_mode_choice_array,
     eval_logger_live_state_columns,
     eval_logger_source,
     eval_logger_version_column,
+    latest_completed_eval_rows,
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.eval_status import (
@@ -29,6 +31,8 @@ from tracer.services.clickhouse.query_builders.eval_status import (
 )
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
+    SkillEvidenceWindow,
+    is_skill_filter,
     normalize_filter_op,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -160,6 +164,10 @@ def _unix_microseconds(value: datetime) -> int:
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
+def has_runtime_cohort_filter(filters: list[dict]) -> bool:
+    return any(item.get("column_id") == "skill.trace_cohort" for item in filters)
+
+
 class TraceListQueryBuilder(BaseQueryBuilder):
     """Build queries for the paginated trace list view.
 
@@ -241,6 +249,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         bounded_global_span_witnesses: bool = False,
         bounded_sampling_salt: str | None = None,
         bounded_sampling_rate: float | None = None,
+        eval_count_mode: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id=project_id, project_ids=project_ids, **kwargs)
@@ -266,6 +275,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             else None
         )
         self.eval_filter_metadata = eval_filter_metadata
+        self.eval_count_mode = eval_count_mode
         self._bounded_internal_scan = bool(bounded_internal_scan)
         self._bounded_identity_only = bool(bounded_identity_only)
         # Graph sampling may narrow root seeding/order to one temporal
@@ -329,13 +339,14 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self._bounded_request_window = BaseQueryBuilder.parse_time_range(
             self.filters, strict=True
         )
+        self._bounded_membership_window = self._bounded_request_window
         if self._bounded_membership_filters is not None:
-            membership_window = BaseQueryBuilder.parse_time_range(
+            self._bounded_membership_window = BaseQueryBuilder.parse_time_range(
                 self._bounded_membership_filters,
                 strict=True,
             )
             seed_start, seed_end = self._bounded_request_window
-            membership_start, membership_end = membership_window
+            membership_start, membership_end = self._bounded_membership_window
             if not (membership_start <= seed_start < seed_end <= membership_end):
                 raise ValueError(
                     "bounded membership window must contain the seed window"
@@ -756,6 +767,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if filter_item is None:
             return "", {}
         filter_builder = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
             annotation_label_ids=self.annotation_label_ids,
@@ -811,6 +823,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
         value = config.get("filter_value", config.get("filterValue"))
         filter_builder = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
             project_id=self.project_id,
@@ -860,6 +873,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         ) or (self._bounded_identity_only and self._bounded_bulk_scan)
         return bool(
             not self._bounded_internal_scan
+            and not self.has_runtime_cohort()
             and public_list_or_bulk_identity
             and not self._bounded_population_proof
             and not self.sort_params
@@ -883,6 +897,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if filter_item is None:
             return "", {}
         filter_builder = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
             project_id=self.project_id,
@@ -972,6 +987,40 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             )
         return None
 
+    def has_runtime_cohort(self) -> bool:
+        """A runtime window selects loads, not the timestamp of the trace root."""
+        return has_runtime_cohort_filter(self.filters)
+
+    @staticmethod
+    def _runtime_root_condition() -> str:
+        return """(
+                latest_parent_span_id IS NULL OR latest_parent_span_id = ''
+                OR (latest_start_time >= fromUnixTimestamp64Micro(%(candidate_start_date_us)s)
+                    AND latest_start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s))
+            )"""
+
+    def _runtime_root_order(self) -> str:
+        return (
+            "tuple(if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', 0, 1), "
+            f"{self._filter_classifier_root_order()})"
+        )
+
+    def _runtime_cohort_seed(self) -> tuple[str, dict[str, Any]]:
+        """Keep discovery finite and project-bound; never treat a handle as auth."""
+        filters = [
+            item
+            for item in self.filters
+            if item.get("column_id") == "skill.trace_cohort"
+        ]
+        if not filters:
+            return "", {}
+        return self._FILTER_BUILDER_CLS(
+            table=self.TABLE,
+            query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
+            project_id=self.project_id,
+            project_ids=self.project_ids,
+        ).translate(filters)
+
     def filter_seed_proves_result_order(self) -> bool:
         """Only root seeds can prove a canonical root-order prefix.
 
@@ -981,7 +1030,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
 
         plans, _ = self._partition_trace_filter_plans(self._bounded_filters())
-        return not any(plan.scope == "any" for plan in plans)
+        return not self.has_runtime_cohort() and not any(
+            plan.scope == "any" for plan in plans
+        )
 
     def filter_seed_proves_population_bound(self) -> bool:
         """Whether the direct seed may prove only exhaustion or an oversize set.
@@ -999,8 +1050,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         plans, _ = self._partition_trace_filter_plans(self._bounded_filters())
         return any(plan.scope == "any" for plan in plans)
 
-    @staticmethod
-    def filter_cursor_seed_keyset_is_safe() -> bool:
+    def filter_cursor_seed_keyset_is_safe(self) -> bool:
         """Ordered-root seeds may keyset at the public trace cursor.
 
         The cursor predicate is applied to physical roots *before* ``LIMIT 1
@@ -1011,7 +1061,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         must continue to select ``build_filter_ordered_seed_page`` first.
         """
 
-        return True
+        return not self.has_runtime_cohort()
 
     def _filter_anchor_plans(self) -> list[LatestFilterPredicate]:
         """Return directly selective any-span leaves safe for a broad probe.
@@ -1588,6 +1638,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         request_start, request_end = self._bounded_request_window
         request_width = request_end - request_start
+        if self.has_runtime_cohort():
+            # Short post-release windows already fit in the default first slice.
+            return request_width if request_width >= timedelta(minutes=5) else None
         if self._uses_full_window_time_only_bulk_identity_scan():
             return request_width
         if self._public_scalar_candidate_seed_plan() is not None:
@@ -1651,6 +1704,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         request_start, request_end = self._bounded_request_window
         request_width = request_end - request_start
+        if self.has_runtime_cohort():
+            # Short post-release windows already fit in the default first slice.
+            return request_width if request_width >= timedelta(minutes=5) else None
         if self._uses_full_window_time_only_bulk_identity_scan():
             return request_width
         if self._public_scalar_candidate_seed_plan() is not None:
@@ -3324,6 +3380,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         request_start, request_end = self._bounded_request_window
         return bool(
             request_end - request_start > timedelta(hours=1)
+            and not self.has_runtime_cohort()
             and not self._bounded_identity_only
             and not self._bounded_internal_scan
             and not self._bounded_bulk_scan
@@ -3813,12 +3870,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     ) -> tuple[str, dict[str, Any]]:
         """Return a bounded root-order superset for latest-state classification.
 
-        ``_deduplicate_traces`` is reserved for the asynchronous exact graph
-        reader. It collapses sibling-span witnesses to one trace identity per
-        slice before keyset pagination; normal trace-list pagination retains
-        physical witness identities and behavior unchanged.
+        ``_deduplicate_traces`` collapses sibling-span witnesses to one trace
+        identity per slice for exact graphs and finite runtime cohorts. Normal
+        trace-list pagination retains its physical witness identities unchanged.
         """
 
+        _deduplicate_traces = _deduplicate_traces or self.has_runtime_cohort()
         if not self.supports_bounded_filter_scan():
             raise ValueError("unsupported bounded trace filter scan")
         if limit <= 0:
@@ -3911,6 +3968,13 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         params.update(end_user_seed_params)
         if end_user_seed_predicate:
             seed_predicates.append(end_user_seed_predicate)
+        if self.has_runtime_cohort():
+            # The authoritative set identifies traces with an in-window load.
+            # Other predicates belong to latest-state classification, not to
+            # whichever physical child happens to provide this seed.
+            cohort_predicate, cohort_params = self._runtime_cohort_seed()
+            params.update(cohort_params)
+            seed_predicates = [cohort_predicate]
 
         predicate = " AND ".join(seed_predicates)
         predicate_fragment = f"AND {predicate}" if predicate else ""
@@ -3986,7 +4050,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                   )
               )
             """
-            elif any_span_plans:
+            elif any_span_plans or self.has_runtime_cohort():
                 if not (
                     isinstance(before_id, tuple)
                     and len(before_id) == 3
@@ -4075,7 +4139,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             )
             deduplicated_root_fragment = (
                 ""
-                if any_span_plans
+                if any_span_plans or self.has_runtime_cohort()
                 else "AND (parent_span_id IS NULL OR parent_span_id = '')"
             )
             query = f"""
@@ -4104,7 +4168,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
             return query, params
 
-        if any_span_plans:
+        if any_span_plans or self.has_runtime_cohort():
             select_fragment = "project_id, trace_id, id AS matched_span_id, start_time"
             root_fragment = ""
             order_fragment = (
@@ -4227,9 +4291,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             raise ValueError("unsupported bounded trace filter scan")
 
         match_filters = self._bounded_match_filters()
-        request_start, request_end = BaseQueryBuilder.parse_time_range(
-            match_filters, strict=True
-        )
+        request_start, request_end = self._bounded_membership_window
         self.start_date, self.end_date = request_start, request_end
         self.params.update({"start_date": request_start, "end_date": request_end})
         has_explicit_time_filter = any(
@@ -4355,6 +4417,18 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                     latest_parent_span_id IS NULL
                     OR latest_parent_span_id = ''
                 )"""
+        root_aggregate = "argMaxIf"
+        if self.has_runtime_cohort():
+            # Membership belongs to the load window. Prefer the earliest live
+            # root over every child even when it began before that window; if
+            # it has not arrived, retain an in-window span as a replay identity.
+            # This is presentation only: runtime counts/denominators stay in
+            # skill_runtime and never infer a successful request from a load.
+            assert request_start is not None and request_end is not None
+            canonical_root_condition = self._runtime_root_condition()
+            params["candidate_start_date_us"] = _unix_microseconds(request_start)
+            params["candidate_end_date_us"] = _unix_microseconds(request_end)
+            root_aggregate = "argMinIf"
         if self.project_version_id and not self._filter_project_version_is_immutable():
             canonical_root_condition += (
                 " AND _latest_root_project_version = %(project_version_id)s"
@@ -4363,9 +4437,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # complete history before applying this mutable membership field.
             project_version_fragment = ""
         canonical_root_order = self._filter_classifier_root_order()
+        if self.has_runtime_cohort():
+            canonical_root_order = self._runtime_root_order()
         canonical_root_aggregates = [
             (
-                f"argMaxIf(tuple({alias}), {canonical_root_order}, "
+                f"{root_aggregate}(tuple({alias}), {canonical_root_order}, "
                 f"{canonical_root_condition}).1 AS {alias}"
             )
             for alias in root_aggregate_aliases
@@ -4471,6 +4547,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         residual_predicate = "1 = 1"
         if residual_filters:
+            window = None
+            if any(is_skill_filter(item) for item in residual_filters):
+                assert request_start is not None and request_end is not None
+                window = SkillEvidenceWindow.from_bounds(
+                    request_start, request_end, match_filters
+                )
             has_eval_residual = any(
                 (item.get("column_id") or item.get("columnId")) == "has_eval"
                 for item in residual_filters
@@ -4519,6 +4601,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                         ]
                         branch_label_set_known = True
                     residual_builder = self._FILTER_BUILDER_CLS(
+                        skill_window=window,
+                        eval_count_mode=self.eval_count_mode,
                         table=self.TABLE,
                         query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
                         annotation_label_ids=branch_label_ids,
@@ -4568,6 +4652,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 residual_predicate = " OR ".join(residual_branches) or "0 = 1"
             else:
                 residual_builder = self._FILTER_BUILDER_CLS(
+                    skill_window=window,
+                    eval_count_mode=self.eval_count_mode,
                     table=self.TABLE,
                     query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
                     annotation_label_ids=self.annotation_label_ids,
@@ -4632,7 +4718,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 else ""
             )
             per_trace_select_fragment = f"""{identity_project_select}grouped_trace_id AS trace_id,
-                argMaxIf(
+                {root_aggregate}(
                     tuple({root_identity_values}),
                     {canonical_root_order},
                     {canonical_root_condition}
@@ -4662,9 +4748,19 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 ("latest_trace_session_id", "trace_session_id"),
                 ("latest_project_id", "project_id"),
             ) + root_identity_fields[2:]
+            if self.has_runtime_cohort():
+                root_fields = tuple(
+                    (
+                        f"if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', {source}, NULL)",
+                        alias,
+                    )
+                    if alias in {"status", "latency_ms"}
+                    else (source, alias)
+                    for source, alias in root_fields
+                )
             canonical_fields = [
                 (
-                    f"argMaxIf(tuple({source}), {canonical_root_order}, "
+                    f"{root_aggregate}(tuple({source}), {canonical_root_order}, "
                     f"{canonical_root_condition}).1 AS {alias}"
                 )
                 for source, alias in root_fields
@@ -4921,10 +5017,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             latest_trace_name AS trace_name,
             latest_name AS span_name,
             latest_observation_type AS observation_type,
-            latest_status AS status,
+            {"if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', latest_status, NULL)" if self.has_runtime_cohort() else "latest_status"} AS status,
             start_time,
             latest_end_time AS end_time,
-            latest_latency_ms AS latency_ms,
+            {"if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', latest_latency_ms, NULL)" if self.has_runtime_cohort() else "latest_latency_ms"} AS latency_ms,
             latest_cost AS cost,
             latest_total_tokens AS total_tokens,
             latest_prompt_tokens AS prompt_tokens,
@@ -4973,7 +5069,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             GROUP BY project_id, trace_id, id, start_time
         ) AS latest_page_roots
         WHERE latest_is_deleted = 0
-          AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+          {"" if self.has_runtime_cohort() else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version_fragment}
         ORDER BY {result_order}
         LIMIT {len(normalized_identities)}
@@ -5075,6 +5171,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         # Translate attribute / metric filters
         fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -5105,7 +5202,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             order_clause = (
                 "ORDER BY start_time DESC, trace_id DESC, project_id DESC"
                 if self.project_ids is not None
-                else "ORDER BY start_time DESC"
+                else "ORDER BY start_time DESC, trace_id DESC"
             )
         elif self.project_ids is not None:
             order_clause = f"{order_clause}, trace_id DESC, project_id DESC"
@@ -5238,6 +5335,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self.params["end_date"] = self.end_date
 
         fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -5348,7 +5446,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 "AND latest_project_version_id = %(project_version_id)s"
             )
 
-        span_window = self._span_time_window(params)
+        span_window = (
+            ""
+            if self.has_runtime_cohort() and normalized_identities
+            else self._span_time_window(params)
+        )
         query = f"""
         SELECT
             toString(project_id) AS project_id,
@@ -5389,7 +5491,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         ) AS latest_physical_roots
         {self._trace_tags_join_sql()}
         WHERE latest_is_deleted = 0
-          AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+          {"" if self.has_runtime_cohort() and normalized_identities else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version_fragment}
         ORDER BY start_time DESC, root_span_id DESC
         LIMIT 1 BY project_id, trace_id
@@ -5454,6 +5556,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 f"unsafe legacy filtered trace count blocked: {error_code}"
             )
         fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -5565,6 +5668,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def build_eval_query(
         self,
         trace_ids: list[str],
+        *,
+        count_mode: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-2 eval-scores query for a page of trace IDs.
 
@@ -5628,39 +5733,27 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         # the comparison NULL-safe.
         # New per-status columns are appended after ``str_lists`` so the pivot's
         # positional column fallbacks (0..7) stay valid.
-        query = f"""
-        SELECT
-            trace_id,
-            toString(custom_eval_config_id) AS eval_config_id,
-            -- ifNotFinite(, NULL): avgIf over an all-NULL group returns NaN, which
-            -- json.dumps(allow_nan=False) rejects. NULL serializes as null.
-            ifNotFinite(avgIf(
-                output_float,
-                error = 0 AND ifNull(output_str, '') != 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ), NULL) AS avg_score,
-            ifNotFinite(avgIf(
-                CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END,
-                error = 0 AND ifNull(output_str, '') != 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ), NULL) AS pass_rate,
-            countIf(
-                error = 0 AND ifNull(output_str, '') != 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ) AS success_count,
-            countIf(
-                error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored'
-            ) AS error_count,
-            count() AS eval_count,
-            groupArrayIf(
-                output_str_list,
-                error = 0 AND ifNull(output_str, '') != 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ) AS str_lists,
-            countIf(status = 'skipped') AS skipped_count,
-            countIf(status = 'running') AS running_count,
-            countIf(status = 'pending') AS pending_count,
-            anyIf(skipped_reason, status = 'skipped') AS skipped_reason
-        -- Candidate-scoped latest replay: live/tombstone predicates belong
-        -- outside LIMIT 1 BY id. Applying them in the inner scan resurrects an
-        -- older score when its newest physical version is a deletion marker.
-        FROM (
+        count_projection = ""
+        count_inner_projection = ""
+        if count_mode:
+            # Observe's tile cells need exact attempts, rather than the
+            # averaged / percentage projection used by the other trace lists.
+            # Keep this internal: no request parameter selects this branch.
+            count_projection = """
+            , countIf(
+                if(isNull(output_bool), output_float >= 0.5, output_bool = 1) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS pass_count
+            , countIf(
+                if(isNull(output_bool), output_float < 0.5, output_bool = 0) AND error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS fail_count
+            , argMax(target_type, created_at) AS target_type
+            """
+            count_inner_projection = (
+                ",\n                id,\n                observation_span_id,"
+                "\n                created_at,\n                target_type"
+            )
+
+        collapsed = f"""(
             SELECT
                 trace_id,
                 custom_eval_config_id,
@@ -5671,14 +5764,59 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 error,
                 {status_projection},
                 {skipped_reason_projection},
-                {live_projection}
+                {live_projection}{count_inner_projection}
             FROM {eval_table}
             WHERE trace_id IN %(trace_ids)s
               AND custom_eval_config_id IN %(eval_config_ids)s
             ORDER BY {eval_version} DESC
             LIMIT 1 BY id
-        )
-        WHERE {live_predicate}
+        )"""
+        if count_mode:
+            # A tile counts each span once: its newest completed result, the
+            # row the trace-detail rollup shows for that span.
+            eval_source = latest_completed_eval_rows(
+                collapsed,
+                live_predicate,
+                "trace_id, custom_eval_config_id, observation_span_id",
+            )
+        else:
+            eval_source = f"""{collapsed}
+        WHERE {live_predicate}"""
+
+        query = f"""
+        SELECT
+            trace_id,
+            toString(custom_eval_config_id) AS eval_config_id,
+            -- ifNotFinite(, NULL): avgIf over an all-NULL group returns NaN, which
+            -- json.dumps(allow_nan=False) rejects. NULL serializes as null.
+            ifNotFinite(avgIf(
+                output_float,
+                error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ), NULL) AS avg_score,
+            ifNotFinite(avgIf(
+                CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END,
+                error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ), NULL) AS pass_rate,
+            countIf(
+                error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS success_count,
+            countIf(
+                error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored'
+            ) AS error_count,
+            count() AS eval_count,
+            groupArrayIf(
+                {count_mode_choice_array() if count_mode else "output_str_list"},
+                error = 0 AND ifNull(output_str, '') != 'ERROR' AND ifNull(status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS str_lists,
+            countIf(status = 'skipped') AS skipped_count,
+            countIf(status = 'running') AS running_count,
+            countIf(status = 'pending') AS pending_count,
+            anyIf(skipped_reason, status = 'skipped') AS skipped_reason
+            {count_projection}
+        -- Candidate-scoped latest replay: live/tombstone predicates belong
+        -- outside LIMIT 1 BY id. Applying them in the inner scan resurrects an
+        -- older score when its newest physical version is a deletion marker.
+        FROM {eval_source}
         GROUP BY trace_id, custom_eval_config_id
         """
         return query, params
@@ -5686,6 +5824,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def build_eval_replay_query(
         self,
         trace_ids: list[str],
+        *,
+        count_mode: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Pack exact page eval cells into at most one result row per trace.
 
@@ -5697,7 +5837,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         row count by the already-finite trace page.
         """
 
-        query, params = self.build_eval_query(trace_ids)
+        query, params = self.build_eval_query(trace_ids, count_mode=count_mode)
         if not query:
             return "", {}
         packed_query = f"""
@@ -5715,6 +5855,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 running_count,
                 pending_count,
                 skipped_reason
+                {", pass_count, fail_count, target_type" if count_mode else ""}
             )) AS eval_rows
         FROM (
             {query}
@@ -5726,6 +5867,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     @staticmethod
     def expand_eval_replay_rows(
         eval_rows: list[dict[str, Any]],
+        *,
+        count_mode: bool = False,
     ) -> list[dict[str, Any]]:
         """Expand packed eval replay rows into the established pivot shape."""
 
@@ -5741,7 +5884,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             "running_count",
             "pending_count",
             "skipped_reason",
-        )
+        ) + (("pass_count", "fail_count", "target_type") if count_mode else ())
         expanded: list[dict[str, Any]] = []
         for row in eval_rows:
             packed_cells = row.get("eval_rows")
@@ -5934,6 +6077,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def pivot_eval_results(
         eval_rows: list[tuple],
         eval_columns: list[str],
+        *,
+        count_mode: bool = False,
+        output_types: dict[str, str | None] | None = None,
+        declared_choices: dict[str, list[str]] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Pivot eval query results into a nested dict keyed by trace_id.
 
@@ -5945,6 +6092,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             A dict of ``{trace_id: {eval_config_id: score_dict}}``.
         """
         result: dict[str, dict[str, Any]] = {}
+        output_types = output_types or {}
+        declared_choices = declared_choices or {}
         col_idx = {name: i for i, name in enumerate(eval_columns)}
 
         def _get(row, key, idx, default=None):
@@ -5971,6 +6120,68 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # UI can render an error state (distinct from "no eval run").
             if success_count == 0 and error_count > 0:
                 result.setdefault(trace_id, {})[config_id] = {"error": True}
+                continue
+
+            if count_mode:
+                output_type = (
+                    (output_types.get(config_id) or "")
+                    .replace("/", "_")
+                    .replace(" ", "_")
+                    .upper()
+                )
+                if success_count == 0:
+                    marker = non_terminal_eval_marker(
+                        {
+                            "skipped_count": _get(row, "skipped_count", 8, 0) or 0,
+                            "running_count": _get(row, "running_count", 9, 0) or 0,
+                            "pending_count": _get(row, "pending_count", 10, 0) or 0,
+                            "skipped_reason": _get(row, "skipped_reason", 11, None),
+                        }
+                    )
+                    if marker is not None:
+                        result.setdefault(trace_id, {})[config_id] = marker
+                    continue
+
+                if output_type == "PASS_FAIL":
+                    result.setdefault(trace_id, {})[config_id] = {
+                        "pass": _get(row, "pass_count", 12, 0) or 0,
+                        "fail": _get(row, "fail_count", 13, 0) or 0,
+                    }
+                    continue
+
+                if output_type == "CHOICES":
+                    counts = {
+                        str(choice): 0
+                        for choice in declared_choices.get(config_id, [])
+                        if choice not in (None, "")
+                    }
+                    for sl in str_lists:
+                        if isinstance(sl, str) and sl.startswith("["):
+                            try:
+                                sl = _json.loads(sl)
+                            except _json.JSONDecodeError:
+                                sl = []
+                        if not isinstance(sl, list):
+                            continue
+                        for choice in {
+                            str(value) for value in sl if value not in (None, "")
+                        }:
+                            counts[choice] = counts.get(choice, 0) + 1
+                    result.setdefault(trace_id, {})[config_id] = counts
+                    continue
+
+                def _finite_count_value(value):
+                    return (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and math.isfinite(value)
+                    )
+
+                result.setdefault(trace_id, {})[config_id] = (
+                    round(avg_score * 100, 2)
+                    if _finite_count_value(avg_score)
+                    else None
+                )
                 continue
 
             # CHOICES eval: compute per-choice percentage across all
