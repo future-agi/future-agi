@@ -15,13 +15,18 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
     ).Migration
     (operation,) = migration.operations
     schema = f"queue_migration_{uuid.uuid4().hex}"
+    fallback = f"{schema}_fallback"
     state = ProjectState()
     with connection.cursor() as cursor:
         cursor.execute("SHOW search_path")
         original_path = cursor.fetchone()[0]
         cursor.execute(f'CREATE SCHEMA "{schema}"')
         try:
-            cursor.execute(f'SET search_path TO "{schema}"')
+            cursor.execute(f'CREATE SCHEMA "{fallback}"')
+            cursor.execute(
+                f'CREATE TABLE "{fallback}".tracer_custom_eval_config (id uuid PRIMARY KEY)'
+            )
+            cursor.execute(f'SET search_path TO "{schema}", "{fallback}"')
             cursor.execute(
                 "CREATE TABLE tracer_custom_eval_config (id uuid PRIMARY KEY)"
             )
@@ -44,6 +49,19 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
                 "SELECT indisvalid FROM pg_index WHERE indexrelid = 'annotationqueue_eval_idx'::regclass"
             )
             assert cursor.fetchone() == (True,)
+            cursor.execute(
+                "SELECT convalidated, confrelid = to_regclass(%s) "
+                "FROM pg_constraint WHERE conrelid = 'model_hub_annotationqueue'::regclass "
+                "AND conname = 'annotationqueue_eval_fk'",
+                [f"{schema}.tracer_custom_eval_config"],
+            )
+            assert cursor.fetchone() == (True, True)
+            # An old writer still sends only the original columns.
+            cursor.execute(
+                "INSERT INTO model_hub_annotationqueue (id) VALUES (10001) "
+                "RETURNING custom_eval_config_id"
+            )
+            assert cursor.fetchone() == (None,)
             evaluator = uuid.uuid4()
             cursor.execute(
                 "INSERT INTO tracer_custom_eval_config VALUES (%s)", [evaluator]
@@ -67,9 +85,10 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
             )
             assert cursor.fetchone() == (1,)
             cursor.execute("SELECT count(*) FROM model_hub_annotationqueue")
-            assert cursor.fetchone() == (10000,)
+            assert cursor.fetchone() == (10001,)
         finally:
             cursor.execute(
                 "SELECT set_config('search_path', %s, false)", [original_path]
             )
             cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+            cursor.execute(f'DROP SCHEMA IF EXISTS "{fallback}" CASCADE')
