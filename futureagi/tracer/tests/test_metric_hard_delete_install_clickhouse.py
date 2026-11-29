@@ -1,5 +1,6 @@
 """Hard-delete outbox recovery before, during and after Metrics installation."""
 
+import socket
 from contextlib import nullcontext
 from unittest.mock import patch
 from uuid import uuid4
@@ -180,64 +181,83 @@ def test_uncertain_store_is_a_counted_failure(
         assert request.attempt_count == 1  # Only the interrupted claim counted.
 
 
-@pytest.mark.parametrize("remote_shape", ["absent", "partial", "offline", "ledger"])
+@pytest.mark.parametrize(
+    "remote_shape",
+    ["absent", "missing", "same_server", "partial", "offline", "ledger"],
+)
 def test_all_configured_members_must_prove_absence(
     pre_metrics, observe_project, monkeypatch, remote_shape
 ):
     from tracer.services.derived_metrics import erasure_install
 
     request = hard_delete(observe_project, "project")
+    execute = pre_metrics.execute
+    [(local_server,)] = execute("SELECT toString(serverUUID())")
+    remote_server = local_server if remote_shape == "same_server" else str(uuid4())
     monkeypatch.setenv("CH_CLUSTER_NAME", "metric_test")
-    members = [(1, 1, "chi-local", 9000, 1), (2, 1, "chi-remote", 9000, 0)]
-    table_rows = [
-        ("clickhouse-service.clickhouse.svc.cluster.local", "local-server", "spans"),
-        ("chi-futureagi-clickhouse-cluster-cluster-0-1", "remote-server", "spans"),
-    ]
+    # Member names as the cluster lists them: they do not resolve from here.
+    members = [(1, 1, "replica-a", 9000, 1), (1, 2, "replica-b", 9000, 0)]
+    table_rows = [("replica-a", local_server, "spans")]
+    if remote_shape != "missing":
+        table_rows.append(("replica-b", remote_server, "spans"))
     if remote_shape == "partial":
-        table_rows.append(
-            (
-                "chi-futureagi-clickhouse-cluster-cluster-0-1",
-                "remote-server",
-                "derived_metrics",
-            )
-        )
+        table_rows.append(("replica-b", remote_server, "derived_metrics"))
     schema_rows = []
     if remote_shape == "ledger":
-        schema_rows.append(
-            (
-                "chi-futureagi-clickhouse-cluster-cluster-0-1",
-                "remote-server",
-                erasure_install.FILES[0],
-            )
-        )
+        schema_rows.append(("replica-b", remote_server, erasure_install.FILES[0]))
+    fan_out = []
 
-    def local(sql, params=None):
+    def cluster_store(sql, params=None):
         if "FROM system.clusters" in sql:
             assert params == {"cluster": "metric_test"}
             return members
         if "clusterAllReplicas" in sql:
+            fan_out.append(sql)
             if remote_shape == "offline":
                 raise ConnectionError
-            if "system.tables" in sql:
-                return table_rows
-            assert "schema_versions" in sql
-            return schema_rows
-        return pre_metrics.client.execute(sql, params)
+            return table_rows if "system.tables" in sql else schema_rows
+        return execute(sql, params)
 
-    monkeypatch.setattr(erasure_install, "_inventory", lambda store, database: ("local-server", False))
-    monkeypatch.setattr(
-        erasure_install,
-        "snapshot_store",
-        lambda **kwargs: pytest.fail("replica host must not be dialed"),
-        raising=False,
-    )
-    monkeypatch.setattr(pre_metrics, "execute", local)
+    resolved = []
+    getaddrinfo = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        if host in {"replica-a", "replica-b"}:
+            resolved.append(host)
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(pre_metrics, "execute", cluster_store)
     assert erasure.sweep() == int(remote_shape == "absent")
+    assert not resolved
+    assert fan_out and all("toString(serverUUID())" in sql for sql in fan_out)
+    assert not any("applied_by" in sql or "topology" in sql for sql in fan_out)
     request.refresh_from_db()
     if remote_shape == "absent":
+        assert len(fan_out) == 2
+        assert request.status == "done"
         assert request.receipts["live_metric_rows"]["replicas_checked"] == 2
     else:
         assert not request.receipts and request.status == "failed"
+
+
+def test_fan_out_query_runs_on_a_real_cluster(
+    pre_metrics, observe_project, monkeypatch
+):
+    clusters = pre_metrics.execute(
+        "SELECT cluster FROM system.clusters GROUP BY cluster "
+        "HAVING max(shard_num) = 1 AND count() = 1 AND max(is_local) = 1 "
+        "ORDER BY cluster LIMIT 1"
+    )
+    if not clusters:
+        pytest.skip("no one-node cluster that resolves to this server")
+    monkeypatch.setenv("CH_CLUSTER_NAME", clusters[0][0])
+    request = hard_delete(observe_project, "project")
+    assert erasure.sweep() == 1
+    request.refresh_from_db()
+    assert request.status == "done"
+    assert request.receipts["live_metric_rows"]["replicas_checked"] == 1
 
 
 def test_absence_proof_covers_both_purge_paths_without_native_delete(

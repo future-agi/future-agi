@@ -78,7 +78,9 @@ def has_control_markers(org, project, *, using, exclude=None):
         or MetricReadManifest.objects.using(using).filter(**manifest_filter).exists()
         or MetricGenerationPin.objects.using(using).filter(**pin_filter).exists()
         or MetricRefreshAttempt.objects.using(using).filter(**attempt_filter).exists()
-        or MetricAttemptLedgerChunk.objects.using(using).filter(**ledger_filter).exists()
+        or MetricAttemptLedgerChunk.objects.using(using)
+        .filter(**ledger_filter)
+        .exists()
         or MetricAttemptBatch.objects.using(using).filter(**batch_filter).exists()
         or MetricCompactionRange.objects.using(using).filter(**range_filter).exists()
         or jobs.exists()
@@ -133,54 +135,44 @@ def _replicas(store, cluster):
 
 
 def _replica_inventories(store, database, cluster, replicas):
-    """Read every replica through the local server's distributed connection."""
-    table_rows = store.execute(
-        "SELECT hostName(), serverUUID(), name "
+    """Inventory every replica server-side; replica host names may not resolve here."""
+    params = {"cluster": cluster, "db": database}
+    tables: dict[str, set[str]] = {}
+    for _host, server, name in store.execute(
+        "SELECT hostName(), toString(serverUUID()), name "
         "FROM clusterAllReplicas(%(cluster)s, system.tables) "
-        "WHERE database = %(database)s AND name IN %(names)s",
-        {
-            "cluster": cluster,
-            "database": database,
-            "names": (*NAMES, "spans"),
-        },
-    )
-    schema_rows = store.execute(
-        "SELECT hostName(), serverUUID(), filename "
-        "FROM clusterAllReplicas(%(cluster)s, schema_versions) "
+        "WHERE database = %(db)s AND name IN %(names)s",
+        {**params, "names": (*NAMES, "spans")},
+    ):
+        tables.setdefault(server, set()).add(name)
+    files: dict[str, set[str]] = {}
+    for _host, server, filename in store.execute(
+        "SELECT hostName(), toString(serverUUID()), filename "
+        "FROM clusterAllReplicas(%(cluster)s, %(db)s, 'schema_versions') "
         "WHERE filename IN %(files)s",
-        {"cluster": cluster, "files": FILES},
-    )
-    inventories = {}
-    for host, server, name in table_rows:
-        key = str(server)
-        inventory = inventories.setdefault(
-            key, {"host": str(host), "names": set(), "files": set()}
-        )
-        inventory["names"].add(name)
-    for host, server, filename in schema_rows:
-        key = str(server)
-        inventory = inventories.setdefault(
-            key, {"host": str(host), "names": set(), "files": set()}
-        )
-        inventory["files"].add(filename)
-
-    hosts = {inventory["host"] for inventory in inventories.values()}
-    if len(hosts) != len(replicas) or len(inventories) != len(replicas):
+        {**params, "files": FILES},
+    ):
+        files.setdefault(server, set()).add(filename)
+    # Each listed replica must answer as a distinct server. A silent replica,
+    # or one server listed twice, leaves the count short and proves nothing.
+    servers = tables.keys() | files.keys()
+    if len(servers) != len(replicas):
         raise MetricStateConflict("metric replica fan-out is incomplete")
-    states = []
-    for inventory in inventories.values():
-        names = inventory["names"] & set(NAMES)
-        if "spans" not in inventory["names"]:
+    states: dict[str, bool] = {}
+    for server in servers:
+        names = tables.get(server, set())
+        if "spans" not in names:
             raise MetricStateConflict("base catalog visibility is unproven")
-        if names == set(NAMES):
-            states.append(True)
-        elif names:
+        present = names & set(NAMES)
+        if present == set(NAMES):
+            states[server] = True
+        elif present:
             raise MetricStateConflict("metric catalog is incomplete")
-        elif inventory["files"]:
+        elif files.get(server):
             raise MetricStateConflict("metric schema history is present")
         else:
-            states.append(False)
-    return inventories, states
+            states[server] = False
+    return states
 
 
 def absence_proof(store, request):
@@ -202,12 +194,12 @@ def absence_proof(store, request):
     else:
         if sum(row[4] for row in replicas) != 1:
             raise MetricStateConflict("metric erasure target is not a cluster member")
-        inventories, states = _replica_inventories(store, database, cluster, replicas)
-        if local not in inventories:
+        states = _replica_inventories(store, database, cluster, replicas)
+        if local not in states:
             raise MetricStateConflict("local server is absent from replica fan-out")
-        if installed not in states or any(state != installed for state in states):
+        if any(state != installed for state in states.values()):
             raise MetricStateConflict("metric replica inventories disagree")
-        servers.update(inventories)
+        servers.update(states)
         if replicas != _replicas(store, cluster):
             raise MetricStateConflict("metric erasure topology changed")
     if installed:
