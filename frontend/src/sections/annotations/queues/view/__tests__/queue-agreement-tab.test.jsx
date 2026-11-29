@@ -450,7 +450,7 @@ describe("QueueAgreementTab — judge vs human section", () => {
     ).toBeInTheDocument();
   });
 
-  test("prompts to complete the queue when evaluator is linked but status is not completed", () => {
+  test("explains item eligibility without requiring queue completion", () => {
     mockAgreement();
 
     render(
@@ -462,7 +462,7 @@ describe("QueueAgreementTab — judge vs human section", () => {
 
     expect(
       screen.getByText(
-        "Mark the queue as completed to compare judge scores against human labels.",
+        "Only completed items with both judge scores and human labels can be compared. The queue can stay active.",
       ),
     ).toBeInTheDocument();
   });
@@ -479,7 +479,7 @@ describe("QueueAgreementTab — judge vs human section", () => {
 
     expect(
       screen.getByText(
-        "No comparable data yet: judge scores and human labels have no overlapping items to compare for this queue.",
+        "Only completed items with both judge scores and human labels can be compared. The queue can stay active.",
       ),
     ).toBeInTheDocument();
   });

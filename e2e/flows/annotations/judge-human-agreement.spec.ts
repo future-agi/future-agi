@@ -1,4 +1,5 @@
 import { test, expect } from "../../lib/fixtures";
+import type { TestActor } from "../../lib/provisioning";
 import { sendTrace } from "../../lib/otlp";
 import { E2E } from "../../lib/env";
 import { POLL } from "../../lib/state-probe";
@@ -27,8 +28,48 @@ type Agreement = {
   };
 };
 
+async function createJudge(
+  actor: TestActor,
+  projectId: string,
+  prefix: string,
+) {
+  // Eval-template/create-v2, custom-eval-config and eval-task serializers;
+  // echo judge recipe also exercised by EVAL-E2E-001. Only the LLM children map fi.span.kind.
+  await actor.api.post("/model-hub/custom_models/create/", {
+    model_provider: "openai",
+    model_name: MODEL,
+    input_token_cost: 0,
+    output_token_cost: 0,
+    config_json: { key: KEY, api_base: GATEWAY },
+  });
+  const template = await actor.api.post<Created>(
+    "/model-hub/eval-templates/create-v2/",
+    {
+      name: `${prefix}-template`,
+      eval_type: "llm",
+      model: MODEL,
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      instructions: `Reply with exactly this JSON: {"result": "Pass", "explanation": "${prefix} saw {{output}}"}`,
+    },
+  );
+  const evaluator = await actor.api.post<Created>(
+    "/tracer/custom-eval-config/",
+    {
+      project: projectId,
+      eval_template: template.result.id,
+      name: `${prefix}-judge`,
+      model: MODEL,
+      mapping: { output: "fi.span.kind" },
+      config: { mapping: { output: "fi.span.kind" } },
+      error_localizer: false,
+    },
+  );
+  return { evaluator, template };
+}
+
 test(
-  "ANNOT-E2E-005: a completed queue compares its selected judge with human labels",
+  "ANNOT-E2E-005: an ongoing queue compares its selected judge with human labels",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
@@ -40,14 +81,14 @@ test(
         "mint a project, two traces, a Pass/Fail label, a queue and a mock-backed evaluator through supported APIs",
         "select the evaluator in queue Settings, save and reload",
         "annotate the two spans through the browser with Pass and Fail",
-        "run the evaluator on the project and complete the queue through Settings",
+        "run the evaluator, complete the two annotated items through the queue API and leave a third item pending",
         "read exactly 50.0% agreement and two comparable item-label pairs",
       ],
       backendChecks: [
         "the exact minted project and source spans retain their organization and workspace identities",
         "the browser-selected evaluator persists on the exact queue in the detail API and Postgres after reload",
         "the two human Scores and completed evaluator results retain exact queue, span, label and verdict identities in Postgres and latest ClickHouse",
-        "the completed agreement API returns exactly one match in two comparisons while human-human fields remain unchanged",
+        "the ongoing queue agreement API returns exactly one match in two comparisons while human-human fields remain unchanged",
       ],
     }),
   },
@@ -101,38 +142,7 @@ test(
       ),
     ).toEqual([{ project_id: projectId }]);
 
-    // Eval-template/create-v2, custom-eval-config and eval-task serializers;
-    // echo judge recipe also exercised by EVAL-E2E-001. Only the LLM children map fi.span.kind.
-    await actor.api.post("/model-hub/custom_models/create/", {
-      model_provider: "openai",
-      model_name: MODEL,
-      input_token_cost: 0,
-      output_token_cost: 0,
-      config_json: { key: KEY, api_base: GATEWAY },
-    });
-    const template = await actor.api.post<Created>(
-      "/model-hub/eval-templates/create-v2/",
-      {
-        name: `${prefix}-template`,
-        eval_type: "llm",
-        model: MODEL,
-        output_type: "pass_fail",
-        pass_threshold: 0.5,
-        instructions: `Reply with exactly this JSON: {"result": "Pass", "explanation": "${prefix} saw {{output}}"}`,
-      },
-    );
-    const evaluator = await actor.api.post<Created>(
-      "/tracer/custom-eval-config/",
-      {
-        project: projectId,
-        eval_template: template.result.id,
-        name: `${prefix}-judge`,
-        model: MODEL,
-        mapping: { output: "fi.span.kind" },
-        config: { mapping: { output: "fi.span.kind" } },
-        error_localizer: false,
-      },
-    );
+    const { evaluator, template } = await createJudge(actor, projectId, prefix);
     const label = await actor.api.post<Created>(LABELS, {
       name: `${prefix}-label`,
       project: projectId,
@@ -182,6 +192,17 @@ test(
       }),
       contentType: "application/json",
     });
+    // Keep one unlabelled item pending: completing the last item would auto-complete the queue.
+    const pending = await actor.api.post<{ result: { added: number } }>(
+      `${QUEUES}${queue.id}/items/add-items/`,
+      {
+        project_id: projectId,
+        items: [
+          { source_type: "observation_span", source_id: seeds[0].spanIds[0] },
+        ],
+      },
+    );
+    expect(pending.result.added).toBe(1);
     // queue-detail-view.jsx routes and Settings' labelled MUI select/save controls.
     const queueUrl = `/dashboard/annotations/queues/${queue.id}`;
     await test.step("UI: select evaluator, save and reload Settings", async () => {
@@ -384,21 +405,27 @@ test(
         scores,
       });
 
-    await test.step("UI: complete the queue and read agreement", async () => {
-      await page.goto(queueUrl);
-      await page.getByRole("tab", { name: "Settings", exact: true }).click();
-      await page.getByLabel("Status", { exact: true }).click();
-      await page.getByRole("option", { name: /Completed/ }).click();
-      const completed = page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname === `${QUEUES}${queue.id}/update-status/` &&
-          r.request().method() === "POST",
-        { timeout: UI_READY },
+    for (const item of items) {
+      await actor.api.post(
+        `${QUEUES}${queue.id}/items/${item.id}/complete/`,
+        {},
       );
-      await page
-        .getByRole("button", { name: "Save Changes", exact: true })
-        .click();
-      expect((await completed).status()).toBe(200);
+    }
+    expect(
+      await probe.pg(
+        "SELECT status FROM model_hub_queueitem WHERE queue_id = $1 AND deleted = false ORDER BY status",
+        [queue.id],
+      ),
+    ).toEqual([
+      { status: "completed" },
+      { status: "completed" },
+      { status: "pending" },
+    ]);
+    expect(
+      (await actor.api.get<{ status: string }>(`${QUEUES}${queue.id}/`)).status,
+    ).toBe("active");
+    await test.step("UI: read agreement before the queue completes", async () => {
+      await page.goto(queueUrl);
       await page.getByRole("tab", { name: "Agreement", exact: true }).click();
       await expect(
         page.getByText(`Evaluator: ${prefix}-judge`, { exact: true }),
@@ -424,7 +451,10 @@ test(
     const final = await actor.api.get<{ result: Agreement }>(
       `${QUEUES}${queue.id}/agreement/`,
     );
-    expect(final.result.judge_vs_human).toEqual({
+    expect(final.result.judge_vs_human).toMatchObject({
+      n: 2,
+      kappa: 0,
+      accuracy: 0.5,
       evaluator_name: `${prefix}-judge`,
       overall_agreement: 0.5,
       total_comparisons: 2,
@@ -445,5 +475,126 @@ test(
       body: JSON.stringify({ before: human.result, after: final.result }),
       contentType: "application/json",
     });
+  },
+);
+
+test(
+  "ANNOT-E2E-006: a projectless queue links a workspace judge and collects spans from two projects",
+  {
+    tag: ["@flow"],
+    annotation: flowAnnotation({
+      id: "ANNOT-E2E-006",
+      area: "annotations",
+      userGoal:
+        "Review spans from multiple projects in one workspace queue linked to a judge",
+      steps: [
+        "ingest one trace in each of two workspace projects",
+        "create a queue without project metadata and link the first project's judge",
+        "add spans from both projects and open the queue's item grid and Settings",
+      ],
+      backendChecks: [
+        "the two sources have distinct projects in the actor's workspace",
+        "both queue items retain the correct project and span IDs",
+        "the queue has no project binding and retains its selected evaluator",
+      ],
+    }),
+  },
+  async ({ page, request, actor, probe }, testInfo) => {
+    test.setTimeout(240_000);
+    const prefix = `e2e-annot6-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const sources: { projectId: string; spanId: string }[] = [];
+    for (const suffix of ["first", "second"]) {
+      const projectName = `${prefix}-${suffix}`;
+      const trace = await sendTrace(request, {
+        collectorUrl: E2E.collectorUrl,
+        apiKey: actor.apiKey,
+        secretKey: actor.secretKey,
+        projectName,
+        rootName: `${projectName}-root`,
+        childName: `${projectName}-child`,
+        resourceAttributes: { project_type: "observe" },
+      });
+      const spanId = trace.spanIds[1];
+      const projects = await probe.pg<{ id: string }>(
+        "SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2 AND workspace_id = $3",
+        [projectName, actor.organizationId, actor.workspaceId],
+      );
+      expect(projects).toHaveLength(1);
+      const projectId = projects[0].id;
+      await expect
+        .poll(
+          () =>
+            probe.ch(
+              "SELECT project_id FROM spans FINAL WHERE id = {s:String} AND trace_id = {t:String}",
+              { s: spanId, t: trace.traceId },
+            ),
+          POLL.SPAN_VISIBLE,
+        )
+        .toEqual([{ project_id: projectId }]);
+      sources.push({ projectId, spanId });
+    }
+    expect(sources[0].projectId).not.toBe(sources[1].projectId);
+    const { evaluator } = await createJudge(
+      actor,
+      sources[0].projectId,
+      prefix,
+    );
+    const label = await actor.api.post<Created>(LABELS, {
+      name: `${prefix}-label`,
+      type: "categorical",
+      allow_notes: false,
+      settings: {
+        multi_choice: false,
+        options: [{ label: "Pass" }, { label: "Fail" }],
+        auto_annotate: false,
+        rule_prompt: "",
+        strategy: null,
+      },
+    });
+    const queue = await actor.api.post<{ id: string }>(QUEUES, {
+      name: `${prefix}-queue`,
+      label_ids: [label.result.id],
+      custom_eval_config: evaluator.result.id,
+    });
+    const path = `${QUEUES}${queue.id}/`;
+    await actor.api.post(`${path}update-status/`, { status: "active" });
+    for (const { projectId, spanId } of sources) {
+      const added = await actor.api.post<{
+        result: { added: number; errors: unknown[] };
+      }>(`${path}items/add-items/`, {
+        project_id: projectId,
+        items: [{ source_type: "observation_span", source_id: spanId }],
+      });
+      expect(added.result).toMatchObject({ added: 1, errors: [] });
+    }
+    expect(await actor.api.get(path)).toMatchObject({
+      project: null,
+      custom_eval_config: evaluator.result.id,
+    });
+    const rows = await probe.pg<{
+      id: string;
+      project_id: string;
+      observation_span_id: string;
+    }>(
+      "SELECT id, project_id, observation_span_id FROM model_hub_queueitem WHERE queue_id = $1 AND deleted = false",
+      [queue.id],
+    );
+    expect(rows).toHaveLength(2);
+    await page.goto(`/dashboard/annotations/queues/${queue.id}`);
+    for (const { projectId, spanId } of sources) {
+      const item = rows.find(
+        (row) =>
+          row.project_id === projectId && row.observation_span_id === spanId,
+      );
+      expect(item).toBeDefined();
+      await expect(
+        page.locator(`.ag-center-cols-container .ag-row[row-id="${item!.id}"]`),
+      ).toBeVisible({ timeout: UI_READY });
+    }
+    await page.getByRole("tab", { name: "Settings", exact: true }).click();
+    await expect(page.getByLabel("Evaluator (Judge)")).toHaveText(
+      `${prefix}-judge`,
+      { timeout: UI_READY },
+    );
   },
 );

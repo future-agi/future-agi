@@ -271,7 +271,7 @@ export default function QueueAgreementTab({
       )}
 
       {/* Judge vs Human Agreement */}
-      {judge_vs_human ? (
+      {judge_vs_human && (!queue || queue.custom_eval_config) ? (
         <Box>
           <Typography variant="subtitle2" sx={{ mb: 1 }}>
             Judge vs Human Agreement
@@ -286,25 +286,46 @@ export default function QueueAgreementTab({
             items={[
               {
                 label: "Overall Judge-Human Agreement",
-                value: formatPct(judge_vs_human.overall_agreement),
+                value: formatPct(
+                  judge_vs_human.accuracy ?? judge_vs_human.overall_agreement,
+                ),
               },
               {
                 label: "Comparable item-label pairs",
-                value: judge_vs_human.total_comparisons,
+                value: judge_vs_human.n ?? judge_vs_human.total_comparisons,
+              },
+              {
+                label: "Raw Cohen’s kappa",
+                value: judge_vs_human.kappa?.toFixed(3) ?? "Not defined",
               },
             ]}
           />
-          {judge_vs_human.overall_agreement == null && (
+          {Object.entries(judge_vs_human.excluded || {}).some(
+            ([, count]) => count > 0,
+          ) && (
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="subtitle2">Excluded comparisons</Typography>
+              {Object.entries(judge_vs_human.excluded)
+                .filter(([, count]) => count > 0)
+                .map(([reason, count]) => (
+                  <Typography key={reason} variant="body2">
+                    {reason.replaceAll("_", " ")}: {count}
+                  </Typography>
+                ))}
+            </Box>
+          )}
+          {(judge_vs_human.accuracy ?? judge_vs_human.overall_agreement) ==
+            null && (
             <Typography variant="body2" color="text.secondary">
               Not enough overlapping items with both judge scores and human
               labels to calculate agreement
             </Typography>
           )}
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Exact matches against a strict majority of human labels. Numeric
-            labels must use a 0–1 scale; categorical labels must use the
-            evaluator’s choices (Pass/Fail for a pass/fail evaluator). Other
-            scales and vocabularies are not comparable. Numeric values are
+            Exact matches against a strict majority of human labels on completed
+            items. Numeric labels must use a 0–1 scale; categorical labels must
+            use the evaluator’s choices (Pass/Fail for a pass/fail evaluator).
+            Other scales and vocabularies are not comparable. Numeric values are
             rounded to two decimal places.
           </Typography>
 
@@ -360,17 +381,10 @@ export default function QueueAgreementTab({
             Judge vs Human Agreement
           </Typography>
           {queue && queue.custom_eval_config ? (
-            queue.status !== "completed" ? (
-              <Typography variant="body2" color="text.secondary">
-                Mark the queue as completed to compare judge scores against
-                human labels.
-              </Typography>
-            ) : (
-              <Typography variant="body2" color="text.secondary">
-                No comparable data yet: judge scores and human labels have no
-                overlapping items to compare for this queue.
-              </Typography>
-            )
+            <Typography variant="body2" color="text.secondary">
+              Only completed items with both judge scores and human labels can
+              be compared. The queue can stay active.
+            </Typography>
           ) : (
             <Typography variant="body2" color="text.secondary">
               Link an evaluator to this queue to compare judge scores against

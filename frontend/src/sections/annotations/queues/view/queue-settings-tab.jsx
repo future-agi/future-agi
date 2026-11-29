@@ -122,9 +122,7 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
   const hasInitializedRef = useRef(false);
 
-  const { data: evalConfigs = [] } = useCustomEvalConfigList({
-    projectId: queue?.project,
-  });
+  const { data: evalConfigs = [] } = useCustomEvalConfigList();
 
   useEffect(() => {
     if (queue && !hasInitializedRef.current) {
@@ -152,6 +150,12 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
       });
     }
   }, [queue, reset]);
+
+  // A previously linked evaluator may have been deleted or moved. Keep the
+  // server link authoritative after a refetch without resetting other edits.
+  useEffect(() => {
+    setValue("custom_eval_config", queue?.custom_eval_config || "");
+  }, [queue?.custom_eval_config, setValue]);
 
   const onSubmit = (formData) => {
     const queuePayload = {
@@ -295,12 +299,7 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
                     size="small"
                     label="Evaluator (Judge)"
                     fullWidth
-                    disabled={!queue?.project}
-                    helperText={
-                      queue?.project
-                        ? "Compare this project's evaluator with matching human labels"
-                        : "Evaluator comparison requires a project queue"
-                    }
+                    helperText="Compare a workspace evaluator with matching human labels"
                     FormHelperTextProps={{ sx: { ml: 0 } }}
                     sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
                     SelectProps={{

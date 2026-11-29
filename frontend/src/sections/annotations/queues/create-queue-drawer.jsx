@@ -151,10 +151,7 @@ export default function CreateQueueDrawer({
       (QUEUE_STATUS_TRANSITIONS[currentStatus] || []).includes(opt.value),
   );
 
-  const evaluatorProjectId = projectId || editQueue?.project;
-  const { data: evalConfigs = [] } = useCustomEvalConfigList({
-    projectId: evaluatorProjectId,
-  });
+  const { data: evalConfigs = [] } = useCustomEvalConfigList({ enabled: open });
 
   const { control, handleSubmit, reset, setValue, watch, trigger } = useForm({
     defaultValues: DEFAULT_VALUES,
@@ -237,7 +234,7 @@ export default function CreateQueueDrawer({
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
       ),
       custom_eval_config: formData.custom_eval_config || null,
-      ...(evaluatorProjectId ? { project_id: evaluatorProjectId } : {}),
+      ...(!isEdit && projectId ? { project_id: projectId } : {}),
     };
 
     if (isEdit) {
@@ -414,12 +411,7 @@ export default function CreateQueueDrawer({
                       size="small"
                       label="Evaluator (Judge)"
                       fullWidth
-                      disabled={!evaluatorProjectId}
-                      helperText={
-                        evaluatorProjectId
-                          ? "Compare this project's evaluator with matching human labels"
-                          : "Evaluator comparison requires a project queue"
-                      }
+                      helperText="Compare a workspace evaluator with matching human labels"
                       FormHelperTextProps={{ sx: { ml: 0 } }}
                       sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
                       SelectProps={{

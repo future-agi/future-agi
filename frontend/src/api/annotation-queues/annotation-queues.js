@@ -5,6 +5,7 @@ import {
   useQueryClient,
   keepPreviousData,
 } from "@tanstack/react-query";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -2005,16 +2006,14 @@ export const useRemoveLabelFromQueue = () => {
 // Custom Eval Config list — used by QueueSettingsTab to link an evaluator
 // ---------------------------------------------------------------------------
 
-export const useCustomEvalConfigList = ({ projectId, ...options } = {}) => {
+export const useCustomEvalConfigList = ({ enabled = true } = {}) => {
+  const { currentWorkspaceId } = useWorkspace();
   return useQuery({
-    queryKey: ["custom-eval-configs", projectId],
-    enabled: Boolean(projectId),
-    queryFn: () =>
-      axios.get(endpoints.project.getEvalTaskConfig(), {
-        params: projectId ? { project_id: projectId } : undefined,
-      }),
+    // Configs are scoped by the authenticated workspace on the API.
+    queryKey: ["custom-eval-configs", currentWorkspaceId],
+    enabled: enabled && Boolean(currentWorkspaceId),
+    queryFn: () => axios.get(endpoints.project.getEvalTaskConfig()),
     select: (d) => d.data?.result ?? d.data?.results ?? d.data ?? [],
     staleTime: 1000 * 60 * 5,
-    ...options,
   });
 };
