@@ -2100,7 +2100,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["MODEL_SERVING_MAX_MODEL_BYTES"]
     default = "`2147483648` (2 GiB)"
     setups = ["S", "D", "H"]
-    text = "Read by the model server. The largest Hugging Face model, counted as the bytes of the files a load downloads (module configs and one weight format; ONNX, OpenVINO, TensorFlow, Flax and Rust files are not downloaded and do not count), that a request (for example a vector-DB column's embedding model) may name. Larger models, and models whose size the Hub does not report, are refused with a message giving the size and the limit. Raise it to allow bigger models; the deployment's own default models are not affected. Ignored when `HF_HUB_OFFLINE` is set, because then only cached models load."
+    text = "Read by the model server. The largest Hugging Face model, counted as the bytes of the files a load downloads: every file in the module directories its modules.json names, and the root files the torch backend reads (root ONNX, TensorFlow, Flax and Rust weights, and directories no module names, are not downloaded and do not count), that a request (for example a vector-DB column's embedding model) may name. Larger models, and models whose size the Hub does not report, are refused with a message giving the size and the limit. Raise it to allow bigger models; the deployment's own default models are not affected. Ignored when `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE` is set, because then only cached models load."
 
     [[part.section.row]]
     keys = ["MODEL_SERVING_MAX_REQUEST_MODELS"]

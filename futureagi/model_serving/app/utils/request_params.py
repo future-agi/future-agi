@@ -47,35 +47,57 @@ def check_request_params(model_name: str, params: Mapping[str, Any]) -> None:
         )
 
 
-# With the default torch backend, SentenceTransformer downloads its module
-# configs and one weight format (safetensors when the repo has it). Files for
-# other runtimes are never fetched, so they do not count toward the limit.
-_OTHER_RUNTIME_DIRS = ("onnx", "openvino")
+# SentenceTransformer downloads each module directory named in modules.json
+# whole, and from the repository root only what the torch backend reads:
+# configs, tokenizer files and one weight format (safetensors when present).
+# Root files for other runtimes, and directories no module names, are never
+# fetched, so only they are left out of the count.
 _OTHER_RUNTIME_SUFFIXES = (".onnx", ".h5", ".msgpack", ".ot", ".tflite", ".mlmodel")
+MAX_MODULES_JSON_BYTES = 1024 * 1024
 
 
-def loaded_file_sizes(files) -> list[int | None]:
+def module_dirs(modules_json: str) -> frozenset[str]:
+    """The module directories a repository's modules.json names (root excluded)."""
+    try:
+        entries = json.loads(modules_json)
+    except ValueError as e:
+        raise RequestParamsError("Cannot determine Hub model size") from e
+    if not isinstance(entries, list):
+        raise RequestParamsError("Cannot determine Hub model size")
+    dirs = set()
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, str):
+            raise RequestParamsError("Cannot determine Hub model size")
+        path = path.strip("/")
+        if path:
+            dirs.add(path)
+    return frozenset(dirs)
+
+
+def loaded_file_sizes(files, modules: frozenset[str] = frozenset()) -> list[int | None]:
     """Sizes of the repository files a torch-backend load can download.
 
-    ``files`` is an iterable of ``(path, size)``. Anything not known to be
-    skipped is counted.
+    ``files`` is an iterable of ``(path, size)``; ``modules`` the module
+    directories from modules.json. Every file inside a module directory counts.
     """
     files = list(files)
     names = {name for name, _ in files}
     sizes = []
     for name, size in files:
         folder, _, base = name.rpartition("/")
-        prefix = f"{folder}/" if folder else ""
-        if set(folder.split("/")) & set(_OTHER_RUNTIME_DIRS):
+        if folder:
+            if any(folder == d or folder.startswith(f"{d}/") for d in modules):
+                sizes.append(size)
             continue
         if base.endswith(_OTHER_RUNTIME_SUFFIXES):
             continue
-        if base == "pytorch_model.bin" and f"{prefix}model.safetensors" in names:
+        if base == "pytorch_model.bin" and "model.safetensors" in names:
             continue
         if (
             base.startswith("pytorch_model-")
             and base.endswith(".bin")
-            and f"{prefix}model.safetensors.index.json" in names
+            and "model.safetensors.index.json" in names
         ):
             continue
         sizes.append(size)

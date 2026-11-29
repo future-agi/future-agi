@@ -156,7 +156,9 @@ def test_unknown_model_size_is_refused(sizes):
 
 
 @pytest.fixture
-def hub_wrapper():
+def hub_wrapper(tmp_path, monkeypatch):
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
     api = Mock()
     load = Mock()
 
@@ -164,17 +166,20 @@ def hub_wrapper():
         def __init__(self, *args, **kwargs):
             load(*args, **kwargs)
 
+    download = Mock(return_value=str(tmp_path / "modules.json"))
+    (tmp_path / "modules.json").write_text(DEFAULT_MODULES_JSON)
     deps = {
         "sentence_transformers": SimpleNamespace(SentenceTransformer=Loader),
         "openai": Mock(),
         "structlog": Mock(),
-        "huggingface_hub": SimpleNamespace(HfApi=lambda: api),
+        "huggingface_hub": SimpleNamespace(HfApi=lambda: api, hf_hub_download=download),
         "huggingface_hub.utils": SimpleNamespace(RepositoryNotFoundError=LookupError),
     }
     with patch.dict(sys.modules, deps):
         wrapper = runpy.run_module("app.servable_models.external_models")[
             "HuggingFaceEmbeddingModel"
         ]
+        wrapper.download = download
         yield wrapper, api.model_info, load
 
 
@@ -235,6 +240,16 @@ def test_offline_hub_loads_from_the_local_cache_without_a_lookup(
     assert load.call_args.kwargs.get("revision") is None
 
 
+# modules.json of sentence-transformers/all-mpnet-base-v2.
+DEFAULT_MODULES_JSON = (
+    '[{"idx": 0, "name": "0", "path": "", '
+    '"type": "sentence_transformers.models.Transformer"}, '
+    '{"idx": 1, "name": "1", "path": "1_Pooling", '
+    '"type": "sentence_transformers.models.Pooling"}, '
+    '{"idx": 2, "name": "2", "path": "2_Normalize", '
+    '"type": "sentence_transformers.models.Normalize"}]'
+)
+
 # The file listing of sentence-transformers/all-mpnet-base-v2, the product's
 # default vector-DB embedding model (Hub API, files_metadata).
 DEFAULT_EMBEDDING_MODEL_FILES = [
@@ -273,7 +288,10 @@ def test_the_default_embedding_model_fits_the_default_limit():
     whole_repo = sum(size for _, size in DEFAULT_EMBEDDING_MODEL_FILES)
     assert whole_repo > request_params.MAX_MODEL_BYTES
     request_params.check_model_size(
-        request_params.loaded_file_sizes(DEFAULT_EMBEDDING_MODEL_FILES)
+        request_params.loaded_file_sizes(
+            DEFAULT_EMBEDDING_MODEL_FILES,
+            request_params.module_dirs(DEFAULT_MODULES_JSON),
+        )
     )
 
 
@@ -290,8 +308,43 @@ def test_only_files_a_torch_load_fetches_are_counted():
         ("openvino/openvino_model.bin", 1000),
         ("2_Dense/model.safetensors", 7),
         ("2_Dense/pytorch_model.bin", 70),
+        ("2_Dense/extra/blob.onnx", 700),
     ]
-    assert sorted(request_params.loaded_file_sizes(files)) == [1, 7, 10]
+    # A module directory downloads whole; a directory no module names is not fetched.
+    assert sorted(request_params.loaded_file_sizes(files, frozenset({"2_Dense"}))) == [
+        1,
+        7,
+        10,
+        70,
+        700,
+    ]
+
+
+def test_a_module_directory_counts_every_file_it_holds():
+    files = [("modules.json", 1), ("model.safetensors", 4), ("2_Dense/big.bin", 11)]
+    with pytest.raises(RequestParamsError, match="exceeds"):
+        request_params.check_model_size(
+            request_params.loaded_file_sizes(files, frozenset({"2_Dense"})), 10
+        )
+    # The same file outside any module directory is never downloaded.
+    request_params.check_model_size(request_params.loaded_file_sizes(files), 10)
+
+
+@pytest.mark.parametrize(
+    ("text", "dirs"),
+    [
+        ('[{"idx": 0, "path": ""}, {"idx": 1, "path": "1_Pooling/"}]', {"1_Pooling"}),
+        ("[]", set()),
+    ],
+)
+def test_module_dirs_come_from_modules_json(text, dirs):
+    assert request_params.module_dirs(text) == dirs
+
+
+@pytest.mark.parametrize("text", ["not json", "{}", '[{"idx": 0}]', "[1]"])
+def test_unreadable_modules_json_is_refused(text):
+    with pytest.raises(RequestParamsError, match="determine"):
+        request_params.module_dirs(text)
 
 
 def test_torch_weights_count_when_there_is_no_safetensors_file():
@@ -322,6 +375,9 @@ def test_hub_wrapper_counts_only_loaded_files(hub_wrapper):
         ],
     )
     wrapper("all-mpnet-base-v2")
+    wrapper.download.assert_called_once_with(
+        "sentence-transformers/all-mpnet-base-v2", "modules.json", revision="abc"
+    )
     load.assert_called_once_with(
         "sentence-transformers/all-mpnet-base-v2",
         revision="abc",
@@ -341,3 +397,29 @@ def test_a_model_refusal_keeps_its_reason_in_the_422_answer():
         == "Validation error"
     )
     assert request_params.validation_error_detail(ValueError("x")) == "Validation error"
+
+
+def test_transformers_offline_alone_loads_from_the_local_cache(
+    hub_wrapper, monkeypatch
+):
+    wrapper, lookup, load = hub_wrapper
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    wrapper(model="owner/name")
+    lookup.assert_not_called()
+    assert load.call_args.kwargs.get("revision") is None
+
+
+def test_an_oversized_module_directory_refuses_before_loading(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=[
+            SimpleNamespace(rfilename="modules.json", size=300),
+            SimpleNamespace(rfilename="model.safetensors", size=10),
+            SimpleNamespace(rfilename="1_Pooling/huge.bin", size=10**15),
+        ],
+    )
+    with pytest.raises(RequestParamsError, match="exceeds"):
+        wrapper("org/model")
+    load.assert_not_called()
