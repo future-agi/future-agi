@@ -5,6 +5,7 @@ import asyncio
 import socket
 
 import httpcore
+import httpx
 import pytest
 
 from tfc.utils import ssrf_guard
@@ -271,3 +272,36 @@ def test_environment_proxies_are_ignored(monkeypatch, dns, connects):
     with pinned_client() as client, pytest.raises(Connected):
         client.get("https://service.example.com/")
     assert connects == [(PUBLIC_IP, 443)]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://[fe80::1%25eth0]/", "http://[fe80::abcd%251]:8080/mcp"],
+)
+def test_ipv6_scoped_link_local_literals_are_refused(dns, url):
+    with pytest.raises(SsrfBlocked):
+        check_outbound_url(url)
+    with pytest.raises(SsrfBlocked):
+        check_outbound_url(url, allow_private=True)
+
+
+# These use the real resolver: the C library reads numeric host forms itself,
+# without any lookup, and they all mean 127.0.0.1.
+@pytest.mark.parametrize(
+    "host",
+    ["2130706433", "0177.0.0.1", "0x7f.0.0.1", "0x7f000001", "127.1", "017700000001"],
+)
+@pytest.mark.parametrize("allow_private", [False, True])
+def test_decimal_octal_and_hex_ipv4_forms_are_refused(host, allow_private):
+    with pytest.raises(SsrfBlocked):
+        check_outbound_url(f"http://{host}/", allow_private=allow_private)
+
+
+@pytest.mark.parametrize("host", ["0177.0.0.1", "2130706433", "0x7f000001"])
+def test_numeric_forms_are_refused_at_connect_too(connects, host):
+    # httpx itself rejects some dotted forms as invalid URLs; either way no
+    # connection is made.
+    with pinned_client(allow_private=True) as client:
+        with pytest.raises((SsrfBlocked, httpx.InvalidURL)):
+            client.get(f"http://{host}/")
+    assert connects == []
