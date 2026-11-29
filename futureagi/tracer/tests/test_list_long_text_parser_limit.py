@@ -298,6 +298,40 @@ def test_session_candidate_size_guard_catches_the_second_copy(monkeypatch):
     assert not _fits(rendered)
 
 
+def test_session_candidate_keeps_the_value_witness_when_each_leaf_fits():
+    """Control: the budget is per witness, not the sum of every filter's values.
+
+    Two filters each fit a second inline copy; together they would not. Only
+    the chosen witness's value is inlined twice, so the statement still fits
+    and must keep that value witness rather than falling back to key presence
+    (dev reverted a combined-sum fallback that moved such requests).
+    """
+
+    first = _text(60 * 1024)
+    second = _text(60 * 1024, _SECOND_UNIT)
+    other = {
+        "column_id": "other_text",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [second],
+            "attribute_value_types": ["string"],
+        },
+    }
+    builder = SessionListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[_time_filter(), _attribute_filter("in", [first], typed=True), other],
+        page_number=0,
+        page_size=25,
+        bounded_internal_scan=True,
+    )
+    rendered = _session_candidate(builder)
+    assert _fits(rendered)
+    copies = sorted((_copies(rendered, first), _copies(rendered, second)))
+    assert copies == [1, 2]
+
+
 def _span_discovery(builder) -> str:
     sql, params = builder.build_filter_population_time_discovery_query(
         slice_start=END - timedelta(days=1), slice_end=END
