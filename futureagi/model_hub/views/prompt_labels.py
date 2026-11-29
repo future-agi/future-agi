@@ -142,6 +142,10 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         except (PromptLabel.DoesNotExist, PromptVersion.DoesNotExist):
             return self.gm.bad_request("Invalid label or version")
 
+        if version.original_template_id is None:
+            return self.gm.bad_request(
+                "You don't have permission to modify this template"
+            )
         org = getattr(request, "organization", None) or request.user.organization
         # The template is resolved the way assign-label-by-id resolves it: through the
         # workspace-scoped manager, in the caller's organization. Both paths then accept
