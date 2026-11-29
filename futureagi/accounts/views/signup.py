@@ -38,6 +38,7 @@ from accounts.serializers.contracts import (
     AcceptInvitationRequestSerializer,
     AccountsBulkUserMutationItemSerializer,
     AccountsDirectMessageResponseSerializer,
+    AccountsErrorResponseSerializer,
     AccountsMessageResponseSerializer,
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
@@ -87,6 +88,11 @@ except ImportError:
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
+
+_THROTTLED_ERROR_RESPONSES = {
+    **ACCOUNTS_ERROR_RESPONSES,
+    503: AccountsErrorResponseSerializer,
+}
 
 
 def oss_reset_unavailable_message() -> str:
@@ -193,12 +199,12 @@ def _login_payload(user):
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
 )
 @api_view(["POST"])
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
-    responses={200: SignupResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+    responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
     document=False,
 )
 def user_signup(request):
@@ -461,12 +467,24 @@ def activate_account(request, uidb64, token):
         )
 
 
+def _signs_in_with_sso(user) -> bool:
+    """Whether any organization the user is a live member of has an enabled IdP."""
+    from accounts.models.organization_membership import OrganizationMembership
+
+    organization_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    ).values_list("organization_id", flat=True)
+    return SAMLMetadataModel.no_workspace_objects.filter(
+        deleted=False, is_enabled=True, organization_id__in=organization_ids
+    ).exists()
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
 )
 @api_view(["POST"])
@@ -474,7 +492,7 @@ def activate_account(request, uidb64, token):
     request_serializer=PasswordResetInitiateRequestSerializer,
     responses={
         200: PasswordResetInitiateResponseSerializer,
-        **ACCOUNTS_ERROR_RESPONSES,
+        **_THROTTLED_ERROR_RESPONSES,
     },
     document=False,
     reject_unknown_fields=True,
@@ -489,12 +507,12 @@ def initiate_password_reset(request):
             # Use select_related to avoid N+1 query when accessing user.organization
             user = User.objects.select_related("organization").get(email=email)
             if user:
-                if SAMLMetadataModel.objects.filter(
-                    organization=user.organization, deleted=False
-                ).exists():
-                    return _gm.bad_request(
-                        "Single sign-on (SSO) is enabled for your organization. Please log in using your organization's SSO provider."
-                    )
+                # A deactivated account, or one that signs in through SSO (an
+                # enabled IdP in any organization it is a live member of), has
+                # no password to reset here. It gets the same response as any
+                # other address, and no email is sent.
+                if not user.is_active or _signs_in_with_sso(user):
+                    raise User.DoesNotExist
 
                 properties = get_mixpanel_properties(user=user)
                 track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
@@ -649,8 +667,8 @@ def reset_password_confirm(request, uidb64, token):
                 "New password cannot be the same as the old password."
             )
 
+        # Setting a password never reactivates an account an admin deactivated.
         user.password = make_password(new_password)
-        user.is_active = True
         user.save()
 
         # invalidate all auth tokens for the user
