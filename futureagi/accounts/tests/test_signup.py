@@ -2347,6 +2347,23 @@ class TestDisposableEmailDomains:
         assert not is_disposable_email_domain("futureagi.com")
         assert not is_disposable_email_domain("mail.futureagi.com")
 
+    def test_a_never_disposable_provider_wins_over_the_refreshed_list(self):
+        """A weekly refresh that lists a real provider must not start
+        rejecting its users; the exemption covers its subdomains too."""
+        from accounts import utils
+
+        with patch.object(
+            utils,
+            "DISPOSABLE_EMAIL_DOMAINS",
+            utils.DISPOSABLE_EMAIL_DOMAINS
+            | {"agent.qq.com", "throwaway.agent.qq.com"},
+        ):
+            assert not utils.is_disposable_email_domain("agent.qq.com")
+            assert not utils.is_disposable_email_domain("team.agent.qq.com")
+            # A more specific listed subdomain is still caught first.
+            assert utils.is_disposable_email_domain("throwaway.agent.qq.com")
+            assert utils.is_disposable_email_domain("mailinator.com")
+
     def test_the_bare_tld_is_never_matched(self):
         """The walk stops before the last label, so a stray `.com` in the
         blocklist could not take out every commercial domain."""
