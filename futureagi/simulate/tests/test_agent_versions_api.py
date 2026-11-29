@@ -1062,8 +1062,9 @@ class TestUploadVersion:
     ],
 )
 def test_change_without_runtime_refuses_an_unproven_parent(
-    auth_client, agent, snapshot_label, change
+    auth_client, agent, snapshot_label, change, settings
 ):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
     agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
     agent.provider = "vapi"
     agent.assistant_id = "dispatch"
@@ -1159,8 +1160,9 @@ def livekit_agent(organization, workspace):
 
 class TestConfiguredAgentWithoutSideRow:
     def test_a_new_livekit_destination_needs_fresh_credentials(
-        self, auth_client, livekit_agent
+        self, auth_client, livekit_agent, settings
     ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
         response = _change(
             auth_client, livekit_agent, kind="manual", settings={"agent_name": "new"}
         )

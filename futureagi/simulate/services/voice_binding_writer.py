@@ -13,7 +13,11 @@ from django.db.models.functions import Coalesce
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
-from simulate.services.agent_definition import CredentialsNeedReentry, is_masked
+from simulate.services.agent_definition import (
+    SERVER_URL_CHANGE_NEEDS_SECRETS,
+    CredentialsNeedReentry,
+    is_masked,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     CURRENT,
@@ -33,8 +37,25 @@ from simulate.services.voice_binding import (
 from tfc.routers import primary_required
 
 
-def refuse(reason):
-    raise CredentialsNeedReentry(reason.value)
+MESSAGES = {
+    Reason.SOURCE: "The selected agent version was not found.",
+    Reason.OWNER: "These credentials belong to another version. Enter them again.",
+    Reason.AMBIGUOUS: "Enter the provider, assistant ID and API key again.",
+    Reason.KEY: "Enter the provider API key.",
+    Reason.TARGET: "Enter the assistant ID.",
+    Reason.UNREADABLE: "The saved API key can't be read. Enter it again.",
+    Reason.MASK: "The saved API key doesn't match. Enter it again.",
+    Reason.MOVED: "Enter the API key again to change the provider or assistant.",
+}
+
+
+def refuse(reason, message=None):
+    raise CredentialsNeedReentry(message or MESSAGES[reason])
+
+
+def reentry_enforced():
+    """Off by default: unstamped history keeps today's Save behaviour."""
+    return bool(getattr(settings, "VOICE_CREDENTIAL_REENTRY_ENFORCED", False))
 
 
 def writer_source(agent, selection=CURRENT, *, workspace=None, lock_siblings=False):
@@ -64,10 +85,10 @@ def definitions_for_edit():
     ).select_for_update(of=("self",))
 
 
-def _destination_change(source, *, copying, fresh):
+def _destination_change(source, *, copying, fresh, message=None):
     """Plan a distinct write target; do not save anything until validation finishes."""
     if not fresh:
-        refuse(Reason.MOVED)
+        refuse(Reason.MOVED, message)
     if copying or source.version is None:
         return None  # The caller is already creating a new version.
     if (
@@ -156,6 +177,50 @@ class WritePlan:
         return version
 
 
+def _is_source(agent):
+    from tracer.services.observability_switch import agent_is_source
+
+    return agent_is_source(agent)
+
+
+def _unbound_plan(plan, source, data, authored, *, key, label, copy):
+    """Today's write for a provider with no voice binding: an unstamped row, which
+    no voice reader accepts, so it never authorizes a voice destination."""
+    if not (data.provider_was_provided or authored):
+        return plan
+    row = source.row
+    owned = row and source.version and row.agent_version_id == source.version.pk
+    base = row if owned and (not copy or (key and is_masked(key))) else None
+    if base is not None and base.provider_type != "vapi":
+        base = None  # A provider change starts from an empty row, as before.
+    if _fresh(key):
+        raw_key = key
+    elif key and not is_masked(key):
+        refuse(Reason.UNREADABLE)
+    else:
+        raw_key = base.api_key if base else ""
+    typed = _value(data.assistant_id)
+    plan.row_values = {
+        "provider_type": "vapi",
+        "api_key": raw_key,
+        "api_secret": "",
+        "assistant_id": typed or (base.assistant_id if base else ""),
+        "agent_name": "",
+        "server_url": "",
+        "config_json": {},
+        "max_concurrency": data.livekit_max_concurrency
+        or (base.max_concurrency if base else None)
+        or settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
+    }
+    plan.reuse = base if not copy else None
+    plan.stamp = False
+    if data.provider_was_provided or "assistant_id" in authored:
+        kept = source.assistant if logical(label) == source.provider else ""
+        plan.assistant = typed if "assistant_id" in authored else kept
+        plan.identity_fields.update(provider=label, assistant_id=plan.assistant)
+    return plan
+
+
 def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False):
     """Never turn a mask, a mutable label or an omitted field into provenance."""
     row = source.row
@@ -207,6 +272,11 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     new_target = agent_name or _value(data.assistant_id)
     explicit_pair = fresh and bool(new_target)
     moved_provider = provider != old_provider
+    bound_move = moved_provider and proven and has_secrets
+    if provider not in STORAGE and not bound_move and not reentry_enforced():
+        return _unbound_plan(
+            plan, source, data, authored, key=key, label=provider_label, copy=copying
+        )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
         # they do not have a version-owned binding to authenticate. A new agent
@@ -241,7 +311,18 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         and not explicit_pair
     ):
         refuse(Reason.AMBIGUOUS)
-    if not proven and has_secrets:
+    # Until re-entry is enforced, a same-destination edit or copy of unstamped
+    # history keeps today's behaviour; it is written unstamped, never as a binding.
+    legacy_compat = bool(
+        not proven
+        and has_secrets
+        and source.version is not None
+        and not reentry_enforced()
+        and not (explicit_pair and data.provider_was_provided)
+        and not moved_provider
+        and not (new_target and source.assistant and source.assistant != new_target)
+    )
+    if not proven and has_secrets and not legacy_compat:
         # A definition-only key has no provider/version stamp. The only repair is
         # an expressly supplied destination and pair, not another copy of that key.
         if not explicit_pair or not data.provider_was_provided:
@@ -272,8 +353,12 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             or (lk and server != old_server)
             or (target and target != old_target)
         ):
+            server_moved = lk and not moved_provider and server != old_server
             plan.successor = _destination_change(
-                source, copying=copying, fresh=explicit_pair and target == new_target
+                source,
+                copying=copying,
+                fresh=explicit_pair and target == new_target,
+                message=SERVER_URL_CHANGE_NEEDS_SECRETS if server_moved else None,
             )
         inherit = not moved_provider
     else:
@@ -283,13 +368,22 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     if moved_provider and "assistant_id" not in authored:
         assistant = ""
     base = row if inherit else None
+    if legacy_compat:
+        # Today's behaviour: an edit keeps the version's own stored key, and a copy
+        # takes it only when the request resends it masked. It is never stamped.
+        own = row if row and row.agent_version_id == source.version.pk else None
+        masked = bool((key and is_masked(key)) or (secret and is_masked(secret)))
+        base = own if (not copying or masked) else None
+        # A mask means "keep what is stored", as it did before bindings.
+        key = key if _fresh(key) else ""
+        secret = secret if _fresh(secret) else ""
     if not inherit and lk:
         name, server = _value(data.livekit_agent_name), _value(data.livekit_url)
     if lk and server:
         try:
             parts = urlsplit(server)
         except ValueError:
-            raise CredentialsNeedReentry(Reason.AMBIGUOUS.value) from None
+            raise CredentialsNeedReentry(MESSAGES[Reason.AMBIGUOUS]) from None
         if (
             parts.username is not None
             or parts.password is not None
@@ -299,7 +393,8 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
             refuse(Reason.AMBIGUOUS)
     raw_key = _secret(key, base)
     raw_secret = _secret(secret, base, secret=True) if lk else ""
-    if lk and bool(raw_key) != bool(raw_secret):
+    # Readers refuse a half pair; Save keeps it (as today) unless re-entry is enforced.
+    if lk and bool(raw_key) != bool(raw_secret) and reentry_enforced():
         refuse(Reason.KEY)
     config = (
         data.livekit_config_json
@@ -317,6 +412,9 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         or raw_secret
         or (lk and (name or server or config))
         or concurrency != settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
+        # A platform LiveKit agent keeps its settings row even when every field is
+        # blank; only a code agent saved blank from the agent page gets none.
+        or (lk and data.provider_was_provided and not _is_source(source.agent))
     ):
         plan.row_values = {
             "provider_type": STORAGE[provider],
@@ -343,6 +441,15 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         )
     plan.assistant = assistant
     plan.identity_fields = {"provider": provider_label, "assistant_id": assistant}
+    if legacy_compat:
+        plan.stamp = False
+        if plan.row_values and base is not None and not lk:
+            if "assistant_id" not in authored:
+                plan.row_values["assistant_id"] = base.assistant_id
+        if not data.provider_was_provided and "assistant_id" not in authored:
+            # As before bindings: a save that sends neither leaves both alone.
+            plan.identity_fields = {}
+            return plan
     if lk or moved_provider:
         plan.identity_fields.update(
             livekit_url=server if lk else "",
@@ -352,6 +459,7 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
     plan.identity_fields["livekit_max_concurrency"] = concurrency
     plan.clear_fallback = bool(
         source.agent.api_key
+        and not legacy_compat
         and (
             lk
             or moved_provider

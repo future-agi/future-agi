@@ -1384,6 +1384,12 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
 DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+# Off: a voice key saved before version bindings existed (no provider/version stamp)
+# keeps working on Save and Version Sync as it does today; it is never stamped as a
+# binding. On: such a key must be re-entered with its provider and assistant first.
+VOICE_CREDENTIAL_REENTRY_ENFORCED = os.getenv(
+    "VOICE_CREDENTIAL_REENTRY_ENFORCED", ""
+).lower() in ("1", "true", "yes")
 
 # Third-party provider URLs for WebRTC bridge connectors
 VAPI_API_URL = os.getenv("VAPI_API_URL", "https://api.vapi.ai/call")

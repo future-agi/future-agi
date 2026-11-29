@@ -29,7 +29,6 @@ from simulate.models import (
     HostedHarnessScenario,
     TestExecution,
 )
-from simulate.models.agent_version import merged_snapshot
 from simulate.models.hosted_harness import SEED_BITS
 from simulate.services.agent_contracts import (
     seeded_from_reading,
@@ -3586,7 +3585,10 @@ def _store_authored_agent(
                     status="active",
                 )
                 AgentVersion.no_workspace_objects.filter(id=version.id).update(
-                    configuration_snapshot=merged_snapshot(description="")
+                    configuration_snapshot={
+                        **version.configuration_snapshot,
+                        "description": "",
+                    }
                 )
             agent_version_id = version.id
             if not (
@@ -3663,11 +3665,15 @@ def _turn_on_observability(
                 )
                 if row is not None:
                     versions = AgentVersion.no_workspace_objects.filter(id=stored[1])
-                    versions.update(
-                        configuration_snapshot=merged_snapshot(
-                            observability_enabled=True
-                        )
+                    # Read under the row lock so a concurrent write is not lost.
+                    snapshot = dict(
+                        versions.select_for_update()
+                        .values_list("configuration_snapshot", flat=True)
+                        .get()
+                        or {}
                     )
+                    snapshot["observability_enabled"] = True
+                    versions.update(configuration_snapshot=snapshot)
             return
         except ObservabilityRefused as exc:
             code = ",".join(entry.code for entry in exc.missing)

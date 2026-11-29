@@ -201,8 +201,9 @@ class TestCreateAgentVersion:
         )
 
     def test_unowned_shared_storage_requires_reentry(
-        self, auth_client, agent_definition, agent_version
+        self, auth_client, agent_definition, agent_version, settings
     ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
         raw_api_key = "sk-version-preserve-secret-123456"
         agent_definition.provider = "vapi"
         agent_definition.api_key = raw_api_key

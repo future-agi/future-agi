@@ -357,13 +357,16 @@ def provider_sync(
         profile_document,
         read_profile,
     )
+    from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.voice_binding import (
         Bound,
+        Reason,
+        Refused,
         resolve_voice_binding,
         revision,
         scope_matches,
     )
-    from simulate.services.voice_binding_writer import writer_source
+    from simulate.services.voice_binding_writer import reentry_enforced, writer_source
 
     source = dict(parent_source or {})
     connector = str(
@@ -388,13 +391,25 @@ def provider_sync(
         purpose="sync",
         selection=parent.id,
     )
-    if not isinstance(before, Bound):
+    # Until re-entry is enforced, a key saved before bindings (or none) is read
+    # as it was before; a key bound to another provider or version never is.
+    legacy = not isinstance(before, Bound) and not reentry_enforced()
+    if isinstance(before, Refused) and before.reason not in {
+        Reason.AMBIGUOUS,
+        Reason.KEY,
+    }:
+        legacy = False
+    if not isinstance(before, Bound) and not legacy:
         raise HostedHarnessError(
             "credentials_need_reentry",
             "Re-enter the provider credentials",
             status_code=422,
         )
-    assistant_id = before.target
+    if isinstance(before, Bound):
+        api_key, assistant_id = before.api_key, before.target
+    else:
+        api_key = resolve_api_key_for_version(parent) or ""
+        assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
     modality = (
         "chat"
         if connector == "retell_chat"
@@ -404,7 +419,7 @@ def provider_sync(
     profile = read_profile(
         provider,
         assistant_id=assistant_id,
-        api_key=before.api_key,
+        api_key=api_key,
         modality=modality,
     )
     digest = profile_digest(profile)
@@ -422,7 +437,7 @@ def provider_sync(
         definition = locked
         after = writer_source(definition, parent.id, workspace=workspace)
         row = after.row
-        if (
+        if isinstance(before, Bound) and (
             row is None
             or row.pk != before.row_id
             or revision(row) != before.revision

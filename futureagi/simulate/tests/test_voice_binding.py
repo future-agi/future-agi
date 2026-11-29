@@ -21,6 +21,13 @@ MARKER = "_voice_binding"
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def reentry_enforced(settings):
+    # These cases pin the binding rules with re-entry enforced. The default-off
+    # path, which keeps today's Save for unstamped history, has its own tests.
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
+
+
 @pytest.fixture
 def agent(organization, workspace):
     return AgentDefinition.objects.create(
@@ -621,7 +628,9 @@ def test_concurrent_destination_edits_fork_once(
         second = pending.result(timeout=15)
 
     assert second.status_code == 400
-    assert second.json()["message"] == "credential_destination_changed"
+    assert second.json()["message"] == (
+        "Enter the API key again to change the provider or assistant."
+    )
     assert agent.versions.count() == 2
     assert_marker(version, "vapi", "assistant-a")
     assert_marker(agent.active_version, "vapi", "second-target")
@@ -754,3 +763,36 @@ def test_provider_sync_rechecks_before_recording_remote_results(
     assert calls == [("vapi", "assistant-a")]
     assert agent.versions.count() == 1
     assert not AgentVersionSetup.objects.filter(agent_version=version).exists()
+
+
+def test_reentry_off_keeps_todays_save_for_an_unstamped_key(
+    auth_client, agent, version, settings
+):
+    from simulate.services.voice_binding import Reason, Refused
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(api_key="legacy-example")
+    agent.refresh_from_db()
+
+    copied = create_version(auth_client, agent, commit_message="Settings only")
+    assert copied.status_code == 201, copied.content
+    edited = edit(auth_client, agent, api_key="rotated-example")
+    assert edited.status_code == 200, edited.content
+
+    # Saved as before, but never stamped: no reader treats it as a binding.
+    assert agent.versions.count() == 2
+    for each in agent.versions.all():
+        assert MARKER not in (each.configuration_snapshot or {})
+    assert resolve(agent) == Refused(Reason.AMBIGUOUS)
+
+
+def test_reentry_off_still_forks_a_destination_change(
+    auth_client, agent, version, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    fresh(auth_client, agent)
+
+    moved = edit(auth_client, agent, provider="bland", assistant_id="pathway")
+    assert moved.status_code == 400
+    assert agent.versions.count() == 1
+    assert_marker(version, "vapi", "assistant-a")

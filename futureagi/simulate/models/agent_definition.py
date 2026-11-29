@@ -241,9 +241,11 @@ class AgentDefinition(BaseModel):
         """Create a new version of this agent"""
         from .agent_version import AgentVersion
 
-        definition = AgentDefinition.objects.select_for_update(of=("self",)).get(
-            pk=self.pk
-        )
+        # The caller already holds this definition; the request's workspace filter
+        # must not hide it (a job or another workspace may create the version).
+        definition = AgentDefinition.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(pk=self.pk)
         version = AgentVersion.objects.create(
             agent_definition=definition,
             organization=definition.organization,

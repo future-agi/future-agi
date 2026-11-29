@@ -817,15 +817,8 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
         ):
             if alias in supplied:
                 values[name] = supplied[alias]
-        if "livekit_url" in config or "LIVEKIT_URL" in config:
-            server = config.get("livekit_url", config.get("LIVEKIT_URL")) or ""
-            if "livekit_url" in values and values["livekit_url"] != server:
-                raise HostedHarnessError(
-                    "credentials_need_reentry",
-                    "Conflicting server settings",
-                    status_code=422,
-                )
-            values["livekit_url"] = server
+        # The server comes only from a supplied LIVEKIT_URL value, as before; a URL
+        # in the agent's config is not a credential and is never stored as one.
         if "agent_name" in config:
             values["livekit_agent_name"] = config["agent_name"]
     else:
