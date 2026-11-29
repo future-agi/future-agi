@@ -91183,6 +91183,17 @@ export const SimulateTestExecutionsRerunCallsCreateResponse = zod.object({
 });
 
 /**
+ * Read this execution's grading status without loading call results.
+ */
+export const SimulateTestExecutionsStatusListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateTestExecutionsStatusListResponse = zod.object({
+  status: zod.string().min(1).optional(),
+});
+
+/**
  * Get all transcripts for a test execution
  */
 export const SimulateTestExecutionsTranscriptsListParams = zod.object({

@@ -84651,6 +84651,44 @@
                 }
             ]
         },
+        "/simulate/test-executions/{test_execution_id}/status/": {
+            "get": {
+                "operationId": "simulate_test-executions_status_list",
+                "description": "Read this execution's grading status without loading call results.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExecutionStatusOnly"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/test-executions/{test_execution_id}/transcripts/": {
             "get": {
                 "operationId": "simulate_test-executions_transcripts_list",
@@ -211861,6 +211899,17 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                }
+            }
+        },
+        "ExecutionStatusOnly": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
                 }
             }
         },

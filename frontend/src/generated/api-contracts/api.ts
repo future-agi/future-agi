@@ -535,6 +535,7 @@ import type {
   ExecutePromptSimulationResponseApi,
   ExecuteRequestApi,
   ExecuteRunTestApi,
+  ExecutionStatusOnlyApi,
   ExperimentAddEvalResponseApi,
   ExperimentAdditionalEvaluationsRequestApi,
   ExperimentComparisonDetailsResponseApi,
@@ -95267,6 +95268,58 @@ export const simulateTestExecutionsRerunCallsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(callExecutionRerunApi),
+    },
+  );
+};
+
+export type simulateTestExecutionsStatusListResponse200 = {
+  data: ExecutionStatusOnlyApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsStatusListResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsStatusListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateTestExecutionsStatusListResponseSuccess =
+  simulateTestExecutionsStatusListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsStatusListResponseError = (
+  | simulateTestExecutionsStatusListResponse404
+  | simulateTestExecutionsStatusListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsStatusListResponse =
+  | simulateTestExecutionsStatusListResponseSuccess
+  | simulateTestExecutionsStatusListResponseError;
+
+export const getSimulateTestExecutionsStatusListUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/status/`;
+};
+
+/**
+ * Read this execution's grading status without loading call results.
+ */
+export const simulateTestExecutionsStatusList = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsStatusListResponse> => {
+  return apiMutator<simulateTestExecutionsStatusListResponse>(
+    getSimulateTestExecutionsStatusListUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

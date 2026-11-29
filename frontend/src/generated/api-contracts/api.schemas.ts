@@ -38859,6 +38859,11 @@ export interface RerunCallsResponseApi {
   dispatch_error?: string;
 }
 
+export interface ExecutionStatusOnlyApi {
+  /** @minLength 1 */
+  readonly status?: string;
+}
+
 export interface TestExecutionTranscriptCallApi {
   readonly call_execution_id?: string;
   /** @minLength 1 */
