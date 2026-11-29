@@ -1183,6 +1183,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         )
         now = timezone.now()
         counted_calls = APICallLog.objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
+        type_filter: dict[str, Any]
         if api_call_type in eval_calls:
             type_filter = {"api_call_type__name__in": eval_calls}
         else:
