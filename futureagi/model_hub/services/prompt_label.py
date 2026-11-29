@@ -3,22 +3,34 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
-from model_hub.models.run_prompt import PromptVersion
-from tfc.middleware.workspace_context import get_current_organization
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.utils.workspace_scope import workspace_filter
+from tfc.middleware.workspace_context import (
+    get_current_organization,
+    get_current_workspace,
+)
 
 
 def assign_labels_to_version(template_version_id, label_ids, user, workspace):
     _org = get_current_organization() or user.organization
+    scope_workspace = workspace if workspace is not None else get_current_workspace()
 
     with transaction.atomic():
+        # Resolve the version through a parent template visible in the caller's
+        # workspace before any label association is changed.
+        visible_templates = PromptTemplate.no_workspace_objects.filter(
+            workspace_filter(scope_workspace),
+            organization=_org,
+            deleted=False,
+        )
         try:
             template_version = PromptVersion.objects.select_for_update().get(
                 id=template_version_id,
-                original_template__organization=_org,
+                original_template__in=visible_templates,
                 deleted=False,
             )
         except PromptVersion.DoesNotExist:
-            raise Exception("Template version does not exist")
+            raise Exception("Template version does not exist") from None
 
         labels = PromptLabel.no_workspace_objects.filter(
             Q(organization=_org, workspace=workspace)

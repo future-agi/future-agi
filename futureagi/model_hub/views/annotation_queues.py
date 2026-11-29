@@ -184,6 +184,19 @@ ERROR_RESPONSES = {
     500: ApiTextErrorResponseSerializer,
 }
 
+# Queue-item fields owned by the review, completion and reservation actions.
+# Generic item updates reject them so those actions stay the only writers.
+QUEUE_ITEM_WORKFLOW_FIELDS = frozenset(
+    {
+        "review_status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_notes",
+        "reserved_by",
+        "reservation_expires_at",
+    }
+)
+
 # Shared per-request batch cap for filter-mode bulk add. Larger exact selections
 # continue through an opaque signed cursor instead of being rejected.
 MAX_SELECTION_CAP = settings.BULK_SELECTION_MAX_CAP
@@ -4982,6 +4995,22 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         return removed
 
+    def update(self, request, *args, **kwargs):
+        # partial_update delegates here, so PUT and PATCH share these checks.
+        item = self.get_object()
+        denied = self._require_queue_manager(item.queue, request)
+        if denied is not None:
+            return denied
+        if isinstance(request.data, Mapping):
+            workflow_fields = sorted(set(request.data) & QUEUE_ITEM_WORKFLOW_FIELDS)
+            if workflow_fields:
+                return self._gm.bad_request(
+                    "Review and reservation fields cannot be edited directly: "
+                    f"{', '.join(workflow_fields)}. Use the review, complete or "
+                    "release actions instead."
+                )
+        return super().update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         item = self.get_object()
         denied = self._require_queue_manager(item.queue, request)
@@ -7853,7 +7882,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         annotator_id = data.get("annotator_id")
 
         annotator = request.user
+        if annotator_id and str(annotator_id) == str(request.user.pk):
+            annotator_id = None
         if annotator_id:
+            if not _is_queue_manager(item.queue, request.user):
+                return self._gm.forbidden_response(
+                    "Only queue managers can import annotations for another annotator."
+                )
             try:
                 workspace = getattr(request, "workspace", None)
                 user_qs = User.objects.filter(pk=annotator_id)
@@ -7948,6 +7983,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     },
                 )
                 imported += 1
+
+        if annotator.pk != request.user.pk:
+            logger.info(
+                "annotation_import_delegated",
+                importer_id=str(request.user.pk),
+                annotator_id=str(annotator.pk),
+                queue_id=str(item.queue_id),
+                queue_item_id=str(item.pk),
+                imported=imported,
+            )
 
         return self._gm.success_response({"imported": imported})
 

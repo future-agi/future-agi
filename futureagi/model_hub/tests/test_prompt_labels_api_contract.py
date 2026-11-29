@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from django.db.models import Q
 from rest_framework import status as http_status
 
 from accounts.models.workspace import Workspace
@@ -311,3 +312,122 @@ def test_prompt_label_assignment_default_and_lookup_lifecycle(
     )
     assert remove_response.status_code == http_status.HTTP_200_OK
     assert not version_two.labels.filter(id=custom_label_id).exists()
+
+
+def _version_label_ids(version):
+    return set(
+        PromptVersion.labels.through.objects.filter(
+            promptversion_id=version.id
+        ).values_list("promptlabel_id", flat=True)
+    )
+
+
+@pytest.mark.django_db
+def test_assign_multiple_labels_rejects_version_from_other_workspace(
+    auth_client, organization, workspace, user
+):
+    system_response = auth_client.post("/model-hub/prompt-labels/create-system-labels/")
+    assert system_response.status_code == http_status.HTTP_200_OK
+    production_label = PromptLabel.no_workspace_objects.get(
+        name="Production",
+        organization__isnull=True,
+        type=LabelTypeChoices.SYSTEM.value,
+    )
+
+    other_workspace = Workspace.objects.create(
+        name="Prompt Label Assign Other Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    other_template = PromptTemplate.no_workspace_objects.create(
+        name="Prompt Label Assign Other Template",
+        organization=organization,
+        workspace=other_workspace,
+        created_by=user,
+    )
+    other_v1 = PromptVersion.no_workspace_objects.create(
+        original_template=other_template,
+        template_version="v1",
+        is_default=True,
+    )
+    other_v2 = PromptVersion.no_workspace_objects.create(
+        original_template=other_template,
+        template_version="v2",
+        is_default=False,
+    )
+    other_v1.labels.add(production_label)
+
+    hidden_response = auth_client.post(
+        "/model-hub/prompt-labels/assign-multiple-labels/",
+        {
+            "template_version_id": str(other_v2.id),
+            "label_ids": [str(production_label.id)],
+        },
+        format="json",
+    )
+
+    assert hidden_response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert "Template version does not exist" in str(hidden_response.json()["result"])
+    assert _version_label_ids(other_v1) == {production_label.id}
+    assert _version_label_ids(other_v2) == set()
+
+    own_template = PromptTemplate.no_workspace_objects.create(
+        name="Prompt Label Assign Own Template",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    own_v1 = PromptVersion.no_workspace_objects.create(
+        original_template=own_template,
+        template_version="v1",
+        is_default=True,
+    )
+    own_v2 = PromptVersion.no_workspace_objects.create(
+        original_template=own_template,
+        template_version="v2",
+        is_default=False,
+    )
+    own_v1.labels.add(production_label)
+
+    own_response = auth_client.post(
+        "/model-hub/prompt-labels/assign-multiple-labels/",
+        {
+            "template_version_id": str(own_v2.id),
+            "label_ids": [str(production_label.id)],
+        },
+        format="json",
+    )
+
+    assert own_response.status_code == http_status.HTTP_200_OK
+    assert _version_label_ids(own_v1) == set()
+    assert _version_label_ids(own_v2) == {production_label.id}
+    assert _version_label_ids(other_v1) == {production_label.id}
+
+
+def test_workspace_filter_matches_request_workspace_filter():
+    from types import SimpleNamespace
+
+    from model_hub.utils.workspace_scope import (
+        request_workspace_filter,
+        workspace_filter,
+    )
+
+    default_workspace = SimpleNamespace(
+        id="default-ws", is_default=True, organization_id="org-1"
+    )
+    other_workspace = SimpleNamespace(
+        id="other-ws", is_default=False, organization_id="org-1"
+    )
+
+    for candidate in (default_workspace, other_workspace):
+        for field_name in ("workspace", "original_template__workspace"):
+            assert workspace_filter(
+                candidate, field_name=field_name
+            ) == request_workspace_filter(
+                SimpleNamespace(workspace=candidate), field_name=field_name
+            )
+
+    assert workspace_filter(other_workspace) == Q(workspace=other_workspace)
+    assert workspace_filter(None) == Q()
