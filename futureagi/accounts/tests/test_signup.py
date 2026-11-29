@@ -2352,12 +2352,9 @@ class TestDisposableEmailDomains:
         rejecting its users; the exemption covers its subdomains too."""
         from accounts import utils
 
-        with patch.object(
-            utils,
-            "DISPOSABLE_EMAIL_DOMAINS",
-            utils.DISPOSABLE_EMAIL_DOMAINS
-            | {"agent.qq.com", "throwaway.agent.qq.com"},
-        ):
+        listed = {"agent.qq.com", "throwaway.agent.qq.com"}
+        refreshed = utils.DISPOSABLE_EMAIL_DOMAINS | listed
+        with patch.object(utils, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
             assert not utils.is_disposable_email_domain("agent.qq.com")
             assert not utils.is_disposable_email_domain("team.agent.qq.com")
             # A more specific listed subdomain is still caught first.
