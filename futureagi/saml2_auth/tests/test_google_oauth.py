@@ -15,6 +15,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import jwt
@@ -31,6 +32,7 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
+from analytics.tests.fixtures import _posthog_legacy_snapshot  # noqa: F401
 from saml2_auth import google_oauth, views
 
 CLIENT_ID = "synthetic-google-client"
@@ -272,6 +274,53 @@ def test_google_callback_signs_in_with_google_issuer(
         ("POST", "/token"),
         ("GET", "/certs"),
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "route", ["auth0_callback", "github-callback", "microsoft-callback"]
+)
+def test_oauth_login_identifies_the_account(
+    identity_server, google_user, route, posthog_legacy_snapshot
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+
+    posthog_legacy_snapshot(google_user)
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=google_user, organization=google_user.organization
+    )
+    selected = Organization.objects.create(name="Selected OAuth organization")
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=google_user, organization=selected
+    )
+    workspace = Workspace.no_workspace_objects.create(
+        name="Selected workspace", organization=selected, created_by=google_user
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=google_user, workspace=workspace, organization_membership=membership
+    )
+    google_user.update_config(
+        currentOrganizationId=str(selected.id),
+        orgWorkspaceMap={str(selected.id): str(workspace.id)},
+    )
+    assert google_user.organization_id != selected.id
+    with patch("analytics.posthog_util.posthog_tracker.client") as tracker_client:
+        response = APIClient().get(reverse(route), {"code": CODE})
+        assert "sso_token=" in response["Location"]
+        tracker_client.alias.assert_called_once_with(
+            previous_id=str(google_user.id), distinct_id=google_user.email
+        )
+        tracker_client.set.assert_called_once_with(
+            distinct_id=str(google_user.id),
+            properties={
+                "email": google_user.email,
+                "name": google_user.name,
+                "organization_id": str(selected.id),
+                "organization_name": selected.display_name,
+                "workspace_id": str(workspace.id),
+            },
+        )
 
 
 @pytest.mark.django_db

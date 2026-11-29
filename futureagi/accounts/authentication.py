@@ -535,11 +535,9 @@ class APIKeyAuthentication(BaseAuthentication):
         1. API key's organization (for API key auth)
         2. X-Organization-Id header
         3. user.config["currentOrganizationId"] (last switched org)
-        4. user.organization (legacy FK fallback)
-        5. First active OrganizationMembership
+        4. First active OrganizationMembership
+        5. user.organization (legacy FK fallback)
         """
-        from accounts.models.organization_membership import OrganizationMembership
-
         logger = structlog.get_logger("auth.resolve_org")
 
         auth_scope = getattr(request, "auth_scope", None)
@@ -603,15 +601,18 @@ class APIKeyAuthentication(BaseAuthentication):
                 logger.warning("org_header_invalid", org_id=org_id)
             # Invalid org header — don't fail, fall through to defaults
 
-        # 3. Last-switched org from user config
-        # Read config fresh from DB since the cached user object (from token
-        # cache) may have stale config after an org switch.
-        from accounts.models import User as UserModel
+        return self.resolve_session_organization(user)
 
+    @staticmethod
+    def resolve_session_organization(user):
+        """Session default when no credential or request explicitly selected a tenant."""
+        from accounts.models.organization_membership import OrganizationMembership
+
+        logger = structlog.get_logger("auth.resolve_org")
+        # 3. Last-switched org from user config. Read it fresh since the cached
+        # user object (from token cache) may be stale after an org switch.
         fresh_config = (
-            UserModel.objects.filter(pk=user.pk)
-            .values_list("config", flat=True)
-            .first()
+            User.objects.filter(pk=user.pk).values_list("config", flat=True).first()
         ) or {}
         config_org_id = fresh_config.get("currentOrganizationId") or fresh_config.get(
             "selected_organization_id"

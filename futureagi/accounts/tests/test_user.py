@@ -4,12 +4,16 @@ User API Tests
 Tests for user authentication, token management, and user info endpoints.
 """
 
+import time
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
 from rest_framework import status
+
+from analytics.tests.fixtures import _posthog_legacy_snapshot  # noqa: F401
 
 
 def assert_unknown_field(response, field_name):
@@ -148,6 +152,212 @@ class TestTokenObtainAPI:
         )
         # API may return 200 (for org selection) or 400 depending on validation
         assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
+
+
+@pytest.mark.django_db
+class TestPostHogLoginIdentity:
+    @staticmethod
+    def login(client, user, password="testpassword123"):
+        return client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": password},
+            format="json",
+        )
+
+    def test_only_first_success_identifies(
+        self, api_client, user, workspace, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(user)
+        org = user.organization
+        user.update_config(orgWorkspaceMap={str(org.id): str(workspace.id)})
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, user, "wrong-password").status_code == 400
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_called_once_with(
+                previous_id=str(user.id), distinct_id=user.email
+            )
+            client.set.assert_called_once_with(
+                distinct_id=str(user.id),
+                properties={
+                    "email": user.email,
+                    "name": user.name,
+                    "organization_id": str(org.id),
+                    "organization_name": org.display_name,
+                    "workspace_id": str(workspace.id),
+                },
+            )
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
+    def test_login_omits_deleted_workspace(self, api_client, auth_client, user):
+        from accounts.models.workspace import Workspace
+
+        selected = Workspace.objects.create(
+            name="Temporary workspace", organization=user.organization, created_by=user
+        )
+        switched = auth_client.post(
+            "/accounts/workspace/switch/", {"new_workspace_id": str(selected.id)}
+        )
+        assert switched.status_code == 200
+        deleted = auth_client.delete(f"/accounts/workspaces/{selected.id}/")
+        assert deleted.status_code == 200
+        user.refresh_from_db()
+        preferences = user.config["orgWorkspaceMap"]
+        assert preferences[str(user.organization_id)] == str(selected.id)
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, user).status_code == 200
+            client.set.assert_called_once()
+            properties = client.set.call_args.kwargs["properties"]
+            assert properties["organization_id"] == str(user.organization_id)
+            assert "workspace_id" not in properties
+
+    def test_login_omits_inaccessible_workspace(
+        self, api_client, second_user, workspace
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=second_user, organization=workspace.organization
+        )
+        org_id = str(workspace.organization_id)
+        second_user.update_config(orgWorkspaceMap={org_id: str(workspace.id)})
+        assert not second_user.can_access_workspace(workspace)
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, second_user).status_code == 200
+            client.set.assert_called_once()
+            properties = client.set.call_args.kwargs["properties"]
+            assert properties["organization_id"] == org_id
+            assert "workspace_id" not in properties
+
+    def test_later_cutover_queues_only_the_alias(
+        self, api_client, user, posthog_legacy_snapshot
+    ):
+        # With the cutover before this account existed, login sets the profile only.
+        posthog_legacy_snapshot()
+
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_called_once()
+
+            posthog_legacy_snapshot(user)
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_called_once_with(
+                previous_id=str(user.id), distinct_id=user.email
+            )
+            client.set.assert_called_once()
+
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
+    def test_recreated_account_does_not_alias_the_previous_owner(
+        self, api_client, second_user, organization, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(second_user)
+        previous_id, email = second_user.id, second_user.email
+        second_user.delete()
+        replacement = type(second_user).objects.create_user(
+            email=email, password="testpassword123", organization=organization
+        )
+        assert replacement.id != previous_id
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            assert self.login(api_client, replacement).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_called_once()
+            assert client.set.call_args.kwargs["distinct_id"] == str(replacement.id)
+
+    def test_identification_error_does_not_change_response(
+        self, api_client, user, posthog_legacy_snapshot
+    ):
+        posthog_legacy_snapshot(user)
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            with patch(
+                "analytics.posthog_util.posthog_tracker.identify_user",
+                side_effect=RuntimeError("tracker unavailable"),
+            ) as identify:
+                response = self.login(api_client, user)
+                identify.assert_called_once()
+            assert response.status_code == 200
+            assert response.json()["access"] and response.json()["refresh"]
+            assert "new_org" in response.json()
+            assert self.login(api_client, user).status_code == 200
+            client.set.assert_called_once()
+            client.alias.assert_called_once()
+
+    @pytest.mark.parametrize("dropped", ["alias", "set"])
+    def test_next_login_retries_only_unqueued_identity_work(
+        self, api_client, user, posthog_legacy_snapshot, dropped
+    ):
+        posthog_legacy_snapshot(user)
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            getattr(client, dropped).return_value = None
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_called_once()
+            client.set.assert_called_once()
+            assert cache.get(f"posthog:identified:{user.id}") is None
+
+            client.alias.return_value = "queued-alias"
+            client.set.return_value = "queued-profile"
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            assert client.alias.call_count == (1 if dropped == "alias" else 0)
+            client.set.assert_called_once()
+
+            client.reset_mock()
+            assert self.login(api_client, user).status_code == 200
+            client.alias.assert_not_called()
+            client.set.assert_not_called()
+
+    @pytest.mark.parametrize("work", ["identified", "email-alias"])
+    @override_settings(
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    )
+    def test_login_recovers_abandoned_identity_claim(
+        self, api_client, user, posthog_legacy_snapshot, work
+    ):
+        key = f"posthog:{work}:{user.id}"
+        add = cache.add
+
+        def abandon_after_add(claim, *args, **kwargs):
+            acquired = add(claim, *args, **kwargs)
+            if acquired and claim.startswith(key):
+                # The claim reached the cache, but its owner never got to enqueue.
+                raise ConnectionError("lost claim reply")
+            return acquired
+
+        posthog_legacy_snapshot()
+        with patch("analytics.posthog_util.posthog_tracker.client") as client:
+            if work == "email-alias":
+                assert self.login(api_client, user).status_code == 200
+                client.set.assert_called_once()
+                posthog_legacy_snapshot(user)
+                client.reset_mock()
+
+            with patch.object(cache, "add", side_effect=abandon_after_add):
+                assert self.login(api_client, user).status_code == 200
+            assert self.login(api_client, user).status_code == 200
+            client.set.assert_not_called()
+            client.alias.assert_not_called()
+
+            with patch("time.time", return_value=time.time() + 120):
+                assert self.login(api_client, user).status_code == 200
+                assert self.login(api_client, user).status_code == 200
+            assert client.set.call_count == (1 if work == "identified" else 0)
+            assert client.alias.call_count == (1 if work == "email-alias" else 0)
+
+    def test_disabled_login_does_not_claim_identity(self, api_client, user):
+        with patch("analytics.posthog_util.posthog_tracker.client", None):
+            assert self.login(api_client, user).status_code == 200
+        assert cache.get(f"posthog:identified:{user.id}") is None
 
 
 @pytest.mark.integration
