@@ -262,6 +262,16 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
+            if self.instance:
+                attached_archived = {
+                    str(label_id)
+                    for label_id in self.instance.queue_labels.filter(
+                        deleted=False,
+                        label__deleted=True,
+                        label_id__in=label_ids,
+                    ).values_list("label_id", flat=True)
+                }
+                visible.update(attached_archived)
             if requested - visible:
                 raise serializers.ValidationError(
                     {
