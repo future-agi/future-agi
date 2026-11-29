@@ -162,6 +162,7 @@ def test_has_eval_seed_walk_uses_one_project_window_statement() -> None:
     assert long_builder.recommended_filter_initial_slice_width() == timedelta(days=30)
     assert long_builder.recommended_filter_max_slice_width() == timedelta(days=30)
 
+
 def test_has_annotation_seed_is_not_time_scoped() -> None:
     label_id = "00000000-0000-4000-8000-0000000000e3"
     builder = TraceListQueryBuilderV2(
