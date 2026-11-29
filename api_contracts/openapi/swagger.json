@@ -78979,6 +78979,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -78992,7 +78993,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79018,11 +79021,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "put": {
                 "operationId": "simulate_api_harness_ingress_update",
@@ -79033,7 +79038,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79059,11 +79066,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "simulate_api_harness_ingress_partial_update",
@@ -79074,7 +79083,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79100,11 +79111,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "simulate_api_harness_ingress_delete",
@@ -79121,6 +79134,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -79150,6 +79164,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -79163,7 +79178,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79189,11 +79206,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "put": {
                 "operationId": "simulate_api_harness_ingress_update",
@@ -79204,7 +79223,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79230,11 +79251,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "simulate_api_harness_ingress_partial_update",
@@ -79245,7 +79268,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -79271,11 +79296,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "simulate_api_harness_ingress_delete",
@@ -79292,6 +79319,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -204187,15 +204215,6 @@
                 },
                 "repository": {
                     "$ref": "#/definitions/HarnessGitHubPushRepository"
-                }
-            }
-        },
-        "HarnessIngressProxyRequest": {
-            "type": "object",
-            "properties": {
-                "payload": {
-                    "title": "Payload",
-                    "type": "object"
                 }
             }
         },

@@ -710,7 +710,6 @@ import type {
   HarnessEventBatchResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
-  HarnessIngressProxyRequestApi,
   HarnessIngressRequestApi,
   HarnessIngressResponseApi,
   HarnessJobActionApi,
@@ -88812,7 +88811,7 @@ export const getSimulateApiHarnessIngressCreateUrl = (
 export const simulateApiHarnessIngressCreate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressCreateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressCreateResponse> => {
   return apiMutator<simulateApiHarnessIngressCreateResponse>(
@@ -88820,8 +88819,8 @@ export const simulateApiHarnessIngressCreate = async (
     {
       ...options,
       method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressCreateBody),
     },
   );
 };
@@ -88869,7 +88868,7 @@ export const getSimulateApiHarnessIngressUpdateUrl = (
 export const simulateApiHarnessIngressUpdate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressUpdateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressUpdateResponse> => {
   return apiMutator<simulateApiHarnessIngressUpdateResponse>(
@@ -88877,8 +88876,8 @@ export const simulateApiHarnessIngressUpdate = async (
     {
       ...options,
       method: "PUT",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressUpdateBody),
     },
   );
 };
@@ -88926,7 +88925,7 @@ export const getSimulateApiHarnessIngressPartialUpdateUrl = (
 export const simulateApiHarnessIngressPartialUpdate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressPartialUpdateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressPartialUpdateResponse> => {
   return apiMutator<simulateApiHarnessIngressPartialUpdateResponse>(
@@ -88934,8 +88933,8 @@ export const simulateApiHarnessIngressPartialUpdate = async (
     {
       ...options,
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressPartialUpdateBody),
     },
   );
 };

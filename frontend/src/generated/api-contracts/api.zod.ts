@@ -82517,10 +82517,6 @@ export const SimulateApiHarnessIngressCreateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressCreateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressCreateResponse = zod.instanceof(File);
 
 /**
@@ -82531,10 +82527,6 @@ export const SimulateApiHarnessIngressUpdateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 
 /**
@@ -82543,10 +82535,6 @@ export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 export const SimulateApiHarnessIngressPartialUpdateParams = zod.object({
   token: zod.string(),
   target_path: zod.string(),
-});
-
-export const SimulateApiHarnessIngressPartialUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
 });
 
 export const SimulateApiHarnessIngressPartialUpdateResponse =
