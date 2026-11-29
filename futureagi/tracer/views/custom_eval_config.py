@@ -7,7 +7,6 @@ from django.db import close_old_connections
 from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -19,6 +18,7 @@ from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.services.human_agreement import eval_human_agreement
 from model_hub.utils.annotation_queue_evaluator import available_queue_evaluators
 from tfc.routers import uses_db
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
@@ -71,15 +71,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
         return queryset
 
-    @swagger_auto_schema(
-        method="get",
+    @action(detail=True, methods=["get"], url_path="human-agreement")
+    @validated_request(
         query_serializer=HumanAgreementQuerySerializer,
         responses={200: HumanAgreementResponseSerializer},
     )
-    @action(detail=True, methods=["get"], url_path="human-agreement")
     def human_agreement(self, request, pk=None):
-        query = HumanAgreementQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
         config_id = serializers.UUIDField().run_validation(pk)
         organization = (
             getattr(request, "organization", None) or request.user.organization
@@ -93,7 +90,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
         if config is None:
             raise Http404
         self.check_object_permissions(request, config)
-        options = dict(query.validated_data)
+        options = dict(request.validated_query_data)
         window = options.pop("window", None)
         if window:
             days = int(window[:-1]) * (7 if window.endswith("w") else 1)
