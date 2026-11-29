@@ -6,7 +6,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-
 MODULE = re.compile(r"ee/cloud/tests/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.py")
 SKIPS = {"xfail", "runtime-skip", "declared-skip"}
 
@@ -52,7 +51,9 @@ def outcome(phases):
 
 def summarize(root):
     pending = {}
-    with (root / "cloud-ids.txt").open(encoding="utf-8", errors="surrogateescape") as stream:
+    with (root / "cloud-ids.txt").open(
+        encoding="utf-8", errors="surrogateescape"
+    ) as stream:
         for line in stream:
             short, node = line.rstrip("\n").split(" ", 1)
             require(re.fullmatch(r"[0-9a-f]{24}", short) and short not in pending)
@@ -75,11 +76,17 @@ def summarize(root):
             status = outcome(phases)
             if status == "failed":
                 modules.add(module)
-            retention += status == "passed" and module == "ee/cloud/tests/test_retention.py"
+            retention += (
+                status == "passed" and module == "ee/cloud/tests/test_retention.py"
+            )
             counts["passed" if status == "xpass" else status] += 1
     require(not pending and collected == sum(counts.values()))
     require(number(root / "cloud-exit.txt") == int(counts["failed"] > 0))
     return collected, counts, retention, modules
+
+
+def emit(line):
+    sys.stdout.write(line + "\n")
 
 
 def main():
@@ -88,22 +95,22 @@ def main():
         collected, counts, retention, modules = summarize(Path(sys.argv[1]))
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         # Even exception messages may contain private paths, nodeids or reasons.
-        print("Extended overlay: missing, invalid or incomplete run receipts.")
+        emit("Extended overlay: missing, invalid or incomplete run receipts.")
         return 1
-    print(
+    emit(
         f"Extended overlay: {collected} collected, {counts['passed']} passed, "
         f"{counts['failed']} failed, {counts['skipped']} skipped ({retention} retention)."
     )
     if modules:
-        print("\nFailing modules:")
+        emit("\nFailing modules:")
         for module in sorted(modules):
-            print(f"- `{module}`")
+            emit(f"- `{module}`")
     try:
         ceiling = number(Path(sys.argv[2]))
     except (OSError, ValueError):
-        print("\nFailure ceiling is missing or not calibrated.")
+        emit("\nFailure ceiling is missing or not calibrated.")
         return 1
-    print(f"\nFailure ceiling: {ceiling}.")
+    emit(f"\nFailure ceiling: {ceiling}.")
     return int(not collected or not retention or counts["failed"] > ceiling)
 
 

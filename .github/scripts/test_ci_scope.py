@@ -679,7 +679,7 @@ class CandidateScope(unittest.TestCase):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         aggregate = workflow_job(workflow, "backend-tests")
         verdict = aggregate.split("          jq -e '\n", 1)[1].split(
-            "          ' <<<\"$NEEDS\"", 1
+            '          \' <<<"$NEEDS"', 1
         )[0]
         required = {
             "changes": {
@@ -707,17 +707,23 @@ class CandidateScope(unittest.TestCase):
             "slim-smoke",
         ):
             required[job] = {"result": "success"}
+
         def accepts(needs):
-            return subprocess.run(
-                ["jq", "-e", verdict],
-                input=json.dumps(needs),
-                text=True,
-                capture_output=True,
-            ).returncode == 0
+            return (
+                subprocess.run(
+                    ["jq", "-e", verdict],
+                    input=json.dumps(needs),
+                    text=True,
+                    capture_output=True,
+                ).returncode
+                == 0
+            )
 
         dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
         with self.subTest(case="required dependencies"):
-            self.assertEqual(set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required))
+            self.assertEqual(
+                set(re.findall(r"[a-z][a-z0-9-]*", dependencies)), set(required)
+            )
         for overlay in (None, "success", "skipped", "failure", "cancelled"):
             with self.subTest(extended_overlay=overlay):
                 needs = dict(required)
@@ -727,12 +733,16 @@ class CandidateScope(unittest.TestCase):
         for job, expected in required.items():
             with self.subTest(wrong_result=job):
                 wrong = "success" if expected["result"] == "skipped" else "skipped"
-                self.assertFalse(accepts({**required, job: {**expected, "result": wrong}}))
+                self.assertFalse(
+                    accepts({**required, job: {**expected, "result": wrong}})
+                )
         changes = required["changes"]
         for flag in changes["outputs"]:
             with self.subTest(invalid_flag=flag):
                 invalid = {**changes["outputs"], flag: ""}
-                self.assertFalse(accepts({**required, "changes": {**changes, "outputs": invalid}}))
+                self.assertFalse(
+                    accepts({**required, "changes": {**changes, "outputs": invalid}})
+                )
 
     def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
@@ -800,7 +810,9 @@ class CandidateScope(unittest.TestCase):
             for s in steps
             if "secrets.EE_REPO_READ_TOKEN" in s or "with: *ee_checkout" in s
         ]
-        self.assertEqual(len(token_steps), 3)  # shards, independent control, cloud suite
+        self.assertEqual(
+            len(token_steps), 3
+        )  # shards, independent control, cloud suite
         guards = [
             next(
                 line.strip()

@@ -131,8 +131,11 @@ class ExtendedOverlayTest(unittest.TestCase):
     def run_report(self, root):
         return subprocess.run(
             [
-                "python3", "-I", ROOT / "futureagi/.ci/cloud_suite_report.py",
-                root, root / "ceiling",
+                "python3",
+                "-I",
+                ROOT / "futureagi/.ci/cloud_suite_report.py",
+                root,
+                root / "ceiling",
             ],
             capture_output=True,
             text=True,
@@ -142,14 +145,28 @@ class ExtendedOverlayTest(unittest.TestCase):
         import hashlib
 
         rows = []
-        for module, status in (("retention", "passed"), ("bad", "failed"), ("other", "runtime-skip")):
+        for module, status in (
+            ("retention", "passed"),
+            ("bad", "failed"),
+            ("other", "runtime-skip"),
+        ):
             node = f"ee/cloud/tests/test_{module}.py::test_PRIVATE"
             call = ["call", status]
             if status == "runtime-skip":
                 call.append("PRIVATE fixture detail")
-            rows.append([hashlib.sha256(node.encode()).hexdigest(), node, [["setup", "passed"], call, ["teardown", "passed"]]])
-        (root / "cloud-ids.txt").write_text("".join(f"{key[:24]} {node}\n" for key, node, _ in rows))
-        (root / "cloud-terminal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            rows.append(
+                [
+                    hashlib.sha256(node.encode()).hexdigest(),
+                    node,
+                    [["setup", "passed"], call, ["teardown", "passed"]],
+                ]
+            )
+        (root / "cloud-ids.txt").write_text(
+            "".join(f"{key[:24]} {node}\n" for key, node, _ in rows)
+        )
+        (root / "cloud-terminal.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows)
+        )
         (root / "cloud-exit.txt").write_text("1\n")
         (root / "ceiling").write_text("1\n")
         return rows
@@ -198,9 +215,21 @@ class ExtendedOverlayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             for defect in (
-                "empty", "zero retention", "deselected", "duplicate", "duplicate inventory",
-                "unknown key", "wrong node", "incomplete", "unknown status", "unsafe module",
-                "exit mismatch", "crash", "missing exit", "bad ceiling", "bad json",
+                "empty",
+                "zero retention",
+                "deselected",
+                "duplicate",
+                "duplicate inventory",
+                "unknown key",
+                "wrong node",
+                "incomplete",
+                "unknown status",
+                "unsafe module",
+                "exit mismatch",
+                "crash",
+                "missing exit",
+                "bad ceiling",
+                "bad json",
             ):
                 with self.subTest(defect=defect):
                     rows = self.receipts(root)
@@ -229,15 +258,23 @@ class ExtendedOverlayTest(unittest.TestCase):
                         original = rows[1][1]
                         rows[1][1] = original.replace("test_bad", "../PRIVATE")
                         inventory = root / "cloud-ids.txt"
-                        inventory.write_text(inventory.read_text().replace(original, rows[1][1]))
+                        inventory.write_text(
+                            inventory.read_text().replace(original, rows[1][1])
+                        )
                     elif defect in ("exit mismatch", "crash"):
-                        (root / "cloud-exit.txt").write_text("0" if defect == "exit mismatch" else "2")
+                        (root / "cloud-exit.txt").write_text(
+                            "0" if defect == "exit mismatch" else "2"
+                        )
                     elif defect == "missing exit":
                         (root / "cloud-exit.txt").unlink()
                     elif defect == "bad ceiling":
                         (root / "ceiling").write_text("-1")
                     terminal = root / "cloud-terminal.jsonl"
-                    terminal.write_text("PRIVATE" if defect == "bad json" else "".join(json.dumps(row) + "\n" for row in rows))
+                    terminal.write_text(
+                        "PRIVATE"
+                        if defect == "bad json"
+                        else "".join(json.dumps(row) + "\n" for row in rows)
+                    )
                     result = self.run_report(root)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stderr, "")
