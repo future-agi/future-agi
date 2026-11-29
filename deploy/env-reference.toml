@@ -2097,6 +2097,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Embedding model server. Without the `ml` profile the features that need it are unavailable."
 
     [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_MODEL_BYTES"]
+    default = "`2147483648` (2 GiB)"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. The largest Hugging Face model, in total repository bytes, that a request (for example a vector-DB column's embedding model) may name. Larger models, and models whose size the Hub does not report, are refused with a message giving the size and the limit. Raise it to allow bigger models; the deployment's own default models are not affected. Ignored when `HF_HUB_OFFLINE` is set, because then only cached models load."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_REQUEST_MODELS"]
+    default = "`4`"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. How many models named in requests it keeps loaded at once; the least recently used one is unloaded to make room."
+
+    [[part.section.row]]
     keys = ["WEBSOCKET_ENDPOINT"]
     default = "`http://backend/call-websocket/`"
     setups = ["D", "H"]
