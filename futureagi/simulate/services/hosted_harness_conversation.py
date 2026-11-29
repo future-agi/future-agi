@@ -640,10 +640,15 @@ def enqueue_message(
                 id=job.id
             )
         conversation = (
-            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            HostedHarnessConversation._base_manager.select_for_update()
             .filter(job=job)
             .first()
         )
+        if conversation is not None and conversation.deleted:
+            # Cleanup still owns this job's one chat; never replace or wake it.
+            raise HostedHarnessError(
+                "conversation_closed", "This conversation has ended.", status_code=409
+            )
         if conversation is None:
             conversation = HostedHarnessConversation.no_workspace_objects.create(
                 job=job,
@@ -777,11 +782,12 @@ def issue_conversation_capability(
     runtime_digest: str = "",
     agent_version: Any = None,
     claim_ref: str | None = None,
+    start_fence: str | None = None,
 ) -> ConversationCapability | None:
     """With ``claim_ref``, only that start's claim is taken over; ``None`` when it was
     given up meanwhile."""
     token = secrets.token_urlsafe(32)
-    fence = secrets.token_urlsafe(32)
+    fence = start_fence or secrets.token_urlsafe(32)
     expires_at = timezone.now() + timedelta(seconds=ttl_seconds)
     defaults = {
         "attempt": attempt,

@@ -4,9 +4,8 @@ import { test, expect } from '../../lib/fixtures';
 import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished run or an epoch. Stub only those responses here, as FEED-E2E-001
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished run or an epoch. Stub only those responses here, as FEED-E2E-001
 // does; the routing, the drawer, the launch form, the request it sends and the
 // epoch page are the product's own. The launch flag, the variation rows, the
 // sweep and the refusals behind this are covered by
@@ -90,7 +89,7 @@ const DIAGNOSIS: Json = {
   status: 'completed',
   report: null,
   error_message: null,
-  summary: { measured_call_count: 12, broken_goal_count: 1, broken_call_count: 6, one_off_count: 0 },
+  summary: { measured_call_count: 12, broken_goal_count: 1, broken_call_count: 6 },
   goals: [
     {
       goal: 'escalated',
@@ -102,7 +101,10 @@ const DIAGNOSIS: Json = {
       unexplained_call_ids: [],
     },
   ],
-  one_offs: [],
+  one_offs: [
+    { id: 'oo-1', title: 'Omits the fare', phrase: 'omits the fare', call_ids: ['call-a', 'call-b'] },
+    { id: 'oo-2', title: 'Omits The Fare', phrase: 'Omits the fare', call_ids: ['call-c'] },
+  ],
 };
 // What the drawer reads when it opens. A finished diagnosis is read, never queued again.
 const DIAGNOSIS_ON_OPEN: Json = DIAGNOSIS;
@@ -141,7 +143,7 @@ function launchOptions(executionId: string): Json {
 
 // POST /simulate/api/agent-fix-runs/ and GET .../<id>/: a queued epoch that
 // writes variations first, in AgentFixRunSerializer's read shape (the fix() fixture).
-function queuedEpoch(fixId: string, executionId: string, body: Json): Json {
+function queuedEpoch(fixId: string, executionId: string, body: Json) {
   return {
     id: fixId,
     number: 1,
@@ -197,7 +199,9 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   };
   let epoch: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
+  // The real capabilities, with fix_my_agent pinned on. A self-hosted stack already
+  // allows it (it needs a licence but is not oss_locked: tfc/capabilities/registry.py,
+  // service.py); the pin keeps this flow independent of that.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
     const response = await fetchRoute(route);
     const json = await response.json();
@@ -252,13 +256,14 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
       'the launch POST body is exactly the run id, the 6 failing cases, the 6 passing cases, Instructions only, no locked files, 1,500 credits, 150 minutes, 25% reply-time and cost margins and no cost limit',
       'the browser lands on the environment\'s improvements/<id> URL of the epoch the POST returned',
       'the epoch page\'s stages are Writing variations, Reproducing, Diagnosing, Proposing and Checking, and Writing variations reads "Writes variations of the 6 failing cases, then keeps those the current version also fails"',
+      'the Also seen list shows the two same-name one-off issues as one "Omits the fare" row with a View',
       'the drawer reads the finished diagnosis and never queues another (no POST to debug-analysis)',
+      'if too few cases fail, the ending lists the variation the epoch kept with its original case and links to the check that ran it',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 9 browser waits, each its own UI_READY: 9 × 60s = 540s, plus 60s headroom
-  // so a slow run fails on the wait that ran out.
-  test.setTimeout(600_000);
+  // Leave room for each browser step to report its own timeout.
+  test.setTimeout(660_000);
   const executionId = randomUUID();
   const fixId = `e2e-sim7-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   await testInfo.attach('seeded', {
@@ -289,6 +294,12 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   await test.step('ui: the diagnosis offers Run Epoch', async () => {
     await page.getByRole('button', { name: 'Debug failures' }).click();
     await expect(page.getByRole('button', { name: 'Run Epoch', exact: true })).toBeVisible({ timeout: UI_READY });
+    // The two same-name one-offs read as one plain row counting their 3 calls, with a View.
+    const fare = page.getByText('Omits the fare', { exact: true });
+    await expect(fare).toHaveCount(1);
+    const fareRow = fare.locator('..');
+    await expect(fareRow.getByText('3', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(fareRow.getByRole('button', { name: 'View', exact: true })).toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
   const dialog = page.getByRole('dialog').filter({ hasText: `Run Epoch on ${AGENT_NAME}` });
@@ -336,4 +347,22 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   await test.step('ui: check 5, the finished diagnosis was never queued again', async () => {
     expect(seen.diagnosisPosts).toBe(0);
   });
+
+  await test.step('ui: check 6, the too-few ending keeps the variation and its check run visible', async () => {
+    const queued = queuedEpoch(fixId, executionId, seen.launchBodies[0]);
+    const variation = 'refund-over-200-v1';
+    const checkId = randomUUID();
+    await page.route(endsWith(`/simulate/api/agent-fix-runs/${fixId}/`), (route) => route.fulfill({ json: {
+      ...queued, state: 'too_few_cases', stage: 'Finished', finished_at: new Date().toISOString(),
+      request: { ...queued.request, variations_pending: false, target_scenario_keys: [...FAILING, variation],
+        variation_parents: { [variation]: FAILING[0] } },
+      scenario_names: { [variation]: 'Split refund', [FAILING[0]]: 'Large refund' },
+      check_runs: [{ label: 'variations', state: 'completed', run_id: RUN_TEST_ID, test_execution_id: checkId }],
+    } }));
+    const ending = page.getByTestId('epoch-ending');
+    await expect(ending.getByRole('listitem')).toHaveText('Split refund — variation of Large refund', { timeout: UI_READY });
+    await expect(ending.getByRole('link', { name: 'Open variations run' })).toHaveAttribute(
+      'href', `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${checkId}`,
+    );
+  }, { timeout: UI_READY });
 });
