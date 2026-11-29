@@ -249,14 +249,18 @@ def test_the_organization_is_not_logged_with_the_eval_config(template, user):
 
 @pytest.mark.django_db
 def test_a_background_evaluation_run_keeps_its_orgs_network_setting(
-    settings, template, executor, user, workspace
+    settings, template, executor, user, workspace, monkeypatch
 ):
     """The worker path itself: the SDK evaluation activity, with no request
     context, runs an allow-listed org's code eval with network and a
     non-listed org's without."""
     from model_hub.models.evaluation import Evaluation
+    from tfc.temporal.evaluations import activities
     from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
 
+    # The activity drops stale worker connections first; inside the test's
+    # transaction that would close the test connection itself.
+    monkeypatch.setattr(activities, "close_old_connections", lambda: None)
     _network_off_except(settings, user.organization_id)
     evaluation = Evaluation.objects.create(
         user=user,
