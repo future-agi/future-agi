@@ -23,10 +23,34 @@ def assign_labels_to_version(template_version_id, label_ids, user, workspace):
             organization=_org,
             deleted=False,
         )
-        try:
-            template_version = PromptVersion.objects.select_for_update().get(
+        template_id = (
+            PromptVersion.objects.filter(
                 id=template_version_id,
                 original_template__in=visible_templates,
+                deleted=False,
+            )
+            .values_list("original_template_id", flat=True)
+            .first()
+        )
+        # Lock the parent template row before the version row. Assignments to
+        # sibling versions of one template then run one at a time, so a label
+        # moved by one call is never left on a second version by another.
+        # ``of=("self",)`` keeps the lock on the template row only; the
+        # workspace visibility filter may add an outer join.
+        locked_template = (
+            visible_templates.select_for_update(of=("self",))
+            .filter(pk=template_id)
+            .only("id")
+            .first()
+            if template_id is not None
+            else None
+        )
+        try:
+            if locked_template is None:
+                raise PromptVersion.DoesNotExist
+            template_version = PromptVersion.objects.select_for_update().get(
+                id=template_version_id,
+                original_template_id=locked_template.id,
                 deleted=False,
             )
         except PromptVersion.DoesNotExist:
