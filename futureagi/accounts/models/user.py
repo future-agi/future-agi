@@ -222,13 +222,13 @@ class User(AbstractBaseUser, PermissionsMixin):
             return False
 
         membership = self.get_membership(target_org)
-        if membership:
+        if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level_or_legacy >= Level.ADMIN
+            return membership.level >= Level.ADMIN
 
-        # Legacy fallback: no membership record exists for this org
-        role = self.get_organization_role(target_org)
+        # Without a numeric level, only an organization-wide role grants access.
+        role = membership.role if membership else self.get_organization_role(target_org)
         if not role:
             return False
 
