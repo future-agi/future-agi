@@ -635,6 +635,10 @@ def _load_quarantine_entries():
         return []
 
 
+_EE_AGENTIC_EVAL_PREFIX = "ee/tests/agentic_eval/"
+_EE_AGENTIC_EVAL_LIVE_LLM_SUBSTRING = "final_fallback_vertex_then_openai_by_modality"
+
+
 def pytest_collection_modifyitems(config, items):
     """Auto-skip requires_ee tests when ee/ is absent + the CH25 frozen skip list."""
     import pytest as _pytest
@@ -649,6 +653,12 @@ def pytest_collection_modifyitems(config, items):
     quarantine = _load_quarantine_entries()
 
     for item in items:
+        if (
+            item.nodeid.startswith(_EE_AGENTIC_EVAL_PREFIX)
+            and _EE_AGENTIC_EVAL_LIVE_LLM_SUBSTRING in item.nodeid
+        ):
+            # The fallback constructs an OpenAI client even with completion mocked.
+            item.add_marker(_pytest.mark.live_llm)
         if ch25_marker is not None and item.nodeid in skip_ids:
             item.add_marker(ch25_marker)
         if ee_marker is not None and item.get_closest_marker("requires_ee") is not None:
