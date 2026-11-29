@@ -1109,6 +1109,14 @@ func TestBillingModeServesFreshAndStale(t *testing.T) {
 	}
 	mr.SetError("")
 	setTracingMode(t, rdb, "org", "storage")
+	n = mr.CommandCount()
+	if got := u.tracingBillingMode(ctx, "org"); got != "events" || mr.CommandCount() != n {
+		t.Fatal("stale mode should serve locally during retry backoff")
+	}
+	// Advance the age by just the retry interval, not the full fresh TTL.
+	for i := range u.modes {
+		u.modes[i].at = u.modes[i].at.Add(-staleBillingModeRetry)
+	}
 	if got := u.tracingBillingMode(ctx, "org"); got != "storage" {
 		t.Fatal("failed to refresh after recovery")
 	}

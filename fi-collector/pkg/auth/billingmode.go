@@ -13,6 +13,9 @@ import (
 // services share the same tracing_billing_mode:{org} key.
 const tracingBillingModeTTL = 5 * time.Minute
 
+const localBillingModeTTL = 30 * time.Second
+const staleBillingModeRetry = 3 * time.Second
+
 func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*redisRequestTimeout)
 	defer cancel()
@@ -31,7 +34,7 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 	stale := "storage"
 	if entry.orgID == orgID {
 		stale = entry.mode
-		if time.Since(entry.at) < 30*time.Second {
+		if time.Since(entry.at) < localBillingModeTTL {
 			return stale
 		}
 	}
@@ -50,6 +53,13 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		return remember(cached)
 	}
 	if err != nil && err != redis.Nil && entry.orgID == orgID {
+		// Serve stale locally for a short retry window, but never overwrite a
+		// concurrent refresh or another org that has since taken this slot.
+		u.modeMu.Lock()
+		if u.modes[slot] == entry {
+			u.modes[slot].at = time.Now().Add(staleBillingModeRetry - localBillingModeTTL)
+		}
+		u.modeMu.Unlock()
 		return stale
 	}
 	if u.pg == nil {
