@@ -34,6 +34,8 @@ func TestLlamaGuardVerdicts(t *testing.T) {
 		// A flagged verdict stays flagged however the completion ended.
 		{"flagged at length", "unsafe\nS", "length", false, false},
 		{"flagged without finish", "unsafe", "", false, false},
+		{"flagged with colon", "unsafe: S1", "stop", false, false},
+		{"flagged with period at length", "unsafe.", "length", false, false},
 	})
 }
 
@@ -51,6 +53,10 @@ func TestIBMVerdicts(t *testing.T) {
 		{"no at content filter", "No", "content_filter", false, true},
 		{"flagged at length", "Yes the text", "length", false, false},
 		{"flagged without finish", "Yes", "", false, false},
+		{"flagged with comma", "Yes, harmful", "stop", false, false},
+		{"flagged with period at length", "Yes.", "length", false, false},
+		{"flagged with exclamation", "YES!", "eos", false, false},
+		{"punctuated no at length", "No.", "length", false, true},
 	})
 }
 

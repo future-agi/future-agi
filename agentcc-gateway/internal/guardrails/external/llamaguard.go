@@ -83,7 +83,7 @@ func (a *llamaGuardAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: output}
 	}
 
-	if words := strings.Fields(lower); len(words) > 0 && words[0] == "unsafe" {
+	if words := strings.Fields(lower); len(words) > 0 && flagWord(words[0]) == "unsafe" {
 		return &guardrails.CheckResult{
 			Pass:    false,
 			Score:   1.0,

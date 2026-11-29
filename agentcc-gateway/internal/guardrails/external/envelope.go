@@ -147,7 +147,7 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 		}
 		// A passing verdict counts only when the completion ended naturally
 		// ("stop" for OpenAI-style servers, "eos" for others).
-		if reason := choice["finish_reason"]; words[0] != flag && reason != "stop" && reason != "eos" {
+		if reason := choice["finish_reason"]; flagWord(words[0]) != flag && reason != "stop" && reason != "eos" {
 			return fmt.Errorf("incomplete classification: expected finish_reason stop or eos")
 		}
 	case *azureAdapter:
@@ -206,4 +206,11 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 func validScore(value interface{}) bool {
 	score, ok := value.(float64)
 	return ok && score >= 0 && score <= 1
+}
+
+// flagWord returns the first word of a chat verdict without trailing
+// punctuation, so "Yes," or "unsafe:" reads as the flag. Passing verdicts are
+// still matched exactly.
+func flagWord(word string) string {
+	return strings.TrimRight(word, ".:,!")
 }
