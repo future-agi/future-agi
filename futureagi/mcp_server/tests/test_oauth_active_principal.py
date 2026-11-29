@@ -184,6 +184,21 @@ class TestRegistrationLimit:
         assert statuses == [201, 201, 429]
         assert other.status_code == 201
 
+    def test_each_tripped_limit_is_logged(self, monkeypatch):
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+        monkeypatch.setattr(oauth_registration_limit, "TOTAL_LIMIT", 2)
+        with capture_logs() as logs:
+            assert oauth_registration_limit.admit("source-a")
+            assert not oauth_registration_limit.admit("source-a")
+            assert oauth_registration_limit.admit("source-b")
+            assert not oauth_registration_limit.admit("source-c")
+
+        limited = [e for e in logs if e["event"] == "mcp_oauth_registration_limited"]
+        assert [(e["limit"], e["log_level"]) for e in limited] == [
+            ("source", "warning"),
+            ("total", "error"),
+        ]
+
     async def test_total_limit(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "TOTAL_LIMIT", 2)
         transport = httpx.ASGITransport(app=_app(monkeypatch))

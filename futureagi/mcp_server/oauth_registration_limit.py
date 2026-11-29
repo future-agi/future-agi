@@ -12,6 +12,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 
+import structlog
 from asgiref.sync import sync_to_async
 from django.core.cache import cache
 
@@ -20,6 +21,8 @@ from mcp_server.oauth_provider import registration_source
 WINDOW_SECONDS = 3600
 PER_SOURCE_LIMIT = 10
 TOTAL_LIMIT = 300
+
+logger = structlog.get_logger(__name__)
 
 _SOURCE_KEY = "mcp_oauth_register_source:"
 _TOTAL_KEY = "mcp_oauth_register_total"
@@ -55,8 +58,13 @@ def _take(key: str, limit: int) -> bool:
 def admit(source: str) -> bool:
     """Count one registration attempt; False once a limit is reached."""
     if not _take(f"{_SOURCE_KEY}{source}", PER_SOURCE_LIMIT):
+        logger.warning("mcp_oauth_registration_limited", limit="source", source=source)
         return False
-    return _take(_TOTAL_KEY, TOTAL_LIMIT)
+    if not _take(_TOTAL_KEY, TOTAL_LIMIT):
+        # New MCP clients cannot register anywhere until the window ends.
+        logger.error("mcp_oauth_registration_limited", limit="total", source=source)
+        return False
+    return True
 
 
 _REFUSED = json.dumps(
