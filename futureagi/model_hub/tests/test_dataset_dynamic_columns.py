@@ -1389,3 +1389,46 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
         assert not Column.objects.filter(
             dataset=dataset, name="Vector Result", deleted=False
         ).exists()
+
+    def _vector_db_request(self):
+        dataset, columns, _ = self.create_test_dataset()
+        secret = SecretModel.objects.create(
+            name="Test Pinecone Key",
+            key="test-pinecone-api-key",
+            organization=self.organization,
+        )
+        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+        data = {
+            "column_id": str(columns[0].id),
+            "new_column_name": "Vector Result",
+            "sub_type": "pinecone",
+            "api_key": str(secret.id),
+            "index_name": "test-index",
+        }
+        return dataset, url, data
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_refuses_a_hugging_face_model_that_is_not_a_hub_id(
+        self, mock_task
+    ):
+        dataset, url, data = self._vector_db_request()
+        for model in ["/srv/model", "../model", "owner/name/extra"]:
+            data["embedding_config"] = {"type": "huggingface", "model": model}
+            response = self.client.post(url, data=data, format="json")
+            assert response.status_code == status.HTTP_400_BAD_REQUEST, model
+            assert "Hugging Face model id" in json.dumps(response.json())
+        assert not Column.objects.filter(
+            dataset=dataset, name="Vector Result", deleted=False
+        ).exists()
+        mock_task.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_accepts_a_hugging_face_hub_id(self, mock_task):
+        _, url, data = self._vector_db_request()
+        data["embedding_config"] = {
+            "type": "huggingface",
+            "model": "BAAI/bge-small-en-v1.5",
+        }
+        response = self.client.post(url, data=data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        mock_task.assert_called_once()

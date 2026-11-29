@@ -665,3 +665,12 @@ class TestEmbeddingEvalCodeUsesTheConfiguredUrl:
 
         assert result["score"] == 1.0
         assert paths == ["/model/v1/embed"]
+
+
+@pytest.mark.parametrize("model", ["/srv/model", "../model", "a/b/c", "http://x/m"])
+def test_a_hub_provider_never_sends_a_path_or_url_as_its_model(model):
+    client = serving_client.ModelServingClient(base_url="http://serving.test")
+    with patch.object(client.session, "post") as post:
+        with pytest.raises(ValueError, match="Hugging Face model id"):
+            client.get_embeddings(["x"], "huggingface", model, {"api_key": "k"})
+    post.assert_not_called()
