@@ -1,0 +1,381 @@
+"""Login and password reset answer the same way whatever the account state.
+
+- Login: a wrong password gets the same response (body, headers and cookies)
+  for an active account, a deactivated account, an SSO organization's account
+  and an address with no account. Each case hashes the password once, and no
+  setting is saved before the password is verified.
+- Password reset: an account that signs in through SSO gets the same response
+  as an address with no account, and no email.
+"""
+
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.hashers import check_password as real_check_password
+from django.contrib.auth.hashers import make_password as real_make_password
+from django.core.cache import cache
+from rest_framework import status
+
+from accounts.models import User
+
+PASSWORD = "testpassword123"
+WRONG_PASSWORD = "not-the-password-1"
+UNKNOWN = "uniform-nobody@futureagi.com"
+# Response headers that differ per request whatever the account.
+PER_REQUEST_HEADERS = {"date", "x-request-id", "traceparent", "server-timing"}
+
+
+@pytest.fixture(autouse=True)
+def clear_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture
+def deactivated_user(organization, db):
+    from tfc.constants.roles import OrganizationRoles
+
+    return User.objects.create_user(
+        email="uniform-deactivated@futureagi.com",
+        password=PASSWORD,
+        name="Deactivated Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=False,
+    )
+
+
+def _enable_sso(organization, enabled=True):
+    from saml2_auth.models import SAMLMetadataModel
+
+    return SAMLMetadataModel.objects.create(
+        organization=organization,
+        identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+        relay_state=f"uniform-relay-{organization.id}",
+        is_enabled=enabled,
+    )
+
+
+@pytest.fixture
+def sso_user(db):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.roles import OrganizationRoles
+
+    organization = Organization.objects.create(name="Uniform SSO Organization")
+    account = User.objects.create_user(
+        email="uniform-sso@futureagi.com",
+        password=PASSWORD,
+        name="SSO Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=account,
+        organization=organization,
+        defaults={"role": OrganizationRoles.MEMBER, "is_active": True},
+    )
+    _enable_sso(organization)
+    return account
+
+
+def _login(api_client, email, password, remember_me=False, client_address=None):
+    extra = {"REMOTE_ADDR": client_address} if client_address else {}
+    return api_client.post(
+        "/accounts/token/",
+        {"email": email, "password": password, "remember_me": remember_me},
+        format="json",
+        **extra,
+    )
+
+
+def _observable(response):
+    headers = {
+        name.lower(): value
+        for name, value in response.headers.items()
+        if name.lower() not in PER_REQUEST_HEADERS
+    }
+    cookies = {
+        name: {"value": morsel.value, **dict(morsel)}
+        for name, morsel in response.cookies.items()
+    }
+    return response.status_code, response.json(), headers, cookies
+
+
+def _result(response):
+    data = response.json()
+    return data.get("result", data)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestLoginWrongPassword:
+    def test_same_response_for_every_account_state(
+        self, api_client, user, deactivated_user, sso_user
+    ):
+        # One pass with no lockout reset in between; each state comes from its
+        # own client address so per-address counting cannot tell them apart.
+        observed = {
+            state: _observable(
+                _login(api_client, email, WRONG_PASSWORD, client_address=address)
+            )
+            for state, email, address in (
+                ("active", user.email, "198.51.100.21"),
+                ("deactivated", deactivated_user.email, "198.51.100.22"),
+                ("sso", sso_user.email, "198.51.100.23"),
+                ("unknown", UNKNOWN, "198.51.100.24"),
+            )
+        }
+
+        assert len(set(map(repr, observed.values()))) == 1, observed
+        status_code, body, _, _ = observed["active"]
+        assert status_code == status.HTTP_400_BAD_REQUEST
+        assert body["result"]["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+
+    def test_password_is_hashed_once_in_every_account_state(
+        self, api_client, user, deactivated_user, sso_user
+    ):
+        for email in (user.email, deactivated_user.email, sso_user.email, UNKNOWN):
+            with (
+                patch(
+                    "accounts.views.user.check_password",
+                    side_effect=real_check_password,
+                ) as checked,
+                patch(
+                    "accounts.views.user.make_password",
+                    side_effect=real_make_password,
+                ) as hashed,
+            ):
+                _login(api_client, email, WRONG_PASSWORD)
+            calls = checked.call_args_list + hashed.call_args_list
+            assert len(calls) == 1, email
+            assert calls[0].args[0] == WRONG_PASSWORD
+
+    def test_no_setting_is_saved_before_the_password_is_verified(
+        self, api_client, user, deactivated_user
+    ):
+        for account, password in (
+            (user, WRONG_PASSWORD),
+            (deactivated_user, WRONG_PASSWORD),
+            (deactivated_user, PASSWORD),
+        ):
+            _login(api_client, account.email, password, remember_me=True)
+            account.refresh_from_db()
+            assert not (account.config or {}).get("remember_me"), account.email
+
+    def test_settings_are_saved_after_a_verified_password(self, api_client, user):
+        _login(api_client, user.email, PASSWORD, remember_me=True)
+
+        user.refresh_from_db()
+        assert user.config["remember_me"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestLoginDeactivatedAccount:
+    def test_reported_only_after_the_correct_password(
+        self, api_client, deactivated_user
+    ):
+        response = _login(api_client, deactivated_user.email, PASSWORD)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _result(response)["error_code"] == "LOGIN_ACCOUNT_DEACTIVATED"
+
+    def test_wrong_password_counts_as_a_failed_attempt(
+        self, api_client, deactivated_user
+    ):
+        first = _login(api_client, deactivated_user.email, WRONG_PASSWORD)
+        second = _login(api_client, deactivated_user.email, WRONG_PASSWORD)
+
+        assert (
+            _result(second)["remaining_attempts"]
+            == _result(first)["remaining_attempts"] - 1
+        )
+
+
+@pytest.fixture
+def no_outbound_email():
+    with (
+        patch("accounts.views.signup.email_helper") as mail,
+        patch("accounts.views.signup.track_mixpanel_event"),
+    ):
+        yield mail
+
+
+def _reset(api_client, email):
+    return api_client.post(
+        "/accounts/password-reset-initiate/",
+        {"email": email},
+        format="json",
+    )
+
+
+def _assert_reset_link_issued(response, mail, oss, link_in_response):
+    assert response.status_code == status.HTTP_200_OK, response.content
+    if oss and link_in_response:
+        # The self-hosted opt-in hands the link over in the response instead.
+        assert "reset_link" in response.json()["result"]
+        mail.assert_not_called()
+    else:
+        mail.assert_called_once()
+
+
+def _reset_modes(oss, link_in_response):
+    return (
+        patch("accounts.views.signup.is_oss", return_value=oss),
+        patch(
+            "accounts.views.signup.oss_reset_link_in_response",
+            return_value=link_in_response,
+        ),
+        patch("accounts.views.signup.email_delivery_configured", return_value=True),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "oss,link_in_response", [(False, False), (True, False), (True, True)]
+)
+class TestPasswordResetForSsoAccount:
+    def test_same_response_as_an_address_with_no_account(
+        self, api_client, sso_user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+
+        tokens_before = AuthToken.objects.filter(user=sso_user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            sso = _reset(api_client, sso_user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert sso.status_code == nobody.status_code
+        # The message names the address that was entered; otherwise the two
+        # responses are identical.
+        assert str(sso.json()).replace(sso_user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=sso_user).count() == tokens_before
+
+    def test_disabled_sso_still_gets_a_reset_email(
+        self, api_client, user, no_outbound_email, oss, link_in_response
+    ):
+        _enable_sso(user.organization, enabled=False)
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            response = _reset(api_client, user.email)
+
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
+
+    def test_active_user_who_left_an_sso_organization_still_gets_a_reset_email(
+        self, api_client, user, sso_user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+
+        # The account still points at the SSO organization it left; its live
+        # membership is elsewhere.
+        OrganizationMembership.no_workspace_objects.create(
+            user=user, organization=sso_user.organization, is_active=False
+        )
+        user.organization = sso_user.organization
+        user.save(update_fields=["organization"])
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            response = _reset(api_client, user.email)
+
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
+
+    def test_sso_through_any_live_membership_gets_the_unknown_address_response(
+        self, api_client, user, sso_user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+
+        # Primary organization with a disabled IdP, live memberships in two
+        # organizations with enabled IdPs: SSO login has no single choice, but
+        # the account still signs in through SSO.
+        _enable_sso(user.organization, enabled=False)
+        for name in ("Uniform SSO Second", "Uniform SSO Third"):
+            organization = Organization.objects.create(name=name)
+            _enable_sso(organization)
+            OrganizationMembership.no_workspace_objects.create(
+                user=user, organization=organization, is_active=True
+            )
+        tokens_before = AuthToken.objects.filter(user=user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            member = _reset(api_client, user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert member.status_code == nobody.status_code
+        assert str(member.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
+    def test_deactivated_account_gets_the_unknown_address_response(
+        self, api_client, user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        tokens_before = AuthToken.objects.filter(user=user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            member = _reset(api_client, user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert member.status_code == nobody.status_code
+        assert str(member.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
+    def test_account_without_sso_still_gets_a_reset_email(
+        self, api_client, user, no_outbound_email, oss, link_in_response
+    ):
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            response = _reset(api_client, user.email)
+
+        _assert_reset_link_issued(response, no_outbound_email, oss, link_in_response)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_confirming_a_reset_never_reactivates_an_account(api_client, user):
+    from django.contrib.auth.hashers import check_password
+    from django.utils import timezone
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    # A reset link issued before an admin deactivated the account.
+    access = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    token = generate_encrypted_message({"user_id": str(user.id), "id": str(access.id)})
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    new_password = "Another-Pass-9341!"
+
+    response = api_client.post(
+        f"/accounts/password-reset-confirm/{urlsafe_base64_encode(force_bytes(user.pk))}/{token}/",
+        {"new_password": new_password, "repeat_password": new_password},
+        format="json",
+    )
+
+    user.refresh_from_db()
+    assert user.is_active is False, response.content
+    if response.status_code == status.HTTP_200_OK:
+        assert check_password(new_password, user.password)
