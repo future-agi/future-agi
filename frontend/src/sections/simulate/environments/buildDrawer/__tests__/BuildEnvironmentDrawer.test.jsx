@@ -9,6 +9,20 @@ import {
 } from "src/utils/test-utils";
 
 const mockNavigate = vi.hoisted(() => vi.fn());
+const startScan = vi.hoisted(() => vi.fn());
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useStartScan: () => ({ mutate: startScan }),
+  useAgentScan: (id) => ({
+    data:
+      id === "scan-1"
+        ? {
+            status: "completed",
+            agents: [{ name: "Support", entry: "agent.py", envNames: [] }],
+          }
+        : undefined,
+  }),
+}));
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => mockNavigate };
@@ -109,11 +123,19 @@ const { resetEnvironmentsStore } = await import(
   "../../store/useEnvironmentsStore"
 );
 
-const render = (props = {}) => {
+const availabilityKey = ["agents", "connect", "availability"];
+const render = (props = {}, readingEnabled = true) => {
   const onClose = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (readingEnabled === null) {
+    client.setQueryDefaults(availabilityKey, { enabled: false });
+  } else {
+    client.setQueryData(availabilityKey, { reading_enabled: readingEnabled });
+  }
+  onClose.enableReading = () =>
+    client.setQueryData(availabilityKey, { reading_enabled: true });
   const view = baseRender(
     <QueryClientProvider client={client}>
       <BuildEnvironmentDrawer open onClose={onClose} {...props} />
@@ -132,6 +154,95 @@ beforeEach(() => {
   resetEnvironmentsStore();
   preflightHarnessJob.mockReset();
   createHarnessJob.mockReset();
+});
+
+describe("agent reading availability", () => {
+  it("hides Code from tabs and search while leaving hosted agents available", () => {
+    render({}, false);
+    expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
+    expect(row("Vapi")).toBeInTheDocument();
+    expect(screen.getByText(/agent reading/i)).toBeInTheDocument();
+    const search = screen.getByRole("textbox", {
+      name: "Search ways to connect",
+    });
+    for (const value of ["github", "folder"]) {
+      fireEvent.change(search, { target: { value } });
+      expect(screen.getByText(/No way to connect matches/)).toBeInTheDocument();
+    }
+  });
+
+  it.each(["github", "upload"])(
+    "rejects a disabled %s deep link before mounting a form",
+    (way) => {
+      const onWayChange = vi.fn();
+      render({ way, onWayChange }, false);
+      expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
+      expect(document.querySelector('input[type="file"]')).toBeNull();
+      expect(onWayChange).toHaveBeenLastCalledWith("");
+    },
+  );
+
+  it("waits for availability before resuming an upload link", async () => {
+    const onWayChange = vi.fn();
+    const drawer = render({ way: "upload", onWayChange }, null);
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(onWayChange).not.toHaveBeenCalled();
+    drawer.enableReading();
+    expect(
+      await screen.findByRole("button", { name: "Find agents" }),
+    ).toBeDisabled();
+  });
+
+  it("also removes Code from a ready world's nested agent picker", () => {
+    render({}, false);
+    fireEvent.click(screen.getByRole("button", { name: "Use with my agent" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect a new agent" }),
+    );
+    expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Upload a folder" }),
+    ).toBeNull();
+  });
+
+  it("uploads, scans, picks and builds with reading enabled", async () => {
+    const { uploadHarnessSource } = await import("src/api/harness/harness");
+    uploadHarnessSource.mockResolvedValue({ source_id: "src-1" });
+    startScan.mockImplementation((_source, handlers) =>
+      handlers.onSuccess({ id: "scan-1" }),
+    );
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 1, requirements: [], probe: [] },
+    });
+    createHarnessJob.mockResolvedValue({ job: { job_id: "job-1" } });
+    render();
+    fireEvent.click(screen.getByRole("button", { name: "Upload a folder" }));
+    const file = new File(["pass"], "agent.py");
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "support/agent.py",
+    });
+    fireEvent.change(document.querySelector('input[type="file"]'), {
+      target: { files: [file] },
+    });
+    const find = screen.getByRole("button", { name: "Find agents" });
+    await waitFor(() => expect(find).toBeEnabled());
+    expect(uploadHarnessSource).toHaveBeenCalledTimes(1);
+    fireEvent.click(find);
+    const source = { kind: "archive", archive_artifact_id: "src-1" };
+    expect(startScan).toHaveBeenCalledWith(source, expect.any(Object));
+    fireEvent.click(
+      within(screen.getByTestId("found-agent-Support")).getByRole("radio"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    await screen.findByText("Ready to build");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect and build environment" }),
+    );
+    await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
+    expect(createHarnessJob.mock.calls[0][0].source).toMatchObject(source);
+  });
 });
 
 describe("BuildEnvironmentDrawer catalog", () => {
