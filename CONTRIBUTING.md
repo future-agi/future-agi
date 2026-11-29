@@ -157,7 +157,7 @@ Run the affected tests with their normal CI prerequisites as well; a clean prefl
 
 ### Landing on `dev`: the merge queue
 
-`dev` uses a GitHub merge queue (ruleset `dev-merge-queue`, merge method `MERGE`, grouping strategy `HEADGREEN`). A pull request lands only after `Backend Tests Pass`, `E2E Tests Pass` and `Python Lint Pass` are green on the queue's merge group, which is the exact tree that will land. There is no bypass.
+`dev` uses a GitHub merge queue (ruleset `dev-merge-queue`, merge method `MERGE`, grouping strategy `HEADGREEN`). A pull request lands only after `Backend Tests Pass`, `E2E Tests Pass`, `Python Lint Pass` and `Python Types Pass` are green on the queue's merge group, which is the exact tree that will land. There is no bypass.
 
 - **Enqueue:** `gh pr merge <number> --merge --auto --match-head-commit <sha>`. With `--auto`, the PR joins the queue once its own checks are green and it is approved.
 - **Approval:** each new head needs one approval. Automated approvals come from the devflow approver GitHub App. In every `APPROVAL_MODE`, the App approves eligible PRs when both the author and the person pushing are repository admins. In `admin` (the default), that is the only automatic approval. In `observe`, the workflow also reports what devflow would decide. In `devflow`, the App can also approve based on the assigned reviewer’s verdict and tier. See [the approval workflow](.github/workflows/admin-pr-approval.yml).
