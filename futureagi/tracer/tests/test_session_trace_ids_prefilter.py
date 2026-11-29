@@ -192,6 +192,30 @@ def test_session_trace_ids_never_builds_the_global_survivor_map():
     assert "SELECT trace_id FROM spans" in sql
 
 
+def test_membership_statements_bound_expanded_aliases():
+    from unittest.mock import Mock
+
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+    # A consolidation group alone exceeds one span-query batch. The remaining
+    # unrelated requests must still fit alongside both remap parameter arrays.
+    aliases = _ids(1200)
+    plain = _ids(2000)
+    project, trace = _ids(2)
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = Mock()
+    reader._client.query.return_value.result_rows = [(aliases[0], trace)]
+    reader.remap_groups = Mock(return_value=dict.fromkeys(aliases, aliases[0]))
+    got = reader.session_trace_ids_map(project, [*plain, aliases[0]])
+    assert got[aliases[0]] == [trace]
+    seen = []
+    for call in reader._client.query.call_args_list:
+        params = call.kwargs["parameters"]
+        assert len(params["aliases"]) <= 1000
+        seen.extend(params["aliases"])
+    assert sorted(seen) == sorted([*aliases, *plain])
+
+
 @pytest.mark.integration
 def test_session_trace_ids_matches_the_shipped_read(world):
     from tracer.services.clickhouse.v2 import get_reader
