@@ -33,6 +33,8 @@ ACCESS_PREFIX = "mcp_oauth_access:"
 REFRESH_PREFIX = "mcp_oauth_refresh:"
 # Who registered a client and which account first used it.
 CLIENT_META_PREFIX = "mcp_oauth_client_meta:"
+# Separate key claimed with cache.add, whose backend operation is atomic.
+CLIENT_OWNER_PREFIX = "mcp_oauth_client_owner:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -86,18 +88,46 @@ def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
 
 
 def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
-    key = f"{CLIENT_META_PREFIX}{client_id}"
-    meta = cache.get(key) or {}
-    owner = meta.get("owner_user_id")
-    if owner is None:
-        meta["owner_user_id"] = str(user_id)
-        meta["owner_organization_id"] = str(organization_id)
-        cache.set(key, meta, CLIENT_TTL)
-    elif owner != str(user_id):
+    meta_key = f"{CLIENT_META_PREFIX}{client_id}"
+    owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
+    proposed_owner = {
+        "owner_user_id": str(user_id),
+        "owner_organization_id": str(organization_id),
+    }
+
+    # Preserve ownership metadata for existing clients. New claims use
+    # cache.add, atomic in both production Redis and test LocMem backends.
+    meta = cache.get(meta_key) or {}
+    existing_user = meta.get("owner_user_id")
+    if existing_user is not None:
+        proposed_owner = {
+            "owner_user_id": str(existing_user),
+            "owner_organization_id": str(
+                meta.get("owner_organization_id") or organization_id
+            ),
+        }
+
+    while True:
+        owner = cache.get(owner_key)
+        if owner is not None:
+            break
+        if cache.add(owner_key, proposed_owner, CLIENT_TTL):
+            owner = proposed_owner
+            break
+        # The claim expired between add() and get(); retry rather than
+        # assigning ownership from a failed read.
+
+    # Mirror only the atomically claimed owner into the existing client record.
+    # Every concurrent exchange writes the same winner, never its own proposal.
+    meta = cache.get(meta_key) or {}
+    meta.update(owner)
+    cache.set(meta_key, meta, CLIENT_TTL)
+
+    if owner["owner_user_id"] != str(user_id):
         logger.warning(
             "oauth_client_used_by_another_account",
             client_id=client_id,
-            owner_user_id=owner,
+            owner_user_id=owner["owner_user_id"],
             user_id=str(user_id),
         )
 
@@ -307,13 +337,30 @@ class FutureAGIOAuthProvider:
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
-        # Consume the code before minting tokens. The SDK token handler loads the
-        # code and then calls this method, so two concurrent exchanges can both
-        # pass the load. The cache delete is atomic (Redis DEL) and reports
-        # whether this caller removed the key, so only one exchange wins.
-        consumed = await sync_to_async(cache.delete)(
-            f"{CODE_PREFIX}{authorization_code.code}"
+        code_key = f"{CODE_PREFIX}{authorization_code.code}"
+        if (
+            authorization_code.expires_at < time.time()
+            or await sync_to_async(cache.get)(code_key) is None
+        ):
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code expired or already used",
+            )
+
+        # Claim and mirror the owner before consuming the code or writing tokens.
+        # If cache.add or the metadata write fails, the client can retry the code
+        # without a consumed grant or orphan token records.
+        await sync_to_async(_record_client_owner)(
+            authorization_code.client_id,
+            authorization_code.user_id,
+            authorization_code.organization_id,
         )
+
+        # Parallel submissions of the same code can all reach the owner claim,
+        # but they carry the same principal. The atomic delete below still allows
+        # only one submission to exchange the code; a losing replay cannot
+        # change the owner's identity.
+        consumed = await sync_to_async(cache.delete)(code_key)
         if not consumed:
             logger.warning(
                 "oauth_code_replay_rejected",
@@ -373,11 +420,6 @@ class FutureAGIOAuthProvider:
             REFRESH_TTL,
         )
 
-        await sync_to_async(_record_client_owner)(
-            authorization_code.client_id,
-            authorization_code.user_id,
-            authorization_code.organization_id,
-        )
         logger.info(
             "oauth_code_exchanged",
             client_id=authorization_code.client_id,
