@@ -636,6 +636,27 @@ class TestSDKTokenEndpointCodeReplay:
         assert response.status_code == 201, response.text
         return response.json()
 
+    @pytest.mark.parametrize("body", [b"", b"not json", b"[]"])
+    async def test_invalid_registration_json_returns_oauth_error(
+        self, monkeypatch, body
+    ):
+        import httpx
+
+        app = self._app(monkeypatch)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            response = await http.post(
+                "/register",
+                content=body,
+                headers={"content-type": "application/json"},
+            )
+
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_client_metadata"
+        assert response.json()["error_description"]
+
     def _token_form(self, client, code_value):
         return {
             "grant_type": "authorization_code",
