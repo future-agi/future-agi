@@ -30,6 +30,55 @@ from common.utils.link_format import _evaluate_links
 # reports an evaluation error instead of holding the worker.
 REGEX_MATCH_TIMEOUT_SECONDS = 2.0
 
+# A "{" that the standard engine reads as a repeat count: {n}, {n,}, {n,m}, {,m}.
+_RE_BRACE_QUANTIFIER = re.compile(r"\{(?:[0-9]+(?:,[0-9]*)?|,[0-9]*)\}")
+
+
+def _escape_literal_braces(pattern):
+    """Escape each "{" that the standard engine treats as a literal character.
+
+    The match engine gives some of those braces other meanings (for example
+    fuzzy-match constraints such as ``{e<=1}``), so they are escaped to keep
+    the matched text the same as the standard engine's. Braces inside a
+    character class, escaped braces and repeat counts are left as written.
+    """
+    if not isinstance(pattern, str) or "{" not in pattern:
+        return pattern
+    out = []
+    i, n = 0, len(pattern)
+    in_class = False
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            out.append(pattern[i : i + 2])
+            i += 2
+        elif in_class:
+            in_class = ch != "]"
+            out.append(ch)
+            i += 1
+        elif ch == "[":
+            # A leading "^" and a "]" right after the opener belong to the set.
+            end = i + 1
+            if pattern.startswith("^", end):
+                end += 1
+            if pattern.startswith("]", end):
+                end += 1
+            out.append(pattern[i:end])
+            i = end
+            in_class = True
+        elif ch == "{":
+            quantifier = _RE_BRACE_QUANTIFIER.match(pattern, i)
+            if quantifier:
+                out.append(quantifier.group(0))
+                i = quantifier.end()
+            else:
+                out.append("\\{")
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
 
 def _standardize_url(url):
     """
@@ -86,9 +135,14 @@ def regex(pattern, text, **kwargs):
     """
     # Compile with the standard engine first so accepted syntax and
     # invalid-pattern errors stay the same; the match itself is time-bounded.
+    # Literal braces are escaped so both engines read the pattern the same way.
     re.compile(pattern)
     try:
-        match = _bounded_re.search(pattern, text, timeout=REGEX_MATCH_TIMEOUT_SECONDS)
+        match = _bounded_re.search(
+            _escape_literal_braces(pattern),
+            text,
+            timeout=REGEX_MATCH_TIMEOUT_SECONDS,
+        )
     except TimeoutError as err:
         raise ValueError("regex evaluation exceeded the time limit") from err
     if match:
