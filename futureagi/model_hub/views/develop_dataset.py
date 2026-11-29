@@ -794,18 +794,10 @@ class AddRowsFromFile(CreateAPIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @staticmethod
-    def _prepare_media(data, columns, dataset_id):
-        media_columns = [
-            col
-            for col in columns
-            if col.name in data.columns
-            and col.data_type
-            in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
-        ]
+    def _media_resolver(dataset_id):
+        # Cache prepared values, not just URLs: equal input URLs historically
+        # produced independent storage keys for different cells.
         values = {}
-        if not media_columns:
-            return values
-
         # Per-import validation budget. SSRF is still enforced downstream
         # at actual GET time by _ssrf_safe_get inside upload_*_to_s3; the
         # HEAD is only a pre-flight nicety, so we skip it after N calls or
@@ -832,47 +824,76 @@ class AddRowsFromFile(CreateAPIView):
             validations_used[0] += 1
             validate_file_url(url_value, file_type)
 
-        for index, row in data.iterrows():
-            for column in media_columns:
-                value = row[column.name]
-                if column.data_type == DataTypeChoices.IMAGE.value and value:
-                    try:
-                        _maybe_validate(str(value), "image")
-
-                        # Generate a unique image key using dataset_id
-                        image_key = f"images/{dataset_id}/{uuid.uuid4()}"
-                        # Upload to S3 and get URL
-                        image_url = upload_image_to_s3(
-                            str(value), os.getenv("S3_FOR_DATA"), image_key
-                        )
-                        cell_value = image_url
-                    except Exception as e:
-                        logger.error(f"Error uploading image: {str(e)}")
-                        cell_value = None
-
-                elif column.data_type == DataTypeChoices.AUDIO.value and value:
-                    try:
-                        _maybe_validate(str(value), "audio")
-
-                        audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
-                        audio_url = upload_audio_to_s3(
-                            str(value), os.getenv("S3_FOR_DATA"), audio_key
-                        )
-                        cell_value = audio_url
-                    except Exception as e:
-                        logger.exception(f"Error in uploading audio to s3: {str(e)}")
-                        cell_value = None
-
+        def resolve(index, column, value):
+            if (
+                column.data_type
+                not in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
+                or not value
+            ):
+                return str(value)
+            cache_key = (index, column.name, column.data_type)
+            if cache_key not in values:
+                kind = column.data_type
+                if kind == DataTypeChoices.IMAGE.value:
+                    prefix, upload = "images", upload_image_to_s3
                 else:
-                    cell_value = str(value)
+                    prefix, upload = "audio", upload_audio_to_s3
+                try:
+                    _maybe_validate(str(value), kind)
+                    key = f"{prefix}/{dataset_id}/{uuid.uuid4()}"
+                    values[cache_key] = upload(
+                        str(value), os.getenv("S3_FOR_DATA"), key
+                    )
+                except Exception:
+                    logger.exception(
+                        "add_rows_media_upload_failed",
+                        media_kind=kind,
+                        dataset_id=str(dataset_id),
+                    )
+                    values[cache_key] = None
+            return values[cache_key]
 
-                values[index, column.pk] = cell_value
-        return values
+        return resolve
 
     @staticmethod
+    def _import_columns(dataset, column_types):
+        existing = list(Column.objects.filter(dataset=dataset, deleted=False))
+        existing_names = set()
+        for column in existing:
+            if column.name in existing_names and column.name in column_types:
+                raise Column.MultipleObjectsReturned(column.name)
+            existing_names.add(column.name)
+        new_columns = [
+            Column(
+                dataset=dataset,
+                name=name,
+                data_type=data_type,
+                source=SourceChoices.OTHERS.value,
+            )
+            for name, data_type in column_types.items()
+            if name not in existing_names
+        ]
+        # Match the order of a fresh Column queryset after adding columns.
+        excluded = {
+            SourceChoices.EXPERIMENT.value,
+            SourceChoices.EXPERIMENT_EVALUATION.value,
+            SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+        }
+        columns = [
+            *reversed(new_columns),
+            *(col for col in existing if col.source not in excluded),
+        ]
+        return columns, new_columns
+
+    @classmethod
     @transaction.atomic
-    def _write_import(dataset, data, columns, new_columns, media_values):
+    def _write_import(cls, dataset, data, column_types, resolve):
         batch_size = 1000
+        # Concurrent appends must see the latest column config and row order.
+        dataset = Dataset.objects.select_for_update(of=("self",)).get(
+            pk=dataset.pk, organization_id=dataset.organization_id
+        )
+        columns, new_columns = cls._import_columns(dataset, column_types)
         for column in new_columns:
             column.save(force_insert=True)
             dataset.column_order.append(str(column.pk))
@@ -921,12 +942,7 @@ class AddRowsFromFile(CreateAPIView):
             cells = []
             for new_row, (index, record) in zip(rows, frame.iterrows(), strict=True):
                 for column in columns:
-                    key = (index, column.pk)
-                    value = (
-                        media_values[key]
-                        if key in media_values
-                        else str(record.get(column.name))
-                    )
+                    value = resolve(index, column, record.get(column.name))
                     cells.append(
                         Cell(
                             dataset_id=dataset.pk,
@@ -1004,34 +1020,25 @@ class AddRowsFromFile(CreateAPIView):
 
             data = data.reset_index(drop=True)
 
-            existing = list(Column.objects.filter(dataset=dataset, deleted=False))
-            existing_names = set()
-            for column in existing:
-                if column.name in existing_names and column.name in data.columns:
-                    raise Column.MultipleObjectsReturned(column.name)
-                existing_names.add(column.name)
-            new_columns = [
-                Column(
-                    dataset=dataset,
-                    name=name,
-                    data_type=determine_data_type(data[name]),
-                    source=SourceChoices.OTHERS.value,
-                )
-                for name in data.columns
-                if name not in existing_names
-            ]
-            # Match the order of a fresh Column queryset after adding columns.
-            excluded = {
-                SourceChoices.EXPERIMENT.value,
-                SourceChoices.EXPERIMENT_EVALUATION.value,
-                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+            column_types = {
+                name: determine_data_type(data[name]) for name in data.columns
             }
-            columns = [
-                *reversed(new_columns),
-                *(col for col in existing if col.source not in excluded),
+            columns, _ = self._import_columns(dataset, column_types)
+            resolve = self._media_resolver(dataset_id)
+            # Finish external I/O before acquiring the dataset write lock. If
+            # the schema changes concurrently, resolve honours the final type.
+            media = [
+                col
+                for col in columns
+                if col.name in data.columns
+                and col.data_type
+                in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
             ]
-            media_values = self._prepare_media(data, columns, dataset_id)
-            self._write_import(dataset, data, columns, new_columns, media_values)
+            if media:
+                for index, record in data.iterrows():
+                    for col in media:
+                        resolve(index, col, record[col.name])
+            self._write_import(dataset, data, column_types, resolve)
 
             return self._gm.success_response(
                 f"{data.shape[0]} Row(s) added successfully"
