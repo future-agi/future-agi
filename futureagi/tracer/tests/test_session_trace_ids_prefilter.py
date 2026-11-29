@@ -217,6 +217,35 @@ def test_membership_statements_bound_expanded_aliases():
 
 
 @pytest.mark.integration
+def test_large_root_start_time_lookup_merges_bounded_reads(world):
+    from unittest.mock import patch
+
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import _FEED_TRACE_BATCH_SIZE
+
+    t = world["t"]
+    # Enough UUID literals to exceed ClickHouse's default max_query_size if
+    # sent together. Put a live root at either end, and a foreign root inside.
+    ids = [t["plain"], t["other"], *_ids(7000), t["b"]]
+    with get_reader() as reader:
+        expected = dict.fromkeys(ids)
+        roots = reader.per_trace_root_span_start_times(
+            [ids[0], ids[-1]], [world["project"]]
+        )
+        assert all(
+            st is not None and st.replace(tzinfo=UTC) == START for st in roots.values()
+        )
+        expected.update(roots)
+        with patch.object(reader._client, "query", wraps=reader._client.query) as query:
+            result = reader.per_trace_root_span_start_times(ids, [world["project"]])
+        assert result == expected
+        assert all(
+            len(call.kwargs["parameters"]["tids"]) <= _FEED_TRACE_BATCH_SIZE
+            for call in query.call_args_list
+        )
+
+
+@pytest.mark.integration
 def test_session_trace_ids_matches_the_shipped_read(world):
     from tracer.services.clickhouse.v2 import get_reader
 

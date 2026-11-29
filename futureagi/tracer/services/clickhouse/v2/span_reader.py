@@ -2615,21 +2615,25 @@ class CHSpanReader:
             return {}
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["trace_id IN %(tids)s", "parent_span_id = ''"]
-        params: dict[str, Any] = {"tids": tuple(trace_ids)}
+        params: dict[str, Any] = {}
         if project_ids:
             where.append("project_id IN %(pids)s")
             params["pids"] = tuple(project_ids)
-        rows = self._client.query(
+        sql = (
             "SELECT toString(trace_id) AS tid, min(start_time) AS st "
             "FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "GROUP BY toString(trace_id)",
-            parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
-        ).result_rows
+            "GROUP BY toString(trace_id)"
+        )
         result: dict[str, datetime | None] = dict.fromkeys(trace_ids)
-        for tid, st in rows:
-            result[tid] = st
+        for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = trace_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**params, "tids": tuple(batch)},
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            result.update(rows)
         return result
 
     # ─── Scan-sweep: completed-trace candidates since a watermark ────────────
