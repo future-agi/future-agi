@@ -268,13 +268,17 @@ SearchBox.propTypes = {
 export default function ConnectSection({
   onPick,
   items = CATALOG_ITEMS,
+  availabilityNote,
   head = true,
   onPickMcp,
   aside = null,
 }) {
   const inTab = (id) => items.filter((it) => it.tab === id);
   const tabs = CATALOG_TABS.filter((t) => inTab(t.id).length);
-  const [tab, setTab] = useState(tabs[0]?.id);
+  const [selectedTab, setTab] = useState(null);
+  const tab = tabs.some((t) => t.id === selectedTab)
+    ? selectedTab
+    : tabs[0]?.id;
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
   const matches = searchCatalog(items, query);
@@ -356,6 +360,11 @@ export default function ConnectSection({
             {aside}
           </Stack>
         )}
+        {availabilityNote && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {availabilityNote}
+          </Typography>
+        )}
         {body}
       </Stack>
       {onPickMcp && (
@@ -378,6 +387,7 @@ export default function ConnectSection({
   );
 }
 ConnectSection.propTypes = {
+  availabilityNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   items: PropTypes.array,
   head: PropTypes.bool,
