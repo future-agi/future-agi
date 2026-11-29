@@ -80,15 +80,15 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
 
 // Swagger 2 needs vendor extensions for nullability and discriminated unions.
 // Orval understands the equivalent OpenAPI 3 keywords, but drops x-nullable.
-// Normalize the host-status wire contract before generation rather than patching
-// generated TS/Zod. Keep existing endpoint generation/legacy rewrites unchanged.
-function normalizeHostStatusSchema(schema) {
+// Emit explicit null unions before generation rather than patching TS/Zod.
+// Orval's generated TypeScript enum aliases otherwise lose nullability.
+function normalizeSwaggerNullUnions(schema) {
   if (!schema || typeof schema !== "object") return schema;
-  if (Array.isArray(schema)) return schema.map(normalizeHostStatusSchema);
+  if (Array.isArray(schema)) return schema.map(normalizeSwaggerNullUnions);
   let result = Object.fromEntries(
     Object.entries(schema).map(([key, value]) => [
       key,
-      normalizeHostStatusSchema(value),
+      normalizeSwaggerNullUnions(value),
     ]),
   );
   // The legacy alternative exposes additive properties for Swagger tooling,
@@ -299,13 +299,23 @@ function normalizeManagementSpec(spec) {
     EvalTask: ["filters"],
     EvalTaskUpdateRequest: ["filters"],
   };
+  // Keep the nullable enum in these agreement fields in both TypeScript and Zod.
+  const agreementNullableFields = {
+    HumanAgreementResponse: ["result"],
+    HumanAgreementSlice: ["accuracy", "kappa", "value"],
+    QueueAgreementJudgeVsHuman: ["accuracy", "kappa", "slice_by"],
+  };
   function sharedSchema(name, schema) {
-    const fields = sharedNullableFields[name];
+    const agreementFields = agreementNullableFields[name];
+    const fields = agreementFields ?? sharedNullableFields[name];
     if (!fields) return schema;
+    const normalize = agreementFields
+      ? normalizeSwaggerNullUnions
+      : normalizeSwaggerSchema;
     const properties = { ...schema.properties };
     for (const key of fields) {
       if (!properties[key]) throw new Error(`Missing ${name}.${key}`);
-      properties[key] = normalizeSwaggerSchema(properties[key]);
+      properties[key] = normalize(properties[key]);
     }
     return { ...schema, properties };
   }
@@ -331,7 +341,7 @@ function normalizeManagementSpec(spec) {
           name === "EvalLogSourceNavigation" ||
           // A log row sends explicit null for ids its source does not have.
           name === "EvalApiLogRowResponseResult"
-            ? normalizeHostStatusSchema(schema)
+            ? normalizeSwaggerNullUnions(schema)
             : featureSchemas.has(name) ? normalizeSwaggerSchema(schema) : sharedSchema(name, withNullableFields(name, schema)),
         ]),
       ),

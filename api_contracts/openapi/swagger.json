@@ -85926,6 +85926,70 @@
                 }
             ]
         },
+        "/tracer/custom-eval-config/{id}/human-agreement/": {
+            "get": {
+                "operationId": "tracer_custom-eval-config_human_agreement",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "slice_by",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "project",
+                            "queue",
+                            "label",
+                            "judge_verdict",
+                            "week"
+                        ]
+                    },
+                    {
+                        "name": "window",
+                        "in": "query",
+                        "description": "Rolling observation window, e.g. 7d or 4w. Omit for all history.",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,2}[dw]$",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HumanAgreementResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/dashboard/": {
             "get": {
                 "operationId": "tracer_dashboard_list",
@@ -134183,6 +134247,76 @@
                 }
             }
         },
+        "AgreementMatrixCell": {
+            "required": [
+                "judge",
+                "human",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "judge": {
+                    "title": "Judge",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "HumanAgreementSlice": {
+            "required": [
+                "accuracy",
+                "kappa",
+                "n",
+                "confusion_matrix",
+                "excluded",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "accuracy": {
+                    "title": "Accuracy",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "kappa": {
+                    "title": "Kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "confusion_matrix": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgreementMatrixCell"
+                    }
+                },
+                "excluded": {
+                    "title": "Excluded",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "QueueAgreementJudgeVsHumanLabel": {
             "required": [
                 "label_name",
@@ -134220,6 +134354,13 @@
         },
         "QueueAgreementJudgeVsHuman": {
             "required": [
+                "accuracy",
+                "kappa",
+                "n",
+                "confusion_matrix",
+                "excluded",
+                "slice_by",
+                "slices",
                 "evaluator_name",
                 "overall_agreement",
                 "total_comparisons",
@@ -134227,6 +134368,51 @@
             ],
             "type": "object",
             "properties": {
+                "accuracy": {
+                    "title": "Accuracy",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "kappa": {
+                    "title": "Kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "confusion_matrix": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgreementMatrixCell"
+                    }
+                },
+                "excluded": {
+                    "title": "Excluded",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "slice_by": {
+                    "title": "Slice by",
+                    "type": "string",
+                    "enum": [
+                        "project",
+                        "queue",
+                        "label",
+                        "judge_verdict",
+                        "week"
+                    ],
+                    "x-nullable": true
+                },
+                "slices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HumanAgreementSlice"
+                    }
+                },
                 "evaluator_name": {
                     "title": "Evaluator name",
                     "type": "string",
@@ -220105,6 +220291,79 @@
                     "title": "Eval group",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "HumanAgreementResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "required": [
+                        "accuracy",
+                        "kappa",
+                        "n",
+                        "confusion_matrix",
+                        "excluded",
+                        "slice_by",
+                        "slices"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "accuracy": {
+                            "title": "Accuracy",
+                            "type": "number",
+                            "x-nullable": true
+                        },
+                        "kappa": {
+                            "title": "Kappa",
+                            "type": "number",
+                            "x-nullable": true
+                        },
+                        "n": {
+                            "title": "N",
+                            "type": "integer"
+                        },
+                        "confusion_matrix": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/AgreementMatrixCell"
+                            }
+                        },
+                        "excluded": {
+                            "title": "Excluded",
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        },
+                        "slice_by": {
+                            "title": "Slice by",
+                            "type": "string",
+                            "enum": [
+                                "project",
+                                "queue",
+                                "label",
+                                "judge_verdict",
+                                "week"
+                            ],
+                            "x-nullable": true
+                        },
+                        "slices": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/HumanAgreementSlice"
+                            }
+                        }
+                    },
+                    "x-nullable": true
                 }
             }
         },

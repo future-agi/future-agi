@@ -779,6 +779,7 @@ import type {
   HuggingFaceDatasetDetailResponseApi,
   HuggingFaceDatasetListRequestApi,
   HuggingFaceDatasetListResponseApi,
+  HumanAgreementResponseApi,
   ImagineAnalysisResponseApi,
   ImportAnnotationsApi,
   InsightAskApi,
@@ -1772,6 +1773,7 @@ import type {
   TracerAlertsListParams,
   TracerAlertsOptionsListParams,
   TracerChartsFetchGraphParams,
+  TracerCustomEvalConfigHumanAgreementParams,
   TracerCustomEvalConfigList200,
   TracerCustomEvalConfigListCustomEvalConfigs200,
   TracerCustomEvalConfigListCustomEvalConfigsParams,
@@ -96783,6 +96785,66 @@ export const tracerCustomEvalConfigDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type tracerCustomEvalConfigHumanAgreementResponse200 = {
+  data: HumanAgreementResponseApi;
+  status: 200;
+};
+
+export type tracerCustomEvalConfigHumanAgreementResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerCustomEvalConfigHumanAgreementResponseSuccess =
+  tracerCustomEvalConfigHumanAgreementResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerCustomEvalConfigHumanAgreementResponseError =
+  tracerCustomEvalConfigHumanAgreementResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerCustomEvalConfigHumanAgreementResponse =
+  | tracerCustomEvalConfigHumanAgreementResponseSuccess
+  | tracerCustomEvalConfigHumanAgreementResponseError;
+
+export const getTracerCustomEvalConfigHumanAgreementUrl = (
+  id: string,
+  params?: TracerCustomEvalConfigHumanAgreementParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/custom-eval-config/${id}/human-agreement/?${stringifiedParams}`
+    : `/tracer/custom-eval-config/${id}/human-agreement/`;
+};
+
+export const tracerCustomEvalConfigHumanAgreement = async (
+  id: string,
+  params?: TracerCustomEvalConfigHumanAgreementParams,
+  options?: RequestInit,
+): Promise<tracerCustomEvalConfigHumanAgreementResponse> => {
+  return apiMutator<tracerCustomEvalConfigHumanAgreementResponse>(
+    getTracerCustomEvalConfigHumanAgreementUrl(id, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

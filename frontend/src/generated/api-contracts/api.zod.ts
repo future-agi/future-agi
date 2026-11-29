@@ -15062,6 +15062,37 @@ export const ModelHubAnnotationQueuesAgreementResponse = zod.object({
     ),
     judge_vs_human: zod
       .object({
+        accuracy: zod.union([zod.number(), zod.null()]),
+        kappa: zod.union([zod.number(), zod.null()]),
+        n: zod.number(),
+        confusion_matrix: zod.array(
+          zod.object({
+            judge: zod.string().min(1),
+            human: zod.string().min(1),
+            count: zod.number(),
+          }),
+        ),
+        excluded: zod.record(zod.string(), zod.number()),
+        slice_by: zod.union([
+          zod.enum(["project", "queue", "label", "judge_verdict", "week"]),
+          zod.null(),
+        ]),
+        slices: zod.array(
+          zod.object({
+            accuracy: zod.union([zod.number(), zod.null()]),
+            kappa: zod.union([zod.number(), zod.null()]),
+            n: zod.number(),
+            confusion_matrix: zod.array(
+              zod.object({
+                judge: zod.string().min(1),
+                human: zod.string().min(1),
+                count: zod.number(),
+              }),
+            ),
+            excluded: zod.record(zod.string(), zod.number()),
+            value: zod.union([zod.string().min(1), zod.null()]),
+          }),
+        ),
         evaluator_name: zod.string().min(1),
         overall_agreement: zod.number(),
         total_comparisons: zod.number(),
@@ -96319,6 +96350,69 @@ export const TracerCustomEvalConfigPartialUpdateResponse = zod.object({
 
 export const TracerCustomEvalConfigDeleteParams = zod.object({
   id: zod.string(),
+});
+
+export const TracerCustomEvalConfigHumanAgreementParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerCustomEvalConfigHumanAgreementQueryWindowRegExp = new RegExp(
+  "^[1-9][0-9]{0,2}[dw]$",
+);
+
+export const TracerCustomEvalConfigHumanAgreementQueryParams = zod.object({
+  slice_by: zod
+    .enum(["project", "queue", "label", "judge_verdict", "week"])
+    .optional(),
+  window: zod
+    .string()
+    .min(1)
+    .regex(tracerCustomEvalConfigHumanAgreementQueryWindowRegExp)
+    .optional()
+    .describe(
+      "Rolling observation window, e.g. 7d or 4w. Omit for all history.",
+    ),
+  label_id: zod.string().uuid().optional(),
+});
+
+export const TracerCustomEvalConfigHumanAgreementResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.union([
+    zod.object({
+      accuracy: zod.union([zod.number(), zod.null()]),
+      kappa: zod.union([zod.number(), zod.null()]),
+      n: zod.number(),
+      confusion_matrix: zod.array(
+        zod.object({
+          judge: zod.string().min(1),
+          human: zod.string().min(1),
+          count: zod.number(),
+        }),
+      ),
+      excluded: zod.record(zod.string(), zod.number()),
+      slice_by: zod.union([
+        zod.enum(["project", "queue", "label", "judge_verdict", "week"]),
+        zod.null(),
+      ]),
+      slices: zod.array(
+        zod.object({
+          accuracy: zod.union([zod.number(), zod.null()]),
+          kappa: zod.union([zod.number(), zod.null()]),
+          n: zod.number(),
+          confusion_matrix: zod.array(
+            zod.object({
+              judge: zod.string().min(1),
+              human: zod.string().min(1),
+              count: zod.number(),
+            }),
+          ),
+          excluded: zod.record(zod.string(), zod.number()),
+          value: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+    }),
+    zod.null(),
+  ]),
 });
 
 export const tracerDashboardListResponseNameMax = 255;

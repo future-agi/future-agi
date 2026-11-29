@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1370,
+  endpointCount: 1371,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1428,6 +1428,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/custom-eval-config/list_custom_eval_configs/": ["get"],
       "/tracer/custom-eval-config/run_evaluation/": ["post"],
       "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
+      "/tracer/custom-eval-config/{id}/human-agreement/": ["get"],
       "/tracer/dashboard/": ["get", "post"],
       "/tracer/dashboard/filter_values/": ["get", "post"],
       "/tracer/dashboard/metrics/": ["get", "post"],
@@ -3083,6 +3084,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/custom-eval-config/list_custom_eval_configs/": ["get"],
   "/tracer/custom-eval-config/run_evaluation/": ["post"],
   "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
+  "/tracer/custom-eval-config/{id}/human-agreement/": ["get"],
   "/tracer/dashboard/": ["get", "post"],
   "/tracer/dashboard/filter_values/": ["get", "post"],
   "/tracer/dashboard/metrics/": ["get", "post"],

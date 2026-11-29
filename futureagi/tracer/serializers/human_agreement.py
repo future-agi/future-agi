@@ -37,6 +37,12 @@ class HumanAgreementReportSerializer(HumanAgreementMetricsSerializer):
     slices = HumanAgreementSliceSerializer(many=True)
 
 
+class _NullableHumanAgreementResultSerializer(HumanAgreementReportSerializer):
+    class Meta:
+        # Swagger 2 references cannot carry field-level nullability.
+        ref_name = None
+
+
 class HumanAgreementResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = HumanAgreementReportSerializer(allow_null=True)
+    result = _NullableHumanAgreementResultSerializer(allow_null=True)

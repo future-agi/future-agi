@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1370,
+  endpointCount: 1371,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -45911,6 +45911,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/custom-eval-config/{id}/human-agreement/": {
+      get: {
+        operationId: "tracer_custom-eval-config_human_agreement",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          slice_by: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["project", "queue", "label", "judge_verdict", "week"],
+            },
+          },
+          window: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          label_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/HumanAgreementResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/dashboard/": {
       get: {
         operationId: "tracer_dashboard_list",
@@ -87852,6 +87891,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/HuggingFaceDatasetListResponseResult",
+        },
+      },
+    },
+    HumanAgreementResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          required: [
+            "accuracy",
+            "kappa",
+            "n",
+            "confusion_matrix",
+            "excluded",
+            "slice_by",
+            "slices",
+          ],
+          type: "object",
+          properties: {
+            accuracy: {
+              title: "Accuracy",
+              type: "number",
+              "x-nullable": true,
+            },
+            kappa: {
+              title: "Kappa",
+              type: "number",
+              "x-nullable": true,
+            },
+            n: {
+              title: "N",
+              type: "integer",
+            },
+            confusion_matrix: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/AgreementMatrixCell",
+              },
+            },
+            excluded: {
+              title: "Excluded",
+              type: "object",
+              additionalProperties: {
+                type: "integer",
+              },
+            },
+            slice_by: {
+              title: "Slice by",
+              type: "string",
+              enum: ["project", "queue", "label", "judge_verdict", "week"],
+              "x-nullable": true,
+            },
+            slices: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/HumanAgreementSlice",
+              },
+            },
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -134020,6 +134123,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgreementMatrixCell: {
+      required: ["judge", "human", "count"],
+      type: "object",
+      properties: {
+        judge: {
+          title: "Judge",
+          type: "string",
+          minLength: 1,
+        },
+        human: {
+          title: "Human",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
+    HumanAgreementSlice: {
+      required: [
+        "accuracy",
+        "kappa",
+        "n",
+        "confusion_matrix",
+        "excluded",
+        "value",
+      ],
+      type: "object",
+      properties: {
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        confusion_matrix: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgreementMatrixCell",
+          },
+        },
+        excluded: {
+          title: "Excluded",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     ImagineAnalysisResult: {
       required: ["analyses"],
       type: "object",
@@ -168786,6 +168955,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     QueueAgreementJudgeVsHuman: {
       required: [
+        "accuracy",
+        "kappa",
+        "n",
+        "confusion_matrix",
+        "excluded",
+        "slice_by",
+        "slices",
         "evaluator_name",
         "overall_agreement",
         "total_comparisons",
@@ -168793,6 +168969,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        confusion_matrix: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgreementMatrixCell",
+          },
+        },
+        excluded: {
+          title: "Excluded",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        slice_by: {
+          title: "Slice by",
+          type: "string",
+          enum: ["project", "queue", "label", "judge_verdict", "week"],
+          "x-nullable": true,
+        },
+        slices: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HumanAgreementSlice",
+          },
+        },
         evaluator_name: {
           title: "Evaluator name",
           type: "string",

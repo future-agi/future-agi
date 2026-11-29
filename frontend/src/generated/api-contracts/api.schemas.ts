@@ -7288,6 +7288,25 @@ export interface QueueAgreementAnnotatorPairApi {
   total_comparisons: number;
 }
 
+export interface AgreementMatrixCellApi {
+  /** @minLength 1 */
+  judge: string;
+  /** @minLength 1 */
+  human: string;
+  count: number;
+}
+
+export type HumanAgreementSliceApiExcluded = { [key: string]: number };
+
+export interface HumanAgreementSliceApi {
+  accuracy: number | null;
+  kappa: number | null;
+  n: number;
+  confusion_matrix: AgreementMatrixCellApi[];
+  excluded: HumanAgreementSliceApiExcluded;
+  value: string | null;
+}
+
 export interface QueueAgreementJudgeVsHumanLabelApi {
   /** @minLength 1 */
   label_name: string;
@@ -7298,11 +7317,20 @@ export interface QueueAgreementJudgeVsHumanLabelApi {
   comparable?: boolean;
 }
 
+export type QueueAgreementJudgeVsHumanApiExcluded = { [key: string]: number };
+
 export type QueueAgreementJudgeVsHumanApiLabels = {
   [key: string]: QueueAgreementJudgeVsHumanLabelApi;
 };
 
 export interface QueueAgreementJudgeVsHumanApi {
+  accuracy: number | null;
+  kappa: number | null;
+  n: number;
+  confusion_matrix: AgreementMatrixCellApi[];
+  excluded: QueueAgreementJudgeVsHumanApiExcluded;
+  slice_by: "project" | "queue" | "label" | "judge_verdict" | "week" | null;
+  slices: HumanAgreementSliceApi[];
   /** @minLength 1 */
   evaluator_name: string;
   overall_agreement: number;
@@ -41952,6 +41980,21 @@ export interface CustomEvalConfigApi {
   readonly eval_group?: string;
 }
 
+export type HumanAgreementResponseApiResult = {
+  accuracy: number | null;
+  kappa: number | null;
+  n: number;
+  confusion_matrix: AgreementMatrixCellApi[];
+  excluded: { [key: string]: number };
+  slice_by: "project" | "queue" | "label" | "judge_verdict" | "week" | null;
+  slices: HumanAgreementSliceApi[];
+} | null;
+
+export interface HumanAgreementResponseApi {
+  status: boolean;
+  result: HumanAgreementResponseApiResult;
+}
+
 export type UserApiOrganizationRole =
   (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
 
@@ -59477,6 +59520,28 @@ export type TracerCustomEvalConfigListCustomEvalConfigs200 = {
   previous?: string;
   results: CustomEvalConfigApi[];
 };
+
+export type TracerCustomEvalConfigHumanAgreementParams = {
+  slice_by?: TracerCustomEvalConfigHumanAgreementSliceBy;
+  /**
+   * Rolling observation window, e.g. 7d or 4w. Omit for all history.
+   * @minLength 1
+   * @pattern ^[1-9][0-9]{0,2}[dw]$
+   */
+  window?: string;
+  label_id?: string;
+};
+
+export type TracerCustomEvalConfigHumanAgreementSliceBy =
+  (typeof TracerCustomEvalConfigHumanAgreementSliceBy)[keyof typeof TracerCustomEvalConfigHumanAgreementSliceBy];
+
+export const TracerCustomEvalConfigHumanAgreementSliceBy = {
+  project: "project",
+  queue: "queue",
+  label: "label",
+  judge_verdict: "judge_verdict",
+  week: "week",
+} as const;
 
 export type TracerDashboardFilterValuesParams = {
   /**
