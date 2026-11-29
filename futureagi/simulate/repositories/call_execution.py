@@ -6,10 +6,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from django.db.models import JSONField, Q
+from django.db.models import Exists, F, JSONField, OuterRef, Q
 from django.db.models.expressions import RawSQL
 
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import CallExecution
 
 
 class CallExecutionRepository:
@@ -62,30 +62,38 @@ class CallExecutionRepository:
             provider_call_data__livekit__egress_id=egress_id
         )
         if call_id:
+            try:
+                pk = UUID(call_id)
+            except ValueError:
+                return False
             bound = bound.filter(
+                Q(service_provider_call_id__isnull=True)
+                | Q(
+                    service_provider_call_id__in=[
+                        "",
+                        room_name,
+                        f"customer_{room_name}",
+                    ]
+                ),
                 Q(provider_call_data__livekit__room_name__isnull=True)
                 | Q(provider_call_data__livekit__room_name=room_name),
-                pk=call_id,
+                pk=pk,
             )
         else:
             # Outbound SIP stores the actual bridge room here, while the JSON
             # room_name can still identify the pre-created dispatch room.
             bound = bound.filter(service_provider_call_id=room_name)
-        try:
-            pk, scenario_id, organization_id = await bound.values_list(
-                "pk", "scenario_id", "scenario__organization_id"
-            ).aget()
-        except (CallExecution.DoesNotExist, CallExecution.MultipleObjectsReturned):
-            return False
+            # Resolve ambiguity in the UPDATE's snapshot, not in a prior read.
+            competitors = bound.exclude(pk=OuterRef("pk"))
+            bound = bound.filter(~Exists(competitors))
 
-        # Keep the egress predicate on the updated row. Scope its parent
-        # execution independently to the tenant that owns the bound scenario.
+        # The webhook has no tenant claim. Require the bound scenario and
+        # execution to have the same current owner at the time of the write.
+        owned = CallExecution.objects.filter(
+            scenario__organization_id=F("test_execution__run_test__organization_id")
+        )
         updated = await bound.filter(
-            pk=pk,
-            scenario_id=scenario_id,
-            test_execution_id__in=TestExecution.objects.filter(
-                run_test__organization_id=organization_id
-            ).values("pk"),
+            pk__in=owned.values("pk"),
         ).aupdate(
             # file_results lists the raw input, not the split outputs. Leave
             # the feeder's recording map intact, including concurrent writes.

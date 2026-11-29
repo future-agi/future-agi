@@ -344,6 +344,21 @@ class TestHandleEgressEnded:
         target.refresh_from_db()
         assert target.provider_call_data == initial
 
+    @pytest.mark.django_db
+    def test_dispatch_room_does_not_override_bound_sip_room(self, organization):
+        initial = {"livekit": {"egress_id": "eg-123", "recording_files": ["prior.ogg"]}}
+        target = _make_recording_call(organization, initial)
+        target.service_provider_call_id = "sip_bridge"
+        target.save(update_fields=["service_provider_call_id"])
+        async_to_sync(_handle_egress_ended)(_make_egress_event(f"call_{target.pk}"))
+        target.refresh_from_db()
+        assert target.provider_call_data == initial
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_invalid_canonical_room_is_ignored(self):
+        await _handle_egress_ended(_make_egress_event("call_" + "-" * 36))
+
     @pytest.mark.django_db(transaction=True)
     def test_completed_split_survives_egress_write(self, organization):
         initial = {
