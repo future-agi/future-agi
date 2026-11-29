@@ -212,14 +212,17 @@ def test_detail_pagination_validation(limit, offset):
 
 @pytest.mark.unit
 def test_detail_queries_replay_full_keys_without_a_population_limit():
-    for sql, params in (
-        build_session_detail_aggregate_query(PROJECT, (SESSION, ALIAS, SESSION)),
-        build_session_detail_traces_query(
-            PROJECT, (SESSION, ALIAS), limit=26, offset=25
+    for (sql, params), reads in (
+        (build_session_detail_aggregate_query(PROJECT, (SESSION, ALIAS, SESSION)), 2),
+        (
+            build_session_detail_traces_query(
+                PROJECT, (SESSION, ALIAS), limit=26, offset=25
+            ),
+            3,
         ),
     ):
         assert params["session_group_ids"] == (SESSION, ALIAS)
-        assert sql.count("project_id = %(project_id)s") == 2
+        assert sql.count("project_id = %(project_id)s") == reads
         assert (
             "FROM spans FINAL" in sql
             and "toStartOfHour(start_time), trace_id, id" in sql
@@ -229,3 +232,33 @@ def test_detail_queries_replay_full_keys_without_a_population_limit():
         before_final_where = sql.split("WHERE trace_session_id IN")[0]
         assert "is_deleted = 0" not in before_final_where
         assert "LIMIT" not in before_final_where
+
+
+@pytest.mark.unit
+def test_detail_reads_messages_and_usage_only_for_page_trace_ids():
+    sql, _ = build_session_detail_traces_query(PROJECT, (SESSION,), limit=3, offset=2)
+    selector, hydration = sql.split("LIMIT %(limit)s OFFSET %(offset)s")
+    assert "ORDER BY min(start_time) ASC, trace_id ASC" in selector
+    assert "input, output" not in selector
+    assert "input, output" in hydration
+    assert "PREWHERE project_id = %(project_id)s" in hydration
+    assert "SELECT arrayJoin(trace_prefixes) FROM page_traces" in hydration
+    assert (
+        "WHERE trace_session_id IN %(session_group_ids)s AND is_deleted = 0"
+        in hydration
+    )
+
+
+@pytest.mark.integration
+def test_page_rechecks_session_membership_within_selected_trace(detail_engine):
+    execute, insert = detail_engine
+    insert(id="member", trace_id="shared", input="member", cost=1)
+    insert(
+        id="foreign",
+        trace_id="shared",
+        input="other",
+        cost=100,
+        trace_session_id=OTHER_SESSION,
+    )
+    row = page(execute, limit=1)[0]
+    assert (row["trace_id"], row["input"], row["total_cost"]) == ("shared", "member", 1)
