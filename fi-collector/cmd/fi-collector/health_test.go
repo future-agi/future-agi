@@ -66,7 +66,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	defer writer.Close()
 	srv := server.New(server.Config{BatchMaxRows: 17}, writer, nil, nil, nil)
 	rec := httptest.NewRecorder()
-	adminHandler(writer, nil, srv, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, srv, usageStub{Queued: 1, Written: 2, Failed: 3, Dropped: 4}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d", rec.Code)
 	}
@@ -91,9 +91,9 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	if body.Status != "ok" || body.Limits.MaxPendingRows != 0 || body.Limits.BatchMaxRows != 17 || body.Limits.BatchMaxAgeMS != 5000 || body.Limits.MaxHTTPBodyBytes != 16<<20 {
 		t.Fatalf("limits not reported as in force: %s", rec.Body.String())
 	}
-	for _, key := range []string{"queued", "written", "failed", "dropped"} {
-		if n, ok := body.Usage[key]; !ok || n != 0 {
-			t.Fatalf("disabled usage worker: %s", rec.Body.String())
+	for key, want := range map[string]uint64{"queued": 1, "written": 2, "failed": 3, "dropped": 4} {
+		if n := body.Usage[key]; n != want {
+			t.Errorf("usage.%s = %d, want %d", key, n, want)
 		}
 	}
 	// Backlog counts are observational, separate from effective byte admission.
