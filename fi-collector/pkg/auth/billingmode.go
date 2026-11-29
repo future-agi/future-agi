@@ -19,9 +19,7 @@ const staleBillingModeRetry = 3 * time.Second
 const coldBillingModePGTimeout = 2 * time.Second
 
 func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*redisRequestTimeout)
-	defer cancel()
-	return u.tracingBillingMode(ctx, orgID)
+	return u.tracingBillingMode(context.Background(), orgID)
 }
 
 // tracingBillingMode resolves the org's tracing billing mode ("storage" or
@@ -47,7 +45,7 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		return mode
 	}
 	cacheKey := "tracing_billing_mode:" + orgID
-	// Reserve part of a cold lookup budget for the authoritative Postgres fallback.
+	// Redis commands each keep their short request deadline.
 	redisCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 	cached, err := u.rdb.Get(redisCtx, cacheKey).Result()
 	cancel()
@@ -73,10 +71,12 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 
 	mode := "storage"
 	var got string
-	// A cold lookup is rare and authoritative; don't let the short Redis
-	// request budget turn a slow read into a guessed storage dimension. Preserve
-	// cancellation only through the explicit lookup timeout.
-	pgCtx, pgCancel := context.WithTimeout(context.WithoutCancel(ctx), coldBillingModePGTimeout)
+	// Only wait longer when no known mode can stand in for a slow read.
+	pgTimeout := redisRequestTimeout
+	if entry.orgID != orgID {
+		pgTimeout = coldBillingModePGTimeout
+	}
+	pgCtx, pgCancel := context.WithTimeout(ctx, pgTimeout)
 	defer pgCancel()
 	if err := u.pg.QueryRow(pgCtx, q, orgID).Scan(&got); err != nil {
 		if err != pgx.ErrNoRows {
@@ -88,6 +88,8 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		mode = got
 	}
 
-	_ = u.rdb.SetEx(ctx, cacheKey, mode, tracingBillingModeTTL).Err()
+	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	defer setCancel()
+	_ = u.rdb.SetEx(setCtx, cacheKey, mode, tracingBillingModeTTL).Err()
 	return remember(mode)
 }
