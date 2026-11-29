@@ -134,6 +134,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
     folderName: folder?.name || "",
     entry: chosenEntry,
     ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
     envValues: shownEnvValues(credentials, envNames),

@@ -303,12 +303,10 @@ export function soleScannedEntry(scan, picked, kind) {
     ? agent.entry : null;
 }
 
-export function codeSelectionError({ entry, scannedEntry }) {
-  // Legacy whole-source drafts have neither a selection nor a scan. An old
-  // explicit entry, however, is not proof it is the only agent in the source.
-  // A whole-source draft intentionally has no entry; it is valid for the
-  // standalone connector and for the manual fallback in the build drawer.
-  if (!entry) return null;
+export function codeSelectionError({ entry, scannedEntry, standalone }) {
+  // The standalone connector already sends its selected entry to the connect API;
+  // preflight must not impose the build drawer's single-agent gate.
+  if (standalone || !entry) return null;
   return entry === scannedEntry
     ? null
     : "Code builds need a single agent. Isolate its code and run Find agents again.";

@@ -482,6 +482,7 @@ export default function GitHubConnectFlow({
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
     ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
