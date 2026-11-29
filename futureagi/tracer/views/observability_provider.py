@@ -216,7 +216,7 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"API key verification is not supported for provider: {provider}"
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
             logger.error("verify_api_key_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 "Could not verify the API key. Check the key and try again."
@@ -267,7 +267,7 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"Assistant ID verification is not supported for provider: {provider}"
                 )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
             logger.error("verify_assistant_id_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 "Could not verify the assistant ID. Check the ID and API key and try again."

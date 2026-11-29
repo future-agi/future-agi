@@ -754,7 +754,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         except FeatureUnavailable:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
             logger.error(
                 "fetch_assistant_from_provider_failed", error_type=type(e).__name__
             )
