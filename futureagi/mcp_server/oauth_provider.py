@@ -66,6 +66,14 @@ def _principal_is_active(user_id, organization_id) -> bool:
     return user.get_membership_level(organization) is not None
 
 
+class AccountCheckUnavailable(Exception):
+    """The account behind a refresh token could not be checked.
+
+    Raised as a plain exception, not TokenError, so the token endpoint answers
+    with a 5xx that clients retry, instead of a 4xx that some clients read as a
+    lost grant and drop the refresh token."""
+
+
 def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
     """Run the account check with the connection handling Django's request
     cycle would give it. The OAuth app is served outside that cycle, so
@@ -472,10 +480,7 @@ class FutureAGIOAuthProvider:
                 user_id=refresh_token.user_id,
                 error_type=type(e).__name__,
             )
-            raise TokenError(
-                error="invalid_request",
-                error_description="the account could not be checked; try again",
-            ) from e
+            raise AccountCheckUnavailable("the account could not be checked") from e
         if not active:
             logger.warning(
                 "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id

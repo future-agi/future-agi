@@ -233,7 +233,7 @@ class TestAccountCheckConnections:
 
         assert calls == ["close", "check", "close"]
 
-    def test_a_database_error_is_an_oauth_error_and_keeps_the_token(
+    def test_a_database_error_is_a_server_error_and_keeps_the_token(
         self, provider, monkeypatch
     ):
         calls = []
@@ -248,12 +248,14 @@ class TestAccountCheckConnections:
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
         refresh = _synthetic_refresh()
 
-        with capture_logs() as logs, pytest.raises(TokenError) as refused:
+        with (
+            capture_logs() as logs,
+            pytest.raises(oauth_provider.AccountCheckUnavailable),
+        ):
             async_to_sync(provider.exchange_refresh_token)(
                 CLIENT, refresh, ["evaluations"]
             )
 
-        assert refused.value.error == "invalid_request"
         assert calls == ["close", "check", "close"]
         assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None
         assert [
@@ -377,3 +379,42 @@ class TestRegistrationLimit:
             response = await http.get("/.well-known/oauth-authorization-server")
 
         assert response.status_code == 200
+
+
+class TestRefreshDuringAnOutage:
+    async def test_the_token_endpoint_answers_5xx_and_keeps_the_token(
+        self, monkeypatch
+    ):
+        def check(user_id, organization_id):
+            raise OperationalError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        transport = httpx.ASGITransport(
+            app=_app(monkeypatch), raise_app_exceptions=False
+        )
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            client = (await _register(http, "203.0.113.20")).json()
+            refresh = FutureAGIRefreshToken(
+                token="refresh-outage",
+                client_id=client["client_id"],
+                scopes=["evaluations"],
+                user_id="00000000-0000-4000-8000-000000000001",
+                organization_id="00000000-0000-4000-8000-000000000002",
+            )
+            cache.set(
+                f"{REFRESH_PREFIX}{refresh.token}", refresh.model_dump(mode="json"), 600
+            )
+            response = await http.post(
+                "/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh.token,
+                    "client_id": client["client_id"],
+                    "client_secret": client["client_secret"],
+                },
+            )
+
+        assert response.status_code >= 500
+        assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None
