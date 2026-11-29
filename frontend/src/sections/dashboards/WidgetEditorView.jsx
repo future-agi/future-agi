@@ -84,6 +84,11 @@ import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
+  buildChartSeriesColorMap,
+  buildSeriesColorMap,
+  getSeriesColor,
+} from "./chartColors";
+import {
   coerceFilterValue,
   FILTER_STRING_MAX_UTF8_BYTES,
   getUtf8ByteLength,
@@ -149,6 +154,8 @@ import {
   WIDGET_PREVIEW_MAX_WAIT_MS,
 } from "./widgetEditorState";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { OBSERVE_SKILL_COPY } from "src/sections/projects/LLMTracing/skillFilters";
 
 const WIDGET_PREVIEW_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
 
@@ -509,7 +516,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
         variant="body2"
         title={option.name}
         sx={{
-          fontSize: "13px",
+          fontSize: "12px",
           flex: 1,
           overflow: "hidden",
           textOverflow: "ellipsis",
@@ -824,6 +831,61 @@ export function buildWidgetCursorAttributeOptions(
         }) && isWidgetPickerOptionInCategory(option, context.pickerCategory),
     );
 }
+
+// Skill-trace breakdowns (SKILL-TRACES §6.6 Dashboards, lane ST9): system
+// dimensions resolved on the server from skill load rows, so a widget can
+// split requests by skill, skill version or the agent that loaded it.
+// Cohorts overlap, so these series are never stacked into a total.
+export const SKILL_BREAKDOWN_OPTIONS = Object.freeze([
+  Object.freeze({ id: "skill", name: OBSERVE_SKILL_COPY.widget.skill }),
+  Object.freeze({ id: "skill_version", name: OBSERVE_SKILL_COPY.widget.skillVersion }),
+  Object.freeze({ id: "skill_agent", name: OBSERVE_SKILL_COPY.widget.skillAgent }),
+]).map((option) =>
+  Object.freeze({
+    ...option,
+    type: "system",
+    category: "system_metric",
+    dataType: "string",
+    source: "traces",
+  }),
+);
+export const SKILL_BREAKDOWN_IDS = new Set(
+  SKILL_BREAKDOWN_OPTIONS.map((option) => option.id),
+);
+
+/** Add the skill breakdowns to the breakdown picker while skillTraces is on. */
+export function withSkillBreakdownOptions(
+  options,
+  { pickerMode, pickerCategory = "all", search = "", enabled = false } = {},
+) {
+  if (!enabled || pickerMode !== "breakdown") return options;
+  if (!["all", "trace", undefined, null].includes(pickerCategory)) {
+    return options;
+  }
+  const query = normalizeWidgetCatalogSearchText(search);
+  const present = new Set(
+    (options || [])
+      .filter((option) => option?.type === "system")
+      .map((option) => option.id),
+  );
+  const additions = SKILL_BREAKDOWN_OPTIONS.filter(
+    (option) =>
+      !present.has(option.id) &&
+      (!query ||
+        normalizeWidgetCatalogSearchText(`${option.id} ${option.name}`).includes(
+          query,
+        )),
+  );
+  return additions.length ? [...(options || []), ...additions] : options;
+}
+
+/**
+ * The scalar `fi.skill.version_id` attribute exists only on `skill.load`
+ * spans, so a breakdown on it counts those spans, not whole requests.
+ */
+export const isSkillLoadAttributeBreakdown = (breakdown) =>
+  breakdown?.id === "fi.skill.version_id" &&
+  ["custom_attribute", "attribute"].includes(breakdown?.type);
 
 export function mergeWidgetCursorAttributeOptions(
   catalogOptions,
@@ -1384,36 +1446,6 @@ const METRIC_TYPE_ICONS = {
   custom_column: "solar:columns-3-linear",
 };
 
-const hashSeriesName = (name) => {
-  const s = String(name || "");
-  let h = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h = (h * 31 + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
-};
-// `palette` is the theme's data palette (seriesColors(theme)).
-const buildSeriesColorMap = (names, palette) => {
-  const map = {};
-  const used = new Set();
-  (names || []).forEach((name) => {
-    const start = hashSeriesName(name) % palette.length;
-    let picked = start;
-    for (let i = 0; i < palette.length; i += 1) {
-      const candidate = (start + i) % palette.length;
-      if (!used.has(candidate)) {
-        picked = candidate;
-        break;
-      }
-    }
-    used.add(picked);
-    map[name] = palette[picked];
-  });
-  return map;
-};
-const getSeriesColor = (name, map, palette) =>
-  (map && map[name]) || palette[hashSeriesName(name) % palette.length];
-
 const LETTER_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 function ToggleButtons({ options, value, onChange, theme }) {
@@ -1434,7 +1466,7 @@ function ToggleButtons({ options, value, onChange, theme }) {
             px: 1.5,
             py: 0.5,
             cursor: "pointer",
-            fontSize: "13px",
+            fontSize: "12px",
             fontWeight: value === opt.value ? 600 : 400,
             color:
               value === opt.value
@@ -1536,7 +1568,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) => onChange("label", e.target.value)}
           placeholder="e.g. Cost ($)"
           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
         />
       </Stack>
 
@@ -1561,7 +1593,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) =>
             onChange("unit", e.target.value === "custom" ? "" : e.target.value)
           }
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
         >
           {UNIT_PRESETS.map((opt) => (
             <MenuItem key={opt.value} value={opt.value}>
@@ -1677,14 +1709,14 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
             value={config.min}
             onChange={(e) => onChange("min", e.target.value)}
             placeholder="Min"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
           />
           <TextField
             size="small"
             value={config.max}
             onChange={(e) => onChange("max", e.target.value)}
             placeholder="Max"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "13px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
           />
         </Stack>
       </Stack>
@@ -1815,7 +1847,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "13px",
+                        fontSize: "12px",
                       }}
                     />
                   </ListItemButton>
@@ -1834,7 +1866,7 @@ function AggregationPicker({
                           primary={opt.label}
                           primaryTypographyProps={{
                             variant: "body2",
-                            fontSize: "13px",
+                            fontSize: "12px",
                           }}
                         />
                       </ListItemButton>
@@ -1852,7 +1884,7 @@ function AggregationPicker({
                         primary="Percentile"
                         primaryTypographyProps={{
                           variant: "body2",
-                          fontSize: "13px",
+                          fontSize: "12px",
                           fontWeight: percentileAggs.some(
                             (p) => p.value === value,
                           )
@@ -1884,7 +1916,7 @@ function AggregationPicker({
                     primary="Percentile"
                     primaryTypographyProps={{
                       variant: "body2",
-                      fontSize: "13px",
+                      fontSize: "12px",
                       fontWeight: 600,
                     }}
                   />
@@ -1901,7 +1933,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "13px",
+                        fontSize: "12px",
                       }}
                     />
                   </ListItemButton>
@@ -2267,7 +2299,7 @@ export function FilterValuePickerPopup({
                   variant="body2"
                   noWrap
                   title={`Specify: ${exactSearchValue}`}
-                  sx={{ minWidth: 0, fontSize: "13px" }}
+                  sx={{ minWidth: 0, fontSize: "12px" }}
                 >
                   Specify: <strong>{exactSearchValue}</strong>
                 </Typography>
@@ -2328,7 +2360,7 @@ export function FilterValuePickerPopup({
                     variant="body2"
                     noWrap
                     title={String(opt.label ?? opt.value ?? "")}
-                    sx={{ minWidth: 0, fontSize: "13px" }}
+                    sx={{ minWidth: 0, fontSize: "12px" }}
                   >
                     {opt.label || opt.value}
                   </Typography>
@@ -2873,14 +2905,31 @@ export default function WidgetEditorView() {
     [cursorAttributes, pickerMode, pickerCategory, pickerCapabilityContext],
   );
 
+  const skillTracesEnabled = useSkillTracesEnabled();
   const pickerMetricOptions = useMemo(
     () =>
-      mergeWidgetCursorAttributeOptions(
-        catalogMetricOptions,
-        cursorAttributeOptions,
-        cursorAttributePickerActive,
+      withSkillBreakdownOptions(
+        mergeWidgetCursorAttributeOptions(
+          catalogMetricOptions,
+          cursorAttributeOptions,
+          cursorAttributePickerActive,
+        ),
+        {
+          pickerMode,
+          pickerCategory,
+          search: trimmedDebouncedPickerSearch,
+          enabled: skillTracesEnabled,
+        },
       ),
-    [catalogMetricOptions, cursorAttributeOptions, cursorAttributePickerActive],
+    [
+      catalogMetricOptions,
+      cursorAttributeOptions,
+      cursorAttributePickerActive,
+      pickerMode,
+      pickerCategory,
+      trimmedDebouncedPickerSearch,
+      skillTracesEnabled,
+    ],
   );
 
   const isPickerInventoryLoading = isPaginatedLoading;
@@ -3829,11 +3878,13 @@ export default function WidgetEditorView() {
   const palette = seriesColors(theme);
   const seriesColorMap = useMemo(
     () =>
-      buildSeriesColorMap(
-        previewSeries.map((s) => s.name),
+      buildChartSeriesColorMap(
+        previewSeries,
         palette,
+        theme.palette.mode,
+        chartType,
       ),
-    [previewSeries, palette],
+    [previewSeries, palette, theme.palette.mode, chartType],
   );
   const chartColors = useMemo(
     () =>
@@ -4042,7 +4093,7 @@ export default function WidgetEditorView() {
       dataLabels: isHorizontal
         ? {
             enabled: true,
-            style: { fontSize: "13px", fontWeight: 500 },
+            style: { fontSize: "12px", fontWeight: 500 },
             formatter: formatVal,
             offsetX: 6,
           }
@@ -4265,7 +4316,7 @@ export default function WidgetEditorView() {
                   theme,
                   pct >= 0 ? "success" : "danger",
                 ).fg;
-                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:13px">from previous</span></div>`;
+                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
               }
               return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                                 <div style="padding:14px 16px;flex:1">
@@ -4477,7 +4528,7 @@ export default function WidgetEditorView() {
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "13px" }}
+            sx={{ cursor: "pointer", fontSize: "12px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
@@ -4487,7 +4538,7 @@ export default function WidgetEditorView() {
             color="text.secondary"
             sx={{
               cursor: "pointer",
-              fontSize: "13px",
+              fontSize: "12px",
               maxWidth: 140,
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -4523,7 +4574,7 @@ export default function WidgetEditorView() {
               maxWidth: 350,
               "& .MuiOutlinedInput-input": {
                 py: 0.5,
-                fontSize: "13px",
+                fontSize: "12px",
                 fontWeight: 500,
               },
             }}
@@ -4532,7 +4583,7 @@ export default function WidgetEditorView() {
           <Typography
             onClick={() => !isReadOnly && setEditingName(true)}
             sx={{
-              fontSize: "13px",
+              fontSize: "12px",
               fontWeight: 500,
               cursor: isReadOnly ? "default" : "pointer",
               maxWidth: 300,
@@ -4598,7 +4649,7 @@ export default function WidgetEditorView() {
                   <Typography
                     ref={measureRef}
                     noWrap
-                    sx={{ fontSize: "13px", minWidth: 0 }}
+                    sx={{ fontSize: "12px", minWidth: 0 }}
                   >
                     {trimmedDescription}
                   </Typography>
@@ -4905,7 +4956,7 @@ export default function WidgetEditorView() {
                     px: 1.5,
                     py: 0.6,
                     cursor: "pointer",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     fontWeight: timePreset === p.value ? 600 : 400,
                     color:
                       timePreset === p.value
@@ -4963,7 +5014,7 @@ export default function WidgetEditorView() {
               <Select
                 value={granularity}
                 onChange={(e) => setGranularity(e.target.value)}
-                sx={{ fontSize: "13px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
               >
                 {allowedGranularities.map((g) => (
                   <MenuItem key={g.value} value={g.value}>
@@ -4978,7 +5029,7 @@ export default function WidgetEditorView() {
               <Select
                 value={chartType}
                 onChange={(e) => setChartType(e.target.value)}
-                sx={{ fontSize: "13px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
                 renderValue={(val) => {
                   const ct = CHART_TYPES.find((t) => t.value === val);
                   return (
@@ -5165,7 +5216,7 @@ export default function WidgetEditorView() {
                                 sx={{
                                   color: "text.secondary",
                                   fontWeight: 500,
-                                  fontSize: "13px",
+                                  fontSize: "12px",
                                 }}
                               >
                                 {s.name}
@@ -5227,7 +5278,7 @@ export default function WidgetEditorView() {
                             {barData.rows.map((row, i) => {
                               const val = row.numericValue;
                               const color = getSeriesColor(
-                                row.name || row.label,
+                                chartSeries[i]?.name,
                                 seriesColorMap,
                                 palette,
                               );
@@ -5255,7 +5306,7 @@ export default function WidgetEditorView() {
                                       minWidth: 160,
                                       flexShrink: 0,
                                       fontWeight: 500,
-                                      fontSize: "13px",
+                                      fontSize: "12px",
                                       color: "text.primary",
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
@@ -5302,7 +5353,7 @@ export default function WidgetEditorView() {
                                         minWidth: 70,
                                         textAlign: "right",
                                         fontWeight: 600,
-                                        fontSize: "13px",
+                                        fontSize: "12px",
                                         color: "text.primary",
                                         fontVariantNumeric: "tabular-nums",
                                         flexShrink: 0,
@@ -5390,7 +5441,7 @@ export default function WidgetEditorView() {
                             />
                             <Typography
                               variant="body2"
-                              sx={{ fontWeight: 600, fontSize: "13px" }}
+                              sx={{ fontWeight: 600, fontSize: "12px" }}
                             >
                               Select all
                             </Typography>
@@ -5557,7 +5608,7 @@ export default function WidgetEditorView() {
                               style={{
                                 width: "100%",
                                 borderCollapse: "collapse",
-                                fontSize: "13px",
+                                fontSize: "12px",
                               }}
                             >
                               <thead>
@@ -5924,7 +5975,7 @@ export default function WidgetEditorView() {
                       variant="body2"
                       sx={{
                         fontWeight: 600,
-                        fontSize: "13px",
+                        fontSize: "12px",
                         color: "text.primary",
                       }}
                     >
@@ -6049,7 +6100,7 @@ export default function WidgetEditorView() {
                         sx={{
                           flex: 1,
                           maxWidth: 300,
-                          "& .MuiOutlinedInput-root": { fontSize: "13px" },
+                          "& .MuiOutlinedInput-root": { fontSize: "12px" },
                         }}
                       />
                     </Box>
@@ -6059,7 +6110,7 @@ export default function WidgetEditorView() {
                         style={{
                           width: "100%",
                           borderCollapse: "collapse",
-                          fontSize: "13px",
+                          fontSize: "12px",
                           tableLayout: "auto",
                         }}
                       >
@@ -6225,7 +6276,7 @@ export default function WidgetEditorView() {
                                       style={{
                                         color: theme.palette.text.primary,
                                         fontWeight: 500,
-                                        fontSize: "13px",
+                                        fontSize: "12px",
                                       }}
                                     >
                                       {s.name}
@@ -7143,7 +7194,7 @@ export default function WidgetEditorView() {
                                     setFilters(updated);
                                   }}
                                   variant="standard"
-                                  sx={{ fontSize: "13px" }}
+                                  sx={{ fontSize: "12px" }}
                                 >
                                   {ops.map((op) => (
                                     <MenuItem key={op.value} value={op.value}>
@@ -7198,7 +7249,7 @@ export default function WidgetEditorView() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "13px" }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
                                   />
                                   <Typography
                                     variant="caption"
@@ -7228,7 +7279,7 @@ export default function WidgetEditorView() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "13px" }}
+                                    sx={{ flex: 1, fontSize: "12px" }}
                                   />
                                 </Stack>
                               ) : f.dataType === "boolean" ? (
@@ -7252,7 +7303,7 @@ export default function WidgetEditorView() {
                                     }}
                                     variant="standard"
                                     renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "13px" }}
+                                    sx={{ fontSize: "12px" }}
                                   >
                                     <MenuItem disabled value="">
                                       Value
@@ -7278,7 +7329,7 @@ export default function WidgetEditorView() {
                                     };
                                     setFilters(updated);
                                   }}
-                                  sx={{ flex: 1, fontSize: "13px" }}
+                                  sx={{ flex: 1, fontSize: "12px" }}
                                 />
                               )}
                             </Stack>
@@ -7577,6 +7628,17 @@ export default function WidgetEditorView() {
                           <Iconify icon="solar:close-linear" width={14} />
                         </IconButton>
                       </Stack>
+                      {skillTracesEnabled &&
+                        isSkillLoadAttributeBreakdown(b) && (
+                          <Typography
+                            variant="caption"
+                            color="warning.dark"
+                            role="note"
+                            sx={{ display: "block", mt: 0.75 }}
+                          >
+                            {OBSERVE_SKILL_COPY.widget.versionAttributeWarning}
+                          </Typography>
+                        )}
                     </Box>
                   ))}
                 </Box>
@@ -7796,7 +7858,7 @@ export default function WidgetEditorView() {
                           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
                           sx={{
                             width: 180,
-                            "& .MuiOutlinedInput-root": { fontSize: "13px" },
+                            "& .MuiOutlinedInput-root": { fontSize: "12px" },
                           }}
                         />
                       </Stack>

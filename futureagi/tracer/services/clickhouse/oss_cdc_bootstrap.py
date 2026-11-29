@@ -127,6 +127,18 @@ _SPAN_COLUMNS = {
     "top_p": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.top_p'), attrs_number['gen_ai.request.top_p'], NULL)",
     "max_tokens": "Nullable(Int32) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.max_tokens'), toInt32(attrs_number['gen_ai.request.max_tokens']), NULL)",
 }
+# The six pointer columns 040_trajectory_items.sql adds to spans. The OSS
+# bootstrap never creates them, but an operator may apply 040 by hand, so
+# inspection accepts spans with none of them or with all six exactly as 040
+# declares them. Any partial or different set is still refused.
+_TRAJECTORY_SPAN_COLUMNS = {
+    "input_item_hashes": "Array(String) DEFAULT []",
+    "output_item_hashes": "Array(String) DEFAULT []",
+    "tool_def_hashes": "Array(String) DEFAULT []",
+    "item_scope_id": "String DEFAULT ''",
+    "payload_encoding": "LowCardinality(String) DEFAULT 'inline'",
+    "payload_envelope": "String DEFAULT ''",
+}
 _LEDGER_DDL = """
 CREATE TABLE IF NOT EXISTS schema_versions (
     filename String, sha256 FixedString(64),
@@ -393,6 +405,18 @@ def _check_table(
         expected.update(
             {key: _column(_tokens(value)) for key, value in _SPAN_COLUMNS.items()}
         )
+        present = set(_TRAJECTORY_SPAN_COLUMNS) & set(columns)
+        if present and present != set(_TRAJECTORY_SPAN_COLUMNS):
+            raise BootstrapError(
+                f"{name}: partial 040 trajectory columns {sorted(present)}"
+            )
+        if present:
+            expected.update(
+                {
+                    key: _column(_tokens(value))
+                    for key, value in _TRAJECTORY_SPAN_COLUMNS.items()
+                }
+            )
     if name == "trace_session" and not native and not source_owned:
         expected.update(
             {
@@ -462,8 +486,8 @@ def _source_definitions(
 ) -> dict[str, str]:
     """Inspection-only profile from independent PG metadata, never executed.
 
-    PeerDB owns all source columns and the ID-keyed transport layout. Only the
-    fixed derived eval columns are optional before their named migration. Keep
+    PeerDB owns all source columns and the ID-keyed transport layout. Only packaged
+    additions are optional on the destination before their named migration. Keep
     the application's required column names without copying its old, lossy types.
     """
     required_tables = set(landing_tables(include_usage_schema=include_usage_schema))
@@ -482,6 +506,14 @@ def _source_definitions(
         }
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
+        # Unlike derived fields, these ADDs must reproduce the inspected PG type.
+        for (target, column), (expected_type, _, _) in upgrade.MIGRATIONS[
+            "cdc_003_agent_definition_fields.sql"
+        ].items():
+            if target == name and columns[column] != expected_type:
+                raise BootstrapError(
+                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
@@ -868,7 +900,7 @@ def bootstrap_cdc(
     """One serialized apply, no retries/cleanup. Any failure stops subsequent DDL.
 
     With inspect_source, PeerDB-created tables are prerequisites, never CREATE or
-    ALTER targets except for the four derived eval columns when usage is selected.
+    ALTER targets except for the packaged agent fields and optional derived eval fields.
     No cdc001 is applied or recorded. Without inspect_source the separately
     qualified canonical path is retained.
 
@@ -902,7 +934,7 @@ def bootstrap_cdc(
     )
     if set(middle.missing) & set(landing):
         raise BootstrapError("landing CREATE did not establish its postcondition")
-    # Inspect both before any ADD, so an incompatible later upgrade cannot
+    # Inspect every migration before any ADD, so an incompatible later upgrade cannot
     # leave a newly applied earlier one behind. Do not replay native migrations.
     states = [
         upgrade.inspect_upgrade(client, migration_name=name)

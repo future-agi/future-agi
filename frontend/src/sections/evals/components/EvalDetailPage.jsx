@@ -67,6 +67,8 @@ import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
 import BulkDeleteDialog from "./BulkDeleteDialog";
 import { EVAL_TAGS } from "../constant";
+import CustomTagInput from "./CustomTagInput";
+import { withPendingTag } from "./tagUtils";
 import JevOutputConfig from "./JevOutputConfig";
 import {
   buildJevMapping,
@@ -74,7 +76,15 @@ import {
   hasExtraJevMessages,
   orderChoiceScores,
 } from "../utils/jevMapping";
-import { FAGI_MODEL_VALUES, JEV_MODEL_VALUES } from "./ModelSelector";
+import { FAGI_MODEL_VALUES } from "./ModelSelector";
+import { getEvalTags } from "./evalTags";
+import useDecisionModels from "src/api/evaluations/decision-models";
+import {
+  findDecisionGroup,
+  isDecisionModel,
+  isJevDecisionModel,
+  isNativeJevModel,
+} from "../utils/decisionModels";
 import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -193,6 +203,7 @@ const EvalDetailPage = () => {
   const [knowledgeBaseIds, setKnowledgeBaseIds] = useState([]);
   const [contextOptions, setContextOptions] = useState(["variables_only"]);
   const [tags, setTags] = useState([]);
+  const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
   const [templateFormat, setTemplateFormat] = useState(
@@ -415,7 +426,7 @@ const EvalDetailPage = () => {
               config.error_localizer_enabled ??
               false,
           );
-          setTags(evalData.tags || evalData.eval_tags || []);
+          setTags(getEvalTags(evalData));
           if (config.messages && config.messages.length > 0) {
             setMessages(config.messages);
           } else if (evalData.eval_type === "llm" && promptText) {
@@ -435,10 +446,17 @@ const EvalDetailPage = () => {
       // Load version config into the form
       isPopulatingRef.current = true;
       setViewingVersion(versionToLoad);
+      // Description and tags belong to the eval, not to a version snapshot.
+      setTags(getEvalTags(evalData));
+      setDescription(evalData?.description || "");
+      setCustomTagInput("");
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          next.set("v", String(versionToLoad.version_number));
+          next.set(
+            "v",
+            String(versionToLoad.version_number ?? versionToLoad.versionNumber),
+          );
           return next;
         },
         { replace: true },
@@ -682,7 +700,7 @@ const EvalDetailPage = () => {
             config.error_localizer_enabled ??
             false,
         );
-        setTags(evalData.tags || evalData.eval_tags || []);
+        setTags(getEvalTags(evalData));
         if (config.messages && config.messages.length > 0) {
           setMessages(config.messages);
         } else if (evalData.eval_type === "llm" && promptText) {
@@ -808,7 +826,14 @@ const EvalDetailPage = () => {
     return [...new Set([...requiredKeys, ...templateVars])];
   }, [instructions, evalData, evalType, isComposite, compositeDetail]);
 
-  const isJevModel = JEV_MODEL_VALUES.has(model);
+  // The existing mapping/editor props retain their legacy names on the wire.
+  const isJevModel = isDecisionModel(model);
+  const decisionCatalog = useDecisionModels(isJevModel);
+  const decisionGroup = findDecisionGroup(decisionCatalog.data || [], model);
+  const decisionLabel = isNativeJevModel(model)
+    ? "Jev"
+    : decisionGroup?.label || "This decision model";
+  const decisionLocked = isJevDecisionModel(model) && jevLocked;
   const effectiveConfig = useMemo(
     () =>
       viewingVersion
@@ -827,6 +852,8 @@ const EvalDetailPage = () => {
     evalType === "llm" ? messages : effectiveConfig.messages || [];
   const jevErrors = isJevModel
     ? getJevValidationErrors({
+        modelLabel: decisionLabel,
+        modelGroup: decisionGroup,
         mapping: jevPayload.jev_mapping,
         config: {
           ...effectiveConfig,
@@ -851,7 +878,7 @@ const EvalDetailPage = () => {
       })
     : [];
   const jevError = jevErrors[0];
-  const jevTestBlocked = Boolean(jevError || (isJevModel && jevLocked));
+  const jevTestBlocked = Boolean(jevError || decisionLocked);
 
   // Save version
   const handleSaveVersion = useCallback(async () => {
@@ -886,6 +913,7 @@ const EvalDetailPage = () => {
           ? { type: "custom", custom: "" }
           : { type: summaryType };
       const tools = build_tools_payload(connectorIds);
+      const tagsToSave = withPendingTag(tags, customTagInput);
       // Update the template first
       const payload = {
         ...jevPayload,
@@ -900,7 +928,7 @@ const EvalDetailPage = () => {
           Object.keys(choiceScores || {}).length > 0 ? choiceScores : null,
         multi_choice: multiChoice,
         description: description || null,
-        tags,
+        tags: tagsToSave,
         check_internet: checkInternet,
         mode: evalType === "agent" ? agentMode : undefined,
         tools: evalType === "agent" ? tools : undefined,
@@ -915,6 +943,8 @@ const EvalDetailPage = () => {
         few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
       };
       await updateEval.mutateAsync(payload);
+      setTags(tagsToSave);
+      setCustomTagInput("");
 
       // Build a config snapshot for the version so it captures the full state
       const configSnapshot = {
@@ -997,6 +1027,7 @@ const EvalDetailPage = () => {
     multiChoice,
     description,
     tags,
+    customTagInput,
     checkInternet,
     agentMode,
     summaryType,
@@ -1555,6 +1586,8 @@ const EvalDetailPage = () => {
                 {!isComposite && evalType === "agent" && (
                   <InstructionEditor
                     openModelMenuSignal={openModelMenuSignal}
+                    outputType={outputType}
+                    choiceCount={Object.keys(choiceScores || {}).length}
                     value={instructions}
                     onChange={(v) => {
                       setInstructions(v);
@@ -1611,6 +1644,8 @@ const EvalDetailPage = () => {
                   <>
                     <LLMPromptEditor
                       openModelMenuSignal={openModelMenuSignal}
+                      outputType={outputType}
+                      choiceCount={Object.keys(choiceScores || {}).length}
                       messages={messages}
                       onMessagesChange={(msgs) => {
                         setMessages(msgs);
@@ -1632,6 +1667,7 @@ const EvalDetailPage = () => {
                     />
                     <FewShotExamples
                       isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
                       selectedDatasets={fewShotExamples}
                       onChange={(v) => {
                         setFewShotExamples(v);
@@ -1672,7 +1708,8 @@ const EvalDetailPage = () => {
                     errors={jevErrors}
                     hasExtraMessages={hasExtraJevMessages(jevMessages)}
                     disabled={isSystemEval}
-                    locked={jevLocked}
+                    locked={decisionLocked}
+                    modelLabel={decisionLabel}
                   />
                 )}
 
@@ -1723,6 +1760,7 @@ const EvalDetailPage = () => {
                   ) : (
                     <OutputTypeConfig
                       isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
                       outputType={outputType}
                       onOutputTypeChange={(v) => {
                         setOutputType(v);
@@ -1930,6 +1968,23 @@ const EvalDetailPage = () => {
                         );
                       })()}
                     </Box>
+                    {!isSystemEval && (
+                      <CustomTagInput
+                        value={customTagInput}
+                        onChange={(next) => {
+                          setCustomTagInput(next);
+                          // Save is gated on isDirty, so typing has to count or
+                          // an uncommitted tag could never be saved.
+                          markDirty();
+                        }}
+                        onAdd={(newTag) => {
+                          setTags((prev) =>
+                            prev.includes(newTag) ? prev : [...prev, newTag],
+                          );
+                          markDirty();
+                        }}
+                      />
+                    )}
                   </Box>
                 )}
               </Box>

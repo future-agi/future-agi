@@ -6,6 +6,7 @@ import {
   useWorkspacesList,
 } from "src/api/workspaces/list";
 import { paths } from "src/routes/paths";
+import { SKILLS_NAV_ICON } from "src/sections/skills/components/skillIcons";
 import { agentsSidebarPath } from "src/sections/agent-playground/agentsTabs";
 import { usePathname } from "src/routes/hooks";
 import { HELP_LINK } from "src/config-global";
@@ -15,6 +16,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import {
@@ -109,6 +111,7 @@ export function useNavData() {
   // Orgs created after the cutoff see only Environments in Simulate.
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const agentsPath = agentsSidebarPath(usePathname());
+  const { enabled: metricsEnabled } = useMetricsEnabled();
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -130,6 +133,11 @@ export function useNavData() {
             [PropertyName.click]: true,
           });
         },
+      },
+      {
+        title: "Skills",
+        path: paths.dashboard.skills.root,
+        icon: <Iconify icon={SKILLS_NAV_ICON} />,
       },
       {
         title: "Agents",
@@ -228,6 +236,15 @@ export function useNavData() {
               });
             },
           },
+          ...(metricsEnabled
+            ? [
+                {
+                  title: "Metrics",
+                  path: paths.dashboard.metrics.root,
+                  icon: <Iconify icon="mdi:chart-line" />,
+                },
+              ]
+            : []),
           {
             title: "Dashboards",
             path: paths.dashboard.dashboards.root,
@@ -307,7 +324,13 @@ export function useNavData() {
     });
 
     return sections;
-  }, [isOwner, isAdmin, agentsPath, restrictSimulateToEnvironments]);
+  }, [
+    isOwner,
+    isAdmin,
+    agentsPath,
+    restrictSimulateToEnvironments,
+    metricsEnabled,
+  ]);
   return data;
 }
 
@@ -454,11 +477,11 @@ export function useNavSettingsData() {
         icon: SettingsIcons.Providers,
       });
     }
-    // Falcon AI Connectors — same access as integrations
+    // Connectors (tools for Chat) — same access as integrations
     if (canAccess(RoutesName.integrations)) {
       wsSettingsItems.push({
-        title: "Falcon AI Connectors",
-        path: "/dashboard/settings/falcon-ai-connectors",
+        title: "Connectors",
+        path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
       });
     }

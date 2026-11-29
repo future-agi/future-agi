@@ -11,6 +11,8 @@ import { LoadingScreen } from "src/components/loading-screen";
 import EmptyContent from "src/components/empty-content";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
+import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
+import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
@@ -108,6 +110,27 @@ const ProfileSettings = lazyWithRetry(
 );
 const OrgSettings = lazyWithRetry(
   () => import("src/pages/dashboard/settings/OrgSettings"),
+);
+const SkillsSpendPolicyPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsSpendPolicyPage'));
+const SkillsWorkspaceLayout = lazyWithRetry(() => import('src/sections/skills/components/SkillsWorkspaceLayout'));
+const ContextLibraryPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextLibraryPage'));
+const ContextDetailPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextDetailPage'));
+const ContextEditorPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextEditorPage'));
+const ContextReviewPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextReviewPage'));
+const ContextCampaignPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextCampaignPage'));
+const SkillsReviewsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsReviewsPage'));
+const ArchivedSkillsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/ArchivedSkillsPage'));
+const SkillsLibraryPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsLibraryPage"),
+);
+const SkillDetailPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillDetailPage"),
+);
+const SkillEditorPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillEditorPage"),
+);
+const SkillComparePage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillComparePage"),
 );
 const Prompt = lazyWithRetry(() => import("src/pages/dashboard/Prompt/Prompt"));
 const Evals = lazyWithRetry(() => import("src/pages/dashboard/evals/Evals"));
@@ -226,6 +249,9 @@ const IndividualExperimentSummary = lazyWithRetry(
 const PreviewScreen = lazyWithRetry(
   () => import("src/sections/develop-detail/AnnotationsTab/PreviewScreen"),
 );
+const SQLQueryView = lazyWithRetry(
+  () => import("src/sections/projects/SQLQuery/SQLQueryView"),
+);
 const ObserverWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/observe/ObserverWrapper"),
 );
@@ -325,9 +351,6 @@ const SimulateEnvironmentsHome = lazyWithRetry(
 const SimulatePrebuiltEnvironments = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/PrebuiltEnvironments"),
-);
-const SimulateUseTemplate = lazyWithRetry(
-  () => import("src/pages/dashboard/simulate/environments/UseTemplate"),
 );
 const SimulateEnvironmentWorkspace = lazyWithRetry(
   () =>
@@ -451,6 +474,16 @@ const AnnotateWorkspacePage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/annotate-workspace"),
 );
 
+const MetricsListPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricsListPage"),
+);
+const MetricDetailPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricDetailPage"),
+);
+const MetricBuilderPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricBuilderPage"),
+);
+
 const DashboardsListView = lazyWithRetry(
   () => import("src/sections/dashboards/DashboardsListView"),
 );
@@ -483,6 +516,9 @@ const AgentsIndexRedirect = lazyWithRetry(
 );
 const ConnectedAgentsTab = lazyWithRetry(
   () => import("src/sections/agent-playground/ConnectedAgentsTab"),
+);
+const ConnectAgentPage = lazyWithRetry(
+  () => import("src/sections/agent-playground/connect/ConnectAgentPage"),
 );
 const PlaygroundAgentsTab = lazyWithRetry(
   () => import("src/sections/agent-playground/PlaygroundAgentsTab"),
@@ -742,8 +778,13 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
+    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
     {
       path: "falcon-ai-connectors",
+      element: <Navigate to="/dashboard/settings/connectors" replace />,
+    },
+    {
+      path: "connectors",
       element: (
         <RoleProtection
           allowedRoles={[
@@ -1172,14 +1213,16 @@ export const dashboardRoutes = (
         //   element: <LogsView />,
         // },
         {
+          path: "query",
+          element: <SQLQueryView />,
+        },
+        {
           path: "llm-tracing",
           element: <LLMTracingView />,
         },
         {
           path: "voice",
-          element: (
-            <EmptyContent title="Voice observability coming soon" />
-          ),
+          element: <EmptyContent title="Voice observability coming soon" />,
         },
         {
           path: "sessions",
@@ -1313,6 +1356,25 @@ export const dashboardRoutes = (
       ],
     },
     {
+      path: "skills",
+      element: <SkillsWorkspaceLayout />,
+      children: [
+        { index: true, element: <SkillsLibraryPage /> },
+        { path: 'contexts', element: <ContextLibraryPage /> },
+        { path: 'contexts/rollouts', element: <ContextCampaignPage /> },
+        { path: 'contexts/rollouts/:campaignId', element: <ContextCampaignPage /> },
+        { path: 'contexts/:contextId/review', element: <ContextReviewPage /> },
+        { path: 'contexts/:contextId/edit', element: <ContextEditorPage /> },
+        { path: 'contexts/:contextId', element: <ContextDetailPage /> },
+        { path: 'reviews', element: <SkillsReviewsPage /> },
+        { path: 'archived', element: <ArchivedSkillsPage /> },
+        { path: 'allowance', element: <SkillsSpendPolicyPage /> },
+        { path: ":skillId", element: <SkillDetailPage /> },
+        { path: ":skillId/edit", element: <SkillEditorPage /> },
+        { path: ":skillId/compare", element: <SkillComparePage /> },
+      ],
+    },
+    {
       path: "workbench",
       children: [
         {
@@ -1345,6 +1407,7 @@ export const dashboardRoutes = (
             { path: "playground", element: <PlaygroundAgentsTab /> },
           ],
         },
+        { path: "connect", element: <ConnectAgentPage /> },
         {
           path: "connected/:agentId",
           element: <AgentDetailLayout />,
@@ -1450,10 +1513,6 @@ export const dashboardRoutes = (
         {
           path: "environments/templates",
           element: <SimulatePrebuiltEnvironments />,
-        },
-        {
-          path: "environments/templates/:templateId",
-          element: <SimulateUseTemplate />,
         },
         {
           // Build is no longer a page of its own — the source panels create the
@@ -1697,6 +1756,28 @@ export const dashboardRoutes = (
           ],
         },
       ],
+    },
+    {
+      path: "metrics",
+      element: (
+        <MetricsGate>
+          <Outlet />
+        </MetricsGate>
+      ),
+      children: [
+        { index: true, element: <MetricsListPage /> },
+        { path: "new", element: <MetricBuilderPage /> },
+        { path: ":metricId", element: <MetricDetailPage /> },
+        { path: ":metricId/edit", element: <MetricBuilderPage /> },
+      ],
+    },
+    {
+      path: "derived-metrics/*",
+      element: (
+        <MetricsGate>
+          <LegacyMetricsRedirect />
+        </MetricsGate>
+      ),
     },
     {
       path: "dashboards",

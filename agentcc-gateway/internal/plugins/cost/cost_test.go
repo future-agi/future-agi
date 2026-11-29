@@ -413,17 +413,25 @@ func TestCostPlugin_Decision(t *testing.T) {
 	}
 }
 
-// gpt-6-luna's decision price does not change what a chat call costs.
 func TestCostPlugin_DecisionPriceDoesNotLeakIntoChat(t *testing.T) {
-	db := modeldb.New(modeldb.BundledModels, nil)
-	if _, ok := db.Get("gpt-6-luna"); ok {
-		t.Skip("the bundled chat prices list gpt-6-luna; this test assumes they do not")
+	const model = "fixture-decider"
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		modeldb.DecisionKeyPrefix + model: {
+			Mode:    modeldb.ModeDecision,
+			Pricing: modeldb.PricingInfo{InputPerToken: 1.0 / 1_000_000},
+		},
+	}, nil)
+	if cost, ok := db.CalculateDecisionCost(model, 1_000_000, 0); !ok || cost != 1 {
+		t.Fatalf("fixture decision cost = %g, %v; want 1, true", cost, ok)
+	}
+	if _, ok := db.Get(model); ok {
+		t.Fatal("decision-only fixture has a chat entry")
 	}
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
-	rc := newRC("gpt-6-luna", 1_000_000, 0)
+	rc := newRC(model, 1_000_000, 0)
 	p.ProcessResponse(context.Background(), rc)
 	if got, ok := rc.Metadata["cost"]; ok {
-		t.Fatalf("chat gpt-6-luna priced at the decision price: %q", got)
+		t.Fatalf("chat call priced at the decision price: %q", got)
 	}
 }
 
@@ -507,8 +515,8 @@ func TestProcessResponse_KnownModel_NotMarkedUnpriced(t *testing.T) {
 
 	p.ProcessResponse(context.Background(), rc)
 
-	if got, ok := rc.Metadata["cost_source"]; ok {
-		t.Fatalf("priced model got cost_source=%q", got)
+	if got := rc.Metadata["cost_source"]; got != CostSourceCatalogue {
+		t.Fatalf("priced model got cost_source=%q, want %q", got, CostSourceCatalogue)
 	}
 }
 
@@ -666,8 +674,8 @@ func TestProcessResponse_PricedAudio_NotMarkedUnpriced(t *testing.T) {
 			if got := rc.Metadata["cost"]; got != tc.want {
 				t.Fatalf("Metadata[cost] = %q, want %q", got, tc.want)
 			}
-			if got, ok := rc.Metadata["cost_source"]; ok {
-				t.Fatalf("priced model got cost_source=%q", got)
+			if got := rc.Metadata["cost_source"]; got != CostSourceCatalogue {
+				t.Fatalf("priced model got cost_source=%q, want %q", got, CostSourceCatalogue)
 			}
 		})
 	}
@@ -777,5 +785,32 @@ func TestCostPlugin_DecisionOrgPricingByProviderQualifiedID(t *testing.T) {
 	p.ProcessResponse(context.Background(), rc)
 	if rc.Metadata["cost"] != "2.000000" || rc.Metadata["cost_source"] != "org_custom" {
 		t.Fatalf("cost = %q source = %q", rc.Metadata["cost"], rc.Metadata["cost_source"])
+	}
+}
+
+// A caller sending an entry's bare configured name is charged the
+// provider-qualified id's org price, which is the one GET /v1/decisions/models
+// lists, even when the bare name has a price of its own.
+func TestCostPlugin_DecisionOrgPricingBareCallerPrefersListedID(t *testing.T) {
+	for provider, bare := range map[string]string{"typesafe": "jev-1.13.0", "openrouter": "typesafe/jev-1.13"} {
+		t.Run(provider, func(t *testing.T) {
+			db := modeldb.New(modeldb.BundledModels, nil)
+			store := tenant.NewStore()
+			store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+				Enabled: true,
+				CustomPricing: map[string]*tenant.CustomPricing{
+					bare:                  {InputPerMTok: 0.7},
+					provider + "/" + bare: {InputPerMTok: 0.9},
+				},
+			}})
+			p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+			rc := decisionRC(bare, bare, bare, 1_000_000, 0)
+			rc.Provider = provider
+			rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+			p.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != "0.900000" || rc.Metadata["cost_source"] != "org_custom" {
+				t.Fatalf("cost = %q source = %q, want the listed 0.900000", rc.Metadata["cost"], rc.Metadata["cost_source"])
+			}
+		})
 	}
 }

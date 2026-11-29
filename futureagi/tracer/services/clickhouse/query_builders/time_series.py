@@ -25,7 +25,10 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    exact_datetime_bound_sql,
+)
 from tracer.services.clickhouse.query_builders.graph_monetary_usage import (
     graph_monetary_rows_sql,
 )
@@ -76,12 +79,18 @@ def graph_cost_flags_sql(*, prefix: str = "") -> str:
     )
 
 
-def graph_cost_coverage(*, subtotal: float, known: int, unknown: int) -> GraphCostCoverage:
+def graph_cost_coverage(
+    *, subtotal: float, known: int, unknown: int
+) -> GraphCostCoverage:
     """Money coverage is independent of query exactness and traffic counts."""
     if not math.isfinite(subtotal) or subtotal < 0 or known < 0 or unknown < 0:
         raise ValueError("Invalid monetary coverage counters")
     return {
-        "status": "partial" if unknown and known else "unknown" if unknown else "complete",
+        "status": "partial"
+        if unknown and known
+        else "unknown"
+        if unknown
+        else "complete",
         "known_subtotal": float(subtotal),
         "known_fact_count": int(known),
         "unknown_fact_count": int(unknown),
@@ -89,8 +98,13 @@ def graph_cost_coverage(*, subtotal: float, known: int, unknown: int) -> GraphCo
 
 
 def graph_cost_coverage_series(
-    *, builder: BaseQueryBuilder, rows: list, columns: list[str], interval: str,
-    start_date: datetime, end_date: datetime,
+    *,
+    builder: BaseQueryBuilder,
+    rows: list,
+    columns: list[str],
+    interval: str,
+    start_date: datetime,
+    end_date: datetime,
 ) -> list[GraphCostCoverageBucket]:
     """Zero-fill bounded bucket counters using the metric's own bucket alignment."""
     names = ("cost_known_subtotal", "known_cost_fact_count", "unknown_cost_fact_count")
@@ -104,15 +118,25 @@ def graph_cost_coverage_series(
         return row[name] if isinstance(row, dict) else row[columns.index(name)]
 
     buckets = builder.format_time_series(
-        rows=[(value(row, "time_bucket"), *(value(row, name) for name in names)) for row in rows],
-        columns=["time_bucket", *names], interval=interval,
-        start_date=start_date, end_date=end_date, value_keys=list(names),
+        rows=[
+            (value(row, "time_bucket"), *(value(row, name) for name in names))
+            for row in rows
+        ],
+        columns=["time_bucket", *names],
+        interval=interval,
+        start_date=start_date,
+        end_date=end_date,
+        value_keys=list(names),
     )
     return [
-        {"timestamp": bucket["timestamp"], **graph_cost_coverage(
-            subtotal=bucket["cost_known_subtotal"], known=bucket["known_cost_fact_count"],
-            unknown=bucket["unknown_cost_fact_count"],
-        )}
+        {
+            "timestamp": bucket["timestamp"],
+            **graph_cost_coverage(
+                subtotal=bucket["cost_known_subtotal"],
+                known=bucket["known_cost_fact_count"],
+                unknown=bucket["unknown_cost_fact_count"],
+            ),
+        }
         for bucket in buckets
     ]
 
@@ -144,6 +168,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
     # aggregate-state read target it; only the shape of the aggregates differs.
     RAW_TABLE = "spans"
 
+    # Request-window bounds that may carry sub-second precision. Hour-rounded
+    # replacement-key scan bounds and the +/-1 day witness band keep dev text.
+    _EXACT_REQUEST_BOUND_PARAMS = frozenset(
+        {"start_date", "end_date", "graph_contribution_start", "graph_contribution_end"}
+    )
+
     def __init__(
         self,
         project_id: str,
@@ -160,10 +190,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         raw_replica_shard_count: int = 1,
         raw_trace_candidate_predicate: str = "",
         raw_trace_candidate_params: dict[str, Any] | None = None,
+        split_by: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
         self.filters = filters or []
+        if split_by not in {None, "skill_version"}:
+            raise ValueError("Unsupported graph split_by")
+        self.split_by = split_by
         self.interval = interval
         self.system_metric_filters = system_metric_filters or {}
         self.exact_snapshot = bool(exact_snapshot)
@@ -207,8 +241,11 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
 
         if self.start_date is None or self.end_date is None:
             self.start_date, self.end_date = self.parse_time_range(self.filters)
+        assert self.start_date is not None and self.end_date is not None
         self.params["start_date"] = self.start_date
         self.params["end_date"] = self.end_date
+        if self.split_by:
+            return self.build_skill_cohort_query(dimension=self.split_by)
 
         # Determine if we have attribute filters that prevent using the
         # pre-aggregated table.
@@ -225,6 +262,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 project_id=str(self.project_id),
                 observe_type=self.observe_type,
                 annotation_label_ids=self.annotation_label_ids,
+                skill_window_bounds=(self.start_date, self.end_date),
             )
             extra_params = exact_filter_plan.params
         else:
@@ -251,11 +289,155 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             return self._build_raw_query(extra_where)
         return self._build_agg_query()
 
+    def build_skill_cohort_query(self, *, dimension: str) -> tuple[str, dict[str, Any]]:
+        """Trace-grain metrics, deduplicated before joining overlapping cohorts.
+
+        Reuse the exact graph row predicates, including eval and raw-array
+        filters, so every series measures the same whole request as the list.
+        No load count is substituted for trace count and child errors do not
+        become failed requests. Each trace contributes once per bucket/cohort.
+        """
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            compile_exact_graph_row_predicates,
+        )
+        from tracer.services.clickhouse.query_builders.filters import (
+            SkillEvidenceWindow,
+            resolve_skill_cohort_catalog,
+        )
+        from tracer.services.clickhouse.v2.query_builders.filters import (
+            ClickHouseFilterBuilderV2,
+        )
+
+        if self.observe_type != "trace":
+            raise ValueError("Skill cohort graphs require trace grain")
+        if self.start_date is None or self.end_date is None:
+            self.start_date, self.end_date = self.parse_time_range(self.filters)
+        self.params.update(start_date=self.start_date, end_date=self.end_date)
+        assert self.start_date is not None and self.end_date is not None
+        window = SkillEvidenceWindow.from_bounds(
+            self.start_date, self.end_date, self.filters
+        )
+        self.params.update(window.params)
+        catalog = resolve_skill_cohort_catalog([str(self.project_id)])
+        plan = compile_exact_graph_row_predicates(
+            self.filters,
+            project_id=str(self.project_id),
+            observe_type="trace",
+            annotation_label_ids=self.annotation_label_ids,
+            skill_window=window,
+        )
+        self.params.update(plan.params)
+        compiler = ClickHouseFilterBuilderV2(
+            project_id=str(self.project_id), skill_window=window
+        )
+        cohort_source, cohort_params = compiler.skill_cohort_rows_sql(
+            self.filters,
+            dimension=dimension,
+            verified_identities=catalog["identities"],
+        )
+        self.params.update(cohort_params)
+        # The load's timestamp selects the cohort. Metrics belong to the
+        # whole trace: a root just before the window is not an incomplete
+        # request, and children just after it still contribute cost/tokens.
+        # Restrict by cohort identities before replay, not by span timestamp.
+        scalar_columns = [
+            "is_deleted",
+            "start_time",
+            "parent_span_id",
+            "status",
+            "latency_ms",
+            "cost",
+            "total_tokens",
+        ]
+        scalar_values = list(scalar_columns)
+        for index, (predicate, window_only) in enumerate(
+            zip(plan.predicates, plan.output_window_only, strict=True)
+        ):
+            if window_only:
+                predicate = f"({predicate}) AND ({window.condition})"
+            scalar_values.append(f"toUInt8(ifNull(({predicate}), 0))")
+            scalar_columns.append(f"graph_row_match_{index}")
+        projections = ", ".join(
+            f"tupleElement(cohort_span_state, {index}) AS {name}"
+            for index, name in enumerate(scalar_columns, start=1)
+        )
+        source = f"""(
+            SELECT project_id, trace_id, id, {projections}
+            FROM (
+                SELECT project_id, trace_id, id,
+                    argMax(tuple({", ".join(scalar_values)}), _version) AS cohort_span_state
+                FROM spans
+                PREWHERE {self.project_filter_sql()}
+                WHERE (project_id, trace_id) IN (
+                    SELECT project_id, trace_id FROM skill_cohorts
+                )
+                GROUP BY project_id, trace_id, id
+            )
+            WHERE cohort_span_state.1 = 0
+        ) AS cohort_live_spans"""
+        groups = plan.match_condition_groups or tuple(
+            ((index, required),) for index, required in enumerate(plan.required_matches)
+        )
+        having = (
+            " AND ".join(
+                "("
+                + " OR ".join(
+                    f"max(graph_row_match_{index}) = {int(required)}"
+                    for index, required in group
+                )
+                + ")"
+                for group in groups
+            )
+            or "1 = 1"
+        )
+        bucket = self.time_bucket_expr(self.interval)
+        root = "ifNull(parent_span_id, '') = ''"
+        # Match shared runtime metrics: a trace can contain multiple root spans,
+        # but failed requests and latency belong to the same canonical root
+        # (earliest start, then span id), not any error and the slowest root.
+        query = f"""
+        WITH skill_cohorts AS (
+            SELECT project_id, trace_id, cohort_key, {bucket}(start_time) AS time_bucket
+            FROM ({cohort_source})
+            GROUP BY project_id, trace_id, cohort_key, time_bucket
+        ), skill_trace_metrics AS (
+            SELECT project_id, trace_id,
+                countIf({root}) > 0 AS has_root,
+                argMinIf(tuple(status, latency_ms), tuple(start_time, id), {root}) AS canonical_root,
+                canonical_root.1 = 'ERROR' AS failed,
+                canonical_root.2 AS root_latency,
+                sum(cost) AS trace_cost,
+                sum(total_tokens) AS trace_tokens
+            FROM {source}
+            GROUP BY project_id, trace_id
+            HAVING {having}
+        )
+        SELECT c.time_bucket AS time_bucket, c.cohort_key AS cohort_key,
+            count() AS traces,
+            countIf(t.has_root AND t.failed) AS failed_requests,
+            countIf(NOT t.has_root) AS incomplete,
+            countIf(t.has_root AND t.failed) / nullIf(countIf(t.has_root), 0) AS failed_request_rate,
+            if(countIf(t.has_root) = 0, NULL,
+               quantileExactIf(0.5)(t.root_latency, t.has_root)) AS latency_p50,
+            if(countIf(t.has_root) = 0, NULL,
+               quantileExactIf(0.95)(t.root_latency, t.has_root)) AS latency_p95,
+            avg(t.trace_cost) AS cost_per_trace,
+            sum(t.trace_cost) AS total_cost,
+            avg(t.trace_tokens) AS tokens_per_trace,
+            sum(t.trace_tokens) AS total_tokens
+        FROM skill_cohorts AS c
+        INNER JOIN skill_trace_metrics AS t
+            ON c.project_id = t.project_id AND c.trace_id = t.trace_id
+        GROUP BY c.time_bucket, c.cohort_key
+        ORDER BY c.time_bucket, c.cohort_key
+        """
+        return query, self.params
+
     def format_result(
         self,
-        rows: list[tuple],
+        rows: list[tuple] | list[dict[str, Any]],
         columns: list[str],
-    ) -> dict[str, list[dict[str, Any]]]:
+    ) -> dict[str, Any]:
         """Post-process raw ClickHouse rows into the standard response dict.
 
         Expected columns from the query:
@@ -269,6 +451,43 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             Dict with keys ``latency``, ``tokens``, ``cost``, ``traffic``.
         """
         assert self.start_date is not None and self.end_date is not None
+        if self.split_by:
+            from tracer.services.clickhouse.query_builders.filters import (
+                resolve_skill_cohort_catalog,
+            )
+
+            labels = resolve_skill_cohort_catalog([str(self.project_id)])[
+                "skill_version"
+            ]
+            series: dict[str, dict[str, Any]] = {}
+            for raw_row in rows:
+                point = (
+                    dict(raw_row)
+                    if isinstance(raw_row, dict)
+                    else dict(zip(columns, raw_row, strict=True))
+                )
+                key = str(point.pop("cohort_key"))
+                timestamp = point.pop("time_bucket")
+                point["timestamp"] = (
+                    timestamp.isoformat()
+                    if hasattr(timestamp, "isoformat")
+                    else str(timestamp)
+                )
+                if point.get("traces", 0) == point.get("incomplete", 0):
+                    point["latency_p50"] = point["latency_p95"] = None
+                series.setdefault(
+                    key,
+                    {
+                        "version_id": key,
+                        "label": labels.get(key, "Unknown skill"),
+                        "data": [],
+                    },
+                )["data"].append(point)
+            return {
+                "split_by": self.split_by,
+                "series": list(series.values()),
+                "totals_note": "cohorts overlap; not additive",
+            }
 
         # Build per-metric data lists
         latency_data: list[dict[str, Any]] = []
@@ -292,7 +511,11 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 total_tok = row[2] if len(row) > 2 else 0
                 avg_cst = row[3] if len(row) > 3 else 0
                 count = row[4] if len(row) > 4 else 0
-            ts_str = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
+            ts_str = (
+                ts.isoformat()
+                if ts is not None and hasattr(ts, "isoformat")
+                else str(ts)
+            )
 
             latency_data.append(
                 {
@@ -398,8 +621,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         )
 
         coverage = graph_cost_coverage_series(
-            builder=self, rows=rows, columns=columns, interval=self.interval,
-            start_date=self.start_date, end_date=self.end_date,
+            builder=self,
+            rows=rows,
+            columns=columns,
+            interval=self.interval,
+            start_date=self.start_date,
+            end_date=self.end_date,
         )
         if coverage:
             for point, companion in zip(cost_data, coverage, strict=True):
@@ -454,10 +681,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sumMerge(prompt_tokens_sum) AS prompt_tokens,
             sumMerge(completion_tokens_sum) AS completion_tokens,
             {ERROR_RATE_MERGE_EXPRESSION} AS error_rate
-        FROM {hourly_aggregate_state_source(
-            self.project_filter_sql(),
-            table=self.RAW_TABLE,
-        )}
+        FROM {
+            hourly_aggregate_state_source(
+                self.project_filter_sql(),
+                table=self.RAW_TABLE,
+            )
+        }
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
@@ -488,10 +717,28 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         """
         return query, self.params
 
+    def _exact_bound_sql(self, name: str) -> str:
+        """Render a bound param; only request bounds keep sub-second precision."""
+
+        if name not in self._EXACT_REQUEST_BOUND_PARAMS:
+            return f"%({name})s"
+        return exact_datetime_bound_sql(self.params, name)
+
+    def _exact_window_sql(
+        self, start: str = "start_date", end: str = "end_date"
+    ) -> str:
+        """Half-open ``start_time`` window, exact at DateTime64(6) precision."""
+
+        return (
+            f"start_time >= {self._exact_bound_sql(start)} "
+            f"AND start_time < {self._exact_bound_sql(end)}"
+        )
+
     def _exact_span_candidate_plan(self) -> Any | None:
         """One necessary typed-Map leaf; never replace graph membership truth."""
         if not (
-            self.exact_snapshot and self.observe_type == "span"
+            self.exact_snapshot
+            and self.observe_type == "span"
             and self.resolve_span_versions
         ):
             return None
@@ -503,25 +750,38 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             attributes = []
             for item in self.filters:
                 config = item.get("filter_config") or item.get("filterConfig") or {}
-                if str(config.get("col_type") or config.get("colType") or "").upper() == "SPAN_ATTRIBUTE":
+                if (
+                    str(config.get("col_type") or config.get("colType") or "").upper()
+                    == "SPAN_ATTRIBUTE"
+                ):
                     attributes.append(item)
             plans, _ = partition_span_filter_plans(attributes)
         except (TypeError, ValueError):
             return None  # A graph-only shape retains its existing exact route.
         candidates = [
-            plan for plan in plans
+            plan
+            for plan in plans
             if plan.raw_graph_value_witness_predicate
-            and plan.scope == "span" and not plan.exclude_group_matches
-            and plan.aggregates and all(
-                any(column in aggregate for column in ("span_attr_num", "span_attr_str", "span_attr_bool"))
+            and plan.scope == "span"
+            and not plan.exclude_group_matches
+            and plan.aggregates
+            and all(
+                any(
+                    column in aggregate
+                    for column in ("span_attr_num", "span_attr_str", "span_attr_bool")
+                )
                 for aggregate in plan.aggregates
             )
         ]
         # Cost order only: numeric value proofs before wider string maps.
-        return min(candidates, key=lambda plan: (
-            "span_attr_num[" not in plan.raw_graph_value_witness_predicate,
-            plan.raw_witness_rank if plan.raw_witness_rank is not None else 100,
-        ), default=None)
+        return min(
+            candidates,
+            key=lambda plan: (
+                "span_attr_num[" not in plan.raw_graph_value_witness_predicate,
+                plan.raw_witness_rank if plan.raw_witness_rank is not None else 100,
+            ),
+            default=None,
+        )
 
     def _exact_latest_scalar_source(
         self,
@@ -566,8 +826,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             "status",
             "is_deleted",
         ]
-        scalar_expressions.extend(("id", "parent_span_id", "name", "observation_type", graph_cost_flags_sql()))
-        scalar_aliases.extend(("id", "parent_span_id", "name", "observation_type", "graph_cost_flags"))
+        scalar_expressions.extend(
+            ("id", "parent_span_id", "name", "observation_type", graph_cost_flags_sql())
+        )
+        scalar_aliases.extend(
+            ("id", "parent_span_id", "name", "observation_type", "graph_cost_flags")
+        )
         if with_version:
             scalar_expressions.append("_version")
             scalar_aliases.append("_version")
@@ -605,7 +869,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                   )"""
         candidate_span_fragment = ""
         if candidate_span_predicate or candidate_partition:
-            seed_start = "graph_partition_start" if candidate_partition else scan_start_param
+            seed_start = (
+                "graph_partition_start" if candidate_partition else scan_start_param
+            )
             seed_end = "graph_partition_end" if candidate_partition else scan_end_param
             # Keep the whole candidate trace: an unselected child can prove
             # that a selected Pydantic wrapper repeats usage. Filters still run
@@ -617,7 +883,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                       PREWHERE {self.project_filter_sql()}
                         AND start_time >= %({seed_start})s
                         AND start_time < %({seed_end})s
-                      WHERE ({candidate_span_predicate or '1 = 1'})
+                      WHERE ({candidate_span_predicate or "1 = 1"})
                   )"""
         latest_source = f"""(
             SELECT
@@ -649,8 +915,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             WHERE tupleElement(graph_latest_row, {tombstone_index}) = 0
         ) AS graph_latest_spans"""
         monetary_rows = graph_monetary_rows_sql(
-            source=latest_source, columns=tuple(scalar_aliases),
-            child_condition="start_time >= %(start_date)s AND start_time < %(end_date)s",
+            source=latest_source,
+            columns=tuple(scalar_aliases),
+            child_condition=self._exact_window_sql(),
         )
         return f"({monetary_rows}) AS graph_monetary_spans"
 
@@ -734,8 +1001,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                   SELECT trace_id
                   FROM {candidate_source}
                   PREWHERE project_id = toUUID(%(project_id)s)
-                    AND start_time >= %({scan_start_param})s
-                    AND start_time < %({scan_end_param})s{replica_predicate}
+                    AND start_time >= {self._exact_bound_sql(scan_start_param)}
+                    AND start_time < {self._exact_bound_sql(scan_end_param)}{replica_predicate}
                   WHERE is_deleted = 0
                     AND ({self.raw_trace_candidate_predicate})
                   GROUP BY trace_id
@@ -746,8 +1013,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 {projected_columns}
             FROM {source}
             PREWHERE {self.project_filter_sql()}
-              AND start_time >= %({scan_start_param})s
-              AND start_time < %({scan_end_param})s{replica_predicate}{candidate_trace_fragment}
+              AND start_time >= {self._exact_bound_sql(scan_start_param)}
+              AND start_time < {self._exact_bound_sql(scan_end_param)}{replica_predicate}{candidate_trace_fragment}
             WHERE is_deleted = 0
         ) AS graph_raw_spans"""
 
@@ -769,7 +1036,11 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             ):
                 boundary = self.params[source]
                 rounded = boundary.replace(minute=0, second=0, microsecond=0)
-                self.params[target] = rounded + timedelta(hours=1) if upper and rounded < boundary else rounded
+                self.params[target] = (
+                    rounded + timedelta(hours=1)
+                    if upper and rounded < boundary
+                    else rounded
+                )
             return self._exact_latest_scalar_source(
                 row_predicates=row_predicates,
                 contribution_predicates=contribution_predicates,
@@ -814,6 +1085,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             raise ValueError("exact trace contribution batch exceeds 5000 identities")
         if self.start_date is None or self.end_date is None:
             self.start_date, self.end_date = self.parse_time_range(self.filters)
+        assert self.start_date is not None and self.end_date is not None
         # CH25 replaces versions by ``toStartOfHour(start_time)``. A newer poll
         # may correct the producer timestamp across the exact request boundary
         # while remaining in that same physical identity. Scan both boundary
@@ -850,9 +1122,10 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             project_id=str(self.project_id),
             observe_type=self.observe_type,
             annotation_label_ids=self.annotation_label_ids,
+            skill_window_bounds=(self.start_date, self.end_date),
         )
         self.params.update(exact_filter_plan.params)
-        output_window = "start_time >= %(start_date)s AND start_time < %(end_date)s"
+        output_window = self._exact_window_sql()
         contribution_terms = [
             output_window,
             *(
@@ -921,6 +1194,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             raise ValueError("exact span partitions require an exact span builder")
         if self.start_date is None or self.end_date is None:
             self.start_date, self.end_date = self.parse_time_range(self.filters)
+        assert self.start_date is not None and self.end_date is not None
         if not (
             partition_start < partition_end
             and partition_start.minute == 0
@@ -946,6 +1220,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 project_id=str(self.project_id),
                 observe_type=self.observe_type,
                 annotation_label_ids=self.annotation_label_ids,
+                skill_window_bounds=(self.start_date, self.end_date),
             )
         self.params.update(exact_filter_plan.params)
         self.params.update(
@@ -960,9 +1235,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         )
 
         contribution_terms = [
-            (
-                "start_time >= %(graph_contribution_start)s "
-                "AND start_time < %(graph_contribution_end)s"
+            self._exact_window_sql(
+                "graph_contribution_start", "graph_contribution_end"
             ),
             *(
                 f"graph_contribution_match_{index} = 1"
@@ -1002,7 +1276,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
 
             candidate_predicate, candidate_params = _namespace_params(
                 rewrite_v1_sql_to_v2(candidate_plan.raw_graph_value_witness_predicate),
-                candidate_plan.params, filter_index="span_seed",
+                candidate_plan.params,
+                filter_index="span_seed",
             )
             self.params.update(candidate_params)
         # A summary and its child can occupy different partitions. Seed only
@@ -1095,7 +1370,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         ):
             raise AssertionError("exact graph match groups must reference predicates")
         bucket_fn = self.time_bucket_expr(self.interval)
-        output_window = "start_time >= %(start_date)s AND start_time < %(end_date)s"
+        output_window = self._exact_window_sql()
         contribution_terms = [
             output_window,
             *(
