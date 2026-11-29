@@ -246,7 +246,7 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
         const url = new URL(socket.url());
         if (url.pathname !== '/ws/connect/') return;
         const unscoped = [...url.searchParams.keys()].join() === 'organization_id'
-          && url.searchParams.get('organization_id') === org + 'x'
+          && url.searchParams.get('organization_id') === org
           && !url.searchParams.has('token') && !url.searchParams.has('workspace_id');
         socket.on('framereceived', frame => {
           if (/^\{\s*"type"\s*:\s*"pong"\s*\}$/.test(String(frame.payload))) pongOnUnscopedRoute = unscoped;
