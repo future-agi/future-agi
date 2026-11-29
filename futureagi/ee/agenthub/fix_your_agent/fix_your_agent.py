@@ -700,8 +700,9 @@ class SimulationEvaluator(Evaluator):
                 # Only this run's organization counts, never the template's.
                 config.pop("organization_id", None)
                 config.pop("_fi_code_eval_organization_id", None)
-                if getattr(self.organization, "id", None):
-                    config["organization_id"] = str(self.organization.id)
+                run_org_id = getattr(self.organization, "id", None)
+                if run_org_id:
+                    config["organization_id"] = str(run_org_id)
             logger.debug(
                 f"[RUN_EVAL] Using model: {model_name} eval_type={eval_type_id}"
             )
