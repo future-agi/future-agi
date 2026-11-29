@@ -8,7 +8,6 @@ from typing import Any, List
 
 import Levenshtein
 import numpy as np
-import regex as _bounded_re
 import requests
 from jinja2.sandbox import SandboxedEnvironment
 
@@ -25,66 +24,6 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
-
-# Upper bound for one Regex function match; a pattern that backtracks past it
-# reports an evaluation error instead of holding the worker.
-REGEX_MATCH_TIMEOUT_SECONDS = 2.0
-
-# A "{" that the standard engine reads as a repeat count: {n}, {n,}, {n,m}, {,m}.
-_RE_BRACE_QUANTIFIER = re.compile(r"\{(?:[0-9]+(?:,[0-9]*)?|,[0-9]*)\}")
-
-
-def _escape_literal_braces(pattern):
-    """Escape each "{" that the standard engine treats as a literal character.
-
-    The match engine gives some of those braces other meanings (for example
-    fuzzy-match constraints such as ``{e<=1}``), so they are escaped to keep
-    the matched text the same as the standard engine's. Braces inside a
-    character class, escaped braces, named characters (``\\N{NAME}``) and
-    repeat counts are left as written.
-    """
-    if not isinstance(pattern, str) or "{" not in pattern:
-        return pattern
-    out = []
-    i, n = 0, len(pattern)
-    in_class = False
-    while i < n:
-        ch = pattern[i]
-        if ch == "\\":
-            # A named character (\N{NAME}) is copied whole; other escapes are
-            # two characters.
-            end = i + 2
-            if pattern.startswith("N{", i + 1):
-                close = pattern.find("}", i + 3)
-                end = n if close < 0 else close + 1
-            out.append(pattern[i:end])
-            i = end
-        elif in_class:
-            in_class = ch != "]"
-            out.append(ch)
-            i += 1
-        elif ch == "[":
-            # A leading "^" and a "]" right after the opener belong to the set.
-            end = i + 1
-            if pattern.startswith("^", end):
-                end += 1
-            if pattern.startswith("]", end):
-                end += 1
-            out.append(pattern[i:end])
-            i = end
-            in_class = True
-        elif ch == "{":
-            quantifier = _RE_BRACE_QUANTIFIER.match(pattern, i)
-            if quantifier:
-                out.append(quantifier.group(0))
-                i = quantifier.end()
-            else:
-                out.append("\\{")
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
 
 
 def _standardize_url(url):
@@ -140,18 +79,7 @@ def regex(pattern, text, **kwargs):
     Returns:
         dict: A dictionary containing the result of the regex search and the reason for the result.
     """
-    # Compile with the standard engine first so accepted syntax and
-    # invalid-pattern errors stay the same; the match itself is time-bounded.
-    # Literal braces are escaped so both engines read the pattern the same way.
-    re.compile(pattern)
-    try:
-        match = _bounded_re.search(
-            _escape_literal_braces(pattern),
-            text,
-            timeout=REGEX_MATCH_TIMEOUT_SECONDS,
-        )
-    except TimeoutError as err:
-        raise ValueError("regex evaluation exceeded the time limit") from err
+    match = re.search(pattern, text)
     if match:
         return {"result": True, "reason": f"regex pattern {pattern} found in output"}
     else:
