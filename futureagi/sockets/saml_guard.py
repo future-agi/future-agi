@@ -17,9 +17,9 @@ security_logger = structlog.get_logger("saml2_auth.security")
 
 
 # Close code when the credential could not be checked for longer than the
-# unavailable window (database or cache outage). The sign-in was never refused,
-# so the client reconnects with backoff, as for the handshake in
-# tfc/middleware/jwt_auth.py.
+# unavailable window (database or cache outage). On the first check this is
+# sent after accepting the transport; after a prior success it is sent when
+# the unavailable window expires. The client may retry according to its policy.
 UNAVAILABLE_CLOSE_CODE = 1011
 DEFAULT_UNAVAILABLE_CLOSE_SECONDS = 60
 
@@ -28,9 +28,11 @@ class SamlSocketGuard:
     """Revalidate SAML credentials before inbound frames and periodic pushes.
 
     A refused credential closes the socket with 4001. A check that cannot
-    complete (for example a database error) refuses nothing: the socket stays
-    open but pending, so no frame is delivered or answered until a check
-    succeeds. If checks keep failing for longer than
+    complete (for example a database error) refuses nothing. Before the first
+    successful check, the transport is accepted and immediately closed with
+    1011; no group is joined and no application frame is sent. After a prior
+    success, the socket stays open but pending, so no frame is delivered or
+    answered until a check succeeds. If that outage lasts longer than
     ``SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS``, the socket closes with 1011.
     """
 
@@ -151,8 +153,7 @@ class SamlSocketGuard:
         self.closed = True
         self._cancel_window_check()
         if connecting:
-            # Accept first so the client sees 1011 rather than a refused
-            # handshake, as the authentication middleware does.
+            # Accept only to deliver 1011; this does not admit the socket.
             await self.consumer.accept()
         await self.consumer.close(code=UNAVAILABLE_CLOSE_CODE)
 
