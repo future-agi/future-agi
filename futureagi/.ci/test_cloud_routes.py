@@ -2,7 +2,6 @@
 
 from django.test import Client
 
-
 ROUTE = "/usage/admin/pricing/"
 
 
