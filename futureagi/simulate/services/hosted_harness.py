@@ -1647,6 +1647,10 @@ def _version_key_conflict() -> HostedHarnessError:
     )
 
 
+def _without_parallelism(run_request):
+    return {key: value for key, value in run_request.items() if key != "parallelism"}
+
+
 def _matches_run_request(
     existing: HostedHarnessJob, environment: HostedHarnessJob, request: dict[str, Any]
 ) -> bool:
@@ -1672,10 +1676,7 @@ def _matches_run_request(
     # baseline therefore legitimately replays with a different derived value;
     # explicit API requests must retain strict parallelism identity.
     if request.get("fix_run") is not None:
-        identity_fields = tuple(field for field in request if field != "parallelism")
-        differs = any(
-            original.get(field) != request.get(field) for field in identity_fields
-        )
+        differs = _without_parallelism(original) != _without_parallelism(request)
     else:
         differs = original != request
     if differs:
