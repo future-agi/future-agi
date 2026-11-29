@@ -7,6 +7,8 @@ unique CH database and use shipped CDC DDL; only the replication engine is
 replaced. PostgreSQL rolls the outbox DDL and rows back after each test.
 """
 
+import subprocess
+import sys
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
@@ -20,6 +22,18 @@ from tracer.tests import test_clickhouse_health_lag_sample as mirrors
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 configure = mirrors.configure
 TABLES = mirrors.CDC_TABLES
+
+
+def test_consistency_import_ignores_outbox_batch_setting(monkeypatch):
+    monkeypatch.setenv("FI_CDC_DRAIN_BATCH", "not-an-integer")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import django; django.setup(); import tracer.services.clickhouse.consistency",
+        ],
+        check=True,
+    )
 
 
 @pytest.fixture

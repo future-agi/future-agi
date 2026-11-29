@@ -9438,10 +9438,14 @@ export const ApiDeploymentInfoListResponse = zod.object({
  * Returns JSON with:
 - status: healthy | degraded | unhealthy | disabled
 - clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty
-- cdc_lag_verified: optional per-table boolean; true only for complete coverage
-  with an observed sync timestamp on every relevant destination. Incomplete
-  coverage alone does not degrade health; metadata-denial failures still do.
+- cdc_lag: per-table replication lag in seconds; -1 means unverified
+- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
+  outbox, every ready mirror reports lag 0 and verified true, even if the
+  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
+  In PeerDB mode or with a non-empty outbox, verification requires complete
+  coverage and an observed sync timestamp on every relevant destination.
+  Incomplete coverage alone does not degrade health; metadata denial during
+  sampling does.
 - routing: per-query-type routing configuration
 
 No authentication required (intended for infrastructure monitoring).
@@ -9454,13 +9458,13 @@ export const ApiHealthClickhouseListResponse = zod.object({
   cdc_lag: zod
     .record(zod.string(), zod.number())
     .describe(
-      "Per-table lag in seconds; -1 means unverified, including empty tables.",
+      "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
     ),
   cdc_lag_verified: zod
     .record(zod.string(), zod.boolean())
     .optional()
     .describe(
-      "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+      "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
     ),
   routing: zod.record(zod.string(), zod.object({}).passthrough()),
   error: zod.string().min(1).optional(),

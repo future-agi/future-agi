@@ -11,7 +11,6 @@ from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.db import connection as pg_connection
 
-from tracer.services.clickhouse import oss_outbox_cdc
 from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.client import (
     get_clickhouse_client,
@@ -53,7 +52,10 @@ class HealthStatus:
 
     status: str  # "healthy", "degraded", "unhealthy", "disabled"
     clickhouse_connected: bool
-    cdc_lag: dict[str, float]  # Required CDC tables; -1 means unverified, even empty.
+    # An empty outbox verifies ready mirrors at lag 0, even empty mirrors,
+    # without sampling ClickHouse or evaluating metadata coverage.
+    # Otherwise -1 means unverified, including empty mirrors.
+    cdc_lag: dict[str, float]
     last_consistency_check: dict | None = None
     details: dict[str, Any] = field(default_factory=dict)
     cdc_lag_verified: dict[str, bool] = field(default_factory=dict)
@@ -646,6 +648,8 @@ class ConsistencyChecker:
         *,
         deadline: float,
     ) -> dict[str, float]:
+        from tracer.services.clickhouse import oss_outbox_cdc
+
         cdc = [table for table in tables if table.cdc]
         values: dict[str, float] = {}
         to_sample = [table for table in cdc if checks[table.key] == "ready"]
