@@ -16,8 +16,10 @@ const tracingBillingModeTTL = 5 * time.Minute
 const localBillingModeTTL = 30 * time.Second
 const staleBillingModeRetry = 3 * time.Second
 
+const coldBillingModePGTimeout = 2 * time.Second
+
 func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*redisRequestTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), coldBillingModePGTimeout)
 	defer cancel()
 	return u.tracingBillingMode(ctx, orgID)
 }
