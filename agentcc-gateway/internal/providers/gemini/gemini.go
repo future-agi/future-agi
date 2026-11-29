@@ -92,6 +92,10 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			tp, err = gauth.NewTokenProvider(cfg.CredentialsFile, gauth.ScopeCloudPlatform)
 		}
 		if err != nil {
+			if cfg.CredentialsFile == "" && cfg.ServiceAccountJSON == "" {
+				slog.Warn("Vertex ambient credentials unavailable; provider starting without a bearer token", "provider", id)
+				return p, nil
+			}
 			return nil, fmt.Errorf("gemini: vertex ai credentials: %w", err)
 		}
 		p.tokenProvider = tp

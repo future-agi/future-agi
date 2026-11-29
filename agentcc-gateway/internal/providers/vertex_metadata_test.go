@@ -7,12 +7,35 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 )
+
+func TestKeylessVertexStartsWithUnusableAmbientFile(t *testing.T) {
+	for _, tc := range []struct{ name, contents string }{
+		{"empty", ""},
+		{"invalid JSON", "not JSON"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "credentials.json")
+			if err := os.WriteFile(path, []byte(tc.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", path)
+			_, err := NewRegistry(&config.Config{Providers: map[string]config.ProviderConfig{
+				"vertex": {APIFormat: "gemini", BaseURL: "https://us-central1-aiplatform.googleapis.com", Models: []string{"fixture"}},
+			}})
+			if err != nil {
+				t.Fatalf("unusable ambient file prevented gateway startup: %v", err)
+			}
+		})
+	}
+}
 
 func TestVertexRegistryMetadataSelection(t *testing.T) {
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
@@ -48,7 +71,11 @@ func TestVertexRegistryMetadataSelection(t *testing.T) {
 			if got := hits.Load() - before; got != tc.want {
 				t.Errorf("metadata exchanges %d, want %d", got, tc.want)
 			}
-			org, err := createProvider("fixture", resolveOrgConfig(cfg, "", nil))
+			orgCfg := resolveOrgConfig(operatorProviderConfig(cfg), "", nil)
+			if orgCfg.AllowAmbientGoogleAuth {
+				t.Fatal("org config retained ambient Google auth from operator config")
+			}
+			org, err := createProvider("fixture", orgCfg)
 			if err != nil {
 				t.Fatal(err)
 			}
