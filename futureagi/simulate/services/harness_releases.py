@@ -40,6 +40,7 @@ from simulate.models import (
     AgentDefinition,
     AgentVersion,
     HarnessAgentBinding,
+    HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
     HarnessSuiteRelease,
@@ -286,6 +287,15 @@ def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
     return suite
 
 
+def _discarded_agent_version(version: AgentVersion) -> bool:
+    runtime = getattr(version, "harness_runtime", None)
+    return (
+        runtime is not None
+        and runtime.preflight_status
+        == HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+    )
+
+
 def organization_agent_version(organization, workspace, version_id) -> AgentVersion:
     """A version of an agent in `workspace`, as the Agents page lists them: the default
     workspace also holds the organization's agents that name none."""
@@ -295,7 +305,7 @@ def organization_agent_version(organization, workspace, version_id) -> AgentVers
     version = AgentVersion.no_workspace_objects.filter(
         where, id=version_id, organization=organization, deleted=False
     ).first()
-    if version is None:
+    if version is None or _discarded_agent_version(version):
         raise _error("agent_version_not_found", "agent version not found", 404)
     return version
 
@@ -1597,7 +1607,7 @@ def _adapt(
     agent_version = AgentVersion.no_workspace_objects.filter(
         id=adaptation["agent_version_id"], organization=organization, deleted=False
     ).first()
-    if base is None or agent_version is None:
+    if base is None or agent_version is None or _discarded_agent_version(agent_version):
         raise _error(
             "adaptation_inputs_missing",
             "the base suite or agent version of this adaptation no longer exists",

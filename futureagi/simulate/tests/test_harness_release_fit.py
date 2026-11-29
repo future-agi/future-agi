@@ -1529,6 +1529,40 @@ def test_the_proof_the_control_process_verified_is_accepted(tmp_path, monkeypatc
     }
 
 
+@pytest.mark.parametrize("phase", ["admission", "settlement"])
+def test_discarded_version_is_unavailable_for_adaptation(phase, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services import harness_releases
+
+    binding = _routed_binding()
+    proof = _proof(binding, a="proved", b="unscorable")
+    job, composed = _left_in_the_output(tmp_path, binding, proof, monkeypatch)
+    # The target is still readable for historical runs, but its runtime was discarded.
+    version = AgentVersion()
+    version.harness_runtime = HarnessAgentVersionRuntime(preflight_status="discarded")
+    monkeypatch.setattr(
+        AgentVersion.no_workspace_objects,
+        "filter",
+        Mock(return_value=SimpleNamespace(first=lambda: version)),
+    )
+    with pytest.raises(HostedHarnessError) as refused:
+        if phase == "admission":
+            harness_releases.organization_agent_version(
+                job.organization, None, version.id
+            )
+        else:
+            harness_releases._adapt(job, tmp_path, _verified(binding, proof))
+    assert refused.value.code == (
+        "agent_version_not_found"
+        if phase == "admission"
+        else "adaptation_inputs_missing"
+    )
+    assert not composed
+
+
 def test_a_matching_pair_the_control_process_did_not_verify_is_refused(
     tmp_path, monkeypatch
 ):
