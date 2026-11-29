@@ -1668,7 +1668,17 @@ def _matches_run_request(
         return False
     if original.get("versions") != request["versions"]:
         raise _version_key_conflict()
-    if original != request:
+    # Fix check runs derive parallelism from prior execution state. A degraded
+    # baseline therefore legitimately replays with a different derived value;
+    # explicit API requests must retain strict parallelism identity.
+    if request.get("fix_run") is not None:
+        identity_fields = tuple(field for field in request if field != "parallelism")
+        differs = any(
+            original.get(field) != request.get(field) for field in identity_fields
+        )
+    else:
+        differs = original != request
+    if differs:
         raise HostedHarnessError(
             "idempotency_conflict",
             "the idempotency key was already used for a different request",
