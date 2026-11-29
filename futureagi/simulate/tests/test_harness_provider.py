@@ -2023,7 +2023,7 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
 def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     environment, _ = create_hosted_job(
         user.organization,
-        _v1_payload(scenario_count=2),
+        _v1_payload(scenario_count=3),
         idempotency_key="e2b-lifetime-environment",
         workspace=workspace,
     )
@@ -2039,6 +2039,7 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
             "personas": [
                 {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
                 {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+                {"scenario_key": "scenario-c", "name": "C", "persona": {"name": "C"}},
             ],
         },
     )
@@ -2054,7 +2055,7 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
 
     with override_settings(
         HOSTED_SANDBOX_PROVIDER="e2b",
-        ALK_E2B_MAX_TTL_SECONDS=700,
+        ALK_E2B_MAX_TTL_SECONDS=7200,
         ALK_E2B_TEMPLATE_CPU_UNITS=4,
         ALK_E2B_TEMPLATE_MEMORY_MB=8192,
         ALK_E2B_TEMPLATE_DISK_GB=10,
@@ -2062,11 +2063,22 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
         with pytest.raises(HostedHarnessError) as refused:
             create_selected_harness_run(
                 environment,
-                scenario_keys=["scenario-a", "scenario-b"],
-                trials=1,
+                scenario_keys=["scenario-a", "scenario-b", "scenario-c"],
+                trials=7,
                 idempotency_key="overlong-e2b-run",
             )
 
+        assert not environment.simulation_runs.exists()
+        assert not environment.run_test.executions.exists()
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            idempotency_key="exact-lifetime-run",
+        )
+
+    assert created
+    assert run.payload["runtime"]["max_duration_seconds"] == 7200
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
-    assert "E2B" in refused.value.message
+    assert "20 executions" in refused.value.message
