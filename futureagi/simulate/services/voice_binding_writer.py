@@ -217,7 +217,12 @@ def plan_write(source: Source, data: ProviderCredentialsInput, *, copying=False)
         )
         if moved_provider and (has_secrets or supplied_key):
             refuse(Reason.MOVED)
-        if supplied_key and row:
+        # The definition's own key may be re-submitted as is (creation writes it
+        # before the version row is synced); a different key would replace a
+        # stored one without a bound destination, so it must be entered afresh.
+        if supplied_key and (
+            row or (has_secrets and supplied_key != _value(source.agent.api_key))
+        ):
             refuse(Reason.AMBIGUOUS)
         if data.provider_was_provided or "assistant_id" in authored:
             plan.assistant = (
