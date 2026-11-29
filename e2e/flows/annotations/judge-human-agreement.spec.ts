@@ -411,12 +411,19 @@ test(
       });
 
     await test.step("UI: submit and complete each item through the annotation workspace", async () => {
-      for (const [index, item] of items.entries()) {
+      for (const [index, seed] of seeds.entries()) {
+        const item = items.find((row) => row.observation_span_id === seed.spanIds[1])!;
         await page.goto(
           `/dashboard/annotations/queues/${queue.id}/annotate?itemId=${item.id}`,
         );
         const value = index === 0 ? "Pass" : "Fail";
-        await page.getByText(value, { exact: true }).last().click();
+        // Observe already saved this vote. Clicking it again would deselect it.
+        const vote = page
+          .getByRole("button")
+          .filter({ has: page.getByText(value, { exact: true }) })
+          .filter({ has: page.getByRole("radio") })
+          .getByRole("radio");
+        await expect(vote).toBeChecked({ timeout: UI_READY });
         const completed = page.waitForResponse(
           (r) =>
             new URL(r.url()).pathname === `${QUEUES}${queue.id}/items/${item.id}/complete/` &&
