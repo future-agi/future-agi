@@ -81,9 +81,12 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 		return
 	}
 
+	// Bind the billing dimension to acceptance, not to the time a queued
+	// write reaches Redis. A fresh mode needs no network round-trip.
+	mode := u.ingestionBillingMode(orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
 	u.submit(func(ctx context.Context) {
-		if u.tracingBillingMode(ctx, orgID) == "storage" {
+		if mode == "storage" {
 			if payloadBytes > 0 {
 				u.xadd(ctx, map[string]any{
 					"event_id":   billingEventID(dedupKey),
@@ -130,9 +133,12 @@ func (u *UsageEmitter) EmitIngestionDedup(
 		return
 	}
 
+	// Bind the billing dimension to acceptance, not to the time a queued
+	// write reaches Redis. A fresh mode needs no network round-trip.
+	mode := u.ingestionBillingMode(orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
 	u.submit(func(ctx context.Context) {
-		if u.tracingBillingMode(ctx, orgID) == "storage" {
+		if mode == "storage" {
 			amount := rawBytes
 			basis := "raw_shadow"
 			if billDeduped {

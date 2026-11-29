@@ -14,12 +14,12 @@ import (
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
 // or request context. One worker preserves submission order without blocking ingest.
 type usageWorker struct {
-	queue   chan func(context.Context)
-	done    chan struct{}
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	closed  bool
-	dropped atomic.Uint64
+	queue    chan func(context.Context)
+	done     chan struct{}
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	deadline time.Time
+	dropped  atomic.Uint64
 }
 
 // NewBufferedUsageEmitter starts the collector's best-effort billing worker.
@@ -39,7 +39,16 @@ func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 				u.dropUsage()
 				continue
 			}
-			emitWithDeadline(ctx, emit)
+			w.mu.Lock()
+			deadline := w.deadline
+			w.mu.Unlock()
+			if deadline.IsZero() {
+				emitWithDeadline(ctx, emit)
+			} else {
+				drainCtx, stop := context.WithDeadline(ctx, deadline)
+				emit(drainCtx)
+				stop()
+			}
 		}
 	}()
 	return u
@@ -58,7 +67,7 @@ func (u *UsageEmitter) submit(emit func(context.Context)) {
 		return
 	}
 	w.mu.Lock()
-	if !w.closed {
+	if w.deadline.IsZero() {
 		select {
 		case w.queue <- emit:
 			w.mu.Unlock()
@@ -85,12 +94,13 @@ func (u *UsageEmitter) Close() {
 	}
 	w := u.worker
 	w.mu.Lock()
-	if !w.closed {
-		w.closed = true
+	if w.deadline.IsZero() {
+		w.deadline = time.Now().Add(2 * time.Second)
 		close(w.queue)
 	}
+	remaining := time.Until(w.deadline)
 	w.mu.Unlock()
-	timer := time.AfterFunc(2*time.Second, w.cancel)
+	timer := time.AfterFunc(remaining, w.cancel)
 	<-w.done
 	timer.Stop()
 	w.cancel()

@@ -1042,6 +1042,7 @@ func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
 	defer rdb.Close()
 	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
 	defer u.Close()
+	setTracingMode(t, rdb, "org", "storage")
 	blocked, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	defer once.Do(func() { close(release) })
@@ -1068,12 +1069,23 @@ func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
 	if n := u.worker.dropped.Load(); n != 1 {
 		t.Fatalf("dropped %d events, want just the overflowing event", n)
 	}
+	// A dimension change before dequeue must not rewrite accepted usage.
+	setTracingMode(t, rdb, "org", "events")
+	for i := range u.modes {
+		u.modes[i].at = time.Time{}
+	}
 	once.Do(func() { close(release) })
 	u.Close()
 	if n := rdb.XLen(context.Background(), usageStreamKey).Val(); n != usageQueueSize+1 {
 		t.Fatalf("wrote %d events", n)
 	}
+	for _, e := range usageStreamEvents(t, rdb) {
+		if e["event_type"] != "observe_add" {
+			t.Fatalf("queued event changed dimension: %v", e)
+		}
+	}
 }
+
 func TestBillingModeServesFreshAndStale(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})

@@ -13,6 +13,12 @@ import (
 // services share the same tracing_billing_mode:{org} key.
 const tracingBillingModeTTL = 5 * time.Minute
 
+func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*redisRequestTimeout)
+	defer cancel()
+	return u.tracingBillingMode(ctx, orgID)
+}
+
 // tracingBillingMode resolves the org's tracing billing mode ("storage" or
 // "events"): local cache, shared Redis cache, then Postgres. Preserve the
 // last known mode if the sources are unavailable; default to storage on cold start.
@@ -36,14 +42,17 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		return mode
 	}
 	cacheKey := "tracing_billing_mode:" + orgID
-	cached, err := u.rdb.Get(ctx, cacheKey).Result()
+	// Reserve part of a cold lookup budget for the authoritative Postgres fallback.
+	redisCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	cached, err := u.rdb.Get(redisCtx, cacheKey).Result()
+	cancel()
 	if err == nil && cached != "" {
 		return remember(cached)
 	}
+	if err != nil && err != redis.Nil && entry.orgID == orgID {
+		return stale
+	}
 	if u.pg == nil {
-		if err != nil && err != redis.Nil {
-			return stale
-		}
 		return "storage"
 	}
 

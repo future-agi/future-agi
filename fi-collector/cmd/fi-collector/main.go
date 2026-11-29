@@ -114,13 +114,13 @@ func main() {
 	}
 	defer authenticator.Close()
 
+	var bufferedUsage *auth.UsageEmitter
 	var usageEmitter server.UsageEmitter = server.NoopUsageEmitter{}
 	var metering server.Metering = server.NoopMetering{}
 	if rdb != nil {
 		if cfg.Auth.UsageEventsOn() {
-			emitter := auth.NewBufferedUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
-			defer emitter.Close()
-			usageEmitter = emitter
+			bufferedUsage = auth.NewBufferedUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			usageEmitter = bufferedUsage
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
@@ -223,6 +223,7 @@ func main() {
 
 	logStarting(log, cfg)
 	runErr := srv.Run(ctx)
+	bufferedUsage.Close()
 	if traceNotifications != nil {
 		drainCtx, stopDrain := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := traceNotifications.Shutdown(drainCtx); err != nil {
