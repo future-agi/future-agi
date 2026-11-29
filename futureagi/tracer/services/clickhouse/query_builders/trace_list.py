@@ -133,12 +133,6 @@ _LONG_WINDOW_ANCHOR_MAX_BYTES_TO_READ = 192 * 1024 * 1024
 # every root batch while preserving chronological fallback for heavy Map/JSON.
 _LONG_WINDOW_CANDIDATE_WITNESS_STRATA = 1
 _LONG_WINDOW_ORDERED_ROOT_INITIAL_SLICE = timedelta(hours=1)
-# A ``has_eval`` candidate seed reads only the spans of its own root slice (see
-# ``_positive_relational_seed``), so its cost follows the slice width. Open at
-# one day and let exhausted slices double towards the request window: a dense
-# project fills its page from the newest slice, and a request that runs out of
-# budget still ends on a completed slice it can hand back as a cursor.
-_HAS_EVAL_RELATION_SEED_INITIAL_SLICE = timedelta(days=1)
 # Long exact text values (recording URLs, UUID-like IDs, and full transcript
 # messages) are normally highly selective but expensive to rediscover by
 # replaying every span in tiny root batches. This is only a physical-plan
@@ -1675,11 +1669,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # The root seed is constrained by an exact project-scoped
             # relational membership subquery. Read the requested window once
             # instead of serially proving empty two-day slices for a sparse
-            # relation. A has_eval relation is the exception: its subquery is
-            # scoped to the statement's own slice, so narrower slices are
-            # cheaper rather than repeated full-history reads.
-            if self._has_eval_relation_seed():
-                return min(request_width, _HAS_EVAL_RELATION_SEED_INITIAL_SLICE)
+            # relation. The has_eval relation is root-id scoped within this
+            # window, so widening it into repeated slices would reread the
+            # same project spans and eval partitions without reducing the
+            # relation itself.
             return request_width
         if (
             not self._bounded_identity_only
@@ -1691,18 +1684,6 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         ):
             return _LONG_WINDOW_ORDERED_ROOT_INITIAL_SLICE
         return None
-
-    def _has_eval_relation_seed(self) -> bool:
-        """Whether root discovery is seeded by the ``has_eval`` relation."""
-
-        if self._positive_exact_end_user_seed_filter() is not None:
-            return False
-        filter_item = self._positive_relational_seed_filter()
-        if filter_item is None:
-            return False
-        return (filter_item.get("column_id") or filter_item.get("columnId")) == (
-            "has_eval"
-        )
 
     def _uses_default_newest_first_partition_walk(self) -> bool:
         request_start, request_end = self._bounded_request_window

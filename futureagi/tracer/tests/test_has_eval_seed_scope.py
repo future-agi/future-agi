@@ -152,24 +152,15 @@ def test_has_eval_classifier_bounds_the_span_join_by_candidates_only() -> None:
     assert match_params["candidate_trace_ids"] == ("trace-a", "trace-b")
 
 
-def test_has_eval_seed_walk_opens_at_one_day_and_widens_to_the_window() -> None:
+def test_has_eval_seed_walk_uses_one_project_window_statement() -> None:
     long_builder = _observe_builder(
         SHAPE_PROJECT_ID,
         [SHAPE_CONFIG_ID],
         SHAPE_END - timedelta(days=30),
         SHAPE_END,
     )
-    assert long_builder.recommended_filter_initial_slice_width() == timedelta(days=1)
+    assert long_builder.recommended_filter_initial_slice_width() == timedelta(days=30)
     assert long_builder.recommended_filter_max_slice_width() == timedelta(days=30)
-
-    short_builder = _observe_builder(
-        SHAPE_PROJECT_ID,
-        [SHAPE_CONFIG_ID],
-        SHAPE_END - timedelta(hours=6),
-        SHAPE_END,
-    )
-    assert short_builder.recommended_filter_initial_slice_width() == timedelta(hours=6)
-
 
 def test_has_annotation_seed_is_not_time_scoped() -> None:
     label_id = "00000000-0000-4000-8000-0000000000e3"
