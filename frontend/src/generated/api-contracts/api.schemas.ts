@@ -33093,6 +33093,7 @@ export const HarnessRunReportScenarioApiTrialsItem = {
   failed: "failed",
   errored: "errored",
   skipped: "skipped",
+  no_score: "no_score",
 } as const;
 
 export interface HarnessRunReportScenarioApi {
