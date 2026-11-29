@@ -149,21 +149,24 @@ def test_a_summary_row_without_receipts_has_no_verdict_and_no_rate(status):
 
 
 @pytest.mark.parametrize(
-    ("calls", "receipts", "no_score_receipts"),
+    ("calls", "environment_errors", "receipts", "no_score_receipts"),
     [
-        ({"passed": 2}, {"passed": 2}, {}),
-        ({"passed": 1, "error": 1}, {"passed": 1, "errored": 1}, {}),
-        ({"passed": 1, "inconclusive": 1}, {"passed": 1, "skipped": 1}, {}),
-        ({"no_score": 2}, {"passed": 2}, {"passed": 2}),
-        ({"passed": 1, "failed": 1}, {"passed": 1, "failed": 1}, {}),
+        ({"passed": 2}, 0, {"passed": 2}, {}),
+        ({"passed": 1, "error": 2}, 1, {"passed": 1, "errored": 1, "failed": 1}, {}),
+        ({"passed": 1, "inconclusive": 1}, 0, {"passed": 1, "skipped": 1}, {}),
+        ({"no_score": 2}, 0, {"passed": 2}, {"passed": 2}),
+        ({"passed": 1, "failed": 1}, 0, {"passed": 1, "failed": 1}, {}),
     ],
 )
 def test_the_analytics_and_runs_list_mappers_agree_on_a_run(
-    calls, receipts, no_score_receipts
+    calls, environment_errors, receipts, no_score_receipts
 ):
     from simulate.services.run_outcome import call_outcome_counts, receipt_counts
 
-    from_calls = run_outcome(status="completed", counts=call_outcome_counts(calls))
+    from_calls = run_outcome(
+        status="completed",
+        counts=call_outcome_counts(calls, environment_errors=environment_errors),
+    )
     from_receipts = run_outcome(
         status="completed",
         counts=receipt_counts(

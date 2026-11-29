@@ -99183,7 +99183,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         failing_calls: {
           title: "Failing calls",
           description:
-            "Calls whose outcome is failed or error, as Debug failures counts them. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
+            "Calls whose outcome is failed or error, excluding hosted harness errors not attributed to the agent. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,

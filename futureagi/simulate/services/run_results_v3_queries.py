@@ -767,6 +767,10 @@ def run_calls_queryset(
         passed_eval |= passed_q
         errored_eval |= _eval_errored_q(eval_id)
 
+    harness_error = Q(call_metadata__harness_outcome_status__in=HARNESS_ERROR)
+    agent_harness_error = harness_error & Q(
+        call_metadata__hosted_harness_receipt__failure__domain="agent"
+    )
     configured_ids = list(live_evals)
     failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
     passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
@@ -862,7 +866,15 @@ def run_calls_queryset(
         member = HarnessSuiteMember.no_workspace_objects.filter(
             pinned_suite, scenario_key=OuterRef("result_member_key")
         )
-    queryset = queryset.annotate(
+    queryset = queryset.alias(
+        # Keep the public `error` outcome for health reporting, but distinguish
+        # errors that should not count against the agent. CASE also handles missing JSON keys.
+        result_environment_error=Case(
+            When(agent_harness_error, then=Value(False)),
+            When(harness_error, then=Value(True)),
+            default=Value(False),
+        ),
+    ).annotate(
         **{
             GROUP_FIELDS[axis]: Coalesce(
                 *_member_first(
@@ -932,15 +944,8 @@ def run_calls_queryset(
             ),
             When(status__in=list(CANCELLED_CALL_STATUSES), then=Value("cancelled")),
             # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
-            When(
-                Q(call_metadata__harness_outcome_status__in=list(HARNESS_ERROR))
-                & Q(call_metadata__hosted_harness_receipt__failure__domain="agent"),
-                then=Value("failed"),
-            ),
-            When(
-                call_metadata__harness_outcome_status__in=list(HARNESS_ERROR),
-                then=Value("error"),
-            ),
+            When(agent_harness_error, then=Value("failed")),
+            When(harness_error, then=Value("error")),
             When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
             When(~Q(status="completed"), then=Value("inconclusive")),
             When(
@@ -1758,7 +1763,12 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         cost_expressions[f"{key}_total"] = Sum(field)
         cost_expressions[f"{key}_measured"] = Count(field)
     evaluation_values = queryset.aggregate(
-        **_aggregate_expressions(), **evaluation_expressions, **cost_expressions
+        **_aggregate_expressions(),
+        **evaluation_expressions,
+        **cost_expressions,
+        environment_errors=Count(
+            "id", filter=Q(result_outcome="error", result_environment_error=True)
+        ),
     )
     summary = _summary_from_values(evaluation_values)
     evaluations = []
@@ -1870,7 +1880,11 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             **run_trials,
             # The run's verdict from its calls, by the rule the runs list reads.
             "outcome_status": run_outcome(
-                status=execution.status, counts=call_outcome_counts(summary["outcomes"])
+                status=execution.status,
+                counts=call_outcome_counts(
+                    summary["outcomes"],
+                    environment_errors=evaluation_values["environment_errors"],
+                ),
             )["outcome_status"],
         },
         "scenario_risk": risk,

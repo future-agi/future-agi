@@ -1778,9 +1778,9 @@ class TestRunTestExecutionsView:
         test_execution = TestExecution.objects.create(
             run_test=run_test_with_v10_scenario,
             status=TestExecution.ExecutionStatus.COMPLETED,
-            total_scenarios=5,
-            total_calls=5,
-            completed_calls=5,
+            total_scenarios=6,
+            total_calls=6,
+            completed_calls=6,
         )
         job = HostedHarnessJob.no_workspace_objects.create(
             organization=organization,
@@ -1795,7 +1795,7 @@ class TestRunTestExecutionsView:
             artifact_level="standard",
             max_artifact_bytes=1024,
             deadline_at=timezone.now() + timedelta(hours=1),
-            scenario_count=5,
+            scenario_count=6,
             payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
         )
         attempt = HostedHarnessAttempt.objects.create(
@@ -1845,6 +1845,7 @@ class TestRunTestExecutionsView:
             )
 
         receipt("kept-passed", "passed", deleted=False, through_execution=True)
+        receipt("kept-failed", "failed", deleted=False, through_execution=True)
         # An explicit agent-domain error is a failed verdict, unlike the unclassified error below.
         receipt(
             "kept-agent-error",
@@ -1877,20 +1878,20 @@ class TestRunTestExecutionsView:
             for item in response.json()["results"]
             if item["id"] == str(test_execution.id)
         )
-        assert row["calls"] == 5
-        assert row["total_calls"] == 5
+        assert row["calls"] == 6
+        assert row["total_calls"] == 6
         # The no-score call's passed receipt is counted as no score, never a pass. Infrastructure errors are
         # reported separately from genuine failures and excluded from the pass-rate base.
         assert row["outcome_passed"] == 1
-        assert row["outcome_failed"] == 1
+        assert row["outcome_failed"] == 2
         assert row["outcome_errored"] == 1
         assert row["outcome_skipped"] == 1
         assert row["outcome_no_score"] == 1
         # The rate scores the one real pass over the passed, failed, and skipped calls.
         assert (row["outcome_status"], row["pass_rate"], row["scored"]) == (
             "failed",
-            33,
-            3,
+            25,
+            4,
         )
 
     def test_get_run_test_executions_judges_a_run_without_receipts_by_its_calls(

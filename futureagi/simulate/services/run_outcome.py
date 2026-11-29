@@ -19,6 +19,7 @@ from simulate.models import (
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    HARNESS_ERROR,
     SKIPPED_HARNESS_STATUSES,
 )
 
@@ -137,13 +138,16 @@ def call_counts(calls: CallStatusCounts) -> OutcomeCounts:
     return {**_ZERO, "passed": calls["completed"], "failed": calls["failed"]}
 
 
-def call_outcome_counts(outcomes: dict[str, int]) -> OutcomeCounts:
-    """The counts of a run from its calls' result outcomes: an errored call reads as errored, an inconclusive one as
-    skipped (neither passed nor scored), and calls still to run are left to the run's lifecycle."""
+def call_outcome_counts(
+    outcomes: dict[str, int], *, environment_errors: int = 0
+) -> OutcomeCounts:
+    """Count ordinary call errors against the run; only hosted environment errors stay unscored."""
     return {
         "passed": outcomes.get("passed", 0),
-        "failed": outcomes.get("failed", 0),
-        "errored": outcomes.get("error", 0),
+        "failed": outcomes.get("failed", 0)
+        + outcomes.get("error", 0)
+        - environment_errors,
+        "errored": environment_errors,
         "skipped": outcomes.get("inconclusive", 0),
         "no_score": outcomes.get(NO_SCORE, 0),
     }
@@ -256,6 +260,15 @@ def receipt_outcome_counts(
                     status="errored",
                     body__failure__domain="agent",
                     then=Value("failed"),
+                ),
+                # Ingestion keeps the sealed status even when grading the call finds an environment fault.
+                When(
+                    Q(status__in=("passed", "failed"), call_outcome__in=HARNESS_ERROR)
+                    & (
+                        Q(body__failure__domain__isnull=True)
+                        | ~Q(body__failure__domain="agent")
+                    ),
+                    then=Value("errored"),
                 ),
                 # A failed receipt its call has no score for (only checks its proof never verified failed) is not the
                 # agent's failure: counted with the no-score calls, outside the pass rate.
