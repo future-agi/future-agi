@@ -138,7 +138,14 @@ def build_session_detail_aggregate_query(project_id, session_group_ids):
     )
 
 
-def build_session_detail_traces_query(project_id, session_group_ids, *, limit, offset):
+# For sessions up to this size, the page selector can reread many of the
+# same granules as hydration without skipping enough payload to pay for it.
+_SINGLE_PASS_TRACE_LIMIT = 64
+
+
+def build_session_detail_traces_query(
+    project_id, session_group_ids, *, limit, offset, total_traces=None
+):
     """One page of a session's traces, with each trace's message pair.
 
     A trace's messages come from its root (or, with no member root, its
@@ -173,11 +180,21 @@ def build_session_detail_traces_query(project_id, session_group_ids, *, limit, o
         if include_traj
         else "tuple(input, output)"
     )
-    live_trace_spans = _PAGE_TRACE_SPANS_TEMPLATE.format(
-        columns=_TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
-    )
-    return (
-        f"""
+    columns = _TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
+    pagination = "LIMIT %(limit)s OFFSET %(offset)s"
+    # The earlier aggregate is only a planning hint. Both plans apply LIMIT
+    # and OFFSET in SQL even if membership changes after the aggregate.
+    if total_traces is not None and total_traces <= max(
+        limit, _SINGLE_PASS_TRACE_LIMIT
+    ):
+        live_trace_spans = _LIVE_SESSION_SPANS_TEMPLATE.format(
+            columns=f"{columns}, {_USAGE_COVERAGE} AS usage_coverage"
+        )
+        selector = ""
+        final_pagination = pagination
+    else:
+        live_trace_spans = _PAGE_TRACE_SPANS_TEMPLATE.format(columns=columns)
+        selector = f"""
         WITH page_traces AS (
             SELECT trace_id, groupUniqArray(tuple(
                 observation_type, service_name, toStartOfHour(start_time), trace_id
@@ -185,8 +202,13 @@ def build_session_detail_traces_query(project_id, session_group_ids, *, limit, o
             FROM ({_LIVE_SESSION_ORDER_SPANS}) AS session_members
             GROUP BY trace_id
             ORDER BY min(start_time) ASC, trace_id ASC
-            LIMIT %(limit)s OFFSET %(offset)s
+            {pagination}
         )
+        """
+        final_pagination = ""
+    return (
+        f"""
+        {selector}
         SELECT
             trace_id,
             trace_messages.1 AS input,
@@ -227,6 +249,7 @@ def build_session_detail_traces_query(project_id, session_group_ids, *, limit, o
         ) AS session_traces
         ARRAY JOIN trace_usage_metrics AS usage_metrics
         ORDER BY trace_min_start_time ASC, trace_id ASC
+        {final_pagination}
         {_FINAL_SETTINGS}
     """,
         {

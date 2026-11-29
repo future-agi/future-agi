@@ -58,10 +58,14 @@ def aggregate(execute, group=(SESSION, ALIAS)):
     return execute(*build_session_detail_aggregate_query(PROJECT, group))[0]
 
 
-def page(execute, *, limit=25, offset=0):
+def page(execute, *, limit=25, offset=0, total_traces=None):
     return execute(
         *build_session_detail_traces_query(
-            PROJECT, (SESSION, ALIAS), limit=limit, offset=offset
+            PROJECT,
+            (SESSION, ALIAS),
+            limit=limit,
+            offset=offset,
+            total_traces=total_traces,
         )
     )
 
@@ -188,6 +192,9 @@ def test_detail_page_two_hydrates_every_prefix_of_selected_trace(detail_engine):
     insert(id="last", trace_id="last", start_time=START + timedelta(minutes=1))
 
     (row,) = page(execute, limit=1, offset=1)
+    # The aggregate is just a planning hint. Even if it undercounts, the
+    # single-pass query still orders and paginates the actual members.
+    assert page(execute, limit=1, offset=1, total_traces=1) == [row]
     assert row["trace_id"] == "selected"
     assert (row["input"], row["output"]) == ("prompt", "answer")
     assert (row["total_cost"], row["total_tokens"]) == (9, 30)
@@ -280,6 +287,20 @@ def test_detail_reads_messages_and_usage_only_for_page_trace_ids():
         "WHERE trace_session_id IN %(session_group_ids)s AND is_deleted = 0"
         in hydration
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("total_traces", "limit", "offset", "final_reads"),
+    [(6, 11, 0, 1), (64, 11, 10, 1), (65, 11, 60, 2), (80, 101, 0, 1)],
+)
+def test_session_page_limits_final_reads(total_traces, limit, offset, final_reads):
+    sql, params = build_session_detail_traces_query(
+        PROJECT, (SESSION,), limit=limit, offset=offset, total_traces=total_traces
+    )
+    assert sql.count("FROM spans FINAL") == final_reads
+    assert sql.count("LIMIT %(limit)s OFFSET %(offset)s") == 1
+    assert (params["limit"], params["offset"]) == (limit, offset)
 
 
 @pytest.mark.integration
