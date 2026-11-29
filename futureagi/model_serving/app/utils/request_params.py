@@ -26,6 +26,9 @@ _INSTANCE_PARAMS: dict[str, tuple[str, ...]] = {
 # How many instances built from request arguments stay loaded at once.
 MAX_REQUEST_INSTANCES = max(1, int(os.getenv("MODEL_SERVING_MAX_REQUEST_MODELS", "4")))
 
+# Total repository bytes permitted for a request-named Hub model.
+MAX_MODEL_BYTES = int(os.getenv("MODEL_SERVING_MAX_MODEL_BYTES", str(2 * 1024**3)))
+
 # A Hugging Face Hub model id: `name` or `owner/name`, never a path.
 _HUB_MODEL_ID = re.compile(
     r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95})(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95}))?"
@@ -41,6 +44,22 @@ def check_request_params(model_name: str, params: Mapping[str, Any]) -> None:
     if unexpected:
         raise RequestParamsError(
             f"Model '{model_name}' does not accept: {', '.join(unexpected)}"
+        )
+
+
+def check_model_size(
+    sizes: list[int | None] | None, limit: int = MAX_MODEL_BYTES
+) -> None:
+    if not sizes:
+        raise RequestParamsError("Cannot determine Hub model size")
+    total = 0
+    for size in sizes:
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise RequestParamsError("Cannot determine Hub model size")
+        total += size
+    if total > limit:
+        raise RequestParamsError(
+            f"Hub model size {total} exceeds the {limit}-byte limit"
         )
 
 

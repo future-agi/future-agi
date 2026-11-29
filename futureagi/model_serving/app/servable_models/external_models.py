@@ -2,10 +2,13 @@ from typing import Any
 
 import openai
 import structlog
+from huggingface_hub import HfApi
+from huggingface_hub.utils import RepositoryNotFoundError
 from sentence_transformers import SentenceTransformer
 
 from app.utils.request_params import (
     RequestParamsError,
+    check_model_size,
     is_builtin_module_ref,
     is_hub_model_id,
 )
@@ -68,6 +71,26 @@ class _BuiltInModulesOnly(SentenceTransformer):
         return super()._load_module_class_from_ref(class_ref, *args, **kwargs)
 
 
+def _checked_hub_snapshot(model: str) -> tuple[str, str]:
+    api = HfApi()
+    try:
+        try:
+            info = api.model_info(model, files_metadata=True)
+        except RepositoryNotFoundError:
+            if "/" in model:
+                raise
+            # SentenceTransformer also accepts short names from its own namespace.
+            info = api.model_info(f"sentence-transformers/{model}", files_metadata=True)
+    except Exception as e:
+        raise RequestParamsError("Cannot determine Hub model size") from e
+
+    check_model_size([file.size for file in info.siblings] if info.siblings else None)
+    # A bare id can be rewritten by SentenceTransformer to a different repo.
+    if not info.sha or not info.id or "/" not in info.id:
+        raise RequestParamsError("Cannot determine Hub model revision")
+    return info.id, info.sha
+
+
 class HuggingFaceEmbeddingModel(ModelServing):
     """
     A wrapper for Hugging Face's sentence-transformer models.
@@ -80,7 +103,10 @@ class HuggingFaceEmbeddingModel(ModelServing):
         self.model_name = model
         try:
             # A model named in a request loads without code from its repository.
-            self.model = _BuiltInModulesOnly(self.model_name, trust_remote_code=False)
+            repo_id, revision = _checked_hub_snapshot(self.model_name)
+            self.model = _BuiltInModulesOnly(
+                repo_id, revision=revision, trust_remote_code=False
+            )
             logger.info(f"Loaded HuggingFace model: {self.model_name}")
         except Exception as e:
             logger.error(f"Failed to load HuggingFace model {self.model_name}: {e}")

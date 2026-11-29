@@ -1,3 +1,8 @@
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 import pytest
 from app.utils import request_params
 from app.utils.request_params import (
@@ -135,3 +140,85 @@ def test_the_least_recently_used_request_instances_make_room():
 def test_fixed_models_are_never_unloaded_for_room():
     last_used = {"embedding": 0.0, "text_embedding": 1.0, "a#1": 5.0}
     assert keys_to_unload(last_used, cap=1) == ["a#1"]
+
+
+def test_model_size_limit_is_inclusive():
+    request_params.check_model_size([4, 6], 10)
+    request_params.check_model_size([0], 10)
+    with pytest.raises(RequestParamsError, match="exceeds"):
+        request_params.check_model_size([4, 7], 10)
+
+
+@pytest.mark.parametrize("sizes", [None, [], [1, None], [-1], [True], ["10"]])
+def test_unknown_model_size_is_refused(sizes):
+    with pytest.raises(RequestParamsError, match="determine"):
+        request_params.check_model_size(sizes, 10)
+
+
+@pytest.fixture
+def hub_wrapper():
+    api = Mock()
+    load = Mock()
+
+    class Loader:
+        def __init__(self, *args, **kwargs):
+            load(*args, **kwargs)
+
+    deps = {
+        "sentence_transformers": SimpleNamespace(SentenceTransformer=Loader),
+        "openai": Mock(),
+        "structlog": Mock(),
+        "huggingface_hub": SimpleNamespace(HfApi=lambda: api),
+        "huggingface_hub.utils": SimpleNamespace(RepositoryNotFoundError=LookupError),
+    }
+    with patch.dict(sys.modules, deps):
+        wrapper = runpy.run_module("app.servable_models.external_models")[
+            "HuggingFaceEmbeddingModel"
+        ]
+        yield wrapper, api.model_info, load
+
+
+@pytest.mark.parametrize(
+    "failure", ["oversize", "missing size", "no metadata", "lookup"]
+)
+def test_hub_wrapper_refuses_before_loading(hub_wrapper, failure):
+    wrapper, lookup, load = hub_wrapper
+    if failure == "lookup":
+        lookup.side_effect = OSError("offline")
+    else:
+        size = 10**15 if failure == "oversize" else None
+        siblings = None if failure == "no metadata" else [SimpleNamespace(size=size)]
+        lookup.return_value = SimpleNamespace(
+            id="org/model", siblings=siblings, sha="abc"
+        )
+    with pytest.raises(RequestParamsError, match="exceeds|determine"):
+        wrapper("org/model")
+    lookup.assert_called_once_with("org/model", files_metadata=True)
+    load.assert_not_called()
+
+
+def test_hub_wrapper_loads_checked_snapshot(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=[SimpleNamespace(size=10)]
+    )
+    wrapper("org/model")
+    lookup.assert_called_once_with("org/model", files_metadata=True)
+    load.assert_called_once_with("org/model", revision="abc", trust_remote_code=False)
+
+
+def test_bare_sentence_transformer_name(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    lookup.side_effect = [
+        LookupError(),
+        SimpleNamespace(
+            id="sentence-transformers/model",
+            sha="abc",
+            siblings=[SimpleNamespace(size=1)],
+        ),
+    ]
+    wrapper("model")
+    assert lookup.call_args_list[-1].args == ("sentence-transformers/model",)
+    load.assert_called_once_with(
+        "sentence-transformers/model", revision="abc", trust_remote_code=False
+    )
