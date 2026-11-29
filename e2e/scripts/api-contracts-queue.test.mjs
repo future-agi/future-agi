@@ -127,24 +127,32 @@ test('private checkout requires a unique internal PR head for every merge in the
   };
   const validPulls = { pr1: [pr('pr1')], pr2: [pr('pr2')], pr3: [pr('pr3')] };
   async function verify({ links = chain, pulls = validPulls, head_sha, base_sha } = {}) {
-    const lookup = () => {};
-    await run({ rest: {
-      repos: {
-        async compareCommits({ basehead }) {
-          assert.equal(basehead, `dev...${head_sha || 'member-3'}`);
+    const routes = [];
+    await run({
+      // Only these literal routes exist on the fake, so a call the real client would
+      // send elsewhere (a wrong method or route) fails here as it would 404 in the queue.
+      async request(route, params) {
+        routes.push(route);
+        assert.equal(params.owner, 'org');
+        assert.equal(params.repo, 'repo');
+        if (route === 'GET /repos/{owner}/{repo}/compare/{basehead}') {
+          assert.equal(params.basehead, `dev...${head_sha || 'member-3'}`);
           return { data: { merge_base_commit: { sha: landedBase } } };
-        },
-        async getCommit({ ref }) {
-          const parents = links[ref];
-          if (!parents) throw new Error(`missing fixture commit ${ref}`);
-          return { data: { sha: ref, parents: parents.map(sha => ({ sha })) } };
-        },
-        listPullRequestsAssociatedWithCommit: lookup,
+        }
+        if (route === 'GET /repos/{owner}/{repo}/commits/{ref}') {
+          const parents = links[params.ref];
+          if (!parents) throw new Error(`missing fixture commit ${params.ref}`);
+          return { data: { sha: params.ref, parents: parents.map(sha => ({ sha })) } };
+        }
+        throw new Error(`unexpected route ${route}`);
       },
-    }, async paginate(endpoint, { commit_sha: sha }) {
-      assert.equal(endpoint, lookup);
-      return pulls[sha] || [];
-    } }, ctx(head_sha, base_sha));
+      async paginate(route, { commit_sha: sha, owner, repo: name }) {
+        assert.equal(route, 'GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls');
+        assert.deepEqual([owner, name], ['org', 'repo']);
+        return pulls[sha] || [];
+      },
+    }, ctx(head_sha, base_sha));
+    assert.equal(routes[0], 'GET /repos/{owner}/{repo}/compare/{basehead}');
   }
 
   // The merge_group base is the entry ahead, so all earlier members are checked.

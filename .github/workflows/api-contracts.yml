@@ -185,7 +185,8 @@ jobs:
               throw new Error(`Invalid merge group target ref: ${base_ref}`);
             }
             const branch = base_ref.slice(branchPrefix.length);
-            const { data: comparison } = await github.rest.repos.compareCommits({
+            // Literal REST routes, so the unit test pins exactly what is requested.
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
               ...context.repo, basehead: `${branch}...${head_sha}`,
             });
             const landedBase = comparison.merge_base_commit?.sha;
@@ -202,13 +203,15 @@ jobs:
               }
               if (seen.has(cursor)) throw new Error(`Merge group chain repeats at ${cursor}`);
               seen.add(cursor);
-              const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: cursor });
+              const { data: commit } = await github.request('GET /repos/{owner}/{repo}/commits/{ref}', {
+                ...context.repo, ref: cursor,
+              });
               if (commit.sha !== cursor || commit.parents?.length !== 2) {
                 throw new Error(`Cannot identify merge group member at ${cursor}`);
               }
               if (cursor === base_sha) foundQueueBase = true;
               const [previous, member] = commit.parents;
-              const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+              const pulls = await github.paginate('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls', {
                 ...context.repo, commit_sha: member.sha, per_page: 100,
               });
               const heads = pulls.filter(pr => pr.head.sha === member.sha && pr.base.repo.full_name === repo &&
