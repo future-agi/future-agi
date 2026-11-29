@@ -637,14 +637,32 @@ def _lifecycle_of(environment: HostedHarnessJob, key: str) -> LifecycleView:
     return views.get(key) or in_draft_view()
 
 
+def archived_snapshot(row: HostedHarnessScenario) -> tuple[dict[str, Any], str | None]:
+    """New rows store [document, immutable folder key]; older rows hold just the document."""
+    snapshot = row.archived_content
+    if isinstance(snapshot, list):
+        document, folder_key = snapshot
+        return document, folder_key
+    return snapshot or {}, None
+
+
 def archive_scenario(
     environment: HostedHarnessJob, key: str, *, reason: str, user: Any
 ) -> LifecycleAnswer:
     """Take a case out of future selection, keeping its identity, runs and evidence."""
     from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning import archives
     from simulate.services.harness_versioning import read as version_reads
-    from simulate.services.harness_versioning.drafts import draft_rows
-    from simulate.services.harness_versioning.versions import lock_environment
+    from simulate.services.harness_versioning.drafts import (
+        archived_folder_files,
+        draft_rows,
+        edit_side,
+        scenario_folder_files,
+    )
+    from simulate.services.harness_versioning.versions import (
+        lock_environment,
+        suite_documents,
+    )
 
     version_reads.require_versioning()
     with transaction.atomic():
@@ -668,7 +686,8 @@ def archive_scenario(
             )
         if row.archived_at is not None:
             raise _error("scenario_archived", "This scenario is already archived", 409)
-        suite = _suite_now(locked)
+        files, _ = edit_side(locked, "suite")
+        suite = suite_documents(files)
         content = next(
             (
                 one
@@ -688,12 +707,18 @@ def archive_scenario(
                 .first()
             )
             content = dict(member or {})
+            folder = archived_folder_files(locked, row.scenario_key)
+        else:
+            folder = scenario_folder_files(files, row.scenario_key)
+        body = archives.pack_archive(folder)
+        folder_key = archives.suite_key(locked.organization_id, locked.id, body)
+        archives.put_archive(folder_key, body)
         # No draft change: selection holds an archived case back at once, and the next Save
         # leaves it out of the suite version it makes.
         row.archived_at = timezone.now()
         row.archived_by = user if getattr(user, "is_authenticated", False) else None
         row.archive_reason = (reason or "")[:255]
-        row.archived_content = content
+        row.archived_content = [content, folder_key]
         row.save(
             update_fields=[
                 "archived_at",
@@ -720,6 +745,7 @@ def restore_scenario(
     """Bring an archived case back. One still in the saved suite runs again at once with its own
     lifecycle; one a Save already left out goes back into the suite draft and reads Draft until saved."""
     from simulate.services.harness_scenario_lifecycle import in_draft_view
+    from simulate.services.harness_versioning import archives
     from simulate.services.harness_versioning import read as version_reads
     from simulate.services.harness_versioning.drafts import archived_folder_files
     from simulate.services.harness_versioning.versions import lock_environment
@@ -734,7 +760,8 @@ def restore_scenario(
             )
         if row.archived_at is None:
             raise _error("scenario_not_archived", "This scenario is not archived", 409)
-        content = dict(row.archived_content or {})
+        content, folder_key = archived_snapshot(row)
+        content = dict(content)
         content["scenario_key"] = row.scenario_key
         # Cleared first: Save refuses a new scenario that takes an archived key.
         row.archived_at = None
@@ -758,7 +785,11 @@ def restore_scenario(
                 locked,
                 [*_suite_now(locked), content],
                 user=user,
-                restored_files=archived_folder_files(locked, row.scenario_key),
+                restored_files=(
+                    archives.read_archive(archives.get_archive(folder_key))
+                    if folder_key is not None
+                    else archived_folder_files(locked, row.scenario_key)
+                ),
             )
     logger.info(
         "harness_scenario_restored",
