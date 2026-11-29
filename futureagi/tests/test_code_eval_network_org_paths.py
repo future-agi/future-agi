@@ -96,7 +96,8 @@ def _run_r2(template, organization_id=None, dataset_org=None):
     from evaluations.engine.registry import get_eval_class
     from model_hub.views.eval_runner import EvaluationRunner
 
-    runner = EvaluationRunner(None, organization_id=organization_id)
+    # As the playground and dataset preview build it: no stored metric to load.
+    runner = EvaluationRunner(None, organization_id=organization_id, format_output=True)
     runner.eval_template = template
     runner.eval_class = get_eval_class("CustomCodeEval")
     if dataset_org is not None:
