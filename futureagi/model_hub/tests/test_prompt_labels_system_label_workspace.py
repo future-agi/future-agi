@@ -1,4 +1,4 @@
-"""Regression coverage for TH-3387: system prompt labels across workspaces.
+"""Regression coverage: system prompt labels across workspaces.
 
 Production/Staging/Development are global rows (``organization=NULL``,
 ``workspace=NULL``). The workspace-filtered default manager never returns
@@ -49,7 +49,7 @@ def _production_label(auth_client):
 
 def _other_workspace(user):
     return Workspace.objects.create(
-        name=f"TH-3387 workspace {uuid.uuid4()}",
+        name=f"labels workspace {uuid.uuid4()}",
         organization=user.organization,
         is_default=False,
         is_active=True,
@@ -93,7 +93,7 @@ def test_remove_detaches_system_label_in_default_workspace(
 ):
     production = _production_label(auth_client)
     _, version_one, _ = _template_with_two_versions(
-        organization, workspace, user, "TH-3387 default workspace"
+        organization, workspace, user, "labels default workspace"
     )
     version_one.labels.add(production)
 
@@ -114,7 +114,7 @@ def test_remove_detaches_system_label_in_non_default_workspace(
     production = _production_label(auth_client)
     other_workspace = _other_workspace(user)
     _, version_one, _ = _template_with_two_versions(
-        organization, other_workspace, user, "TH-3387 other workspace"
+        organization, other_workspace, user, "labels other workspace"
     )
     version_one.labels.add(production)
     client = _client_for(user, other_workspace)
@@ -135,7 +135,7 @@ def test_remove_is_idempotent_for_unassigned_system_label(
 ):
     production = _production_label(auth_client)
     _, version_one, _ = _template_with_two_versions(
-        organization, workspace, user, "TH-3387 idempotent"
+        organization, workspace, user, "labels idempotent"
     )
 
     response = auth_client.post(
@@ -158,7 +158,7 @@ def test_assign_by_id_moves_system_label_between_versions(
         workspace if workspace_kind == "default" else _other_workspace(user)
     )
     template, version_one, version_two = _template_with_two_versions(
-        organization, target_workspace, user, f"TH-3387 exclusivity {workspace_kind}"
+        organization, target_workspace, user, f"labels exclusivity {workspace_kind}"
     )
     version_one.labels.add(production)
     client = _client_for(user, target_workspace)
@@ -180,7 +180,7 @@ def test_bulk_assign_moves_system_label_between_versions_in_non_default_workspac
     production = _production_label(auth_client)
     other_workspace = _other_workspace(user)
     _, version_one, version_two = _template_with_two_versions(
-        organization, other_workspace, user, "TH-3387 exclusivity bulk"
+        organization, other_workspace, user, "labels exclusivity bulk"
     )
     version_one.labels.add(production)
     client = _client_for(user, other_workspace)
@@ -205,13 +205,13 @@ def test_remove_rejects_custom_label_from_another_workspace(
 ):
     other_workspace = _other_workspace(user)
     foreign_label = PromptLabel.no_workspace_objects.create(
-        name="TH-3387 foreign label",
+        name="labels foreign label",
         type=LabelTypeChoices.CUSTOM.value,
         organization=organization,
         workspace=other_workspace,
     )
     _, version_one, _ = _template_with_two_versions(
-        organization, workspace, user, "TH-3387 foreign label target"
+        organization, workspace, user, "labels foreign label target"
     )
     version_one.labels.add(foreign_label)
 
@@ -232,14 +232,14 @@ def test_remove_rejects_version_of_template_in_another_workspace(
     # The label is visible to the caller (its own workspace); only the
     # template lives in another workspace of the same organization.
     own_label = PromptLabel.no_workspace_objects.create(
-        name="TH-3387 caller label",
+        name="labels caller label",
         type=LabelTypeChoices.CUSTOM.value,
         organization=organization,
         workspace=workspace,
     )
     other_workspace = _other_workspace(user)
     _, version_one, _ = _template_with_two_versions(
-        organization, other_workspace, user, "TH-3387 foreign template custom"
+        organization, other_workspace, user, "labels foreign template custom"
     )
     version_one.labels.add(own_label)
 
@@ -260,7 +260,7 @@ def test_remove_rejects_system_label_on_template_in_another_workspace(
     production = _production_label(auth_client)
     other_workspace = _other_workspace(user)
     _, version_one, _ = _template_with_two_versions(
-        organization, other_workspace, user, "TH-3387 foreign template system"
+        organization, other_workspace, user, "labels foreign template system"
     )
     version_one.labels.add(production)
 
@@ -278,16 +278,16 @@ def test_remove_rejects_system_label_on_template_in_another_workspace(
 @pytest.mark.django_db
 def test_remove_rejects_version_owned_by_another_organization(auth_client, user):
     production = _production_label(auth_client)
-    other_org = Organization.objects.create(name="TH-3387 other org")
+    other_org = Organization.objects.create(name="labels other org")
     other_workspace = Workspace.objects.create(
-        name="TH-3387 other org workspace",
+        name="labels other org workspace",
         organization=other_org,
         is_default=True,
         is_active=True,
         created_by=user,
     )
     _, version_one, _ = _template_with_two_versions(
-        other_org, other_workspace, user, "TH-3387 other org template"
+        other_org, other_workspace, user, "labels other org template"
     )
     version_one.labels.add(production)
 
@@ -298,4 +298,60 @@ def test_remove_rejects_version_owned_by_another_organization(auth_client, user)
     )
 
     assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert version_one.labels.filter(id=production.id).exists()
+
+
+@pytest.mark.django_db
+def test_remove_and_assign_both_accept_a_template_without_workspace_from_the_default_workspace(
+    auth_client, organization, workspace, user
+):
+    # A same-organization template with no workspace is visible from the default
+    # workspace (the workspace-scoped manager's backward-compatible rows), so remove
+    # accepts it exactly as assign-label-by-id does.
+    production = _production_label(auth_client)
+    template, version_one, version_two = _template_with_two_versions(
+        organization, None, user, "labels no workspace default"
+    )
+    assert template.workspace_id is None
+    version_one.labels.add(production)
+    client = _client_for(user, workspace)
+
+    removed = client.post(
+        REMOVE_URL,
+        {"label_id": str(production.id), "version_id": str(version_one.id)},
+        format="json",
+    )
+    assert removed.status_code == http_status.HTTP_200_OK, removed.json()
+    assert not version_one.labels.filter(id=production.id).exists()
+
+    assigned = client.post(
+        _assign_url(template, production.id), {"version": "v2"}, format="json"
+    )
+    assert assigned.status_code == http_status.HTTP_200_OK, assigned.json()
+    assert version_two.labels.filter(id=production.id).exists()
+
+
+@pytest.mark.django_db
+def test_remove_and_assign_both_refuse_a_template_without_workspace_from_another_workspace(
+    auth_client, organization, user
+):
+    # From a non-default workspace, the same template is not visible to either path.
+    production = _production_label(auth_client)
+    template, version_one, _ = _template_with_two_versions(
+        organization, None, user, "labels no workspace other"
+    )
+    version_one.labels.add(production)
+    client = _client_for(user, _other_workspace(user))
+
+    removed = client.post(
+        REMOVE_URL,
+        {"label_id": str(production.id), "version_id": str(version_one.id)},
+        format="json",
+    )
+    assigned = client.post(
+        _assign_url(template, production.id), {"version": "v1"}, format="json"
+    )
+
+    assert removed.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert assigned.status_code == http_status.HTTP_404_NOT_FOUND
     assert version_one.labels.filter(id=production.id).exists()

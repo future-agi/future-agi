@@ -143,12 +143,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.bad_request("Invalid label or version")
 
         org = getattr(request, "organization", None) or request.user.organization
-        template = version.original_template
-        if (
-            template is None
-            or template.organization != org
-            or template.workspace != request.workspace
-        ):
+        # The template is resolved the way assign-label-by-id resolves it: through the
+        # workspace-scoped manager, in the caller's organization. Both paths then accept
+        # and refuse the same templates (a same-org template with no workspace is visible
+        # from the default workspace only).
+        template = PromptTemplate.objects.filter(
+            id=version.original_template_id, organization=org, deleted=False
+        ).first()
+        if template is None:
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
             )
