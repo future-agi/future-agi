@@ -368,23 +368,34 @@ def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
     changed = sorted(
         path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
     )
+    # New files have no checkout mode to preserve. Match the checked archive's
+    # shebang rule for them, without introducing mode changes on existing paths.
+    new_executables = {
+        p for p in files.keys() - base.keys() if files[p].startswith(b"#!")
+    }
     with tempfile.TemporaryDirectory(prefix="agent-fix-patch-") as repo:
         _git(repo, "init", "-q", "--bare")
         trees = [
             _git_tree(
-                repo, name, {path: side[path] for path in changed if path in side}
+                repo,
+                name,
+                {path: side[path] for path in changed if path in side},
+                new_executables,
             )
             for name, side in (("base", base), ("candidate", files))
         ]
         return _git(repo, "diff-tree", "-p", "--binary", *trees)
 
 
-def _git_tree(repo: str, name: str, files: dict[str, bytes]) -> str:
+def _git_tree(
+    repo: str, name: str, files: dict[str, bytes], new_executables: set[str]
+) -> str:
     index = {"GIT_INDEX_FILE": f"{repo}/{name}.index"}
     entries = b""
     for path, data in files.items():
         blob = _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=data)
-        entries += b"100644 %s\t%s\0" % (blob.strip(), path.encode())
+        mode = b"100755" if path in new_executables else b"100644"
+        entries += b"%s %s\t%s\0" % (mode, blob.strip(), path.encode())
     _git(repo, "update-index", "-z", "--add", "--index-info", stdin=entries, env=index)
     return _git(repo, "write-tree", env=index).decode().strip()
 
