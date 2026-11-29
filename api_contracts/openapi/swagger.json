@@ -119260,7 +119260,8 @@
         },
         "DeploymentInfoResult": {
             "required": [
-                "mode"
+                "mode",
+                "host_update_status"
             ],
             "type": "object",
             "properties": {
@@ -119272,6 +119273,10 @@
                         "ee",
                         "cloud"
                     ]
+                },
+                "host_update_status": {
+                    "title": "Host update status",
+                    "type": "boolean"
                 }
             }
         },

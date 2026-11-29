@@ -3967,6 +3967,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
