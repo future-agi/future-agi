@@ -890,8 +890,8 @@ class AddRowsFromFile(CreateAPIView):
     @transaction.atomic
     def _write_import(cls, dataset, data, column_types, resolve, prepared):
         batch_size = 1000
-        # Concurrent appends must see the latest column config and row order.
-        dataset = Dataset.objects.select_for_update(of=("self",)).get(
+        # Serialize appends without blocking FK checks for unrelated Cell inserts.
+        dataset = Dataset.objects.select_for_update(of=("self",), no_key=True).get(
             pk=dataset.pk, organization_id=dataset.organization_id
         )
         columns, new_columns = cls._import_columns(dataset, column_types)
