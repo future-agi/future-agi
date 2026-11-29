@@ -12,7 +12,8 @@ from urllib.parse import parse_qs, urlsplit
 import sentry_silence
 
 NOW = datetime(2026, 11, 29, 0, 17, tzinfo=timezone.utc)
-START = NOW.replace(minute=0) - timedelta(days=1)
+END = NOW.replace(minute=0)
+START = END - timedelta(hours=1)
 ENV = {
     "SENTRY_ORG": "fake-org",
     "SENTRY_STATS_TOKEN": "fake-token",
@@ -24,8 +25,10 @@ FIELD = "sum(quantity)"
 
 def stats(n):
     return {
-        "intervals": [(START + timedelta(hours=h)).isoformat() for h in range(24)],
-        "groups": [{"by": {"outcome": "accepted"}, "series": {FIELD: [5] * 23 + [n]}}],
+        "start": START.isoformat(),
+        "end": END.isoformat(),
+        "intervals": [START.isoformat()],
+        "groups": [{"by": {"outcome": "accepted"}, "totals": {FIELD: n}, "series": {FIELD: [n]}}],
     }
 
 
@@ -72,26 +75,25 @@ class MonitorTests(unittest.TestCase):
         for project, request in zip(["111", "222"], self.server.calls, strict=True):
             self.assertEqual(request, ("/api/0/organizations/fake-org/stats_v2/", {
                 "project": [project], "category": ["error"], "outcome": ["accepted"], "groupBy": ["outcome"],
-                "field": [FIELD], "interval": ["1h"], "start": ["2026-11-28T00:00:00Z"], "end": ["2026-11-28T23:59:59Z"],
+                "field": [FIELD], "interval": ["1h"], "start": ["2026-11-28T23:00:00Z"], "end": ["2026-11-29T00:00:00Z"],
             }, "Bearer fake-token"))
 
-    def test_zero_despite_activity_in_previous_hours_or_other_project(self):
+    def test_zero_despite_activity_in_other_project(self):
         self.server.responses["111"] = 200, stats(0)
         self.check(1, "SILENT core-backend: 0", "HEALTHY frontend: 2")
 
     def test_missing_invalid_and_dropped_only_are_not_zero(self):
-        bodies = [b"bad json", {}, {**stats(1), "groups": [{"by": {"outcome": "accepted"}, "series": {"sum(quantity)": [0] * 23}}]}]
-        for key in ("intervals",):
+        bodies = [b"bad json", {}, {key: value for key, value in stats(0).items() if key != "groups"}]
+        for key in ("intervals", "groups"):
             b = stats(0)
             b[key] += b[key][-1:]
             bodies.append(b)
-        b = stats(0)
-        b["intervals"][0] = b["intervals"][1]
-        bodies.append(b)
+        for key, value in (("start", END.isoformat()), ("end", START.isoformat()), ("intervals", [])):
+            bodies.append({**stats(0), "groups": [], key: value})
         b = stats(0)
         b["groups"][0]["by"]["outcome"] = "rate_limited"
         bodies.append(b)
-        for values in ([0] * 23, [True] * 24, [-1] * 24, [None] * 24):
+        for values in ([], [True], [-1], [None], [10], [0, 0]):
             b = stats(0)
             b["groups"][0]["series"][FIELD] = values
             bodies.append(b)
@@ -99,6 +101,10 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(case=i):
                 self.server.responses["111"] = 200, body
                 self.assertNotIn("SILENT", self.check(2, "UNAVAILABLE core-backend", "HEALTHY frontend"))
+
+    def test_complete_filtered_response_with_no_matching_rows(self):
+        self.server.responses["111"] = 200, {**stats(0), "groups": []}
+        self.check(1, "SILENT core-backend: 0", "HEALTHY frontend: 2")
 
     def test_api_failure_not_masked_by_silence(self):
         self.server.responses["222"] = 200, stats(0)
