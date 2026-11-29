@@ -1300,6 +1300,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "ClickHouseFilterBuilder._build_eval_condition.<locals>.eval_value_subquery"
         ): _EVAL_FILTER_LEAF,
         "ClickHouseFilterBuilder._build_has_eval_condition": _EVAL_FILTER_LEAF,
+        "ClickHouseFilterBuilder._has_eval_root_window_clauses": filed(
+            PROJECT_SET,
+            why=(
+                "has-eval seed bound: root spans of the builder's project ids inside "
+                "the seed's own root window, never a filter"
+            ),
+        ),
         "ClickHouseFilterBuilder._build_native_trace_tags_condition": filed(
             NO_SPAN_TABLE,
             why="trace tag filter leaf",
