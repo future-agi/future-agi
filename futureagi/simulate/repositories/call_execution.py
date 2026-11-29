@@ -58,16 +58,19 @@ class CallExecutionRepository:
             return False
         # LiveKit authenticates the installation, not a tenant. Never select
         # the first SIP room: the stored room/job pair must identify one call.
-        rooms = (
-            CallExecution.objects.filter(pk=call_id)
-            if call_id
-            else CallExecution.objects.filter(service_provider_call_id=room_name)
+        bound = CallExecution.objects.filter(
+            provider_call_data__livekit__egress_id=egress_id
         )
-        bound = rooms.filter(
-            Q(provider_call_data__livekit__room_name__isnull=True)
-            | Q(provider_call_data__livekit__room_name=room_name),
-            provider_call_data__livekit__egress_id=egress_id,
-        )
+        if call_id:
+            bound = bound.filter(
+                Q(provider_call_data__livekit__room_name__isnull=True)
+                | Q(provider_call_data__livekit__room_name=room_name),
+                pk=call_id,
+            )
+        else:
+            # Outbound SIP stores the actual bridge room here, while the JSON
+            # room_name can still identify the pre-created dispatch room.
+            bound = bound.filter(service_provider_call_id=room_name)
         try:
             pk, scenario_id, organization_id = await bound.values_list(
                 "pk", "scenario_id", "scenario__organization_id"

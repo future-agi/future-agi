@@ -234,14 +234,17 @@ class TestHandleEgressEnded:
     @pytest.mark.django_db
     @pytest.mark.parametrize("sip", [False, True])
     def test_discards_raw_file_list_for_bound_room(self, organization, sip):
-        initial = {
+        initial: dict[str, dict[str, object]] = {
             "livekit": {"egress_id": "eg-456", "recording_files": ["prior.ogg"]},
             "vapi": {"id": "existing"},
         }
         target = _make_recording_call(organization, initial)
         room = "sip_test_room" if sip else f"call_{target.pk}"
+        dispatch_room = f"call_{target.pk}"
+        initial["livekit"]["room_name"] = dispatch_room
+        target.provider_call_data = initial
         target.service_provider_call_id = room
-        target.save(update_fields=["service_provider_call_id"])
+        target.save(update_fields=["service_provider_call_id", "provider_call_data"])
         track = f"call-recordings/{target.pk}/20261129T120000_stereo_recording.mp3"
         event = _make_egress_event(
             room,
@@ -253,7 +256,7 @@ class TestHandleEgressEnded:
         target.refresh_from_db()
         assert target.provider_call_data == {
             **initial,
-            "livekit": {"egress_id": "eg-456"},
+            "livekit": {"egress_id": "eg-456", "room_name": dispatch_room},
         }
 
     @pytest.mark.django_db
@@ -359,7 +362,7 @@ class TestHandleEgressEnded:
             k: f"call-recordings/{target.pk}/{k}.mp3"
             for k in ("stereo", "assistant", "customer", "combined")
         }
-        completed = {
+        completed: dict[str, dict[str, object]] = {
             "livekit": {
                 "egress_id": source["egress_id"],
                 "recording_files": ["prior.ogg"],
