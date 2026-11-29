@@ -976,6 +976,43 @@ def test_review_the_design_reads_the_ready_world_and_the_pairing(
     assert body["check"] == {"total": 4, "scorable": 3}
 
 
+@pytest.mark.django_db
+def test_design_remains_readable_after_agent_version_discard(
+    auth_client, organization, retail, shopmate, fitted
+):
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import discard_agent_version
+
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        organization=organization,
+        agent_version=shopmate,
+        agent_definition=shopmate.agent_definition,
+        hash="sha256:" + "a" * 64,
+        source_kind="provider",
+        trigger="connect",
+        preflight_status="passed",
+    )
+    job = _reviewed(organization, retail, shopmate, pairing={})
+    discard_agent_version(shopmate)
+
+    design = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert design.status_code == 200, design.content
+    assert design.json()["agent"] == {"name": "ShopMate", "version": "v1"}
+    created = auth_client.post(
+        f"{ADAPTATIONS}/",
+        {
+            "suite_id": str(retail.id),
+            "agent_version_id": str(shopmate.id),
+            "name": "Retail",
+            "idempotency_key": "new-after-discard",
+        },
+        format="json",
+    )
+    assert created.status_code == 404, created.content
+    assert created.json()["error"] == "agent_version_not_found"
+
+
 def _listed(auth_client, status):
     response = auth_client.get(
         "/simulate/api/harness-environments/", {"status": status}
@@ -1551,7 +1588,7 @@ def test_discarded_version_is_unavailable_for_adaptation(phase, tmp_path, monkey
     with pytest.raises(HostedHarnessError) as refused:
         if phase == "admission":
             harness_releases.organization_agent_version(
-                job.organization, None, version.id
+                job.organization, None, version.id, for_adaptation=True
             )
         else:
             harness_releases._adapt(job, tmp_path, _verified(binding, proof))

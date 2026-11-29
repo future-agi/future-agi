@@ -296,16 +296,18 @@ def _discarded_agent_version(version: AgentVersion) -> bool:
     )
 
 
-def organization_agent_version(organization, workspace, version_id) -> AgentVersion:
-    """A version of an agent in `workspace`, as the Agents page lists them: the default
-    workspace also holds the organization's agents that name none."""
+def organization_agent_version(
+    organization, workspace, version_id, *, for_adaptation: bool = False
+) -> AgentVersion:
+    """Find the version in its workspace. Discarded versions remain readable in historical
+    designs but cannot be selected for a new adaptation."""
     where = Q(agent_definition__workspace=workspace)
     if workspace is None or workspace.is_default:
         where |= Q(agent_definition__workspace__isnull=True)
     version = AgentVersion.no_workspace_objects.filter(
         where, id=version_id, organization=organization, deleted=False
     ).first()
-    if version is None or _discarded_agent_version(version):
+    if version is None or (for_adaptation and _discarded_agent_version(version)):
         raise _error("agent_version_not_found", "agent version not found", 404)
     return version
 

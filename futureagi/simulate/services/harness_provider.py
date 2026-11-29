@@ -1678,7 +1678,7 @@ class HostedHarnessProvider:
             if replayed is not None:
                 return self._dispatch(request, replayed)
             agent_version = organization_agent_version(
-                organization, workspace, data["agent_version_id"]
+                organization, workspace, data["agent_version_id"], for_adaptation=True
             )
             suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = {}
