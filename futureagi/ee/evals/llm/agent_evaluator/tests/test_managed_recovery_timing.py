@@ -397,6 +397,16 @@ def test_fast_http_success_needs_no_recovery(managed, live_gateway):
 def test_elapsed_http_timeout_exhaustion_is_ungraded(
     managed, live_gateway, monkeypatch, send_overhead
 ):
+    default_transport_attempts = 0
+
+    async def refuse_default_transport(self, request):
+        nonlocal default_transport_attempts
+        default_transport_attempts += 1
+        raise AssertionError("unexpected default HTTP transport")
+
+    monkeypatch.setattr(
+        httpx.AsyncHTTPTransport, "handle_async_request", refuse_default_transport
+    )
     scaled_client = httpx.AsyncClient
 
     class LoadedRunnerClient(scaled_client):
@@ -408,7 +418,8 @@ def test_elapsed_http_timeout_exhaustion_is_ungraded(
     live_gateway.hold_requests = 2
     with pytest.raises(GradingError) as exc:
         managed.evaluator.run()
-    assert exc.value.code == "upstream_unavailable"
+    assert exc.value.code == "upstream_error"
+    assert default_transport_attempts == 0
     assert len(managed.calls) == 2
     assert len(live_gateway.read_errors) == 2
     assert live_gateway.completions == []
