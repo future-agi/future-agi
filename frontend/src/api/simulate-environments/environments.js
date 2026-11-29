@@ -61,7 +61,9 @@ const toPage = (data) => ({
       : NOT_PROVIDED,
 });
 
-const LIST_REFETCH_MS = 3000;
+// A build takes minutes, so a calmer poll still flips a row soon after it finishes
+// without re-reading the whole page every few seconds.
+const LIST_REFETCH_MS = 10000;
 
 // Server-paginated: `page` is the table's 0-indexed page, the endpoint is
 // 1-indexed. keepPreviousData holds the current page on screen while the next

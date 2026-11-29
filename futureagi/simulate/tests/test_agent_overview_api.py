@@ -788,6 +788,55 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
     assert all("last_run" in row for row in everything)
 
 
+def _tested_environment(agent, minutes):
+    """An environment whose last run made one call, as the list's last-run column reads it."""
+    environment = _environment(agent, minutes)
+    execution = _execution(environment.run_test, minutes + 10)
+    rerun = _job(
+        environment.run_test,
+        minutes=minutes + 10,
+        environment=environment,
+        execution=execution,
+    )
+    _receipts(rerun, "passed")
+    scenario = Scenarios.objects.create(
+        name=f"Refund {minutes}",
+        source="test",
+        organization=agent.organization,
+        workspace=agent.workspace,
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        phone_number="+1230001111",
+        status="completed",
+        call_metadata={"harness_outcome_status": "passed"},
+    )
+    return environment
+
+
+@pytest.mark.django_db
+def test_the_environments_list_reads_last_runs_in_the_same_queries_however_many_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    for minutes in (1, 2):
+        _tested_environment(agent, minutes * 100)
+    with CaptureQueriesContext(connection) as two:
+        auth_client.get(ENVIRONMENTS, **headers)
+    for minutes in range(3, 9):
+        _tested_environment(agent, minutes * 100)
+
+    with CaptureQueriesContext(connection) as eight:
+        response = auth_client.get(ENVIRONMENTS, **headers)
+
+    rows = response.json()["results"]
+    assert len(rows) == 8
+    assert all(row["last_run"]["trials_passed"] == 1 for row in rows)
+    assert len(eight.captured_queries) == len(two.captured_queries)
+
+
 @pytest.mark.django_db
 def test_environments_reject_an_agent_id_that_is_not_a_uuid(auth_client, workspace):
     response = auth_client.get(

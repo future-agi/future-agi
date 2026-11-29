@@ -126,20 +126,23 @@ def trial_outcomes(queryset: QuerySet) -> tuple[dict[str, int], int]:
 
 
 def trial_passes(executions: Sequence[Any]) -> dict[Any, TrialPass]:
-    """Each listed run's trial pass, read from its calls as the run's own page reads them: one grouped count per
-    run test the runs belong to, however many runs are listed."""
+    """Each listed run's trial pass, read from its calls as the run's own page reads them: one grouped count for
+    every listed run, whichever run tests they belong to, however many runs are listed."""
     from django.db.models import Count
 
     from simulate.services.run_results_v3_queries import run_calls_queryset
+    from simulate.services.run_results_v3_scoring import live_eval_specs_of
 
-    by_run_test: dict[Any, list[Any]] = defaultdict(list)
-    for execution in executions:
-        by_run_test[execution.run_test_id].append(execution)
     outcomes: dict[Any, dict[str, int]] = defaultdict(dict)
     excluded: dict[Any, int] = defaultdict(int)
-    for runs in by_run_test.values():
+    if executions:
+        # One read of every run test's live evals: a config is keyed by its own id, so a call is only ever scored by
+        # the configs of its own run test, as when each run test's calls are read apart.
+        live_evals = live_eval_specs_of({run.run_test_id for run in executions})
         # Read by its annotations (result_outcome), as every reader in this module reads a run's calls.
-        calls: QuerySet = run_calls_queryset(runs[0], [run.id for run in runs])
+        calls: QuerySet = run_calls_queryset(
+            executions[0], [run.id for run in executions], live_evals=live_evals
+        )
         rows = (
             calls.order_by()
             .values_list("test_execution_id", "result_outcome")

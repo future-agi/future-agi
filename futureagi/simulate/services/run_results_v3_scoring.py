@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import reprlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -145,10 +146,16 @@ class LiveEvals(dict[str, LiveEval]):
 
 
 def live_eval_specs(run_test_id: Any) -> LiveEvals:
+    return live_eval_specs_of([run_test_id])
+
+
+def live_eval_specs_of(run_test_ids: Iterable[Any]) -> LiveEvals:
+    """The live eval configs of several run tests in one read. Each config's id is its own, so a call is only ever
+    scored by the configs of its own run test."""
     return LiveEvals(
         (str(config.id), LiveEval(config, resolve_eval_scoring_spec(config)))
         for config in SimulateEvalConfig.objects.filter(
-            run_test_id=run_test_id, deleted=False
+            run_test_id__in=list(run_test_ids), deleted=False
         ).select_related("eval_template")
     )
 

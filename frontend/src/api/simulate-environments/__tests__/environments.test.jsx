@@ -184,24 +184,30 @@ describe("useMyEnvironments", () => {
         },
       ],
     });
-    const { Wrapper } = makeWrapper();
-    const filters = { search: "", status: "", agentType: "", agentId: "u1" };
-    renderHook(() => useMyEnvironments({ page: 0, pageSize: 25, filters }), {
-      wrapper: Wrapper,
-    });
-    await waitFor(
-      () =>
+    // The poll waits seconds between reads: move the clock rather than wait it out.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { Wrapper } = makeWrapper();
+      const filters = { search: "", status: "", agentType: "", agentId: "u1" };
+      renderHook(() => useMyEnvironments({ page: 0, pageSize: 25, filters }), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() =>
+        expect(listHarnessEnvironments).toHaveBeenCalledTimes(1),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      await waitFor(() =>
         expect(
           listHarnessEnvironments.mock.calls.length,
         ).toBeGreaterThanOrEqual(2),
-      {
-        timeout: 5000,
-      },
-    );
-    for (const [args] of listHarnessEnvironments.mock.calls) {
-      expect(args).toEqual({ page: 1, limit: 25, agentDefinitionId: "u1" });
+      );
+      for (const [args] of listHarnessEnvironments.mock.calls) {
+        expect(args).toEqual({ page: 1, limit: 25, agentDefinitionId: "u1" });
+      }
+    } finally {
+      vi.useRealTimers();
     }
-  }, 10000);
+  });
 
   it("requests the 1-indexed page for a later table page", async () => {
     const { Wrapper } = makeWrapper();
@@ -255,13 +261,13 @@ describe("useMyEnvironments", () => {
         results: [envRow("env-b", "building")],
       });
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
     it("polls while one row is running among finished ones", async () => {
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
