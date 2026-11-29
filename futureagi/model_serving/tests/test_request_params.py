@@ -1,5 +1,4 @@
 import pytest
-
 from app.utils import request_params
 from app.utils.request_params import (
     RequestParamsError,

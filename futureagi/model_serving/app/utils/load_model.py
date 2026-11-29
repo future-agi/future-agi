@@ -76,7 +76,7 @@ class ModelLoader:
         for key in request_params.keys_to_unload(last_used):
             cls._models.pop(key, None)
             cls._model_last_used.pop(key, None)
-            logger.info(f"Unloaded model to stay under the cap: {key}")
+            logger.info("model_unloaded_for_cap", model_key=key)
 
     @classmethod
     def _update_model_usage(cls, model_key: str):
