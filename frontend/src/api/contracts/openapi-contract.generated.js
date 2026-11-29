@@ -64945,6 +64945,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Observability enabled",
           type: "boolean",
         },
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
+        },
       },
     },
     AgentVersionCreateResponse: {
@@ -113422,6 +113427,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
+        },
       },
     },
     VerifyAssistantIdRequest: {
@@ -113447,6 +113457,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent id",
           type: "string",
           "x-nullable": true,
+        },
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
         },
       },
     },

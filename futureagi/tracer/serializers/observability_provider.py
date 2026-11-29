@@ -59,6 +59,7 @@ class VerifyApiKeyRequestSerializer(serializers.Serializer):
     provider = serializers.ChoiceField(choices=VERIFIABLE_PROVIDERS)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     agent_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    source_version_id = serializers.UUIDField(required=False)
 
 
 class VerifyAssistantIdRequestSerializer(serializers.Serializer):
@@ -70,6 +71,7 @@ class VerifyAssistantIdRequestSerializer(serializers.Serializer):
     )
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     agent_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    source_version_id = serializers.UUIDField(required=False)
 
 
 class VerifyResponseSerializer(serializers.Serializer):

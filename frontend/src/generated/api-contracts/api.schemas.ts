@@ -25412,6 +25412,7 @@ export interface AgentVersionCreateRequestApi {
   livekit_max_concurrency?: number;
   commit_message?: string;
   observability_enabled?: boolean;
+  source_version_id?: string;
 }
 
 export interface AgentVersionCreateResponseApi {
@@ -49467,6 +49468,7 @@ export interface VerifyApiKeyRequestApi {
   provider: VerifyApiKeyRequestApiProvider;
   api_key?: string;
   agent_id?: string;
+  source_version_id?: string;
 }
 
 export interface VerifyResponseApi {
@@ -49489,6 +49491,7 @@ export interface VerifyAssistantIdRequestApi {
   assistant_id?: string;
   api_key?: string;
   agent_id?: string;
+  source_version_id?: string;
 }
 
 export type ObservationSpanApiObservationType =

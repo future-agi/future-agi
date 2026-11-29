@@ -9119,6 +9119,11 @@
           "observability_enabled": {
             "title": "Observability enabled",
             "type": "boolean"
+          },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false,
@@ -9163,7 +9168,8 @@
             "livekit_config_json",
             "livekit_max_concurrency",
             "commit_message",
-            "observability_enabled"
+            "observability_enabled",
+            "source_version_id"
           ]
         }
       },

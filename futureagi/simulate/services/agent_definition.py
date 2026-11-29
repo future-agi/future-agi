@@ -230,12 +230,14 @@ def _adopt_legacy_credentials(version):
     return False
 
 
-def sync_provider_credentials(version, data: ProviderCredentialsInput):
+def sync_provider_credentials(
+    version, data: ProviderCredentialsInput, *, adopt_legacy=True
+):
     """Create or update version-scoped ProviderCredentials."""
     if not _has_credential_fields(data):
         # When no credential fields are provided, attempt to adopt legacy
         # credentials from the old agent_definition FK if they exist.
-        if version.pk is not None:
+        if adopt_legacy and version.pk is not None:
             _adopt_legacy_credentials(version)
         return
 
@@ -272,7 +274,7 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
     try:
         creds = ProviderCredentials.objects.get(agent_version=version)
     except ProviderCredentials.DoesNotExist:
-        if _adopt_legacy_credentials(version):
+        if adopt_legacy and _adopt_legacy_credentials(version):
             creds = ProviderCredentials.objects.get(agent_version=version)
         else:
             creds = ProviderCredentials(

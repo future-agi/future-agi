@@ -180342,6 +180342,11 @@
                 "observability_enabled": {
                     "title": "Observability enabled",
                     "type": "boolean"
+                },
+                "source_version_id": {
+                    "title": "Source version id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -236796,6 +236801,11 @@
                     "title": "Agent id",
                     "type": "string",
                     "x-nullable": true
+                },
+                "source_version_id": {
+                    "title": "Source version id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -236846,6 +236856,11 @@
                     "title": "Agent id",
                     "type": "string",
                     "x-nullable": true
+                },
+                "source_version_id": {
+                    "title": "Source version id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
