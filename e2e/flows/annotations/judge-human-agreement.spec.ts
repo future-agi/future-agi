@@ -459,7 +459,11 @@ test(
     ).toBe("active");
     await test.step("UI: read agreement before the queue completes", async () => {
       await page.goto(queueUrl);
-      await page.getByRole("tab", { name: "Agreement", exact: true }).click();
+      // Manager-only tabs change the rail ordering once permissions load.
+      await expect(page.getByRole("tab", { name: "Settings", exact: true })).toBeVisible();
+      const agreementTab = page.getByRole("tab", { name: "Agreement", exact: true });
+      await agreementTab.click();
+      await expect(agreementTab).toHaveAttribute("aria-selected", "true");
       await expect(
         page.getByText(`Evaluator: ${prefix}-judge`, { exact: true }),
       ).toBeVisible({ timeout: UI_READY });
