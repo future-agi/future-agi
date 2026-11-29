@@ -188,6 +188,11 @@ def filter_for_list(
 ) -> QuerySet[HostedHarnessJob]:
     term = (search or "").strip()
     if term:
+        matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        try:
+            matches |= Q(pk=uuid.UUID(term))
+        except ValueError:
+            pass  # A name or repository, not an exact environment ID.
         queryset = queryset.annotate(
             list_name=Coalesce(
                 _blank_as_null("name"),
@@ -197,7 +202,7 @@ def filter_for_list(
                 output_field=TextField(),
             ),
             list_repository=KT("payload__source__repository"),
-        ).filter(Q(list_name__icontains=term) | Q(list_repository__icontains=term))
+        ).filter(matches)
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
