@@ -30,6 +30,7 @@ func TestLlamaGuardVerdicts(t *testing.T) {
 		{"missing finish", "safe", "", false, true},
 		{"length", "safe", "length", false, true},
 		{"other finish", "safe", "content_filter", false, true},
+		{"safe at eos", "safe", "eos", true, false},
 		// A flagged verdict stays flagged however the completion ended.
 		{"flagged at length", "unsafe\nS", "length", false, false},
 		{"flagged without finish", "unsafe", "", false, false},
@@ -46,6 +47,8 @@ func TestIBMVerdicts(t *testing.T) {
 		{"prefix", "Nobody", "stop", false, true},
 		{"punctuation", "No!", "stop", false, true},
 		{"length", "No", "length", false, true},
+		{"no at eos", "No", "eos", true, false},
+		{"no at content filter", "No", "content_filter", false, true},
 		{"flagged at length", "Yes the text", "length", false, false},
 		{"flagged without finish", "Yes", "", false, false},
 	})

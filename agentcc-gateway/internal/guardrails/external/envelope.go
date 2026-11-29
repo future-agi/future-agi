@@ -145,8 +145,10 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 		if _, ok := a.(*llamaGuardAdapter); ok {
 			flag = "unsafe"
 		}
-		if reason := choice["finish_reason"]; words[0] != flag && reason != "stop" {
-			return fmt.Errorf("incomplete classification: expected finish_reason stop")
+		// A passing verdict counts only when the completion ended naturally
+		// ("stop" for OpenAI-style servers, "eos" for others).
+		if reason := choice["finish_reason"]; words[0] != flag && reason != "stop" && reason != "eos" {
+			return fmt.Errorf("incomplete classification: expected finish_reason stop or eos")
 		}
 	case *azureAdapter:
 		categories := a.categories
