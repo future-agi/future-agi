@@ -12,7 +12,10 @@ that change safe:
   with an allowed pool label, so pull-request, push and schedule runs keep their
   GitHub-hosted runner;
 * ``permissions:`` and the ``secrets.*`` each job references match the inventory,
-  so the pool never receives anything the GitHub-hosted jobs do not.
+  so the pool never receives anything the GitHub-hosted jobs do not;
+* no job passes ``secrets:`` to a reusable workflow (``secrets: inherit`` or a
+  mapping), so the queue's Backend CI call never forwards repository secrets
+  to pool runners. Adding one needs a fresh review and a change here.
 
 Usage: python3 -I .github/scripts/runner_pool.py [--write-inventory]
 """
@@ -52,7 +55,8 @@ def parse_jobs(text: str) -> dict[str, dict]:
         match = JOB_RE.match(line)
         if match:
             current = match.group(1)
-            jobs[current] = {"name": None, "runs_on": None, "permissions": [], "secrets": set()}
+            jobs[current] = {"name": None, "runs_on": None, "permissions": [], "secrets": set(),
+                             "forwards_secrets": False}
             perm_open = False
             continue
         if current is None:
@@ -62,6 +66,8 @@ def parse_jobs(text: str) -> dict[str, dict]:
             job["name"] = line.split(":", 1)[1].split(" #")[0].strip()
         elif line.startswith("    runs-on:"):
             job["runs_on"] = line.split(":", 1)[1].strip()
+        elif line.startswith("    secrets:"):
+            job["forwards_secrets"] = True
         if line.startswith("    permissions:"):
             perm_open = True
             job["permissions"].append(line.strip())
@@ -103,6 +109,10 @@ def snapshot(texts: dict[str, str]) -> dict:
 def check(texts: dict[str, str], inventory: dict) -> list[str]:
     errors = []
     current = snapshot(texts)
+    for wf, text in texts.items():
+        for job_id, job in parse_jobs(text).items():
+            if job["forwards_secrets"]:
+                errors.append(f"{wf}:{job_id}: passes secrets: to a reusable workflow; merge-group runs must not forward secrets")
     for wf in WORKFLOWS:
         have, want = current.get(wf, {}), inventory.get(wf, {})
         if set(have) != set(want):

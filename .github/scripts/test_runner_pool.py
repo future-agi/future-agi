@@ -69,6 +69,12 @@ class RunnerPool(unittest.TestCase):
         leaky = POOLED.replace("echo ${{ secrets.TOKEN_A }}", "echo ${{ secrets.TOKEN_A }} ${{ secrets.TOKEN_B }}")
         self.assertTrue(any("secrets" in e for e in runner_pool.check(texts_of(leaky), inventory_of(BASE))))
 
+    def test_forwarding_secrets_to_reusable_workflow_fails(self):
+        caller = POOLED.replace("jobs:\n", "jobs:\n  backend:\n    uses: ./.github/workflows/backend-ci.yml\n    secrets: inherit\n", 1)
+        plain = POOLED.replace("jobs:\n", "jobs:\n  backend:\n    uses: ./.github/workflows/backend-ci.yml\n", 1)
+        self.assertEqual(runner_pool.check(texts_of(plain), inventory_of(plain)), [])
+        self.assertTrue(any("forward secrets" in e for e in runner_pool.check(texts_of(caller), inventory_of(plain))))
+
     def test_permissions_change_fails(self):
         wider = POOLED.replace("      contents: read", "      contents: write")
         self.assertTrue(any("permissions" in e for e in runner_pool.check(texts_of(wider), inventory_of(BASE))))
