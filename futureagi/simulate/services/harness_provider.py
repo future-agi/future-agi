@@ -4079,11 +4079,11 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
     wanted = lifecycle["wanted"]
     archived_keys = set(lifecycle["archived_views"])
     if wanted == "archived":
+        from simulate.services.harness_scenario_actions import archived_snapshot
+
         rows = ScenarioRows()
         for row in lifecycle["archived_rows"]:
-            content = (
-                row.archived_content if isinstance(row.archived_content, dict) else {}
-            )
+            content, _ = archived_snapshot(row)
             rows.append(as_member(row, content) if content else row)
         return rows, None
     if drafted is not None:
