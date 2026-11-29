@@ -53,6 +53,7 @@ from tracer.serializers.project_version import (
     ProjectVersionSerializer,
 )
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
     get_default_project_version_config,
@@ -1042,7 +1043,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             reverse=(direction == "desc"),
                         )
 
-            df = pd.DataFrame(table_data)
+            df = pd.DataFrame(table_data).map(escape_csv_formula)
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
