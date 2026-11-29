@@ -24,6 +24,10 @@ type Agreement = {
     evaluator_name: string;
     overall_agreement: number | null;
     total_comparisons: number;
+    n: number;
+    accuracy: number | null;
+    kappa: number | null;
+    confusion_matrix: { judge: string; human: string; count: number }[];
     labels: Record<string, unknown>;
   };
 };
@@ -69,11 +73,11 @@ async function createJudge(
 }
 
 test(
-  "ANNOT-E2E-005: an ongoing queue compares its selected judge with human labels",
+  "ANNOT-E2E-009: an ongoing queue compares its selected judge with human labels",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "ANNOT-E2E-005",
+      id: "ANNOT-E2E-009",
       area: "annotations",
       userGoal:
         "Select a queue evaluator and read completed judge-versus-human agreement without changing human-human agreement",
@@ -81,8 +85,9 @@ test(
         "mint a project, two traces, a Pass/Fail label, a queue and a mock-backed evaluator through supported APIs",
         "select the evaluator in queue Settings, save and reload",
         "annotate the two spans through the browser with Pass and Fail",
-        "run the evaluator, complete the two annotated items through the queue API and leave a third item pending",
-        "read exactly 50.0% agreement and two comparable item-label pairs",
+        "run the evaluator and see that judged, scored but unfinished items do not count",
+        "submit each item in the annotation workspace, leaving a third item pending",
+        "read 100.0% agreement after the first completion and 50.0% after the second",
       ],
       backendChecks: [
         "the exact minted project and source spans retain their organization and workspace identities",
@@ -405,12 +410,28 @@ test(
         scores,
       });
 
-    for (const item of items) {
-      await actor.api.post(
-        `${QUEUES}${queue.id}/items/${item.id}/complete/`,
-        {},
-      );
-    }
+    await test.step("UI: submit and complete each item through the annotation workspace", async () => {
+      for (const [index, item] of items.entries()) {
+        await page.goto(
+          `/dashboard/annotations/queues/${queue.id}/annotate?itemId=${item.id}`,
+        );
+        const value = index === 0 ? "Pass" : "Fail";
+        await page.getByText(value, { exact: true }).last().click();
+        const completed = page.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname === `${QUEUES}${queue.id}/items/${item.id}/complete/` &&
+            r.request().method() === "POST",
+          { timeout: UI_READY },
+        );
+        await page.getByRole("button", { name: "Submit & Next", exact: true }).click();
+        expect((await completed).status()).toBe(200);
+        if (index === 0) {
+          await expect
+            .poll(async () => (await actor.api.get<{ result: Agreement }>(`${QUEUES}${queue.id}/agreement/`)).result.judge_vs_human?.accuracy)
+            .toBe(1);
+        }
+      }
+    });
     expect(
       await probe.pg(
         "SELECT status FROM model_hub_queueitem WHERE queue_id = $1 AND deleted = false ORDER BY status",
