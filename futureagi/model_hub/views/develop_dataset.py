@@ -9441,6 +9441,9 @@ class PreviewRunEvalView(APIView):
                 protect=protect,
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
+                # The dataset's organization decides org settings such as
+                # whether code evals may use the network.
+                organization_id=dataset.organization_id,
             )
             runtime_config = normalize_eval_runtime_config(eval_template.config, config)
             data_config = runtime_config.get("config")
@@ -15636,6 +15639,11 @@ class ComparePreviewRunEvalView(APIView):
                 source=request_data.get("source", "dataset_evaluation"),
                 source_id=template_id,
                 protect=protect,
+                organization_id=getattr(
+                    getattr(request, "organization", None) or request.user.organization,
+                    "id",
+                    None,
+                ),
             )
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)

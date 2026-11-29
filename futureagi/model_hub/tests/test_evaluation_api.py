@@ -1942,6 +1942,93 @@ def evaluate(input, output, expected, context, **kwargs):
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
 
+    @pytest.mark.django_db(transaction=True)
+    def test_preview_of_a_system_code_eval_follows_the_orgs_network_setting(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        settings,
+        monkeypatch,
+    ):
+        """A system-owned code eval has no organization of its own, so the
+        preview must hand the dataset's organization to the run."""
+        import json
+
+        from agentic_eval.core_evals.fi_utils import sandbox
+        from model_hub.models.choices import OwnerChoices
+
+        settings.CODE_EVAL_NETWORK = True
+        settings.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+        settings.CODE_EVAL_NETWORK_DISABLED_ORGS = str(organization.id)
+        asked = []
+
+        class _Answer:
+            def __init__(self, network):
+                self.network = network
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return json.dumps(
+                    {"status": "success", "data": True, "network": self.network}
+                ).encode()
+
+        def urlopen(request, timeout):
+            body = json.loads(request.data)
+            asked.append(body["network"])
+            return _Answer(body["network"])
+
+        monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://executor.test")
+        monkeypatch.setattr(sandbox.urllib.request, "urlopen", urlopen)
+        template = EvalTemplate.no_workspace_objects.create(
+            name="system_code_preview_network",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return True\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        fake_api_call = SimpleNamespace(config="{}", save=lambda: None)
+
+        with (
+            patch(
+                "model_hub.views.utils.evals.EvaluationRunner._handle_api_call",
+                return_value=fake_api_call,
+            ),
+            patch(
+                "model_hub.views.utils.evals.APICallStatusChoices",
+                SimpleNamespace(
+                    SUCCESS=SimpleNamespace(value="success"),
+                    ERROR=SimpleNamespace(value="error"),
+                ),
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert asked == [False]
+
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""
         client = APIClient()
