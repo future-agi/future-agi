@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"fmt"
+	"hash/maphash"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,7 +15,9 @@ import (
 )
 
 const (
-	usageStreamKey = "usage:events"
+	usageStreamKey      = "usage:events"
+	usageQueueSize      = 256
+	redisRequestTimeout = 100 * time.Millisecond
 	// DefaultUsageMaxLen caps the stream when USAGE_EVENTS_MAX_LEN is unset:
 	// at ~160 bytes an entry, ~160 MB while its consumer is behind or stopped.
 	// The Python emitter's default (tfc/settings/settings.py) is the same.
@@ -26,10 +30,20 @@ const (
 // unless USAGE_EVENTS_ENABLED=false, which every self-hosted install sets:
 // without that consumer the stream only grows.
 type UsageEmitter struct {
-	rdb    *redis.Client
-	pg     *pgxpool.Pool
-	log    *slog.Logger
-	maxLen int64
+	rdb      *redis.Client
+	pg       *pgxpool.Pool
+	log      *slog.Logger
+	maxLen   int64
+	modeMu   sync.Mutex
+	modeSeed maphash.Seed
+	modes    [1024]cachedBillingMode
+	worker   *usageWorker
+}
+
+type cachedBillingMode struct {
+	orgID string
+	mode  string
+	at    time.Time
 }
 
 // NewUsageEmitter creates an emitter. Returns nil if rdb is nil (disabled).
@@ -42,7 +56,7 @@ func NewUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxL
 	if maxLen <= 0 {
 		maxLen = DefaultUsageMaxLen
 	}
-	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen}
+	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, modeSeed: maphash.MakeSeed()}
 }
 
 // Namespace for deterministic billing event_ids (re-poll → same id → consumer dedups).
@@ -67,37 +81,35 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
 	now := time.Now().UTC().Format(time.RFC3339)
+	u.submit(func(ctx context.Context) {
+		if u.tracingBillingMode(ctx, orgID) == "storage" {
+			if payloadBytes > 0 {
+				u.xadd(ctx, map[string]any{
+					"event_id":   billingEventID(dedupKey),
+					"org_id":     orgID,
+					"event_type": "observe_add",
+					"timestamp":  now,
+					"amount":     strconv.FormatInt(payloadBytes, 10),
+					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+				})
+			}
+			return
+		}
 
-	if u.tracingBillingMode(ctx, orgID) == "storage" {
-		if payloadBytes > 0 {
+		// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
+		tracingUnits := numTraces + numSpans
+		if tracingUnits > 0 {
 			u.xadd(ctx, map[string]any{
 				"event_id":   billingEventID(dedupKey),
 				"org_id":     orgID,
-				"event_type": "observe_add",
+				"event_type": "tracing_event",
 				"timestamp":  now,
-				"amount":     strconv.FormatInt(payloadBytes, 10),
-				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+				"amount":     strconv.Itoa(tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
 			})
 		}
-		return
-	}
-
-	// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
-	tracingUnits := numTraces + numSpans
-	if tracingUnits > 0 {
-		u.xadd(ctx, map[string]any{
-			"event_id":   billingEventID(dedupKey),
-			"org_id":     orgID,
-			"event_type": "tracing_event",
-			"timestamp":  now,
-			"amount":     strconv.Itoa(tracingUnits),
-			"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-		})
-	}
+	})
 }
 
 // EmitIngestionDedup emits dedup-aware storage billing events alongside full
@@ -118,45 +130,43 @@ func (u *UsageEmitter) EmitIngestionDedup(
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
 	now := time.Now().UTC().Format(time.RFC3339)
-
-	if u.tracingBillingMode(ctx, orgID) == "storage" {
-		amount := rawBytes
-		basis := "raw_shadow"
-		if billDeduped {
-			amount = storedBytes
-			basis = "deduped_storage"
+	u.submit(func(ctx context.Context) {
+		if u.tracingBillingMode(ctx, orgID) == "storage" {
+			amount := rawBytes
+			basis := "raw_shadow"
+			if billDeduped {
+				amount = storedBytes
+				basis = "deduped_storage"
+			}
+			if amount > 0 {
+				u.xadd(ctx, map[string]any{
+					"event_id":   billingEventID(dedupKey),
+					"org_id":     orgID,
+					"event_type": "observe_add",
+					"timestamp":  now,
+					"amount":     strconv.FormatInt(amount, 10),
+					"properties": fmt.Sprintf(
+						`{"spans":%d,"source":"fi-collector","billing_basis":%q,"raw_bytes":%d,"stored_bytes":%d,"new_item_bytes":%d,"dedup_saved_bytes":%d,"new_items":%d,"reused_items":%d}`,
+						numSpans, basis, rawBytes, storedBytes, newItemBytes, savedBytes, newItems, reusedItems,
+					),
+				})
+			}
+			return
 		}
-		if amount > 0 {
+
+		tracingUnits := numTraces + numSpans
+		if tracingUnits > 0 {
 			u.xadd(ctx, map[string]any{
 				"event_id":   billingEventID(dedupKey),
 				"org_id":     orgID,
-				"event_type": "observe_add",
+				"event_type": "tracing_event",
 				"timestamp":  now,
-				"amount":     strconv.FormatInt(amount, 10),
-				"properties": fmt.Sprintf(
-					`{"spans":%d,"source":"fi-collector","billing_basis":%q,"raw_bytes":%d,"stored_bytes":%d,"new_item_bytes":%d,"dedup_saved_bytes":%d,"new_items":%d,"reused_items":%d}`,
-					numSpans, basis, rawBytes, storedBytes, newItemBytes, savedBytes, newItems, reusedItems,
-				),
+				"amount":     strconv.Itoa(tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
 			})
 		}
-		return
-	}
-
-	tracingUnits := numTraces + numSpans
-	if tracingUnits > 0 {
-		u.xadd(ctx, map[string]any{
-			"event_id":   billingEventID(dedupKey),
-			"org_id":     orgID,
-			"event_type": "tracing_event",
-			"timestamp":  now,
-			"amount":     strconv.Itoa(tracingUnits),
-			"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-		})
-	}
+	})
 }
 
 func (u *UsageEmitter) xadd(ctx context.Context, fields map[string]any) {

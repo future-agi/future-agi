@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"hash/maphash"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 // tracingBillingModeTTL matches the Python emitter's cache (ee.usage) so both
@@ -12,17 +14,36 @@ import (
 const tracingBillingModeTTL = 5 * time.Minute
 
 // tracingBillingMode resolves the org's tracing billing mode ("storage" or
-// "events"): Redis cache first, Postgres fallback, "storage" default.
+// "events"): local cache, shared Redis cache, then Postgres. Preserve the
+// last known mode if the sources are unavailable; default to storage on cold start.
 func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) string {
-	cacheKey := "tracing_billing_mode:" + orgID
-
-	if u.rdb != nil {
-		if cached, err := u.rdb.Get(ctx, cacheKey).Result(); err == nil && cached != "" {
-			return cached
+	// A collision merely evicts the previous org; never use another org's mode.
+	slot := maphash.String(u.modeSeed, orgID) % uint64(len(u.modes))
+	u.modeMu.Lock()
+	entry := u.modes[slot]
+	u.modeMu.Unlock()
+	stale := "storage"
+	if entry.orgID == orgID {
+		stale = entry.mode
+		if time.Since(entry.at) < 30*time.Second {
+			return stale
 		}
 	}
-
+	remember := func(mode string) string {
+		u.modeMu.Lock()
+		u.modes[slot] = cachedBillingMode{orgID: orgID, mode: mode, at: time.Now()}
+		u.modeMu.Unlock()
+		return mode
+	}
+	cacheKey := "tracing_billing_mode:" + orgID
+	cached, err := u.rdb.Get(ctx, cacheKey).Result()
+	if err == nil && cached != "" {
+		return remember(cached)
+	}
 	if u.pg == nil {
+		if err != nil && err != redis.Nil {
+			return stale
+		}
 		return "storage"
 	}
 
@@ -30,21 +51,17 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		WHERE organization_id = $1 AND deleted = false LIMIT 1`
 
 	mode := "storage"
-	cacheable := true
 	var got string
 	if err := u.pg.QueryRow(ctx, q, orgID).Scan(&got); err != nil {
 		if err != pgx.ErrNoRows {
 			// Transient PG error: don't pin the storage fallback in the shared cache.
 			u.log.Warn("tracing_billing_mode lookup failed", "err", err, "org", orgID)
-			cacheable = false
+			return stale
 		}
 	} else if got != "" {
 		mode = got
 	}
 
-	if u.rdb != nil && cacheable {
-		_ = u.rdb.SetEx(ctx, cacheKey, mode, tracingBillingModeTTL).Err()
-	}
-
-	return mode
+	_ = u.rdb.SetEx(ctx, cacheKey, mode, tracingBillingModeTTL).Err()
+	return remember(mode)
 }
