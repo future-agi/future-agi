@@ -188,9 +188,7 @@ def outcome_fields(
             else None
         ),
         "outcome_failed": (
-            by_status.get("failed", 0)
-            if by_status is not None
-            else None
+            by_status.get("failed", 0) if by_status is not None else None
         ),
         "outcome_errored": (
             by_status.get("errored", 0) if by_status is not None else None
@@ -239,13 +237,6 @@ def receipt_outcome_counts(
                 Value(""),
                 output_field=CharField(),
             ),
-            failure_domain=Coalesce(
-                KeyTextTransform(
-                    "domain", KeyTextTransform("failure", "body")
-                ),
-                Value(""),
-                output_field=CharField(),
-            ),
             # A call the user stopped is its own count, never an error; a skipped scenario stays skipped.
             outcome=Case(
                 When(
@@ -262,7 +253,8 @@ def receipt_outcome_counts(
                 # An errored receipt explicitly attributed to the agent is a failed verdict. Other errors are
                 # infrastructure health data and remain errored, outside the pass-rate base.
                 When(
-                    Q(status="errored") & Q(failure_domain="agent"),
+                    status="errored",
+                    body__failure__domain="agent",
                     then=Value("failed"),
                 ),
                 # A failed receipt its call has no score for (only checks its proof never verified failed) is not the

@@ -1806,7 +1806,9 @@ class TestRunTestExecutionsView:
             expires_at=timezone.now() + timedelta(hours=1),
         )
 
-        def receipt(key, receipt_status, *, deleted, through_execution, outcome=None, body=None):
+        def receipt(
+            key, receipt_status, *, deleted, through_execution, outcome=None, body=None
+        ):
             call_execution = CallExecution.all_objects.create(
                 test_execution=test_execution,
                 scenario=scenario_with_prompt_version,

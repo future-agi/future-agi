@@ -178,7 +178,8 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         help_text="Failed verdicts, including errors attributed to the agent.",
     )
     outcome_errored = serializers.IntegerField(
-        allow_null=True, help_text="Non-agent errors, excluded from failed verdicts and scoring."
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
     )
     outcome_skipped = serializers.IntegerField(allow_null=True)
     outcome_cancelled = serializers.IntegerField(

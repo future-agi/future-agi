@@ -177,7 +177,9 @@ class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
         help_text="Failed verdicts, including errors attributed to the agent.",
     )
     outcome_errored = serializers.IntegerField(
-        read_only=True, allow_null=True, help_text="Non-agent errors, excluded from failed verdicts and scoring."
+        read_only=True,
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
     )
     outcome_skipped = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_cancelled = serializers.IntegerField(read_only=True, allow_null=True)
