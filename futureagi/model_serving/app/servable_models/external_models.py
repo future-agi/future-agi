@@ -4,6 +4,8 @@ import openai
 import structlog
 from sentence_transformers import SentenceTransformer
 
+from app.utils.request_params import RequestParamsError, is_hub_model_id
+
 from .base import ModelServing
 
 logger = structlog.get_logger(__name__)
@@ -57,9 +59,12 @@ class HuggingFaceEmbeddingModel(ModelServing):
 
     def __init__(self, model: str, **kwargs):
         super().__init__()  # type: ignore[safe-super]
+        if not is_hub_model_id(model):
+            raise RequestParamsError("'model' must be a Hugging Face model id")
         self.model_name = model
         try:
-            self.model = SentenceTransformer(self.model_name, trust_remote_code=True)
+            # A model named in a request loads without code from its repository.
+            self.model = SentenceTransformer(self.model_name, trust_remote_code=False)
             logger.info(f"Loaded HuggingFace model: {self.model_name}")
         except Exception as e:
             logger.error(f"Failed to load HuggingFace model {self.model_name}: {e}")
