@@ -62,6 +62,7 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 			pcfg.Models = append(pcfg.Models, discovered...)
 		}
 
+		pcfg.AllowAmbientGoogleAuth = true
 		p, err := createProvider(name, pcfg)
 		if err != nil {
 			return nil, fmt.Errorf("creating provider %q: %w", name, err)

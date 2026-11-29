@@ -411,9 +411,11 @@ func (c *Config) TLSAddr() string {
 }
 
 type ProviderConfig struct {
-	BaseURL   string `yaml:"base_url" json:"base_url"`
-	APIKey    string `yaml:"api_key" json:"-"`
-	APIFormat string `yaml:"api_format" json:"api_format"`
+	// AllowAmbientGoogleAuth is set only for the operator registry, never for tenant overrides.
+	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
+	BaseURL                string `yaml:"base_url" json:"base_url"`
+	APIKey                 string `yaml:"api_key" json:"-"`
+	APIFormat              string `yaml:"api_format" json:"api_format"`
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
