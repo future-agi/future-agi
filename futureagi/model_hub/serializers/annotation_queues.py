@@ -45,6 +45,7 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     skill_filter_list_field,
 )
+from tracer.serializers.human_agreement import HumanAgreementReportSerializer
 
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
@@ -1207,7 +1208,7 @@ class QueueAgreementJudgeVsHumanLabelSerializer(serializers.Serializer):
     comparable = serializers.BooleanField(default=True)
 
 
-class QueueAgreementJudgeVsHumanSerializer(serializers.Serializer):
+class QueueAgreementJudgeVsHumanSerializer(HumanAgreementReportSerializer):
     evaluator_name = serializers.CharField()
     overall_agreement = serializers.FloatField(allow_null=True)
     total_comparisons = serializers.IntegerField()

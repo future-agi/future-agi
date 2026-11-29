@@ -1,17 +1,23 @@
 import json
 import traceback
+from datetime import timedelta
 
 import structlog
 from django.db import close_old_connections
 from django.db.models import Q
+from django.http import Http404
+from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
+from model_hub.services.human_agreement import eval_human_agreement
+from model_hub.utils.annotation_queue_evaluator import available_queue_evaluators
 from tfc.routers import uses_db
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
@@ -26,8 +32,14 @@ from tracer.serializers.custom_eval_config import (
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
 )
+from tracer.serializers.human_agreement import (
+    HumanAgreementQuerySerializer,
+    HumanAgreementResponseSerializer,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
+
+logger = structlog.get_logger(__name__)
 
 
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
@@ -58,6 +70,37 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             queryset = queryset.filter(project_id=project_id)
 
         return queryset
+
+    @swagger_auto_schema(
+        method="get",
+        query_serializer=HumanAgreementQuerySerializer,
+        responses={200: HumanAgreementResponseSerializer},
+    )
+    @action(detail=True, methods=["get"], url_path="human-agreement")
+    def human_agreement(self, request, pk=None):
+        query = HumanAgreementQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        config_id = serializers.UUIDField().run_validation(pk)
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        workspace = getattr(request, "workspace", None)
+        config = (
+            available_queue_evaluators(organization.pk, getattr(workspace, "pk", None))
+            .filter(pk=config_id)
+            .first()
+        )
+        if config is None:
+            raise Http404
+        self.check_object_permissions(request, config)
+        options = dict(query.validated_data)
+        window = options.pop("window", None)
+        if window:
+            days = int(window[:-1]) * (7 if window.endswith("w") else 1)
+            options["since"] = timezone.now() - timedelta(days=days)
+        return self._gm.success_response(
+            eval_human_agreement(config, organization_id=organization.pk, **options)
+        )
 
     def create(self, request, *args, **kwargs):
         try:

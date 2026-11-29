@@ -73,9 +73,10 @@ def test_each_dimension_partitions_pairs_and_exclusions_across_queues(
         span = _make_span(project, trace)
         row = _make_eval_row(span, trace, config, output_bool=verdict)
         EvalLogger.objects.filter(pk=row.pk).update(created_at=created)
-        return _make_queue_item(
-            queue, span, organization, status=status, project=project
-        )
+        queue_item = _make_queue_item(queue, span, organization, project=project)
+        if status != "completed":
+            type(queue_item).objects.filter(pk=queue_item.pk).update(status=status)
+        return queue_item
 
     def vote(qi, choice, **kwargs):
         return Score.objects.create(
