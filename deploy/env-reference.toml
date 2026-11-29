@@ -2106,7 +2106,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["CODE_EXECUTOR_NETWORK"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "Read by the code executor. `false` runs every code eval without network access, whatever the API asks: under nsjail each run gets its own empty network namespace, and the built-in fallback allows no TCP connection (Landlock). A fallback whose kernel has no Landlock network rules (before Linux 6.7) then refuses code evals rather than run them with network."
+    text = "Read by the code executor. `false` runs every code eval without network access, whatever the API asks: under nsjail each run gets its own empty network namespace, and the built-in fallback allows no TCP connection (Landlock). A fallback whose kernel has no Landlock network rules (before Linux 6.7) then refuses code evals rather than run them with network. Compose passes it to the `code-executor` service; Standalone passes it to its built-in sandbox. Helm: `codeExecutor.extraEnv.CODE_EXECUTOR_NETWORK`."
 
     [[part.section.row]]
     keys = ["MODEL_SERVING_URL"]
