@@ -2,12 +2,13 @@ import { matchRoutes, type RouteObject } from "react-router-dom";
 
 // Use the same branch ranking as useRoutes. Render only route definitions:
 // match.pathname, match.pathnameBase and param *values* contain local IDs.
-export function analyticsRoutePath(
+// Returns null when no route matches.
+export function analyticsRouteTemplate(
   routes: RouteObject[] | null | undefined,
   pathname: string,
-): string {
+): string | null {
   const matches = matchRoutes(routes ?? [], { pathname });
-  if (!matches) return "/:id";
+  if (!matches) return null;
 
   let segments: string[] = [];
   for (const { route, params } of matches) {
@@ -24,4 +25,11 @@ export function analyticsRoutePath(
     }
   }
   return `/${segments.join("/")}`;
+}
+
+export function analyticsRoutePath(
+  routes: RouteObject[] | null | undefined,
+  pathname: string,
+): string {
+  return analyticsRouteTemplate(routes, pathname) ?? "/:id";
 }

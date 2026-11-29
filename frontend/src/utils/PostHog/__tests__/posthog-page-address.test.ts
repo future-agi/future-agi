@@ -2,19 +2,31 @@
 // decodes every request it sends, so the page addresses the library adds by
 // itself ($current_url, $referrer, $initial_*, $session_entry_*, link hrefs,
 // and the person properties sent with feature flag requests) are checked.
-import { gunzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { setAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
+import {
+  ORIGIN,
+  REFERRER,
+  REFERRER_ORIGIN,
+  WIRE_ROUTES,
+  decodeRequests,
+  eventsIn,
+  expectNoMarkers,
+  isFlagsRequest,
+  loadRemoteConfig,
+  recordEventsBeforeHook,
+  wait,
+  type SentRequest,
+} from "./posthogWire";
 
-type SentRequest = { url: string; body: unknown };
-
-const page = vi.hoisted(() => {
+const transport = vi.hoisted(() => {
   vi.stubEnv("VITE_POSTHOG_KEY", "phc_synthetic_project_key");
   vi.stubEnv("VITE_POSTHOG_HOST", "https://posthog.example.test");
   vi.stubEnv("VITE_ENVIRONMENT", "production");
 
   const requests: SentRequest[] = [];
-  // Stands in for the browser's fetch: records each request and answers it
-  // with success.
+  // Stands in for the browser's fetch (the library keeps a reference to it
+  // when it loads): records each request and answers it with success.
   globalThis.fetch = (async (input: unknown, init?: { body?: unknown }) => {
     requests.push({ url: String(input), body: init?.body });
     return { status: 200, text: async () => "{}" };
@@ -42,138 +54,73 @@ const page = vi.hoisted(() => {
   }
   window.XMLHttpRequest =
     RecordingXMLHttpRequest as unknown as typeof XMLHttpRequest;
-
-  // Observe keeps the customer's filter and the selected graph evals in the
-  // query string; the screen also has a fragment.
-  const traceFilter = JSON.stringify([
-    {
-      column_id: "CUSTNAME7Q",
-      filter_config: { filter_op: "OPERANDX9", filter_value: "PREDZ4K" },
-    },
-  ]);
-  const graphEvals = JSON.stringify(["GRAPHEVALJ2"]);
-  const query =
-    `?primaryTraceFilter=${encodeURIComponent(traceFilter)}` +
-    `&selectedPrimaryGraphEvals=${encodeURIComponent(graphEvals)}`;
-  const path = "/dashboard/observe/synthetic-project-4e1b/llm-tracing";
-  const nextPath = "/dashboard/observe/synthetic-project-4e1b/sessions";
-  window.history.replaceState(null, "", `${path}${query}#frag-HASHMARK5`);
-
-  const referrer = "https://search.example.test/results?refState=REFQ3";
-  Object.defineProperty(document, "referrer", {
-    configurable: true,
-    get: () => referrer,
-  });
-  return { requests, path, nextPath, query };
+  return { requests };
 });
 
 import {
   identifyPostHogUser,
   initPostHog,
+  posthog,
   trackPostHogEvent,
 } from "../posthog";
 
-const ORIGIN = window.location.origin;
-const LINK_PATH = "/dashboard/observe/synthetic-project-4e1b/graphs";
-// Text that only the screen state, the referrer's query or the link's query
-// contain: none of it may reach PostHog.
-const FORBIDDEN = [
-  "CUSTNAME7Q",
-  "OPERANDX9",
-  "PREDZ4K",
-  "GRAPHEVALJ2",
-  "HASHMARK5",
-  "REFQ3",
-  "HREFQ8",
-  "primaryTraceFilter",
-  "selectedPrimaryGraphEvals",
-  "refState",
-  "linkState",
-  "frag-",
+// Observe keeps the customer's filter and the selected graph evals in the
+// query string; the screen also has a fragment.
+const traceFilter = JSON.stringify([
+  {
+    column_id: "CUSTNAME7Q",
+    filter_config: { filter_op: "OPERANDX9", filter_value: "PREDZ4K" },
+  },
+]);
+const QUERY =
+  `?primaryTraceFilter=${encodeURIComponent(traceFilter)}` +
+  `&selectedPrimaryGraphEvals=${encodeURIComponent('["GRAPHEVALJ2"]')}`;
+const PROJECT = "/dashboard/observe/synthetic-project-PROJM3";
+// A customer's own end-user ID (it can be an email) and trace ID, as the
+// user and trace screens put them in the path.
+const USER_PATH = `/dashboard/users/${encodeURIComponent(
+  "cust.USERMAILQ7+1@example.test",
+)}`;
+const TRACE_PATH = `${PROJECT}/trace/trace-TRACEIDM4-0001`;
+const LINK_PATH = `${PROJECT}/graphs`;
+
+const PAGE = {
+  tracing: `${ORIGIN}/dashboard/observe/:id/llm-tracing`,
+  sessions: `${ORIGIN}/dashboard/observe/:id/sessions`,
+  user: `${ORIGIN}/dashboard/users/:id`,
+  trace: `${ORIGIN}/dashboard/observe/:id/trace/:id`,
+};
+
+// Properties the library adds that the hook must pass through unchanged.
+const SDK_PROPERTIES = [
+  "$session_id",
+  "$window_id",
+  "$pageview_id",
+  "$lib",
+  "$lib_version",
+  "$device_id",
+  "distinct_id",
+  "token",
+  "$host",
+  "$referring_domain",
 ];
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const decodePercent = (text: string): string => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text.replace(/%[0-9a-f]{2}/gi, (sequence) => {
-      try {
-        return decodeURIComponent(sequence);
-      } catch {
-        return sequence;
-      }
-    });
-  }
-};
-
-const bodyText = (body: unknown): string => {
-  if (body === undefined || body === null) return "";
-  if (typeof body === "string") {
-    if (!body.startsWith("data=")) return body;
-    const base64 = decodeURIComponent(body.slice("data=".length));
-    return Buffer.from(base64, "base64").toString("utf8");
-  }
-  const bytes = Buffer.from(body as ArrayBuffer);
-  // gzip starts with 1f 8b.
-  return bytes[0] === 0x1f && bytes[1] === 0x8b
-    ? gunzipSync(bytes).toString("utf8")
-    : bytes.toString("utf8");
-};
-
-type Decoded = { url: string; text: string; json: unknown };
-
-const decodeRequests = (): Decoded[] =>
-  page.requests.map(({ url, body }) => {
-    const text = bodyText(body);
-    let json: unknown;
-    try {
-      json = text ? JSON.parse(text) : undefined;
-    } catch {
-      json = undefined;
-    }
-    return { url, text, json };
-  });
-
-type SentEvent = {
-  event: string;
-  properties: Record<string, unknown>;
-  $set_once?: Record<string, unknown>;
-};
-
-const eventsIn = (decoded: Decoded[]): SentEvent[] =>
-  decoded
-    .flatMap(({ json }) => [json].flat())
-    .filter(
-      (item): item is SentEvent =>
-        !!item &&
-        typeof item === "object" &&
-        typeof (item as SentEvent).event === "string",
-    );
-
 describe("PostHog page addresses on the wire", () => {
-  it("sends every page address as origin + path, with no screen state", async () => {
-    initPostHog();
-
-    // The library loads the project's config from the PostHog CDN as a
-    // script; it runs here as the real script would.
-    const configScript = Array.from(document.querySelectorAll("script")).find(
-      (script) => script.src.includes("/config.js"),
+  it("sends every page address as origin + route template, with no screen state", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `${PROJECT}/llm-tracing${QUERY}#frag-HASHMARK5`,
     );
-    expect(configScript).toBeDefined();
-    (window as unknown as Record<string, unknown>)._POSTHOG_REMOTE_CONFIG = {
-      phc_synthetic_project_key: {
-        config: {
-          supportedCompression: ["gzip-js", "base64"],
-          autocapture_opt_out: false,
-          hasFeatureFlags: true,
-          sessionRecording: false,
-          heatmaps: false,
-        },
-      },
-    };
-    configScript?.dispatchEvent(new Event("load"));
+    Object.defineProperty(document, "referrer", {
+      configurable: true,
+      get: () => REFERRER,
+    });
+    setAnalyticsRoutes(WIRE_ROUTES);
+
+    initPostHog();
+    const beforeHook = recordEventsBeforeHook(posthog);
+    loadRemoteConfig();
     await wait(50);
 
     identifyPostHogUser({
@@ -195,7 +142,11 @@ describe("PostHog page addresses on the wire", () => {
 
     trackPostHogEvent("synthetic_custom_event", { plan: "team" });
 
-    window.history.pushState(null, "", `${page.nextPath}${page.query}`);
+    window.history.pushState(null, "", `${PROJECT}/sessions${QUERY}`);
+    await wait(50);
+    window.history.pushState(null, "", `${USER_PATH}?tab=USERTABQ2`);
+    await wait(50);
+    window.history.pushState(null, "", `${TRACE_PATH}${QUERY}`);
     await wait(50);
 
     window.dispatchEvent(
@@ -203,10 +154,9 @@ describe("PostHog page addresses on the wire", () => {
     );
     await wait(50);
 
-    const decoded = decodeRequests();
+    const decoded = decodeRequests(transport.requests);
     const events = eventsIn(decoded);
-    const names = events.map(({ event }) => event);
-    expect(names).toEqual(
+    expect(events.map(({ event }) => event)).toEqual(
       expect.arrayContaining([
         "$pageview",
         "$identify",
@@ -215,61 +165,80 @@ describe("PostHog page addresses on the wire", () => {
         "$pageleave",
       ]),
     );
-    const flagRequests = decoded.filter(({ url }) => url.includes("/flags"));
+    const flagRequests = decoded.filter(isFlagsRequest);
     expect(flagRequests.length).toBeGreaterThan(0);
 
-    // Nothing from the query strings or fragments reaches PostHog: not in
-    // any request address, any request body, any script the library loads.
-    const scriptUrls = Array.from(document.querySelectorAll("script")).map(
-      (script) => script.src,
-    );
-    const sent = [
-      ...decoded.map(({ url, text }) => `${url}\n${text}`),
-      ...scriptUrls,
-    ];
-    sent.forEach((text) => {
-      const twiceDecoded = decodePercent(decodePercent(text));
-      FORBIDDEN.forEach((marker) => {
-        expect(twiceDecoded, `request contains ${marker}`).not.toContain(
-          marker,
-        );
-      });
-    });
+    // Nothing from the query strings, fragments or path values reaches
+    // PostHog: not in any request address, request body, or loaded script.
+    expectNoMarkers(decoded);
 
-    const pageAddress = `${ORIGIN}${page.path}`;
-    const nextAddress = `${ORIGIN}${page.nextPath}`;
     const byName = (name: string) =>
       events.filter(({ event }) => event === name);
-
-    expect(byName("$pageview")[0].properties.$current_url).toBe(pageAddress);
-    expect(byName("$pageview").at(-1)?.properties.$current_url).toBe(
-      nextAddress,
-    );
+    const pageviews = byName("$pageview").map(({ properties }) => properties);
+    expect(pageviews.map((p) => p.$current_url)).toEqual([
+      PAGE.tracing,
+      PAGE.sessions,
+      PAGE.user,
+      PAGE.trace,
+    ]);
+    expect(pageviews[2]).toMatchObject({ $pathname: "/dashboard/users/:id" });
+    expect(pageviews[3]).toMatchObject({
+      $pathname: "/dashboard/observe/:id/trace/:id",
+      $prev_pageview_pathname: "/dashboard/users/:id",
+    });
     expect(byName("synthetic_custom_event")[0].properties).toMatchObject({
-      $current_url: pageAddress,
-      $pathname: page.path,
-      $referrer: "https://search.example.test/results",
+      $current_url: PAGE.tracing,
+      $pathname: "/dashboard/observe/:id/llm-tracing",
+      $referrer: REFERRER_ORIGIN,
       plan: "team",
     });
-    expect(byName("$pageleave")[0].properties.$current_url).toBe(nextAddress);
+    expect(byName("$pageleave")[0].properties.$current_url).toBe(PAGE.trace);
     events.forEach(({ properties }) => {
-      expect([pageAddress, nextAddress]).toContain(properties.$current_url);
+      expect(Object.values(PAGE)).toContain(properties.$current_url);
     });
 
     const click = byName("$autocapture")[0].properties;
-    expect(click.$elements_chain).toContain(`attr__href="${LINK_PATH}"`);
+    expect(click.$elements_chain).toContain(
+      'attr__href="/dashboard/observe/:id/graphs"',
+    );
 
     expect(byName("$identify")[0].$set_once).toMatchObject({
-      $initial_current_url: pageAddress,
-      $initial_referrer: "https://search.example.test/results",
+      $initial_current_url: PAGE.tracing,
+      $initial_pathname: "/dashboard/observe/:id/llm-tracing",
+      $initial_referrer: REFERRER_ORIGIN,
     });
 
     const flagPerson = (
       flagRequests.at(-1)?.json as { person_properties?: unknown }
     )?.person_properties;
     expect(flagPerson).toMatchObject({
-      $initial_current_url: pageAddress,
-      $initial_referrer: "https://search.example.test/results",
+      $initial_current_url: PAGE.tracing,
+      $initial_pathname: "/dashboard/observe/:id/llm-tracing",
+      $initial_referrer: REFERRER_ORIGIN,
+    });
+
+    // The hook keeps every property the library added: the same keys, and
+    // the session, window, page view and library values unchanged.
+    expect(events.every(({ uuid }) => typeof uuid === "string")).toBe(true);
+    events.forEach((sent) => {
+      const built = beforeHook.find(({ uuid }) => uuid === sent.uuid);
+      expect(built, `${sent.event} seen before the hook`).toBeDefined();
+      expect(Object.keys(sent.properties).sort()).toEqual(
+        Object.keys(built?.properties ?? {}).sort(),
+      );
+      SDK_PROPERTIES.forEach((key) => {
+        expect(sent.properties[key], `${sent.event} ${key}`).toEqual(
+          built?.properties[key],
+        );
+      });
+    });
+    pageviews.forEach((properties) => {
+      expect(properties).toMatchObject({
+        $lib: "web",
+        $session_id: expect.any(String),
+        $window_id: expect.any(String),
+        $pageview_id: expect.any(String),
+      });
     });
   });
 });

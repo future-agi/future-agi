@@ -1,50 +1,140 @@
 import type { CaptureResult, PostHog, Properties } from "posthog-js";
+import type { RouteObject } from "react-router-dom";
 import { pageViewPath } from "src/utils/analytics-url";
+import { getAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
+import { analyticsRouteTemplate } from "src/utils/analyticsRouteSegments";
 
-// PostHog receives page addresses as origin + path only: the query string
-// and the fragment are dropped, because screens keep their state there
-// (filters, graph selections, search text). Paths that carry a one-time code
-// are reported by their route pattern, as analyticsUrl does for Mixpanel.
+// PostHog receives page addresses as origin + route template: the query
+// string and the fragment are dropped, because screens keep their state there
+// (filters, graph selections, search text), and path values (IDs, a user ID
+// that can be an email, a trace ID) are replaced by the route's placeholders,
+// as the GA4 page views do. Paths that carry a one-time code are reported by
+// their analyticsUrl pattern ("/shared/:token"), as Mixpanel does.
+//
+// A path is reported only when it matches the route tree the router has
+// registered (analyticsRouteRegistry). Until then, and for addresses on
+// another origin, only the origin is sent.
 
 const PARSE_BASE = "https://page-address.invalid";
 
-/**
- * Returns a page address as origin + path:
- * "https://app.example/a/b?x=1#y" -> "https://app.example/a/b",
- * "/a/b?x=1" -> "/a/b", "/shared/<code>" -> "/shared/:token".
- * Text that is not an http(s) URL or a path (such as "$direct") is returned
- * unchanged.
- */
-export const projectPageAddress = (address: string): string => {
-  if (address.startsWith("/")) {
-    let url: URL;
-    try {
-      url = new URL(address, PARSE_BASE);
-    } catch {
-      return address;
-    }
-    const path = pageViewPath(url.pathname);
-    return address.startsWith("//") ? `//${url.host}${path}` : path;
-  }
-  let url: URL;
+const currentOrigin = (): string | undefined => {
   try {
-    url = new URL(address);
+    return window.location.origin;
   } catch {
-    return address;
+    return undefined;
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return address;
-  return `${url.origin}${pageViewPath(url.pathname)}`;
 };
 
-// A link target. Paths and http(s) URLs are projected as page addresses;
-// any other reference ("?tab=2", "#top", "child?x", "mailto:a@b?subject=")
-// keeps only the part before its query or fragment.
-const projectLinkAddress = (href: string): string => {
-  if (href.startsWith("/") || /^https?:/i.test(href)) {
-    return projectPageAddress(href);
+const routeTemplate = (
+  routes: RouteObject[] | undefined,
+  pathname: string,
+): string => {
+  if (!routes) return "";
+  try {
+    return analyticsRouteTemplate(routes, pathname) ?? "";
+  } catch {
+    return "";
   }
-  const end = href.search(/[?#]/);
-  return end === -1 ? href : href.slice(0, end);
+};
+
+// Matching a path against the app's full route tree costs about a
+// millisecond, and one event repeats the same few paths, so results are kept
+// per registered tree.
+const CACHE_SIZE = 500;
+const NO_ROUTES: RouteObject[] = [];
+const projectedPaths = new WeakMap<RouteObject[], Map<string, string>>();
+
+const cacheFor = (routes: RouteObject[]): Map<string, string> => {
+  let cache = projectedPaths.get(routes);
+  if (!cache) {
+    cache = new Map();
+    projectedPaths.set(routes, cache);
+  }
+  return cache;
+};
+
+/**
+ * Returns the path PostHog may receive for a path on this app's origin: its
+ * one-time-code pattern or its route template ("/dashboard/users/:id"), or
+ * "" when no registered route matches it.
+ */
+export const projectPathname = (pathname: string): string => {
+  const routes = getAnalyticsRoutes();
+  const cache = cacheFor(routes ?? NO_ROUTES);
+  const cached = cache.get(pathname);
+  if (cached !== undefined) return cached;
+  const pattern = pageViewPath(pathname);
+  const projected =
+    pattern !== pathname ? pattern : routeTemplate(routes, pathname);
+  if (cache.size >= CACHE_SIZE) cache.clear();
+  cache.set(pathname, projected);
+  return projected;
+};
+
+const parseHttpUrl = (address: string): URL | undefined => {
+  let url: URL;
+  try {
+    url = address.startsWith("//")
+      ? new URL(`${window.location.protocol}${address}`)
+      : new URL(address);
+  } catch {
+    return undefined;
+  }
+  return url.protocol === "http:" || url.protocol === "https:"
+    ? url
+    : undefined;
+};
+
+const pathOf = (path: string): string => {
+  try {
+    return new URL(path, PARSE_BASE).pathname;
+  } catch {
+    return "";
+  }
+};
+
+// The reported path of an http(s) address: a template on this origin, ""
+// on any other origin.
+const reportedPath = (url: URL): string =>
+  url.origin === currentOrigin() ? projectPathname(url.pathname) : "";
+
+/**
+ * Returns a page address as PostHog may receive it:
+ * "<this origin>/dashboard/users/a%40b.c?x=1#y" -> "<this origin>/dashboard/users/:id",
+ * "/dashboard/users/a%40b.c?x=1" -> "/dashboard/users/:id",
+ * "https://other.example/a?b" -> "https://other.example".
+ * Without a matching registered route the path is dropped ("<this origin>",
+ * or "" for a path). Text that is not an http(s) URL or a path (such as
+ * "$direct") is returned unchanged.
+ */
+export const projectPageAddress = (address: string): string => {
+  if (address.startsWith("/") && !address.startsWith("//")) {
+    return projectPathname(pathOf(address));
+  }
+  const url = parseHttpUrl(address);
+  if (!url) return address;
+  const path = reportedPath(url);
+  return address.startsWith("//")
+    ? `//${url.host}${path}`
+    : `${url.origin}${path}`;
+};
+
+const LINK_SCHEME = /^([a-z][a-z\d+.-]*):/i;
+
+// A link target. Paths and http(s) URLs are projected as page addresses;
+// other schemes ("mailto:a@b?subject=") keep only the scheme; a relative
+// reference ("?tab=2", "#top", "child") is reported as the path it points to.
+const projectLinkAddress = (href: string): string => {
+  const scheme = LINK_SCHEME.exec(href)?.[1];
+  if (scheme && !/^https?$/i.test(scheme)) return `${scheme}:`;
+  if (scheme || href.startsWith("/")) return projectPageAddress(href);
+  if (!href) return href;
+  try {
+    const url = new URL(href, window.location.href);
+    return url.origin === currentOrigin() ? projectPathname(url.pathname) : "";
+  } catch {
+    return "";
+  }
 };
 
 // Properties holding a page address: $current_url, $referrer, $pathname,
@@ -87,17 +177,55 @@ const projectHeatmapData = (
   return projected;
 };
 
-// rrweb record types (from @rrweb/types): 4 = Meta, 5 = Custom.
+// rrweb record types (from @rrweb/types): 4 = Meta, 5 = Custom, 6 = Plugin.
 const RRWEB_META = 4;
 const RRWEB_CUSTOM = 5;
+const RRWEB_PLUGIN = 6;
 const RECORDING_ADDRESS_TAGS = new Set(["$pageview", "$url_changed"]);
+const NETWORK_PLUGIN = "rrweb/network@1";
 
-// Session replay batches: the page address in Meta records and in the
-// $pageview / $url_changed custom records the SDK adds. Other records (page
-// snapshots, mutations, network timings) are left as recorded.
+type RecordingEvent = Record<string, unknown> & {
+  data: Record<string, unknown>;
+};
+
+// The network timings the recorder adds when performance capture is on. The
+// document's own navigation timing is named after the page address.
+const isNetworkRecord = (record: RecordingEvent): boolean =>
+  record.type === RRWEB_PLUGIN &&
+  record.data.plugin === NETWORK_PLUGIN &&
+  isPlainObject(record.data.payload) &&
+  Array.isArray(record.data.payload.requests);
+
+const projectNetworkRequest = (request: unknown): unknown =>
+  isPlainObject(request) &&
+  typeof request.name === "string" &&
+  (request.entryType === "navigation" || request.initiatorType === "navigation")
+    ? { ...request, name: projectPageAddress(request.name) }
+    : request;
+
+const projectNetworkRecord = (record: RecordingEvent): RecordingEvent => {
+  const payload = record.data.payload as Record<string, unknown>;
+  return {
+    ...record,
+    data: {
+      ...record.data,
+      payload: {
+        ...payload,
+        requests: (payload.requests as unknown[]).map(projectNetworkRequest),
+      },
+    },
+  };
+};
+
+// Session replay batches: the page address in Meta records, in the
+// $pageview / $url_changed custom records the SDK adds, and in the navigation
+// timing of the network plugin. Other records (page snapshots, mutations,
+// resource and API timings) are left as recorded.
 const projectRecordingEvent = (record: unknown): unknown => {
   if (!isPlainObject(record) || !isPlainObject(record.data)) return record;
-  const { data } = record;
+  const recording = record as RecordingEvent;
+  const { data } = recording;
+  if (isNetworkRecord(recording)) return projectNetworkRecord(recording);
   if (record.type === RRWEB_META && typeof data.href === "string") {
     return {
       ...record,
@@ -165,8 +293,8 @@ function projectProperties<T extends Record<string, unknown>>(
 /**
  * PostHog before_send hook: every page address in the event (properties,
  * $set, $set_once, autocapture element data, heatmap and replay page
- * addresses) is sent as origin + path. Event names and other values are
- * unchanged.
+ * addresses) is sent as origin + route template. Event names and other
+ * values are unchanged.
  */
 export const projectEventPageAddresses = (
   event: CaptureResult | null,
@@ -207,13 +335,9 @@ const initialAddresses = (ph: FlagPersonProperties): Properties => {
     }
     if (typeof info.u === "string") {
       addresses.$initial_current_url = projectPageAddress(info.u);
-      try {
-        addresses.$initial_pathname = projectPageAddress(
-          new URL(info.u).pathname,
-        );
-      } catch {
-        // Not a URL: the SDK sends no $initial_pathname for it either.
-      }
+      const url = parseHttpUrl(info.u);
+      // Not a URL: the SDK sends no $initial_pathname for it either.
+      if (url) addresses.$initial_pathname = reportedPath(url);
     }
   }
   return addresses;
@@ -221,8 +345,8 @@ const initialAddresses = (ph: FlagPersonProperties): Properties => {
 
 /**
  * Makes the feature flag requests send the stored first page address and
- * referrer as origin + path too. Updates the SDK's flag person properties
- * only when they differ, and never reloads flags itself.
+ * referrer as origin + route template too. Updates the SDK's flag person
+ * properties only when they differ, and never reloads flags itself.
  */
 export const projectFlagPersonAddresses = (ph: FlagPersonProperties): void => {
   const addresses = initialAddresses(ph);

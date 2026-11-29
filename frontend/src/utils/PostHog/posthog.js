@@ -15,6 +15,14 @@ const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
 
 let initialized = false;
 
+const projectFlagAddresses = (ph) => {
+  try {
+    projectFlagPersonAddresses(ph);
+  } catch (error) {
+    logger.debug("PostHog: could not update flag person addresses", error);
+  }
+};
+
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
     if (!POSTHOG_KEY) {
@@ -59,22 +67,20 @@ export const initPostHog = () => {
         if (CURRENT_ENVIRONMENT !== "production") {
           ph.debug();
         }
+        // The first feature flag request can go out before any event (a tab
+        // opened in the background, a Do Not Track opt-out), so the stored
+        // first page address is projected here too.
+        projectFlagAddresses(ph);
       },
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
-      // Page addresses are sent as origin + path: screens keep filters and
-      // selections in the query string. The stored first page address is
-      // also sent with feature flag requests, so it is projected here too.
+      // Page addresses are sent as origin + route template: screens keep
+      // filters and selections in the query string, and IDs in the path. The
+      // stored first page address is also sent with feature flag requests,
+      // so it is projected here too.
       before_send: (event) => {
-        try {
-          projectFlagPersonAddresses(posthog);
-        } catch (error) {
-          logger.debug(
-            "PostHog: could not update flag person addresses",
-            error,
-          );
-        }
+        projectFlagAddresses(posthog);
         return projectEventPageAddresses(event);
       },
     });
