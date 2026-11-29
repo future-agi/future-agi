@@ -51,5 +51,12 @@ def test_inventory_cursor_reaches_oldest_job_after_a_new_insert(
     assert [str(row["id"]) for row in first["results"] + second["results"]] == sorted(
         map(str, ids), reverse=True
     )
-    request.query_params["cursor"] = "invalid"
-    assert provider.list(request).status_code == 400
+    for params, code in [
+        ({"cursor": "invalid"}, "invalid_cursor"),
+        ({"page_size": "101"}, "invalid_page_size"),
+    ]:
+        request.query_params = params
+        response = provider.list(request)
+        assert response.status_code == 400
+        assert response.data["status"] is False
+        assert response.data["code"] == code

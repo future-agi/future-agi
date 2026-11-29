@@ -1962,7 +1962,14 @@ class HostedHarnessProvider:
                 if not 1 <= size <= 100:
                     raise ValueError
             except (TypeError, ValueError):
-                return Response({"detail": "page_size must be 1 to 100"}, status=400)
+                return Response(
+                    build_error_envelope(
+                        "page_size must be 1 to 100",
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        code="invalid_page_size",
+                    ),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             salt = f"hosted-job-inventory:{getattr(organization, 'pk', None)}:{getattr(workspace, 'pk', None)}"
             if "cursor" in request.query_params:
                 try:
@@ -1970,7 +1977,14 @@ class HostedHarnessProvider:
                         request.query_params["cursor"], salt=salt
                     )
                 except signing.BadSignature:
-                    return Response({"detail": "Invalid job cursor"}, status=400)
+                    return Response(
+                        build_error_envelope(
+                            "Invalid job cursor",
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            code="invalid_cursor",
+                        ),
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
                 jobs = jobs.filter(
                     Q(created_at__lt=created) | Q(created_at=created, pk__lt=pk)
                 )
