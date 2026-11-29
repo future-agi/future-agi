@@ -40,6 +40,11 @@ READY_HANDLING: dict[str, str] = {
         "identity chars read the envelope il; extra_rest drops the four "
         "sentinels on items_v1 rows; content is hydrated in Python"
     ),
+    "model_hub/services/skills_hub/v12/trace_source.py": (
+        "skill capture reads one span's input, output and attributes_extra "
+        "without hydration (gap: on an items_v1 span these are previews and "
+        "sentinels; it must hydrate or refuse before the read state is READY)"
+    ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
         "still lists stored keys (gap: sentinels shown, promoted key absent)"
@@ -50,6 +55,10 @@ READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/filter_value_reads.py": (
         "projects attributes_extra for the normalized voice value expressions; "
         "not reviewed beyond that (gap)"
+    ),
+    "tracer/services/clickhouse/query_builders/filters.py": (
+        "base class of the v2 builder of the same name; its own SQL reads only "
+        "the fixed fi.skills.version_ids key, never a promoted key"
     ),
     "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
         "JSON array/map filters on a promoted key or sentinel refuse (503); "
@@ -80,6 +89,10 @@ READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/v2/query_builders/trace_list.py": (
         "custom attribute columns refuse a promoted key or sentinel (503); "
         "content rows are hydrated in Python"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/trace_skills.py": (
+        "reads the fixed fi.skills.version_ids key and parses attributes_extra "
+        "only for fi.context.linked_skill_version_ids, never a promoted key"
     ),
     "tracer/services/clickhouse/v2/query_builders/voice_call_list.py": (
         "the four sentinels are dropped on items_v1 rows"
