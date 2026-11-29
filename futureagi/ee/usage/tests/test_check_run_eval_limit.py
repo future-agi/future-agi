@@ -1,6 +1,7 @@
 """A fix's check runs neither meet an organization's eval limits nor count towards them."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 import pytest
 from django.utils import timezone
@@ -76,11 +77,13 @@ def test_unset_minute_limit_still_checks_hourly_window(organization, call_type):
     )
 
     assert limited is True
+    assert isinstance(config.pop("reset_at"), str)
     assert config == {
         "api_call_type": call_type.name,
         "time": "hourly",
         "title": " ".join(call_type.name.split("_")),
         "duration": "hour",
+        "window": "hour",
         "limit": 1,
     }
 
@@ -147,7 +150,6 @@ def test_a_check_run_eval_does_not_use_the_limit_up(organization, call_type):
     assert _limited(organization, call_type, "simulate") is False
 
 
-
 def test_reset_metadata_uses_latest_blocking_window(organization, call_type):
     RateLimit.objects.filter(api_call_type=call_type).update(
         minute_limit=1, hour_limit=2, day_limit=100, month_limit=100
@@ -181,7 +183,9 @@ def test_reset_metadata_uses_latest_blocking_window(organization, call_type):
     assert limited is True
     assert config["window"] == "hour"
     assert config["limit"] == 2
-    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(timezone.utc)
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(
+        dt_timezone.utc
+    )
     assert reset_at > now + timedelta(minutes=55)
     assert reset_at < now + timedelta(hours=1, seconds=1)
 
@@ -250,7 +254,9 @@ def test_reset_metadata_accounts_for_calls_above_limit(organization, call_type):
     )
 
     assert limited is True
-    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(timezone.utc)
+    reset_at = datetime.fromisoformat(config["reset_at"]).astimezone(
+        dt_timezone.utc
+    )
     # The newest of the three calls must age out before a fourth call fits.
     assert reset_at > now + timedelta(seconds=29)
     assert reset_at < now + timedelta(seconds=32)

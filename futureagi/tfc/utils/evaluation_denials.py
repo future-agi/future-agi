@@ -39,6 +39,11 @@ class EvaluationDenied(Exception):
         return response
 
 
+# Retry-After is only sent for a short verified wait on a short window.
+_RETRY_AFTER_WINDOWS = frozenset({"minute", "hour"})
+_MAX_RETRY_AFTER_SECONDS = 60
+
+
 class EvaluationRateLimited(EvaluationDenied):
     """A rolling-window rate limit refusal with optional reset metadata."""
 
@@ -60,13 +65,16 @@ class EvaluationRateLimited(EvaluationDenied):
                 response.data[key] = self.details[key]
 
         reset_at = _parse_reset_at(self.details.get("reset_at"))
-        if reset_at is not None and not self.completed_results:
-            wait_seconds = math.ceil(
-                (reset_at - django_timezone.now()).total_seconds()
-            )
-            # Only advertise a short, database-derived wait. Longer windows
-            # keep the 429 but do not invite clients to retry at a stale time.
-            if 0 <= wait_seconds <= 60:
+        if (
+            reset_at is not None
+            and not self.completed_results
+            and self.details.get("window") in _RETRY_AFTER_WINDOWS
+        ):
+            wait_seconds = math.ceil((reset_at - django_timezone.now()).total_seconds())
+            # Only advertise a short, database-derived wait. Day and month
+            # limits and longer waits keep the 429 but do not invite clients to
+            # retry at a time that is likely to be refused again.
+            if 0 <= wait_seconds <= _MAX_RETRY_AFTER_SECONDS:
                 response["Retry-After"] = str(wait_seconds)
         return response
 
@@ -92,7 +100,9 @@ def raise_if_rate_limited(api_call_log):
                 raw_config = json.loads(raw_config)
             except (TypeError, ValueError):
                 raw_config = {}
-        raise EvaluationRateLimited(details=raw_config if isinstance(raw_config, dict) else {})
+        raise EvaluationRateLimited(
+            details=raw_config if isinstance(raw_config, dict) else {}
+        )
 
 
 def raise_if_evaluation_denied(result):

@@ -209,6 +209,81 @@ def test_rate_limit_does_not_send_retry_after_for_long_wait_or_partial_batch():
     assert "Retry-After" not in partial.response(GeneralMethods())
 
 
+def test_rate_limit_does_not_send_retry_after_for_day_or_month_window():
+    from tfc.utils.general_methods import GeneralMethods
+
+    for window in ("day", "month"):
+        denial = EvaluationRateLimited(
+            details={
+                "window": window,
+                "limit": 100,
+                "reset_at": (timezone.now() + timedelta(seconds=30)).isoformat(),
+            }
+        )
+        response = denial.response(GeneralMethods())
+
+        assert response.status_code == 429
+        assert response.data["window"] == window
+        assert "reset_at" in response.data
+        assert "Retry-After" not in response
+
+
+def test_legacy_denial_row_without_timing_keeps_bare_429():
+    from tfc.utils.evaluation_denials import raise_if_rate_limited
+    from tfc.utils.general_methods import GeneralMethods
+
+    row = SimpleNamespace(
+        status="rate_limited",
+        config=json.dumps(
+            {"time": "minutely", "duration": "minute", "kb_id": "kb-private"}
+        ),
+    )
+
+    with pytest.raises(EvaluationRateLimited) as raised:
+        raise_if_rate_limited(row)
+    response = raised.value.response(GeneralMethods())
+
+    assert response.status_code == 429
+    assert response.data["code"] == "rate_limited"
+    assert "reset_at" not in response.data
+    assert "window" not in response.data
+    assert "kb-private" not in json.dumps(response.data, default=str)
+    assert "Retry-After" not in response
+
+
+def test_denial_row_exposes_only_reset_fields():
+    from tfc.utils.evaluation_denials import raise_if_rate_limited
+    from tfc.utils.general_methods import GeneralMethods
+
+    reset_at = (timezone.now() + timedelta(seconds=20)).isoformat()
+    row = SimpleNamespace(
+        status="rate_limited",
+        config=json.dumps(
+            {
+                "api_call_type": "dataset_evaluation",
+                "title": "dataset evaluation",
+                "time": "minutely",
+                "duration": "minute",
+                "window": "minute",
+                "limit": 5,
+                "reset_at": reset_at,
+                "kb_id": "kb-private",
+            }
+        ),
+    )
+
+    with pytest.raises(EvaluationRateLimited) as raised:
+        raise_if_rate_limited(row)
+    response = raised.value.response(GeneralMethods())
+
+    assert response.data["window"] == "minute"
+    assert response.data["limit"] == 5
+    assert response.data["reset_at"] == reset_at
+    assert "kb-private" not in json.dumps(response.data, default=str)
+    assert "api_call_type" not in response.data
+    assert 0 <= int(response["Retry-After"]) <= 20
+
+
 def test_batch_denial_exposes_completed_prefix():
     from sdk.utils.evaluations import _run_batched_standalone_eval
 

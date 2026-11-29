@@ -1132,9 +1132,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             else api_call_type
         )
         api_call_type_instance = APICallType.objects.get(name=limited_type)
-        is_custom_tier = (
-            subscription_tier.name == SubscriptionTierChoices.CUSTOM.value
-        )
+        is_custom_tier = subscription_tier.name == SubscriptionTierChoices.CUSTOM.value
         rate_limit_query = Q(
             api_call_type=api_call_type_instance,
             subscription_tier=subscription_tier,
@@ -1227,12 +1225,8 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
 
         # The latest window is the one that determines when all blocking
         # windows admit a call.  Keep the legacy keys for existing consumers.
-        chosen = max(
-            blocked,
-            key=lambda item: item["reset_at"]
-            if item["reset_at"] is not None
-            else datetime.max.replace(tzinfo=dt_timezone.utc),
-        )
+        unknown_reset = datetime.max.replace(tzinfo=dt_timezone.utc)
+        chosen = max(blocked, key=lambda item: item["reset_at"] or unknown_reset)
         config = {
             "api_call_type": limited_type,
             "time": chosen["legacy_time"],
@@ -1244,7 +1238,8 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         if chosen["reset_at"] is not None and all(
             item["reset_at"] is not None for item in blocked
         ):
-            config["reset_at"] = chosen["reset_at"].astimezone(dt_timezone.utc).isoformat()
+            reset_time = chosen["reset_at"].astimezone(dt_timezone.utc)
+            config["reset_at"] = reset_time.isoformat()
         return True, config
     except Exception as e:
         logger.exception(f"Error checking if api call is rate limited: {str(e)}")

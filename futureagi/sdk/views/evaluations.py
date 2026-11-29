@@ -210,7 +210,8 @@ class StandaloneEvalView(APIView):
             429: openapi.Response(
                 "Evaluation rate limit. The response includes the blocking window, "
                 "limit and reset_at when known. Retry-After is sent only for a "
-                "verified wait of at most 60 seconds without completed batch items. "
+                "verified wait of at most 60 seconds on a minute or hour limit, "
+                "without completed batch items. "
                 "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
@@ -389,7 +390,8 @@ class StandaloneEvalView_v2(APIView):
             429: openapi.Response(
                 "Evaluation rate limit. The response includes the blocking window, "
                 "limit and reset_at when known. Retry-After is sent only for a "
-                "verified wait of at most 60 seconds without completed batch items. "
+                "verified wait of at most 60 seconds on a minute or hour limit, "
+                "without completed batch items. "
                 "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
