@@ -534,12 +534,16 @@ export function withScoringStatus(evalMetrics, evaluations) {
   return merged;
 }
 
-function callEvalResult(evalId, data) {
+function callEvalResult(evalId, data, canonical) {
   if (!data || typeof data !== "object") return null;
   const norm = normalizeEvalResult(data.value, data.type);
   // An empty row is shown only when it carries a scoring status that explains
   // it; a bare `{}` (or an errored row with no value) has no cell to show.
-  if (norm.kind === "empty" && !UNSCORED_EVAL_STATUSES.has(data.status))
+  if (
+    !canonical &&
+    norm.kind === "empty" &&
+    !UNSCORED_EVAL_STATUSES.has(data.status)
+  )
     return null;
   const inertStatus =
     data.status === "pending" ||
@@ -564,11 +568,13 @@ function callEvalResult(evalId, data) {
     id: evalId,
     eval_config_id: data.id || evalId,
     name: data.name || evalId,
-    score,
-    passed,
-    reason: data.reason || "",
+    // Only infer a legacy verdict when the server omitted the field. A null
+    // score or verdict is a result in its own right, not a fallback signal.
+    score: canonical && "score" in canonical ? canonical.score : score,
+    passed: canonical && "passed" in canonical ? canonical.passed : passed,
+    reason: canonical?.reason ?? data.reason ?? "",
     output_type: data.type,
-    status: data.status,
+    status: canonical && "status" in canonical ? canonical.status : data.status,
     error: data.error === true,
     skipped: data.skipped === true || data.status === "skipped",
     template_type: data.template_type,
@@ -642,9 +648,24 @@ export function mapCallDetail(raw) {
     raw.evaluations,
   );
   // A sub-goal check is the scenario's, not an eval: the evals tab skips it.
-  const evalResults = Object.entries(evalMetrics)
-    .filter(([, data]) => data?.kind !== "sub_goal")
-    .map(([id, data]) => callEvalResult(id, data))
+  const canonical = new Map(
+    (Array.isArray(raw.evaluations) ? raw.evaluations : [])
+      .filter((entry) => entry?.id)
+      .map((entry) => [entry.id, entry]),
+  );
+  const evalResults = [
+    ...new Set([...Object.keys(evalMetrics), ...canonical.keys()]),
+  ]
+    .filter(
+      (id) => (evalMetrics[id]?.kind ?? canonical.get(id)?.kind) !== "sub_goal",
+    )
+    .map((id) =>
+      callEvalResult(
+        id,
+        evalMetrics[id] ?? canonical.get(id),
+        canonical.get(id),
+      ),
+    )
     .filter(Boolean);
 
   return {

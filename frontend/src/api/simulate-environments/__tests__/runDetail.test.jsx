@@ -1329,6 +1329,38 @@ describe("call detail evals carry their scoring status", () => {
       evaluations,
     });
 
+  it("joins drawer verdicts to canonical evaluation IDs, preserving false and null", () => {
+    const stored = {
+      name: "Policy",
+      value: 0.6,
+      type: "score",
+      status: "completed",
+    };
+    const d = detail({ a: stored, b: stored }, [
+      { id: "b", score: null, passed: null, status: null },
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      {
+        id: "c",
+        name: "Canonical only",
+        score: 0,
+        passed: false,
+        status: "succeeded",
+      },
+    ]);
+    expect(
+      d.evalResults.map(({ id, score, passed, status }) => ({
+        id,
+        score,
+        passed,
+        status,
+      })),
+    ).toEqual([
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      { id: "b", score: null, passed: null, status: null },
+      { id: "c", score: 0, passed: false, status: "succeeded" },
+    ]);
+  });
+
   it("lists a timed-out eval the stored metrics hold as an empty row", () => {
     const d = detail({ "cfg-a": {} }, [
       {
