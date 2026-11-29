@@ -144,7 +144,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         org = getattr(request, "organization", None) or request.user.organization
         template = version.original_template
-        if template.organization != org or template.workspace != request.workspace:
+        if (
+            template is None
+            or template.organization != org
+            or template.workspace != request.workspace
+        ):
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
             )
