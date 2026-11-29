@@ -71,9 +71,8 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     URLSearchParams,
   });
   const contracts = {
-    assertContractedRequestConfig: mock.fn((value) => value),
-    assertContractedResponse: mock.fn((value) => value),
-    findOpenApiEndpoint: () => null,
+    checkRequestContract: mock.fn((value) => value),
+    checkResponseContract: mock.fn((value) => value),
   };
   const imports = {
     axios: { default: axios },
@@ -81,7 +80,8 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     "src/auth/context/jwt/utils": auth,
     "src/config-global": { HOST_API: "http://offline.invalid" },
     "src/api/contracts/api-surface": { apiPath: (path) => path },
-    "src/api/contracts/openapi-contract": contracts,
+    "src/api/contracts/openapi-contract-lazy": contracts,
+    "src/api/contracts/read-query-routes": { findReadQueryPostTemplate: () => null },
     "./Mixpanel": { resetUser },
     "./logger": { default: { debug() {}, warn() {} } },
   };
@@ -141,7 +141,7 @@ for (const url of ["/accounts/user-info/", "/tracer/users/", "/tracer/dashboard/
     const f = await fixture([{ status: 503, data: unavailable }]);
     await rejected(f.send(url), unavailable, 503, "ERR_BAD_RESPONSE");
     assertUntouched(f);
-    assert.equal(f.contracts.assertContractedResponse.mock.callCount(), 1);
+    assert.equal(f.contracts.checkResponseContract.mock.callCount(), 1);
   });
 }
 
