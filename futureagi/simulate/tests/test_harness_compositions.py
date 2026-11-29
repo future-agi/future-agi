@@ -479,8 +479,16 @@ class TestRuns:
                 "no_score",
                 None,
             ),
+            (
+                {
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "target_agent_stalled"},
+                },
+                "failed",
+                0.0,
+            ),
         ],
-        ids=["not-applicable"],
+        ids=["not-applicable", "agent-stall"],
     )
     def test_report_matches_graded_call(
         self, auth_client, composition, body, expected, rate
