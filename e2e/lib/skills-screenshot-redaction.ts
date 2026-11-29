@@ -37,7 +37,7 @@ type TrackedContext = {
 type CaptureState = { contexts: Set<TrackedContext> };
 let activeCapture: CaptureState | undefined;
 
-function shouldCapture(info: { expectedStatus: string; status: string }) {
+function shouldCapture(info: { expectedStatus: string; status?: string }) {
   return info.expectedStatus === 'passed' && (info.status === 'failed' || info.status === 'timedOut');
 }
 
