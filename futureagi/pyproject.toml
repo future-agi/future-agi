@@ -439,4 +439,6 @@ constraint-dependencies = [
     "mako>=1.4.2",
     "filelock>=4.2.1",
     "oauthlib>=4.0.1",
+    "authlib>=1.9.10",
+    "weaviate-client>=4.25.0",
 ]
