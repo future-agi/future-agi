@@ -20,7 +20,8 @@ _ENGINE_RATES = {
 # Preserve the previous conservative quote for operator-allowlisted custom IDs
 # without a known rate. The caller, not this pricing table, authorizes models.
 _UNLISTED_RATES = (Fraction(30), Fraction(150))
-_MAX_OUTPUT = 16384
+# Keep the admission ceiling at the engine's largest configured per-call request.
+_MAX_OUTPUT = 64000
 
 
 class ModelBudgetError(ValueError):

@@ -54,21 +54,24 @@ def test_local_function_schemas_and_structured_replies_remain_part_of_the_quote(
 
 
 @pytest.mark.parametrize(
-    "model, maximum_hold",
+    "model, requested_tokens, maximum_hold",
     [
-        ("anthropic/claude-opus-5.5", "1.60"),
-        ("anthropic/claude-sonnet-5.5", "0.80"),
-        ("openai/gpt-6.1-sol", "0.80"),
-        ("openai/gpt-6-luna", "0.04"),
+        ("anthropic/claude-opus-5.5", 64_000, "2.72"),
+        ("anthropic/claude-sonnet-5.5", 64_000, "1.36"),
+        ("openai/gpt-6.1-sol", 32_000, "0.96"),
+        ("openai/gpt-6-luna", 32_000, "0.05"),
+        ("deepseek/deepseek-v4.1-flash", 32_000, "0.18"),
     ],
 )
-def test_default_budget_funds_requested_reply_on_coding_transcript(model, maximum_hold):
+def test_default_budget_funds_requested_reply_on_coding_transcript(
+    model, requested_tokens, maximum_hold
+):
     request = {
         "model": model,
         "messages": [
             {"role": "tool", "tool_call_id": "read", "content": "line = 1\n" * 66_666}
         ],
-        "max_tokens": 16_384,
+        "max_tokens": requested_tokens,
     }
     bounded, hold = plan(request, Decimal("15"), Decimal("1"))
     assert bounded == request
