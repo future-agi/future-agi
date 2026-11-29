@@ -121,6 +121,27 @@ python3 scripts/image_size_budget.py check --image futureagi/standalone --arch a
 
 CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
 
+### Release image scan reports
+
+Each tag release scans every built image on each architecture before its tags
+move. The release job summary aggregates the fixable Critical and High counts;
+a 90-day artifact retains the per-image JSON and Markdown report. This rollout
+is report-only, so findings do not block image publication.
+
+The reusable build workflow has a default-off `release-image-scan-enforce`
+switch. It remains false until a later release after the statement baseline is
+reviewed. `deploy/release-statements.lock` is empty until a public signed
+OpenVEX document is pinned by immutable OCI digest together with the expected
+keyless signer identity and issuer. With no pin, or on fetch or verification
+failure, report mode warns and scans without suppression. Enforce mode fails
+closed. Only current `not_affected` or `fixed` statements with a `review_by`
+date no more than 90 days ahead suppress a matching image/package finding.
+
+The release workflow is tag-triggered; pull request CI does not run the full
+release build. `deploy/tests/test_image_scan.py` covers report parsing,
+statements matching, report/enforce behavior and missing or unverifiable pins;
+`deploy/tests/test_image_standards.py` checks workflow structure.
+
 ### Image conventions
 
 Every published `futureagi/*` image follows the same conventions, and

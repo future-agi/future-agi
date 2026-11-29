@@ -32,6 +32,37 @@ Please include as much of the following as you can:
 | 🟡 Medium | XSS, CSRF, information disclosure (scoped) | Patch within 30 days |
 | 🟢 Low | Rate-limit bypass, minor info leak, hardening gaps | Next scheduled release |
 
+### Release image reports
+
+Every release tag reports package findings from each built image and architecture.
+The job summary contains fixable Critical and High counts and finding details;
+a 90-day workflow artifact keeps the per-image JSON and Markdown reports.
+This release uses report mode: findings do not block image publication.
+`release-image-scan-enforce` in `.github/workflows/build-image-multiarch.yml`
+is a default-off switch; it is turned on in a later release after the statement
+baseline is reviewed.
+
+`deploy/release-statements.lock` pins a signed OpenVEX OCI reference by digest,
+with the expected keyless signer identity and OIDC issuer. It is empty until a
+statement document has been published. With no pin, or when the pin cannot be
+fetched or verified, report mode warns and scans without suppression. A later
+enforce-mode run fails closed. A statement only suppresses a matching finding
+when its status is `not_affected` or `fixed`; its `review_by` date must be
+present and no more than 90 days ahead. Expired or invalid statements suppress
+nothing.
+
+**Image patching targets:**
+
+- Base-image digest updates are merged within **7 days** of the weekly digest check.
+- A fixable Critical finding in an R1 release image is fixed in a patch release
+  within **7 days of the R1 tag**. A newly reported Critical starts its 7-day
+  clock at the first release report containing it.
+- A fixable High in the R1 report is fixed within **30 days of the R1 tag**.
+  A newly reported High starts its 30-day clock at the first release report
+  containing it.
+- Every reviewed statement has a `review_by` date no more than **90 days**
+  after it is issued and suppresses nothing after that date.
+
 ## Scope
 
 **In scope:**
