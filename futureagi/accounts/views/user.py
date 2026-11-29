@@ -492,9 +492,10 @@ class CustomTokenRefreshView(APIView):
                 return self._gm.bad_request("Invalid token.")
 
             token_cache_key = f"refresh_token_{token_id}"
-            # The refresh row stays locked until the new access row commits, so
-            # a logout or password reset retiring it either runs first (and
-            # this refresh is refused) or waits and then sees the new row.
+            # The refresh row stays locked until the new access row commits. A
+            # logout or password reset retiring it either runs first (and this
+            # refresh is refused) or waits for this commit; a password reset
+            # then also retires the new access row.
             with transaction.atomic():
                 refresh_token_obj = (
                     AuthToken.objects.select_for_update()
