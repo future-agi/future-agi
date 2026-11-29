@@ -3,13 +3,14 @@ from __future__ import annotations
 import structlog
 from django.http import JsonResponse
 
+from tfc.utils.admin_mount import is_admin_path
+
 logger = structlog.get_logger(__name__)
 
 RATE_LIMIT_SKIP_PREFIXES = (
     "/health",
     "/ready",
     "/v1/health",
-    "/admin/",
     "/api/health/",
     "/api/ready/",
     "/api/public/health",
@@ -28,7 +29,9 @@ class RateLimitMiddleware:
         if request.method == "OPTIONS":
             return self.get_response(request)
 
-        if any(request.path.startswith(p) for p in RATE_LIMIT_SKIP_PREFIXES):
+        if is_admin_path(request.path_info) or request.path.startswith(
+            RATE_LIMIT_SKIP_PREFIXES
+        ):
             return self.get_response(request)
 
         if not getattr(request, "user", None) or not request.user.is_authenticated:

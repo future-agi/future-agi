@@ -27,6 +27,8 @@ import time
 import structlog
 from django.http import HttpRequest, HttpResponse
 
+from tfc.utils.admin_mount import is_admin_path
+
 logger = structlog.get_logger(__name__)
 
 # Paths to exclude from tracking (health checks, static, admin, docs, etc.)
@@ -34,7 +36,6 @@ EXCLUDED_PREFIXES = (
     "/health",
     "/ready",
     "/static/",
-    "/admin/",
     "/favicon.ico",
     "/__debug__/",
     "/swagger/",
@@ -58,7 +59,9 @@ class PostHogMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         # Skip excluded paths
-        if request.path.startswith(EXCLUDED_PREFIXES):
+        if is_admin_path(request.path_info) or request.path.startswith(
+            EXCLUDED_PREFIXES
+        ):
             return self.get_response(request)
 
         start_time = time.time()
