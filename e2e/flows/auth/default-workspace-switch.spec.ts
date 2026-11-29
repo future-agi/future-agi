@@ -260,9 +260,10 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
       cdp.on('Network.webSocketCreated', ({ requestId, url }) => {
         if (new URL(url).pathname === '/ws/connect/') connectSockets.add(requestId);
       });
-      cdp.on('Network.webSocketWillSendHandshakeRequest', ({ requestId, request }) => {
-        if (!connectSockets.has(requestId)) return;
-        const headers = Object.fromEntries(Object.entries(request.headers)
+      // CDP handshake event data, not an API context.
+      cdp.on('Network.webSocketWillSendHandshakeRequest', handshake => {
+        if (!connectSockets.has(handshake.requestId)) return;
+        const headers = Object.fromEntries(Object.entries(handshake.request.headers)
           .map(([name, value]) => [name.toLowerCase(), String(value)]));
         offersAuthProtocol.push((headers['sec-websocket-protocol'] ?? '').split(',')
           .map(offer => offer.trim()).includes('fi.auth.v1'));
