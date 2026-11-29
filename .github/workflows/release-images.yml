@@ -481,6 +481,10 @@ jobs:
       image: code-executor-base
       version: ${{ needs.code-executor-base-pin.outputs.version }}
       if-missing: true
+      # Scanned only when this run publishes the tag; an existing tag is not
+      # rebuilt, and its packages are still reported through code-executor.
+      release-image-scan: true
+      release-image-scan-enforce: false
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1043,6 +1047,7 @@ jobs:
       - approve
       - build
       - serving-gpu
+      - code-executor-base
       - code-executor
       - backend
       - backend-slim

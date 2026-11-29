@@ -127,11 +127,14 @@ CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds)
 scanner image pinned by digest, applies the release statements pinned in
 `deploy/release-statements.lock`, and writes `scan.json`, `summary.json` and
 `summary.md`. `build-image-multiarch.yml` runs it on every release build before
-any tag moves, and `release-images.yml` collects the legs into one table with
-`scripts/image_scan.py summarize`. Every image is in report mode, so findings
-never fail a release; the default-off `release-image-scan-enforce` switch is
-turned on in a later release, after the statement baseline is reviewed. The
-report, the lock file and the patching targets are described in
+any tag moves, `base-image-publish.yml` runs it when the release publishes a new
+code-executor base tag, and `release-images.yml` collects the legs into one
+table with `scripts/image_scan.py summarize`. Every scanned image is in report
+mode, so findings never fail a release; the default-off
+`release-image-scan-enforce` switch is turned on in a later release, after the
+statement baseline is reviewed. The exact list of scanned images (and the
+error-feed worker image, which this workflow does not cover), the report, the
+lock file and the patching targets are in
 [SECURITY.md](SECURITY.md#release-image-reports).
 
 The release workflow only runs on tags, so pull request CI does not run it end
@@ -139,8 +142,9 @@ to end. Images CI runs `deploy/tests/test_image_scan.py` on saved scanner and
 statement fixtures: per-image counts, statement matching and expiry, report
 versus enforce mode, a missing pin, a failed signature check or fetch, and a
 scanner timeout (warnings in report mode, a failure in enforce mode).
-`deploy/tests/test_image_standards.py` checks that every release image job
-stays in report mode.
+`deploy/tests/test_image_standards.py` checks that every image job in
+`release-images.yml`, the code-executor base included, stays in report mode,
+and that every input it passes is declared by the called workflow.
 
 ### Image conventions
 

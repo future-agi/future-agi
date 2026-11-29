@@ -34,10 +34,36 @@ Please include as much of the following as you can:
 
 ### Release image reports
 
-Every release tag scans each image it builds, on each architecture, before the
-image's tags move. The release run's job summary lists the fixable Critical and
-High package findings per image, and a workflow artifact keeps each image's
-JSON and Markdown report for 90 days.
+Each release tag run (`.github/workflows/release-images.yml`) scans the images
+it builds in this repository, on each architecture, before the image's tags
+move:
+
+- `futureagi/future-agi` (the default tags and `-slim`)
+- `futureagi/standalone`
+- `futureagi/frontend`
+- `futureagi/agentcc-gateway`
+- `futureagi/serving` (CPU, and the amd64-only `-gpu` variant)
+- `futureagi/fi-collector`
+- `futureagi/code-executor`
+- `futureagi/future-agi-simulation-runner` (amd64 only)
+- `futureagi/code-executor-base`, in a release that publishes a new pinned
+  tag of it. A tag that is already published is not rebuilt or scanned
+  again; its packages are still reported as part of `futureagi/code-executor`,
+  which is built on it.
+
+Not covered by this workflow:
+
+- The error-feed worker image (`futureagi/omega-error-feed-worker`). It is
+  built and published in the separate `omega-error-feed-worker` repository;
+  the release run starts that build and checks the published digest, but does
+  not scan the image.
+- The other base images (`future-agi-base`, `serving-base`, `frontend-base`,
+  `agentcc-gateway-base`, `fi-collector-base`). They are published by hand
+  through `base-image-publish.yml`, which scans only when a release asks it to.
+
+The release run's job summary lists the fixable Critical and High package
+findings per image, and a workflow artifact keeps each image's JSON and
+Markdown report for 90 days.
 
 The report does not block a release yet. The build workflow
 (`.github/workflows/build-image-multiarch.yml`) has a default-off
