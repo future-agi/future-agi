@@ -75975,6 +75975,13 @@
                         "schema": {
                             "$ref": "#/definitions/HarnessRunCreate"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -77270,6 +77277,13 @@
                         "schema": {
                             "$ref": "#/definitions/HarnessJobCreate"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {

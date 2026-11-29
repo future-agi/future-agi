@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "12f85c8f34544dba8d08f06d1c835905b9ff32bd36ccbff315fb2732e06d3383",
-  "tool_count": 143,
+  "tool_names_sha256": "3aeecd7601abaef4af0e12af18fb368d26b2ef46c46c02ddf9f482a45b982654",
+  "tool_count": 147,
   "tools": [
     {
       "name": "whoami",
@@ -8163,6 +8163,809 @@
       },
       "source": {
         "operationId": "simulate_run-tests_execute_create"
+      }
+    },
+    {
+      "name": "list_environments",
+      "description": "Find simulation environments by name, status or agent. Use the environment ID with get_environment or run_environment.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "agent_definition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "awaiting_approval",
+              "building",
+              "running",
+              "completed",
+              "failed"
+            ]
+          },
+          "agent_type": {
+            "type": "string",
+            "enum": [
+              "voice",
+              "chat"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "page",
+            "limit",
+            "agent_definition_id",
+            "search",
+            "status",
+            "agent_type"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_list"
+      }
+    },
+    {
+      "name": "get_environment",
+      "description": "Read one environment and its scenario registrations. To check a builder job, pass its job.job_id as id and read overview.status and overview.stage.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_read"
+      }
+    },
+    {
+      "name": "create_environment_build",
+      "description": "Start an environment builder job. Supply agent, artifacts and a fresh Idempotency-Key UUID for this build; reuse the key only for a retry of the same build. May incur usage charges. Poll get_environment with the returned job.job_id.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "title": "Schema version",
+            "type": "string",
+            "enum": [
+              "futureagi.harness-job.v1"
+            ],
+            "default": "futureagi.harness-job.v1"
+          },
+          "run_id": {
+            "title": "Run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "$ref": "#/definitions/HarnessSource"
+          },
+          "agent": {
+            "$ref": "#/definitions/HarnessAgent"
+          },
+          "scenario_count": {
+            "title": "Scenario count",
+            "type": "integer",
+            "default": 10,
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "title": "Seed",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtime": {
+            "$ref": "#/definitions/HarnessRuntime"
+          },
+          "security": {
+            "$ref": "#/definitions/HarnessSecurity"
+          },
+          "retry": {
+            "$ref": "#/definitions/HarnessRetry"
+          },
+          "artifacts": {
+            "$ref": "#/definitions/HarnessArtifact"
+          },
+          "platform_run_id": {
+            "anyOf": [
+              {
+                "title": "Platform run id",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metadata": {
+            "title": "Metadata",
+            "type": "object",
+            "additionalProperties": {
+              "description": "Any valid JSON value."
+            },
+            "default": {}
+          },
+          "credential_values": {
+            "title": "Credential values",
+            "description": "Agent credential values by name; stored with the environment's first agent version, never echoed.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536,
+              "minLength": 1
+            }
+          },
+          "Idempotency-Key": {
+            "type": "string",
+            "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "artifacts",
+          "Idempotency-Key"
+        ],
+        "definitions": {
+          "HarnessAgent": {
+            "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
+            "required": [
+              "connector"
+            ],
+            "type": "object",
+            "properties": {
+              "connector": {
+                "title": "Connector",
+                "type": "string",
+                "enum": [
+                  "livekit",
+                  "vapi",
+                  "retell",
+                  "retell_chat",
+                  "phone",
+                  "auto",
+                  "hosted_agent"
+                ]
+              },
+              "mode": {
+                "anyOf": [
+                  {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "connect_only",
+                      "environment_backed",
+                      "provider_import"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "call_direction": {
+                "anyOf": [
+                  {
+                    "title": "Call direction",
+                    "description": "inbound: the simulated caller dials the agent. outbound: the agent dials the simulated caller. Voice connectors only.",
+                    "type": "string",
+                    "enum": [
+                      "inbound",
+                      "outbound"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "config": {
+                "title": "Config",
+                "type": "object",
+                "default": {}
+              },
+              "secret_refs": {
+                "title": "Secret refs",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/definitions/SecretReference"
+                },
+                "default": {}
+              }
+            }
+          },
+          "HarnessArtifact": {
+            "required": [
+              "level"
+            ],
+            "type": "object",
+            "properties": {
+              "level": {
+                "title": "Level",
+                "type": "string",
+                "enum": [
+                  "metadata-only",
+                  "traces",
+                  "traces-and-recordings",
+                  "full"
+                ]
+              },
+              "retention_days": {
+                "title": "Retention days",
+                "type": "integer",
+                "default": 30,
+                "maximum": 3650,
+                "minimum": 1
+              },
+              "allow_bundle_download": {
+                "title": "Allow bundle download",
+                "type": "boolean",
+                "default": false
+              },
+              "max_artifact_bytes": {
+                "title": "Max artifact bytes",
+                "type": "integer",
+                "default": 1073741824,
+                "minimum": 0
+              }
+            }
+          },
+          "HarnessRetry": {
+            "type": "object",
+            "properties": {
+              "max_infrastructure_attempts": {
+                "title": "Max infrastructure attempts",
+                "type": "integer",
+                "default": 2,
+                "maximum": 5,
+                "minimum": 1
+              },
+              "initial_backoff_seconds": {
+                "title": "Initial backoff seconds",
+                "type": "number",
+                "default": 1.0,
+                "maximum": 60,
+                "minimum": 0
+              },
+              "max_backoff_seconds": {
+                "title": "Max backoff seconds",
+                "type": "number",
+                "default": 15.0,
+                "maximum": 300,
+                "minimum": 0
+              },
+              "retryable_domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "infrastructure",
+                    "connectivity",
+                    "platform_sync"
+                  ]
+                },
+                "default": [
+                  "infrastructure",
+                  "connectivity"
+                ]
+              }
+            },
+            "default": {
+              "max_infrastructure_attempts": 2,
+              "initial_backoff_seconds": 1.0,
+              "max_backoff_seconds": 15.0,
+              "retryable_domains": [
+                "infrastructure",
+                "connectivity"
+              ]
+            }
+          },
+          "HarnessRuntime": {
+            "type": "object",
+            "properties": {
+              "isolation": {
+                "title": "Isolation",
+                "type": "string",
+                "enum": [
+                  "dedicated_vm"
+                ],
+                "default": "dedicated_vm"
+              },
+              "cpu_units": {
+                "title": "Cpu units",
+                "type": "integer",
+                "default": 4,
+                "minimum": 1
+              },
+              "memory_mb": {
+                "title": "Memory mb",
+                "type": "integer",
+                "default": 8192,
+                "minimum": 1024
+              },
+              "parallelism": {
+                "title": "Parallelism",
+                "type": "integer",
+                "default": 1,
+                "maximum": 8,
+                "minimum": 1
+              },
+              "concurrency_weight": {
+                "title": "Concurrency weight",
+                "type": "integer",
+                "default": 1,
+                "maximum": 10,
+                "minimum": 1
+              },
+              "max_duration_seconds": {
+                "title": "Max duration seconds",
+                "type": "integer",
+                "default": 3600,
+                "maximum": 86400,
+                "minimum": 60
+              },
+              "network_policy": {
+                "title": "Network policy",
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "default": "live"
+              }
+            },
+            "default": {
+              "isolation": "dedicated_vm",
+              "cpu_units": 4,
+              "memory_mb": 8192,
+              "parallelism": 1,
+              "concurrency_weight": 1,
+              "max_duration_seconds": 3600,
+              "network_policy": "live"
+            }
+          },
+          "HarnessSecurity": {
+            "type": "object",
+            "properties": {
+              "untrusted_source": {
+                "title": "Untrusted source",
+                "type": "boolean",
+                "default": true
+              },
+              "read_only_source": {
+                "title": "Read only source",
+                "type": "boolean",
+                "default": true
+              },
+              "allow_privileged": {
+                "title": "Allow privileged",
+                "type": "boolean",
+                "default": false
+              },
+              "allow_host_runtime_control": {
+                "title": "Allow host runtime control",
+                "type": "boolean",
+                "default": false
+              },
+              "allowed_egress_domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+                  "minLength": 1
+                },
+                "default": []
+              }
+            },
+            "default": {
+              "untrusted_source": true,
+              "read_only_source": true,
+              "allow_privileged": false,
+              "allow_host_runtime_control": false,
+              "allowed_egress_domains": []
+            }
+          },
+          "HarnessSource": {
+            "required": [
+              "kind"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "github",
+                  "archive",
+                  "remote",
+                  "provider"
+                ]
+              },
+              "repository": {
+                "anyOf": [
+                  {
+                    "title": "Repository",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "title": "Ref",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]+$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "commit_sha": {
+                "anyOf": [
+                  {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{40}$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "installation_id": {
+                "anyOf": [
+                  {
+                    "title": "Installation id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subfolder": {
+                "anyOf": [
+                  {
+                    "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "archive_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endpoint": {
+                "anyOf": [
+                  {
+                    "title": "Endpoint",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "visibility": {
+                "title": "Visibility",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ],
+                "default": "public"
+              },
+              "environment_values": {
+                "title": "Environment values",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 65536,
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-jobs/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "schema_version",
+            "run_id",
+            "source",
+            "agent",
+            "scenario_count",
+            "seed",
+            "runtime",
+            "security",
+            "retry",
+            "artifacts",
+            "platform_run_id",
+            "metadata",
+            "credential_values"
+          ],
+          "header": [
+            "Idempotency-Key"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-jobs_create"
+      }
+    },
+    {
+      "name": "run_environment",
+      "description": "Run scenario_ids (registration keys) from an environment, or omit them to run the whole suite. Pin versions with agent_version_id, environment_version_id and suite_version_id; omit selectors to use defaults. Supply a fresh Idempotency-Key UUID per run and reuse it only for the same request. May incur usage charges. For a saved simulation test use run_simulation instead.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scenario_ids": {
+            "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 1000
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer",
+            "default": 1,
+            "maximum": 20,
+            "minimum": 1
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "title": "Seed",
+                "description": "The same seed draws the same personas and variations again; absent keeps the environment's. A whole number from 0 to 2^63 - 1, as decimal text.",
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_version_id": {
+            "anyOf": [
+              {
+                "title": "Agent version id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "environment_version_id": {
+            "anyOf": [
+              {
+                "title": "Environment version id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suite_version_id": {
+            "anyOf": [
+              {
+                "title": "Suite version id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Idempotency-Key": {
+            "type": "string",
+            "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "Idempotency-Key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/run/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "scenario_ids",
+            "trials",
+            "seed",
+            "agent_version_id",
+            "environment_version_id",
+            "suite_version_id"
+          ],
+          "header": [
+            "Idempotency-Key"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_run"
       }
     },
     {

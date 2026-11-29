@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, get_args
 
 from django.conf import settings
+from drf_yasg import openapi
 from rest_framework import serializers
 
 from simulate.models.hosted_harness import (
@@ -19,6 +20,14 @@ from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+HARNESS_OPERATION_KEY = openapi.Parameter(
+    "Idempotency-Key",
+    openapi.IN_HEADER,
+    description="One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+    type=openapi.TYPE_STRING,
+    required=True,
+)
 
 # Port-generic loopback pattern for the C4 §7 Channel-1 literal-endpoint scan.
 # The declared fixed port is unknowable platform-side (the bundle is authored

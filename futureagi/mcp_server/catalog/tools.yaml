@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 143
+expected_tool_count: 147
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -461,6 +461,30 @@ tools:
     access: write
     open_world: true
   # simulation
+  - name: list_environments
+    group: simulation
+    description: Find simulation environments by name, status or agent. Use the environment ID with get_environment or run_environment.
+    operation: {method: GET, path: "/simulate/api/harness-environments/"}
+    access: read
+    pagination:
+      limit: {maximum: 100}
+  - name: get_environment
+    group: simulation
+    description: Read one environment and its scenario registrations. To check a builder job, pass its job.job_id as id and read overview.status and overview.stage.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/"}
+    access: read
+  - name: create_environment_build
+    group: simulation
+    description: Start an environment builder job. Supply agent, artifacts and a fresh Idempotency-Key UUID for this build; reuse the key only for a retry of the same build. May incur usage charges. Poll get_environment with the returned job.job_id.
+    operation: {method: POST, path: "/simulate/api/harness-jobs/"}
+    access: write
+    open_world: true
+  - name: run_environment
+    group: simulation
+    description: Run scenario_ids (registration keys) from an environment, or omit them to run the whole suite. Pin versions with agent_version_id, environment_version_id and suite_version_id; omit selectors to use defaults. Supply a fresh Idempotency-Key UUID per run and reuse it only for the same request. May incur usage charges. For a saved simulation test use run_simulation instead.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/run/"}
+    access: write
+    open_world: true
   - name: get_scenario
     group: simulation
     description: Return a simulation scenario by its identifier.
