@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -206,12 +207,47 @@ class CloudIsolationTest(unittest.TestCase):
         )
         self.assertRegex(
             probe,
-            r"(?m)^          uv run --no-sync pytest -c pytest\.ini --ds=cloud_test_settings"
-            r" --create-db -q \.ci/cloud_route_probe\.py$",
+            r"(?m)^          if ! uv run --no-sync pytest -c pytest\.ini --ds=cloud_test_settings"
+            r" --create-db -q \.ci/cloud_route_probe\.py 2>&1 \\$",
         )
         self.assertEqual(
             [other for other in steps if PRIVATE.search(other)], [probe, step]
         )
+        self.assertRegex(probe, r"(?m)^        shell: bash$")
+        script = textwrap.dedent(probe.split("        run: |\n", 1)[1])
+        for pytest_exit, status, step_exit in ((0, 403, 0), (1, 404, 1), (5, None, 1)):
+            with self.subTest(pytest_exit=pytest_exit, status=status):
+                receipt = (
+                    f"Cloud route /usage/admin/pricing/: HTTP {status}"
+                    if status
+                    else ""
+                )
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "--noprofile",
+                        "--norc",
+                        "-eo",
+                        "pipefail",
+                        "-c",
+                        'uv() { printf "%s\\n" "$OUTPUT" >&2; return "$PYTEST_EXIT"; }\n'
+                        + script,
+                    ],
+                    env={
+                        **os.environ,
+                        "OUTPUT": f"prefix {receipt}\nprivate trace",
+                        "PYTEST_EXIT": str(pytest_exit),
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                expected = [receipt] if receipt else []
+                if step_exit:
+                    expected.append("::error::Cloud route probe failed.")
+                self.assertEqual(result.returncode, step_exit)
+                self.assertEqual(result.stdout.splitlines(), expected)
+                self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":

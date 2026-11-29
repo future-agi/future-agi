@@ -846,11 +846,15 @@ jobs:
           CLOUD_DEPLOYMENT: DEV
           PYTHONPATH: .ci
           DJANGO_SETTINGS_MODULE: cloud_test_settings
-        # Exercise the real unauthenticated handler in pytest. A 401 or 403
-        # proves the route is present without needing a user, paid plan, or
-        # cloud secret; keep the status visible in the job log.
+        # Keep the status visible, but don't expose pytest tracebacks from the
+        # private overlay. An unsuccessful probe still fails this step.
+        shell: bash
         run: |
-          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/cloud_route_probe.py
+          if ! uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/cloud_route_probe.py 2>&1 \
+            | awk 'match($0, /Cloud route \/usage\/admin\/pricing\/: HTTP [0-9][0-9][0-9]/) { print substr($0, RSTART, RLENGTH); found = 1 } END { exit !found }'; then
+            echo '::error::Cloud route probe failed.'
+            exit 1
+          fi
       - name: Run the cloud suite on a fresh test database
         id: cloud-suite
         working-directory: futureagi
