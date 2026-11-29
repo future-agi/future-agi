@@ -209,6 +209,35 @@ def test_rate_limit_does_not_send_retry_after_for_long_wait_or_partial_batch():
     assert "Retry-After" not in partial.response(GeneralMethods())
 
 
+def test_retry_after_is_capped_at_sixty_seconds_on_short_windows():
+    from tfc.utils.general_methods import GeneralMethods
+
+    frozen = timezone.now()
+    with patch("tfc.utils.evaluation_denials.django_timezone.now", return_value=frozen):
+        for window in ("minute", "hour"):
+            at_cap = EvaluationRateLimited(
+                details={
+                    "window": window,
+                    "limit": 10,
+                    "reset_at": (frozen + timedelta(seconds=60)).isoformat(),
+                }
+            )
+            assert at_cap.response(GeneralMethods())["Retry-After"] == "60"
+
+            for seconds in (61, 90, 600):
+                over_cap = EvaluationRateLimited(
+                    details={
+                        "window": window,
+                        "limit": 10,
+                        "reset_at": (frozen + timedelta(seconds=seconds)).isoformat(),
+                    }
+                )
+                response = over_cap.response(GeneralMethods())
+                assert response.status_code == 429
+                assert response.data["window"] == window
+                assert "Retry-After" not in response
+
+
 def test_rate_limit_does_not_send_retry_after_for_day_or_month_window():
     from tfc.utils.general_methods import GeneralMethods
 
