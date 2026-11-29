@@ -15,6 +15,7 @@ const MODEL = "gpt-4o-mini";
 const GATEWAY = "http://agentcc-gateway:8080/v1";
 const KEY = "local-dev-only-shared-secret-replace-me";
 const UI_READY = 60_000;
+const mockModelActors = new WeakSet<TestActor>();
 type Created = { result: { id: string } };
 type Agreement = {
   overall_agreement: number | null;
@@ -39,13 +40,17 @@ async function createJudge(
 ) {
   // Eval-template/create-v2, custom-eval-config and eval-task serializers;
   // echo judge recipe also exercised by EVAL-E2E-001. Only the LLM children map fi.span.kind.
-  await actor.api.post("/model-hub/custom_models/create/", {
-    model_provider: "openai",
-    model_name: MODEL,
-    input_token_cost: 0,
-    output_token_cost: 0,
-    config_json: { key: KEY, api_base: GATEWAY },
-  });
+  // Playwright shares the actor within a worker, but each flow mints its own judge.
+  if (!mockModelActors.has(actor)) {
+    await actor.api.post("/model-hub/custom_models/create/", {
+      model_provider: "openai",
+      model_name: MODEL,
+      input_token_cost: 0,
+      output_token_cost: 0,
+      config_json: { key: KEY, api_base: GATEWAY },
+    });
+    mockModelActors.add(actor);
+  }
   const template = await actor.api.post<Created>(
     "/model-hub/eval-templates/create-v2/",
     {
