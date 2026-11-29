@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	usageStreamKey      = "usage:events"
-	usageQueueSize      = 256
+	usageStreamKey = "usage:events"
+	// Eight batches absorb short stalls without growing process memory unboundedly.
+	usageQueueSize      = 8 * usageBatchSize
 	redisRequestTimeout = 100 * time.Millisecond
 	// DefaultUsageMaxLen caps the stream when USAGE_EVENTS_MAX_LEN is unset:
 	// at ~160 bytes an entry, ~160 MB while its consumer is behind or stopped.
