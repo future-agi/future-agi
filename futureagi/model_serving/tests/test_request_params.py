@@ -222,3 +222,14 @@ def test_bare_sentence_transformer_name(hub_wrapper):
     load.assert_called_once_with(
         "sentence-transformers/model", revision="abc", trust_remote_code=False
     )
+
+
+def test_offline_hub_loads_from_the_local_cache_without_a_lookup(
+    hub_wrapper, monkeypatch
+):
+    wrapper, lookup, load = hub_wrapper
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    wrapper(model="owner/name")
+    lookup.assert_not_called()
+    assert load.call_args.args[0] == "owner/name"
+    assert load.call_args.kwargs.get("revision") is None

@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 import openai
@@ -71,7 +72,15 @@ class _BuiltInModulesOnly(SentenceTransformer):
         return super()._load_module_class_from_ref(class_ref, *args, **kwargs)
 
 
-def _checked_hub_snapshot(model: str) -> tuple[str, str]:
+def _hub_offline() -> bool:
+    # Offline installs load only what is already in the local cache, so no
+    # download can happen and there is no Hub to ask about sizes.
+    return os.getenv("HF_HUB_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _checked_hub_snapshot(model: str) -> tuple[str, str | None]:
+    if _hub_offline():
+        return model, None
     api = HfApi()
     try:
         try:
