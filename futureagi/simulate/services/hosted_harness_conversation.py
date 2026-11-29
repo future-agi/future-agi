@@ -2072,7 +2072,7 @@ def conversation_runs(
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=run).select_related(
-        "scenario"
+        "scenario", "execution"
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
@@ -2083,7 +2083,9 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
-                "trial": body.get("scenario_attempt") or receipt.attempt_number,
+                "trial": receipt.execution.trial_index if receipt.execution else 1,
+                "scenario_attempt": body.get("scenario_attempt"),
+                "attempt_number": receipt.attempt_number,
                 "turns": call.get("turns"),
                 "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
                 "stop_reason": call.get("stop_reason"),
