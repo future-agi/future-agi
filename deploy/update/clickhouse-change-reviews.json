@@ -807,8 +807,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "bf3746d9f5094d5149002f5bfc3f683b579465d17f14b039e15ae5a70bdeadca",
-      "after_sha256": "876b82bef037fd992beeaad8e4b7b67024422e92d8f27ad7d99e47af3cb3488c",
+      "before_sha256": "876b82bef037fd992beeaad8e4b7b67024422e92d8f27ad7d99e47af3cb3488c",
+      "after_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -852,8 +852,65 @@
           "clickhouse:simulate_test_execution_dict",
           "clickhouse:simulate_calls"
         ],
-        "mitigation": "Inspection-only change: no statement is added, removed or edited. The spans contract now accepts either none of the six 040 pointer columns or all six exactly as 040 declares them, and refuses any partial set; everything else is checked as before. Large-volume rehearsal r040 on a 10M-span OSS native layout: oss_cdc_install --phase native accepted pre-040 and a hand-applied complete 040 (apply 0.06 s, parts and content unchanged, no mutation), re-apply rc 0 with no writes, and a 5-of-6 partial layout was refused (control passed first). Rollback: the previous inspector refuses the six columns, so roll back only installs where 040 was never applied. evidence r040-results.tgz sha256 d3f80bd66518708897f59d7adc161c126d21516462e190a4957a4d1a0f98f329 (28 Nov, CH 25.3.14.14, head d37735fc9b).",
-        "review": "https://github.com/future-agi/future-agi/pull/4347#discussion_r4726103598",
+        "mitigation": "Bootstrap applies cdc_003 through the existing versioned upgrade path and accepts the three nullable columns as additive; a source type mismatch fails closed before writes. Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
+        "review": "REVIEW_PENDING",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_003_agent_definition_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "9bb9271baca37e1c256bb4f12389a8e600c0df15b8f55e93c072afa6f3fd1cb5",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:schema_versions"
+        ],
+        "mitigation": "Adds three nullable columns to simulate_agent_definition only if absent (found_checked_at Nullable(DateTime64(6)), production_project_id Nullable(UUID), source_checked_at Nullable(DateTime64(6))), matching the PostgreSQL types; ADD COLUMN IF NOT EXISTS is metadata-only and repeatable. Registered as cdc_003 after cdc_002; a source type mismatch stops before any write. No historical backfill. Older code may reject the extended schema; restore a tested backup before downgrading.",
+        "review": "REVIEW_PENDING",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/schema.py",
+      "before_sha256": "3d9f37dfa0bf8bb92de2331c4cea6852517fa499a74478f1ba1d210a74d29185",
+      "after_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_agent_definition"
+        ],
+        "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
+        "review": "REVIEW_PENDING",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
+      "before_sha256": "88157a90cd2ef1118dc3ace72911828b3653fa4b8b1543fcb54c669f2a7526be",
+      "after_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:tables",
+          "clickhouse:columns"
+        ],
+        "mitigation": "No ClickHouse statement is added or edited. Landing definitions are now computed (and an unsupported source type rejected) before PeerDB takeover or capture can discard slots or write, then passed to ensure_landing_tables unchanged; the existing CREATE TABLE IF NOT EXISTS / ADD COLUMN statements and their order are the same.",
+        "review": "REVIEW_PENDING",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
