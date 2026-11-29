@@ -27,7 +27,9 @@ from drf_yasg.views import get_schema_view
 
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
+from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
+from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.health import (
     AuthenticatedHealthView,
     HealthCheckView,
@@ -55,7 +57,9 @@ info_api = openapi.Info(
     ),
 )
 SWAGGER_URL = "http://localhost:8000"
-schema_view = get_schema_view(info_api, public=True, url=SWAGGER_URL)
+schema_view = get_schema_view(
+    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+)
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
@@ -138,6 +142,11 @@ urlpatterns = [
         "api/traces/span-attribute-detail/",
         SpanAttributeDetailView.as_view(),
         name="span-attribute-detail",
+    ),
+    path(
+        "api/host-update-status/",
+        HostUpdateStatusView.as_view(),
+        name="host-update-status",
     ),
     path(
         "api/deployment-info/",

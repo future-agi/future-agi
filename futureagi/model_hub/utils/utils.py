@@ -22,7 +22,9 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
     HUGGINGFACE_API_TOKEN_1,
@@ -416,26 +418,25 @@ def validate_model_working(model_name, api_key, provider):
                 response = litellm.completion(**payload)
             else:
                 try:
-                    url = api_key["config_json"].pop("api_base")
+                    config = api_key["config_json"]
+                    url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
                         raise Exception("Please provide the API Base.")
-                    headers = api_key["config_json"].pop("headers")
-                    response = requests.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                        timeout=30,  # 30 seconds timeout
+                    response = post_custom_endpoint(
+                        url=url,
+                        headers=config.get("headers", {}),
+                        payload=payload,
                     )
                     # The model's own calls POST to this URL as given too, so
                     # a bare base such as .../v1 is wrong, not just this check.
                     # OpenAI-compatible servers also 404 an unknown model.
                     # Never repeat response.text: it could be an internal page.
                     if response.status_code in (404, 405):
-                        reason = (
-                            response.reason or HTTPStatus(response.status_code).phrase
-                        )
+                        reason = HTTPStatus(response.status_code).phrase
+                        # Credentials can be embedded in the URL path as well
+                        # as its query, so never repeat the configured URL.
                         raise Exception(
-                            f"{url} answered {response.status_code} "
+                            f"Custom model endpoint answered {response.status_code} "
                             f"{reason}. API Base URL must be the full "
                             "chat-completions URL, such as "
                             "https://your-host/v1/chat/completions, and the "
@@ -471,12 +472,10 @@ async def send_message_to_channel_async(organization_id, message):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"org_{organization_id}"
+    channel_name, event = relay_delivery(organization_id, message)
     channel_layer = get_channel_layer()
     try:
-        await channel_layer.group_send(
-            channel_name, {"type": "send_data", "data": message}
-        )
+        await channel_layer.group_send(channel_name, event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -488,13 +487,16 @@ async def send_message_to_uuid_async(uuid, message, organization_id=None):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"uuid_{uuid}"
+    if uuid is None:
+        return
+    if organization_id is None:
+        # The legacy unscoped producer does not participate in the v2 protocol.
+        channel_name, event = f"uuid_{uuid}", {"type": "send_data", "data": message}
+    else:
+        channel_name, event = relay_delivery(organization_id, message, uuid)
     channel_layer = get_channel_layer()
     try:
-        event = {"type": "send_data", "data": message}
         await channel_layer.group_send(channel_name, event)
-        if organization_id is not None:
-            await channel_layer.group_send(f"uuid_org_{organization_id}_{uuid}", event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -506,20 +508,9 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     if not isinstance(data, dict):
         logger.exception(f"Message is not a dictionary: {data}")
         return
-    channel_layer = get_channel_layer()
-    try:
-        event = {
-            "type": "send_data",
-            "data": {"type": "message_type", "data": data, "uuid": uuid},
-        }
-        await channel_layer.group_send(f"uuid_{uuid}", event)
-        if organization_id is not None:
-            await channel_layer.group_send(f"uuid_org_{organization_id}_{uuid}", event)
-    except Exception as e:
-        logger.exception(
-            f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-        )
-        # raise e
+    await send_message_to_uuid_async(
+        uuid, {"type": "message_type", "data": data, "uuid": uuid}, organization_id
+    )
 
 
 def send_message_to_channel(organization_id, message):
@@ -537,27 +528,10 @@ def send_message_to_channel(organization_id, message):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"org_{organization_id}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                await channel_layer.group_send(
-                    channel_name, {"type": "send_data", "data": message}
-                )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_channel_async(organization_id, message)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -622,30 +596,10 @@ def send_message_to_uuid(uuid, message, organization_id=None):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"uuid_{uuid}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                event = {"type": "send_data", "data": message}
-                await channel_layer.group_send(channel_name, event)
-                if organization_id is not None:
-                    await channel_layer.group_send(
-                        f"uuid_org_{organization_id}_{uuid}", event
-                    )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_uuid_async(uuid, message, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -666,32 +620,10 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(data, dict):
-                logger.exception(f"Message is not a dictionary: {data}")
-                return
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                event = {
-                    "type": "send_data",
-                    "data": {"type": "message_type", "data": data, "uuid": uuid},
-                }
-                await channel_layer.group_send(f"uuid_{uuid}", event)
-                if organization_id is not None:
-                    await channel_layer.group_send(
-                        f"uuid_org_{organization_id}_{uuid}", event
-                    )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                broadcast_to_uuid_async(uuid, data, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()
