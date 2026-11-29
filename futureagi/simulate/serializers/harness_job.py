@@ -1383,7 +1383,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
 
 class HarnessScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
-    scenario_id = serializers.UUIDField()
+    scenario_id = serializers.UUIDField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False

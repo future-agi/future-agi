@@ -131910,6 +131910,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scenario id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         name: {
           title: "Name",

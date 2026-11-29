@@ -188513,7 +188513,8 @@
                 "scenario_id": {
                     "title": "Scenario id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
