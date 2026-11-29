@@ -4,12 +4,13 @@ import uuid
 from importlib import import_module
 
 import pytest
-from django.db import connection
+from django.db import IntegrityError, OperationalError, connection
 from django.db.migrations.state import ProjectState
 
 
 @pytest.mark.django_db(transaction=True)
-def test_evaluator_link_migrates_existing_queues_and_reverses():
+@pytest.mark.parametrize("interrupted", [None, "after_fk", "invalid_index"])
+def test_evaluator_link_migrates_existing_queues_and_reverses(interrupted):
     migration = import_module(
         "model_hub.migrations.0130_add_queue_custom_eval_config"
     ).Migration
@@ -26,6 +27,15 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
             cursor.execute(
                 f'CREATE TABLE "{fallback}".tracer_custom_eval_config (id uuid PRIMARY KEY)'
             )
+            cursor.execute(
+                f'CREATE TABLE "{fallback}".model_hub_annotationqueue ('
+                "id uuid, CONSTRAINT annotationqueue_eval_fk FOREIGN KEY (id) "
+                f'REFERENCES "{fallback}".tracer_custom_eval_config (id))'
+            )
+            cursor.execute(
+                "CREATE INDEX annotationqueue_eval_idx "
+                f'ON "{fallback}".model_hub_annotationqueue (id)'
+            )
             cursor.execute(f'SET search_path TO "{schema}", "{fallback}"')
             cursor.execute(
                 "CREATE TABLE tracer_custom_eval_config (id uuid PRIMARY KEY)"
@@ -39,7 +49,56 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
             cursor.execute("SELECT pg_relation_filenode('model_hub_annotationqueue')")
             heap = cursor.fetchone()[0]
             with connection.schema_editor(atomic=False) as editor:
+                cursor.execute("SHOW lock_timeout")
+                default_timeout = cursor.fetchone()
+                if interrupted is None:
+                    blocker = connection.copy()
+                    try:
+                        blocker.set_autocommit(False)
+                        with blocker.cursor() as lock_cursor:
+                            lock_cursor.execute(
+                                f'LOCK TABLE "{schema}".model_hub_annotationqueue '
+                                "IN ACCESS SHARE MODE"
+                            )
+                            with pytest.raises(OperationalError) as error:
+                                operation.database_operations[0].database_forwards(
+                                    "model_hub", editor, state, state
+                                )
+                            assert error.value.__cause__.sqlstate == "55P03"
+                            cursor.execute("SHOW lock_timeout")
+                            assert cursor.fetchone() == default_timeout
+                    finally:
+                        blocker.close()
+                if interrupted:
+                    operation.database_operations[0].database_forwards(
+                        "model_hub", editor, state, state
+                    )
+                    cursor.execute(
+                        "SELECT convalidated FROM pg_constraint "
+                        "WHERE conrelid = 'model_hub_annotationqueue'::regclass "
+                        "AND conname = 'annotationqueue_eval_fk'"
+                    )
+                    assert cursor.fetchone() == (False,)
+                if interrupted == "invalid_index":
+                    # A failed concurrent build leaves a real invalid catalog entry.
+                    with pytest.raises(IntegrityError):
+                        cursor.execute(
+                            "CREATE UNIQUE INDEX CONCURRENTLY annotationqueue_eval_idx "
+                            "ON model_hub_annotationqueue ((1))"
+                        )
+                    cursor.execute(
+                        "SELECT indisvalid FROM pg_index "
+                        "WHERE indexrelid = 'annotationqueue_eval_idx'::regclass"
+                    )
+                    assert cursor.fetchone() == (False,)
                 operation.database_forwards("model_hub", editor, state, state)
+                cursor.execute("SHOW lock_timeout")
+                assert cursor.fetchone() == default_timeout
+                cursor.execute("SELECT 'annotationqueue_eval_idx'::regclass::oid")
+                original_index = cursor.fetchone()
+                operation.database_forwards("model_hub", editor, state, state)
+                cursor.execute("SELECT 'annotationqueue_eval_idx'::regclass::oid")
+                assert cursor.fetchone() == original_index
             cursor.execute(
                 "SELECT count(*), count(custom_eval_config_id), "
                 "pg_relation_filenode('model_hub_annotationqueue') FROM model_hub_annotationqueue"
@@ -80,12 +139,25 @@ def test_evaluator_link_migrates_existing_queues_and_reverses():
             assert cursor.fetchone() == (None,)
             with connection.schema_editor(atomic=False) as editor:
                 operation.database_backwards("model_hub", editor, state, state)
+                operation.database_backwards("model_hub", editor, state, state)
+            cursor.execute(
+                "SELECT to_regclass(%s) IS NOT NULL",
+                [f"{fallback}.annotationqueue_eval_idx"],
+            )
+            assert cursor.fetchone() == (True,)
             cursor.execute(
                 "SELECT * FROM model_hub_annotationqueue ORDER BY id LIMIT 1"
             )
             assert cursor.fetchone() == (1,)
             cursor.execute("SELECT count(*) FROM model_hub_annotationqueue")
             assert cursor.fetchone() == (10001,)
+            with connection.schema_editor(atomic=False) as editor:
+                operation.database_forwards("model_hub", editor, state, state)
+            cursor.execute(
+                "SELECT count(*), count(custom_eval_config_id), "
+                "pg_relation_filenode('model_hub_annotationqueue') FROM model_hub_annotationqueue"
+            )
+            assert cursor.fetchone() == (10001, 0, heap)
         finally:
             cursor.execute(
                 "SELECT set_config('search_path', %s, false)", [original_path]
