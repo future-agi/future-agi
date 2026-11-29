@@ -36,6 +36,9 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
+from tfc.utils.client_ip import get_client_ip as resolve_client_ip
+from tfc.utils.client_ip import trusted_proxies_configured
+
 from .context import set_request_context, set_user_context
 
 logger = structlog.get_logger(__name__)
@@ -59,6 +62,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness/conversations/",
     # The fix engine's model calls and callbacks carry the agent's source and transcripts.
     "/simulate/api/agent-fix-engine/",
+    # A coding agent's attempt carries the agent's source tree, refused by size before
+    # the view reads it.
+    "/simulate/api/agent-fix-runs/coding-agent-attempts/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
 )
@@ -438,6 +444,8 @@ class OTelContextMiddleware:
 
     def _get_client_ip(self, request: HttpRequest) -> str | None:
         """Get client IP, handling proxies."""
+        if trusted_proxies_configured():
+            return str(resolve_client_ip(request)[0])
         x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
         if x_forwarded:
             return x_forwarded.split(",")[0].strip()

@@ -1,17 +1,24 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Button, Stack, Tab, Typography } from "@mui/material";
+import { useLocation } from "react-router-dom";
+import { Box, Button, Link, Stack, Tab, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import {
+  isOutsideAttempt,
+  useCodingAgentAttemptsEnabled,
+  usedTheRunsLastAttempt,
+} from "src/api/simulate-environments/codingAgent";
 
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
 
 import CandidatesTable from "./CandidatesTable";
+import CopyForCodingAgentButton from "./CopyForCodingAgentButton";
 import EpochEnding from "./EpochEnding";
 import FinishedDiagnosis from "./FinishedDiagnosis";
 import FixVerdict from "./FixVerdict";
@@ -178,7 +185,28 @@ WhatToTryNext.propTypes = {
 // run it started from. With neither left, the sentence says what to do. A
 // no-safe ending offers only the issue's: its run's is in What to try next.
 // A viewer sees each one locked, with why.
+// An attempt from a person's own coding agent goes on in that agent: its one way on
+// is the brief to paste there, never a retry or Run Epoch. After the run's last
+// counted attempt the brief is refused: the ending says to run the environment again.
+function AttemptPrimary({ fix }) {
+  const enabled = useCodingAgentAttemptsEnabled();
+  if (!enabled || !fix.source_run_id) return null;
+  if (
+    usedTheRunsLastAttempt(fix.request?.outside_candidate?.number, fix.counted)
+  )
+    return null;
+  return (
+    <CopyForCodingAgentButton
+      sourceRunId={fix.source_run_id}
+      variant="contained"
+      data-testid="attempt-copy-for-coding-agent"
+    />
+  );
+}
+AttemptPrimary.propTypes = { fix: PropTypes.object.isRequired };
+
 function endingPrimary(fix, onLaunch, canRun) {
+  if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
   const again = {
@@ -214,14 +242,69 @@ function endingPrimary(fix, onLaunch, canRun) {
   );
 }
 
+function variationEvidence(fix, backTo) {
+  if (fix.state !== "too_few_cases") return null;
+  const kept = Object.entries(fix.request?.variation_parents || {});
+  const names = fix.scenario_names;
+  const run = fix.check_runs?.find((check) => check.label === "variations");
+  const href =
+    fix.environment_id && run?.run_id && run.test_execution_id
+      ? paths.dashboard.simulate.environments.execution(
+          fix.environment_id,
+          run.run_id,
+          run.test_execution_id,
+        )
+      : null;
+  if (!kept.length && !href) return null;
+  return (
+    <>
+      {kept.length > 0 && (
+        <>
+          <Typography component="h3" sx={{ typography: "s2", fontWeight: 600 }}>
+            Kept variations
+          </Typography>
+          <Box
+            component="ul"
+            sx={{
+              my: 0.5,
+              pl: 2.5,
+              typography: "s2",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {kept.map(([variation, parent]) => (
+              <li key={variation}>
+                {`${names?.[variation] || "Unnamed variation"} — variation of ${names?.[parent] || "Unnamed scenario"}`}
+              </li>
+            ))}
+          </Box>
+        </>
+      )}
+      {href && (
+        <Link
+          component={RouterLink}
+          href={href}
+          state={{ backTo }}
+          sx={{ typography: "s2" }}
+        >
+          Open variations run
+        </Link>
+      )}
+    </>
+  );
+}
+
 // Screen 3: a finished fix. A ready fix leads with its verdict; any other
 // ending reads in the one ending layout, says why it ended, and ships nothing.
 export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
+  const location = useLocation();
   const [launching, setLaunching] = useState(false);
   const { canRun } = useSimulationAccess();
   const ready = fix.state === "ready" && !!winnerOf(fix);
   const trials = fix.candidates || [];
-  const noSafe = fix.state === "no_improvement";
+  // An attempt's no-safe ending names its next step itself: it has no engine search
+  // to show numbers for, or other cases to try.
+  const noSafe = fix.state === "no_improvement" && !isOutsideAttempt(fix);
   const ending = !ready && headline(fix);
   const tabs = ready
     ? TABS
@@ -241,11 +324,13 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
           spent={endingSpent(fix)}
           primary={endingPrimary(fix, launch, canRun)}
         >
-          {noSafe && (
+          {noSafe ? (
             <>
               <NoSafeNumbers fix={fix} />
               <WhatToTryNext fix={fix} onTab={onTab} onLaunch={launch} />
             </>
+          ) : (
+            variationEvidence(fix, location.pathname)
           )}
         </EpochEnding>
       )}

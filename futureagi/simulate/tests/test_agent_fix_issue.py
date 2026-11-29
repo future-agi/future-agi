@@ -11,12 +11,14 @@ boundary; ClickHouse is a stand-in reader.
 from __future__ import annotations
 
 import uuid
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -60,6 +62,7 @@ from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _fix_run,
+    _locked_version,
     _receipts,
     _run,
 )
@@ -77,6 +80,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.tests.test_hosted_harness_channels import _payload
+from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
 from tracer.services.clickhouse.v2.span_reader import TraceUnit
@@ -150,6 +154,19 @@ def _members(issue, count=None, *, traces=None, sessions=False):
     return ids
 
 
+_NOUNS = (
+    "apple", "bread", "chair", "door", "egg", "fork", "glass", "hat",
+    "ink", "jar", "kite", "lamp", "map", "nut", "oar", "pen",
+)  # fmt: skip
+
+
+def _said_by(trace):
+    """A request of its own for ``trace``, in plain nouns: redaction may read a raw
+    id as a phone number, name or place, and two inputs redacted alike would then
+    fingerprint as one conversation."""
+    return "Refund order " + " ".join(_NOUNS[int(c, 16)] for c in trace[:8])
+
+
 def _roots(by_trace, *, said=None):
     """A stand-in ClickHouse reader whose roots are ``{trace: (type, session)}``: the
     sample reads their units, and an import reads each one as a trace with an
@@ -170,7 +187,7 @@ def _roots(by_trace, *, said=None):
         _root(
             one,
             kind=by_trace[one][0],
-            input=said or f"Refund order {one}",
+            input=said or _said_by(one),
             output="Refunded twice.",
         )
         for one in ids
@@ -590,6 +607,73 @@ class TestCreate:
         assert not AgentFixIssueJob.no_workspace_objects.exists()
         boundaries.drafting.assert_not_called()
 
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_issue_jobs_cannot_both_take_the_same_session(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        other = _issue(issue.project, "S-REFUND-2")
+        (first,) = _members(issue, 1)
+        (second,) = _members(other, 1)
+        session = str(uuid.uuid4())
+        traces = dict.fromkeys((first, second), ("chain", session))
+        at_environment_lock = Event()
+
+        def start(owner, pick):
+            return jobs.create_issue_job(
+                owner,
+                environment=environment,
+                member_ids=[pick],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        def signal_lock(execute, sql, params, many, context):
+            if (
+                isinstance(sql, str)
+                and "FOR UPDATE" in sql
+                and HostedHarnessJob._meta.db_table in sql
+            ):
+                at_environment_lock.set()
+            return execute(sql, params, many, context)
+
+        def start_second():
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+                connection.execute_wrapper(signal_lock),
+            ):
+                return start(other, second)
+
+        with _roots(traces) as reader, ThreadPoolExecutor(max_workers=1) as pool:
+            reader.return_value.roots_by_session_ids.return_value = [
+                _root(trace, session=session, input="Refund?", output="Yes")
+                for trace in traces
+            ]
+            reader.return_value.activity_by_trace_ids.side_effect = ConnectionError
+            with transaction.atomic():
+                winner = start(issue, first)
+                case = winner.evidence_import.cases.get()
+                assert case.digest == case.content_digest == ""
+                contender = pool.submit(start_second)
+                # Keep the winner invisible until the contender requests the row.
+                # A check made before that lock would already have missed the case.
+                assert at_environment_lock.wait(10), "second start did not reach lock"
+            with pytest.raises(HostedHarnessError) as refused:
+                contender.result(timeout=10)
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert refused.value.details == {"member_ids": [second]}
+        assert (
+            AgentFixIssueJob.no_workspace_objects.get(environment=environment) == winner
+        )
+        made = EvidenceImport.objects.get(environment=environment)
+        assert made == winner.evidence_import
+        reader.return_value.roots_by_session_ids.assert_called_once()
+        case.refresh_from_db()
+        assert (case.source_id, case.status) == (session, "pending")
+        boundaries.drafting.assert_called_once()
+
     def test_a_pick_in_review_is_named_while_its_history_cannot_be_read(
         self, environment, issue, user, boundaries
     ):
@@ -1008,6 +1092,55 @@ class TestAdvance:
         job.refresh_from_db()
         assert job.ending["code"] == "fix_targets_passed"
         assert job.fix_run_id is None
+
+    def test_a_baseline_failing_only_in_the_test_split_has_nothing_to_learn_from(
+        self, environment, issue, user
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _locked_version(job.baseline_run, test=KEYS)
+
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_targets_all_test"
+        assert job.fix_run_id is None
+
+    def test_one_failing_case_in_the_test_split_ends_the_job(
+        self, environment, issue, user
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _receipts(
+            job.baseline_run,
+            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}},
+        )
+        _locked_version(job.baseline_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_targets_all_test"
+
+    def test_a_passing_test_split_case_is_not_protected(self, environment, issue, user):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _receipts(
+            job.baseline_run,
+            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}},
+        )
+        _locked_version(job.baseline_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        with patch(
+            "simulate.services.agent_fix_issue.launch_fix_run",
+            side_effect=HostedHarnessError("stop", "Stop", status_code=422),
+        ) as launch:
+            jobs.advance_issue_job(str(job.id))
+
+        assert launch.call_args.kwargs["protected_scenario_keys"] == []
 
     def test_a_launch_that_keeps_failing_ends_on_the_job_s_clock(
         self, environment, issue, user

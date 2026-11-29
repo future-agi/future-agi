@@ -105,14 +105,22 @@ def _rejected_archive_upload(files) -> Response | None:
     return None
 
 
-def _oversized_upload(request) -> Response | None:
-    """Refuse on the declared length, before Django reads the body: the size of the parsed files
-    is known only after the whole request has been buffered (up to `DATA_UPLOAD_MAX_MEMORY_SIZE`)."""
+def declared_length_over(request, max_bytes: int) -> bool:
+    """Whether the request declares a body over `max_bytes`, read before Django reads the body:
+    the size of the parsed files is known only after the whole request has been buffered (up to
+    `DATA_UPLOAD_MAX_MEMORY_SIZE`)."""
     try:
         declared = int(request.META.get("CONTENT_LENGTH") or 0)
     except ValueError:
         declared = 0
-    if declared > _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES:
+    return declared > max_bytes
+
+
+def _oversized_upload(request) -> Response | None:
+    """Refuse on the declared length, before Django reads the body."""
+    if declared_length_over(
+        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    ):
         return Response(
             {"detail": "source may not exceed 200 MiB"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -319,6 +327,14 @@ def _scoped_job(request, pk):
         .filter(id=pk)
         .first()
     )
+
+
+def _per_case_readable(job):
+    """``job`` for a read that shows its cases, or None for a verify run: its
+    held-back cases are read as counts only, through the job read."""
+    if job is not None and job.verify_of_id is not None:
+        return None
+    return job
 
 
 def _validate_secret_refs_hosted(secret_refs: dict) -> None:
@@ -1115,7 +1131,7 @@ def _preflight_checks(
             "Credentials accepted by provider",
             key_probes,
             "no credential values were submitted to verify",
-            "Replace {aliases} with a key the provider accepts",
+            "Replace {aliases} with a value the provider accepts",
         )
     )
     checks.append(
@@ -1526,7 +1542,9 @@ def _environment_agent_maker(
             for alias, ref in secret_refs.items()
             if not is_names_only_ref(ref)
         }
-    secret_submitted = submitted_credentials(organization, secret_refs, secret_values)
+    secret_submitted = submitted_credentials(
+        organization, secret_refs, secret_values, workspace
+    )
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
@@ -2040,7 +2058,17 @@ class HostedHarnessProvider:
         return Response(body)
 
     def retrieve(self, request, pk) -> Response:
+        from simulate.selectors.held_back import coding_agent_key, verify_result
+
         job = self._job(request, pk)
+        if job is not None and job.verify_of_id is not None:
+            # A verify run reads as its counts only, as the environment's verify read
+            # gives them; a coding agent key does not read it at all.
+            if coding_agent_key(request) is None:
+                counts = Response(verify_result(job))
+                setattr(counts, "counts_only", True)  # noqa: B010 - read by the view
+                return counts
+            job = None
         if job is None:
             return Response(
                 {"detail": "Hosted harness job not found"},
@@ -2056,7 +2084,7 @@ class HostedHarnessProvider:
             conversation_history,
         )
 
-        job = self._job(request, pk)
+        job = _per_case_readable(self._job(request, pk))
         conversation = (
             HostedHarnessConversation.no_workspace_objects.filter(job=job).first()
             if job is not None
@@ -2661,7 +2689,7 @@ class HostedHarnessProvider:
         """One page of a run's authored scenarios, in the order they were written."""
         from tfc.utils.pagination import ExtendedPageNumberPagination
 
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2798,7 +2826,7 @@ class HostedHarnessProvider:
 
     def scenario_coverage(self, request, pk) -> Response:
         """The suite's coverage grid, over the filtered suite rather than a page."""
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 
