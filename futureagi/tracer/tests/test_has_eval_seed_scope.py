@@ -364,6 +364,10 @@ def test_has_eval_trace_list_is_project_and_time_scoped_on_clickhouse(
         if eval_table == "tracer_eval_logger":
             _ensure_ch_eval_logger_table(client)
         _insert(client, eval_table, eval_rows)
+    except BaseException:
+        # A partial insert must not leak rows into later ClickHouse tests.
+        truncate_eval_table()
+        raise
     finally:
         client.close()
 
