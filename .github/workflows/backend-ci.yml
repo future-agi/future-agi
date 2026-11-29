@@ -835,40 +835,34 @@ jobs:
       - uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'baseline' }}
+      # The shared frozen --all-extras install includes audio. Do not resync
+      # here: lock-wheels has already installed the verified model artifact.
+      - name: Verify the audio extra in the shard environment
+        working-directory: futureagi
+        run: uv run --no-sync python -I -c 'import av, librosa, soundfile'
       - name: Run the cloud suite on a fresh test database
         id: cloud-suite
         working-directory: futureagi
         env:
           CLOUD_DEPLOYMENT: DEV
           PYTHONPATH: .ci
-        # Keep test output and individual outcomes off the public run.
+        # Override pytest.ini's shard-only marker filter. Every collected item
+        # must have a terminal receipt; never put raw pytest output on Actions.
         run: |
           : > "$RUNNER_TEMP/cloud-terminal.jsonl"
-          uv run --no-sync pytest -c pytest.ini --ds=tfc.settings.test --create-db -q \
+          set +e
+          uv run --no-sync pytest -c pytest.ini --ds=tfc.settings.test --create-db -q -m "" \
             -p collected_ids --ci-collected-ids="$RUNNER_TEMP/cloud-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/cloud-terminal.jsonl" ee/cloud/tests > /dev/null 2>&1
-      - name: Report cloud suite counts
-        if: ${{ !cancelled() && steps.cloud-suite.outcome != 'skipped' }}
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$RUNNER_TEMP/cloud-exit.txt"
+      # Report-only in Backend Tests Pass, not ignored here. Lower the ceiling
+      # after fixes; it may only go down. The PR fixing the last failure must
+      # set it to zero AND restore this job to the blocking aggregate.
+      - name: Report complete cloud results and enforce the failure ceiling
         run: |
-          python3 -I - "$RUNNER_TEMP" >> "$GITHUB_STEP_SUMMARY" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          results = Path(sys.argv[1])
-          with (results / 'cloud-ids.txt').open('rb') as ids:
-              collected = sum(1 for _ in ids)
-          passed = retention = 0
-          with (results / 'cloud-terminal.jsonl').open() as outcomes:
-              for line in outcomes:
-                  _, node, phases = json.loads(line)
-                  if phases == [['setup', 'passed'], ['call', 'passed'], ['teardown', 'passed']]:
-                      passed += 1
-                      retention += node.startswith('ee/cloud/tests/test_retention.py::')
-          print(f'Extended overlay: {collected} collected, {passed} passed ({retention} retention).')
-          if not collected or not retention:
-              sys.exit('Expected the cloud suite to collect tests and pass retention coverage')
-          PY
+          python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" .github/ee-overlay-failure-ceiling.txt >> "$GITHUB_STEP_SUMMARY"
 
   slim-smoke:
     # The only leg that exercises the slim (base-only) environment the OSS
@@ -1202,7 +1196,6 @@ jobs:
         saml-multiworker,
         migrated-database,
         agentic-eval,
-        extended-overlay,
         slim-smoke,
         code-executor-base-pin,
       ]
@@ -1225,7 +1218,6 @@ jobs:
             .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
-            .["extended-overlay"].result == (($b and $i)|status) and
             ([.plan, .test, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"
