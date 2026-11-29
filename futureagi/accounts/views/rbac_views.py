@@ -1122,7 +1122,10 @@ class MemberReactivateAPIView(APIView):
                 status=InviteStatus.PENDING,
             ).exists()
         ):
-            return gm.bad_request(get_error_message("REACTIVATE_INVITE_PENDING"))
+            return gm.bad_request(
+                "This user has not accepted their invite yet. "
+                "They join when they accept it."
+            )
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
