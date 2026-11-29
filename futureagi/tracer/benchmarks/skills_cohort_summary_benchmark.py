@@ -278,7 +278,7 @@ def main():
             summary = run(args.repeats)
     except skip.Exception as exc:
         parser.exit(2, f"Benchmark unavailable: {exc}\n")
-    print(json.dumps(summary, indent=2))
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
     return int(not summary["passed"])
 
 
