@@ -821,3 +821,74 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
         assert response.json() == baseline.json()
         # The disabled request queued nothing; the failing one tried both.
         assert len(sent) == 2
+
+    @pytest.mark.parametrize(
+        ("batched", "is_async", "expected_events"),
+        [
+            pytest.param(True, False, ("started", "completed"), id="batched-sync"),
+            pytest.param(True, True, ("started",), id="batched-async"),
+            pytest.param(False, True, (), id="single-async"),
+        ],
+    )
+    def test_new_eval_batched_and_async_branches_queue_their_events(
+        self,
+        sdk_client,
+        eval_template,
+        held_mixpanel,
+        batched,
+        is_async,
+        expected_events,
+    ):
+        from analytics.utils import MixpanelEvents
+
+        names = {
+            "started": MixpanelEvents.EVAL_RUN_STARTED.value,
+            "completed": MixpanelEvents.EVAL_RUN_COMPLETED.value,
+        }
+        if batched:
+            inputs = {"input": ["in 1", "in 2"], "output": ["out 1", "out 2"]}
+        else:
+            inputs = {"input": "test input", "output": "test output"}
+        batch_results = [STUB_EVAL_RESULT, STUB_EVAL_RESULT]
+        async_result = [{"evaluations": [{"eval_id": "queued"}]}]
+
+        with (
+            patch(
+                "sdk.views.evaluations._run_batched_standalone_eval",
+                return_value=batch_results,
+            ) as run_batched,
+            patch(
+                "sdk.views.evaluations._handle_async_eval",
+                return_value=async_result,
+            ) as handle_async,
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": eval_template.name,
+                    "inputs": inputs,
+                    "is_async": is_async,
+                },
+                format="json",
+            )
+
+        # The response is complete while every send is still held.
+        assert response.status_code == status.HTTP_200_OK, response.data
+        expected_result = async_result if is_async else [{"evaluations": batch_results}]
+        assert response.json() == {"status": True, "result": expected_result}
+        assert held_mixpanel.sent == []
+        assert handle_async.call_count == int(is_async)
+        assert run_batched.call_count == int(batched and not is_async)
+
+        # Each event the branch builds is sent once, with those properties.
+        sent = held_mixpanel.drain()
+        assert len(held_mixpanel.built) == len(expected_events)
+        expected = [
+            (names[kind], built)
+            for kind, built in zip(expected_events, held_mixpanel.built, strict=True)
+        ]
+        assert sorted(_without_time(sent), key=lambda e: e[0]) == sorted(
+            expected, key=lambda e: e[0]
+        )
+        for _, props in expected:
+            assert props["count"] == (2 if batched else 1)

@@ -54,7 +54,10 @@ def track_mixpanel_event(event_name, properties):
 # must not wait on them hand the event to this small pool instead. The slots
 # bound the backlog (ThreadPoolExecutor's own queue is unbounded); when they
 # are all taken the event is sent inline, as before, rather than dropped.
-# Workers are non-daemon, so a graceful interpreter exit drains the backlog.
+# Workers are non-daemon: queued events are sent only if the server shuts its
+# worker processes down gracefully (Python waits for the pool at exit). A
+# stop that kills the process (SIGKILL, or a container whose PID 1 exits
+# first) loses events still queued for requests that were already answered.
 MIXPANEL_BACKGROUND_WORKERS = 2
 MIXPANEL_BACKGROUND_BACKLOG = 256
 _background_sender = ThreadPoolExecutor(
