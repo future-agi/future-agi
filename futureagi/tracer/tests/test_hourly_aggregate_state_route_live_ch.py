@@ -116,7 +116,7 @@ def _seed_owned_spans(client):
             " WHERE database = currentDatabase() AND table = 'spans' AND active)"
         ).result_rows[0]
         last_state = tuple(state)
-        if all(int(value) > int(before) for value, before in zip(state, baseline)):
+        if all(int(value) > int(before) for value, before in zip(state, baseline, strict=True)):
             return
         time.sleep(0.25)
     raise AssertionError(
