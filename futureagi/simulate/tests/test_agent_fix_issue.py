@@ -14,7 +14,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
-from threading import Event
+from threading import Barrier, Event, local
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -613,6 +613,72 @@ class TestCreate:
         assert refused.value.code == "issue_epoch_open"
         assert refused.value.message == reads.OPEN_ELSEWHERE
         assert not refused.value.details
+
+    @pytest.mark.django_db(transaction=True)
+    def test_overlapping_source_locks_are_ordered_without_deadlock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        other = _issue(issue.project, "S-REFUND-2")
+        picks = _members(issue, 2)
+        others = _members(other, 2)
+        a, b = sorted(str(uuid.uuid4()) for _ in range(2))
+        traces = {
+            pick: ("chain", session)
+            for pick, session in zip(picks + others, [a, b, b, a], strict=True)
+        }
+        rendezvous = Barrier(2)
+        worker = local()
+        acquire = jobs.advisory_xact_lock
+
+        def lock(key):
+            if key.startswith("issue-epoch-source:"):
+                if not worker.order:
+                    rendezvous.wait(timeout=10)
+                worker.order.append(key.rsplit(":", 1)[1])
+            acquire(key)
+
+        def start(owner, members):
+            worker.order = []
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                try:
+                    jobs.create_issue_job(
+                        owner,
+                        environment=environment,
+                        member_ids=members,
+                        user=user,
+                        endpoint_base_url="https://platform.test",
+                        environments=_mine(environment),
+                    )
+                except HostedHarnessError as exc:
+                    outcome = exc.code
+                else:
+                    outcome = "created"
+                return outcome, worker.order
+
+        with (
+            _roots(traces) as reader,
+            patch.object(jobs, "advisory_xact_lock", lock),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            reader.return_value.roots_by_session_ids.return_value = [
+                _root(pick, session=session, input=_said_by(pick), output="Yes")
+                for pick, (_, session) in traces.items()
+            ]
+            futures = [
+                pool.submit(start, issue, picks),
+                pool.submit(start, other, others),
+            ]
+            results = [future.result(timeout=20) for future in futures]
+
+        assert sorted(outcome for outcome, _ in results) == [
+            "created",
+            "issue_epoch_picks_in_review",
+        ]
+        assert all(order == [a, b] for _, order in results)
+        boundaries.drafting.assert_called_once()
 
     def test_a_pick_another_import_reviews_is_named_and_nothing_is_kept(
         self, environment, issue, user, boundaries
