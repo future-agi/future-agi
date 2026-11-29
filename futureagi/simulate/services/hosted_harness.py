@@ -232,7 +232,9 @@ def find_replayed_job(
 ) -> HostedHarnessJob | None:
     """The job this idempotency key already made for the same request, if any."""
     request_digest = request_digest or canonical_digest(payload)
-    jobs = HostedHarnessJob.no_workspace_objects.filter(
+    # The organization-wide reservation outlives soft deletion. Check its
+    # workspace and liveness before returning anything about the job.
+    jobs = HostedHarnessJob._base_manager.filter(
         organization=organization,
         idempotency_key=idempotency_key,
     )
@@ -244,6 +246,10 @@ def find_replayed_job(
             "idempotency_conflict",
             "the idempotency key was already used in a different workspace",
             status_code=409,
+        )
+    if existing.deleted:
+        raise HostedHarnessError(
+            "idempotency_conflict", "the idempotency key is reserved", status_code=409
         )
     if existing.request_digest != request_digest:
         raise HostedHarnessError(
