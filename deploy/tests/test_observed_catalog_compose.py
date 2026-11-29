@@ -730,13 +730,13 @@ class BootstrapContractTests(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
             "query = sys.argv[sys.argv.index('--query') + 1] if '--query' in sys.argv else ''\n"
-            "if query == 'SELECT 1':\n"
-            "    marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
-            "    count = int(open(marker).read()) + 1 if marker and os.path.exists(marker) else 1\n"
-            "    if marker: open(marker, 'w').write(str(count))\n"
+            "marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
+            "if marker:\n"
+            "    count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1\n"
+            "    open(marker, 'w').write(str(count))\n"
             "    if count < int(os.environ.get('CATALOG_TEST_READY_AFTER', '1')):\n"
             "        print('Code: 210. Connection refused', file=sys.stderr); sys.exit(210)\n"
-            "    sys.exit(0)\n"
+            "if query == 'SELECT 1': sys.exit(0)\n"
             "if '--param_password' in sys.argv and os.environ.get('CATALOG_TEST_USER_ERROR'):\n"
             "    print('Code: 497. ' + os.environ['PROPERTY_CATALOG_CONSUMER_PASSWORD'], file=sys.stderr)\n"
             "    sys.exit(241)\n"
@@ -785,9 +785,10 @@ class BootstrapContractTests(unittest.TestCase):
             CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="3"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(marker.read_text(), "3")
+        self.assertEqual((self.directory / "delays").read_text().split(), ["1", "2"])
+        first = self.queries()[0]
         self.assertEqual(
-            [call[call.index("--query") + 1] for call in self.queries() if "--query" in call][0],
+            first[first.index("--query") + 1],
             "CREATE DATABASE IF NOT EXISTS `property_catalog`",
         )
 
@@ -801,15 +802,20 @@ class BootstrapContractTests(unittest.TestCase):
         self.assertIn("Code: 210. Connection refused", result.stderr)
         self.assertIn("59s budget", result.stderr)
         self.assertEqual(marker.read_text(), "8")
-        self.assertEqual((self.directory / "delays").read_text().split(), list("1245555"))
+        self.assertEqual(
+            (self.directory / "delays").read_text().split(), list("1245555")
+        )
         self.assertFalse(self.record.exists())
 
     def test_failed_user_statement_reports_error_code_but_not_password(self):
         result = self.run_bootstrap(
-            CATALOG_TEST_USER_ERROR="1", PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example"
+            CATALOG_TEST_USER_ERROR="1",
+            PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example",
         )
         self.assertEqual(result.returncode, 241)
-        self.assertIn("CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr)
+        self.assertIn(
+            "CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr
+        )
         self.assertIn("497", result.stderr)
         self.assertNotIn("private-example", result.stdout + result.stderr)
 
