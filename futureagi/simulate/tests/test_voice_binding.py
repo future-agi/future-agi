@@ -1350,3 +1350,111 @@ def test_reentry_off_livekit_version_copy_keeps_server_and_dispatch_name(
         "initial-example-secret",
     )
     assert_livekit_row(row, "initial-example-key")
+
+
+def test_reentry_off_livekit_patch_takes_back_the_fields_it_returns(
+    auth_client, agent, version, settings
+):
+    # The agent form sends back every LiveKit field the last save returned.
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+    first = auth_client.patch(
+        OPERATIONS.format(agent.pk), {"description": "Renamed"}, format="json"
+    )
+    assert first.status_code == 200, first.content
+    body = first.json()
+    names = [name for name in body if name.startswith("livekit_")]
+    assert sorted(names) == [
+        "livekit_agent_name",
+        "livekit_api_key",
+        "livekit_config_json",
+        "livekit_max_concurrency",
+        "livekit_url",
+    ]
+    resent = {name: body[name] for name in names}
+
+    second = auth_client.patch(
+        OPERATIONS.format(agent.pk),
+        {**resent, "livekit_api_secret": "********"},
+        format="json",
+    )
+
+    assert second.status_code == 200, second.content
+    assert agent.versions.count() == 1
+    assert_livekit_row(row, "initial-example-key")
+    assert second.json()["livekit_agent_name"] == "dispatch"
+
+
+@pytest.mark.parametrize("enforced", [True, False])
+def test_provider_sync_reads_a_null_workspace_agent_with_no_default_workspace(
+    auth_client, agent, version, workspace, settings, monkeypatch, enforced
+):
+    from simulate.services import provider_profile
+    from simulate.services.agent_versions import provider_sync
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    AgentDefinition.objects.filter(pk=agent.pk).update(workspace=None)
+    AgentVersion.no_workspace_objects.filter(pk=version.pk).update(workspace=None)
+    agent.refresh_from_db()
+    version.refresh_from_db()
+    # Bound while the workspace is the default one; then the organization has none.
+    fresh(auth_client, agent)
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(is_default=False)
+    version.refresh_from_db()
+
+    calls = []
+
+    def read(provider, *, assistant_id, api_key, modality):
+        calls.append((provider, assistant_id, api_key))
+        return {}
+
+    monkeypatch.setattr(provider_profile, "read_profile", read)
+    monkeypatch.setattr(provider_profile, "profile_digest", lambda profile: "same")
+    monkeypatch.setattr(
+        provider_profile, "profile_document", lambda *args, **kwargs: {}
+    )
+
+    synced = provider_sync(
+        agent,
+        version,
+        {"provider": "vapi", "assistant_id": "assistant-a", "profile_digest": "same"},
+    )
+
+    assert synced.pk == version.pk
+    assert calls == [("vapi", "assistant-a", "first-example-value")]
+    assert agent.versions.count() == 1
+
+
+def test_non_voice_provider_row_saves_and_copies_with_its_masked_key(
+    auth_client, agent, version
+):
+    # Re-entry is enforced here. A provider outside voice storage keeps today's
+    # save and version copy for the row it already has.
+    from agentcc.services.credential_manager import mask_key
+
+    AgentDefinition.objects.filter(pk=agent.pk).update(provider="others")
+    agent.refresh_from_db()
+    version.configuration_snapshot["provider"] = "others"
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version, provider_type="vapi", api_key="legacy-example"
+    )
+    masked = mask_key("legacy-example")
+
+    saved = auth_client.patch(
+        OPERATIONS.format(agent.pk),
+        {"provider": "others", "api_key": masked, "description": "Edited"},
+        format="json",
+    )
+
+    assert saved.status_code == 200, saved.content
+    row.refresh_from_db()
+    assert row.get_api_key() == "legacy-example"
+    copied = create_version(auth_client, agent, provider="others", api_key=masked)
+    assert copied.status_code == 201, copied.content
+    child = agent.active_version
+    assert child.pk != version.pk
+    assert child.credentials.get_api_key() == "legacy-example"
+    assert MARKER not in child.configuration_snapshot
+    row.refresh_from_db()
+    assert row.get_api_key() == "legacy-example"

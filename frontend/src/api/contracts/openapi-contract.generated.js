@@ -61699,6 +61699,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Livekit api secret",
           type: "string",
         },
+        livekit_agent_name: {
+          title: "Livekit agent name",
+          type: "string",
+          maxLength: 255,
+        },
+        livekit_config_json: {
+          title: "Livekit config json",
+          type: "object",
+          "x-nullable": true,
+        },
+        livekit_max_concurrency: {
+          title: "Livekit max concurrency",
+          type: "integer",
+          maximum: 25,
+          minimum: 1,
+        },
       },
     },
     AgentDefinitionBulkDeleteRequest: {

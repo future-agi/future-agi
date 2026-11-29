@@ -402,9 +402,9 @@ def provider_sync(
         Reason.AMBIGUOUS,
         Reason.KEY,
     }:
-        # An organization with no default workspace has no scope to read an
-        # agent saved before workspaces by; it is synced as before too.
-        legacy = legacy and workspace is None and before.reason == Reason.OWNER
+        # With no default workspace an agent saved before workspaces is still
+        # read in its own (null) scope, so an owner refusal is a real mismatch.
+        legacy = False
     if not isinstance(before, Bound) and not legacy:
         raise HostedHarnessError(
             "credentials_need_reentry",

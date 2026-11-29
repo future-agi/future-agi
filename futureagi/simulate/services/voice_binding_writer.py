@@ -353,26 +353,34 @@ def plan_write(
         if row is not None and row.provider_type == "livekit":
             kept_targets.add(row.agent_name or "")
     kept_targets.discard("")
-    if provider not in STORAGE and not bound_move and not reentry_enforced():
-        return _unbound_plan(
-            plan, source, data, authored, key=key, label=provider_label, copy=copying
-        )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
-        # they do not have a version-owned binding to authenticate. A new agent
-        # may therefore retain its explicitly supplied key and target, while a
-        # provider switch away from a bound voice row still requires re-entry.
+        # they do not have a version-owned binding to authenticate. A provider
+        # switch away from a voice destination with a key still needs re-entry.
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        if moved_provider and (has_secrets or supplied_key):
+        leaving_voice = moved_provider and old_provider in STORAGE
+        if bound_move or (
+            reentry_enforced() and leaving_voice and (has_secrets or supplied_key)
+        ):
             refuse(Reason.MOVED)
+        # Until a key is typed, the save is today's: a resent mask keeps the
+        # stored row, and nothing written here is read as a voice binding.
+        if not (reentry_enforced() and _fresh(supplied_key)):
+            return _unbound_plan(
+                plan,
+                source,
+                data,
+                authored,
+                key=key,
+                label=provider_label,
+                copy=copying,
+            )
         # The definition's own key may be re-submitted as is (creation writes it
         # before the version row is synced); a different key would replace a
         # stored one without a bound destination, so it must be entered afresh.
-        if supplied_key and (
-            row or (has_secrets and supplied_key != _value(source.agent.api_key))
-        ):
+        if row or (has_secrets and supplied_key != _value(source.agent.api_key)):
             refuse(Reason.AMBIGUOUS)
         if data.provider_was_provided or "assistant_id" in authored:
             plan.assistant = (
@@ -528,9 +536,7 @@ def plan_write(
         legacy_compat and data.livekit_config_json is None
     )
     config = (
-        data.livekit_config_json
-        if sent_config
-        else (base.config_json if base else {})
+        data.livekit_config_json if sent_config else (base.config_json if base else {})
     )
     concurrency = (
         data.livekit_max_concurrency

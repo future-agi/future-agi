@@ -43,7 +43,8 @@ class Keyless:
 @dataclass(frozen=True)
 class Bound:
     organization_id: UUID
-    workspace_id: UUID
+    # None for an agent saved before workspaces, read without a default one.
+    workspace_id: UUID | None
     definition_id: UUID
     version_id: UUID | None
     row_id: UUID
@@ -327,7 +328,8 @@ def resolve_voice_binding(
     )
     if agent is None:
         return Refused(Reason.SOURCE)
-    if workspace is None or not scope_matches(agent, organization_id, workspace):
+    # No workspace scopes only rows saved without one (scope_matches checks it).
+    if not scope_matches(agent, organization_id, workspace):
         return Refused(Reason.OWNER)
     version = locked_version(agent, selection)
     if version is None and selection is not CURRENT:
@@ -381,7 +383,7 @@ def resolve_voice_binding(
         return Refused(Reason.MASK)
     return Bound(
         agent.organization_id,
-        workspace.pk,
+        workspace.pk if workspace is not None else None,
         agent.pk,
         version.pk if version else None,
         row.pk,

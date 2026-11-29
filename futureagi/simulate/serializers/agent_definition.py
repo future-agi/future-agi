@@ -131,6 +131,17 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     livekit_api_secret = serializers.CharField(
         write_only=True, required=False, allow_blank=True
     )
+    # Returned by to_representation for a LiveKit agent, so a full-form save
+    # can send them back.
+    livekit_agent_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=255
+    )
+    livekit_config_json = serializers.JSONField(
+        write_only=True, required=False, allow_null=True
+    )
+    livekit_max_concurrency = serializers.IntegerField(
+        write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
     websocket_url = WebsocketUrlField(
         max_length=500,
         required=False,
@@ -173,6 +184,9 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "livekit_url",
             "livekit_api_key",
             "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency",
         ]
         read_only_fields = [
             "id",
