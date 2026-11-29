@@ -83,7 +83,7 @@ from analytics.utils import (
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
-from tfc.constants.roles import RoleMapping, RolePermissions
+from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
@@ -1649,6 +1649,11 @@ class DeactivateUserAPIView(APIView):
                         target_user.is_active = False
                         target_user.save(update_fields=["is_active"])
 
+            # The membership bulk updates above send no model signal.
+            from sockets.membership import close_sockets_for_membership
+
+            close_sockets_for_membership(target_user_id, organization.id)
+
             return self._gm.success_response(
                 {
                     "message": "User deactivated successfully",
@@ -1706,32 +1711,23 @@ class SwitchWorkspaceAPIView(APIView):
                 workspace_role = membership.role
                 access_type = "workspace_member"
             except WorkspaceMembership.DoesNotExist:
-                # Check if user has global access (Owner/Admin only)
-                org_role = resolve_org_role(user, organization)
-                if org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES:
-                    workspace_role = RoleMapping.get_workspace_role(org_role)
-                    access_type = "global_access"
-                else:
+                if not user.has_global_workspace_access(organization):
                     return self._gm.forbidden_response(
                         "You don't have access to this workspace"
                     )
+                workspace_role = OrganizationRoles.WORKSPACE_ADMIN
+                access_type = "global_access"
 
-            # Update user's config with current workspace
-            if not user.config:
-                user.config = {}
-
-            user.config["currentWorkspaceId"] = str(new_workspace_id)
-            user.config["defaultWorkspaceId"] = str(
-                new_workspace_id
-            )  # Also update default for backward compatibility
-
-            # Update orgWorkspaceMap so org switch remembers this workspace
-            org_id = str(organization.id)
-            org_workspace_map = user.config.get("orgWorkspaceMap", {})
-            org_workspace_map[org_id] = str(new_workspace_id)
-            user.config["orgWorkspaceMap"] = org_workspace_map
-
-            user.save(update_fields=["config"])
+            # Update user's config with current workspace (default too, for
+            # backward compatibility), and orgWorkspaceMap so an org switch
+            # remembers this workspace.
+            org_workspace_map = dict((user.config or {}).get("orgWorkspaceMap", {}))
+            org_workspace_map[str(organization.id)] = str(new_workspace_id)
+            user.update_config(
+                currentWorkspaceId=str(new_workspace_id),
+                defaultWorkspaceId=str(new_workspace_id),
+                orgWorkspaceMap=org_workspace_map,
+            )
 
             return self._gm.success_response(
                 {
