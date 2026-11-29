@@ -930,6 +930,15 @@ describe("useCallDetail", () => {
     expect(query.options.refetchInterval(query)).toBe(3000);
     queryClient.setQueryData(queryKey, withEval("timed_out"));
     expect(query.options.refetchInterval(query)).toBe(false);
+    for (const live of [
+      { status: "ongoing" },
+      { status: "analyzing" },
+      { scoring_status: "pending" },
+      { csat_status: "pending" },
+    ]) {
+      queryClient.setQueryData(queryKey, { ...withEval("succeeded"), ...live });
+      expect(query.options.refetchInterval(query)).toBe(3000);
+    }
     unmount();
   });
 });

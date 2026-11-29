@@ -1193,7 +1193,7 @@ describe("RunDetail", () => {
     ).toBeInTheDocument();
   });
 
-  it("refreshes analytics and open call drawers once grading on the run finishes", () => {
+  it.each([["evaluating", "completed", false], ["running", "completed", false], ["cancelling", "cancelled", false], ["completed", "completed", true]])("refreshes result caches after %s → %s (grading pending: %s)", (from, to, pending) => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -1219,7 +1219,8 @@ describe("RunDetail", () => {
       identity: {
         ...IDENTITY,
         status: "running",
-        executionStatus: "evaluating",
+        executionStatus: from,
+        scoringPending: pending,
       },
       stats: STATS,
       isLoading: false,
@@ -1233,11 +1234,12 @@ describe("RunDetail", () => {
     });
 
     useRunDetail.mockReturnValue({
-      identity: { ...IDENTITY, executionStatus: "completed" },
+      identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
       stats: STATS,
       isLoading: false,
     });
     rerender(tree());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["test-execution-detail", "KPIS", "ex1"] });
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["simulation-run-analytics-v3", "ex1"],
     });

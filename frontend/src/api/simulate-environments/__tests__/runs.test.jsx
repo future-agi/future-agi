@@ -60,10 +60,12 @@ const rawExecutions = () => ({
   count: 3,
 });
 
-const makeWrapper = (initialEntries = ["/"]) => {
-  const queryClient = new QueryClient({
+const makeWrapper = (
+  initialEntries = ["/"],
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) => {
   const Wrapper = ({ children }) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>{children}</MemoryRouter>
@@ -280,11 +282,30 @@ describe("executionToRun", () => {
 });
 
 describe("useEnvironmentRuns", () => {
+  it("invalidates the partial history KPI when its run settles", async () => {
+    const client = new QueryClient();
+    const kpiKey = ["test-execution-detail", "KPIS", "ex-mid"];
+    client.setQueryData(kpiKey, { total_calls: 1 });
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(() => useEnvironmentRuns(env), {
+      wrapper: makeWrapper(["/"], client),
+    });
+    await waitFor(() => expect(result.current.runs.length).toBe(3));
+    const final = rawExecutions();
+    final.results[1].status = "Cancelled";
+    final.results[1].outcome_status = "cancelled";
+    axios.get.mockResolvedValueOnce({ data: final });
+    await result.current.refetch();
+    expect(client.getQueryState(kpiKey).isInvalidated).toBe(true);
+  });
+
   it("keeps a cold history failure distinct from a successful zero", async () => {
     const failure = new Error("history unavailable");
     axios.get.mockRejectedValueOnce(failure);
     const env = { platform: { runTestId: "rt1" } };
-    const { result } = renderHook(() => useEnvironmentRuns(env), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useEnvironmentRuns(env), {
+      wrapper: makeWrapper(),
+    });
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.count).toBeNull();
     expect(result.current.error).toBe(failure);

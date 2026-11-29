@@ -202,6 +202,7 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
     return {
@@ -231,6 +232,7 @@ export function useRunDetail(
       stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
+      scoringPending,
       scenarioIds: execution.selected_scenario_keys?.length
         ? execution.selected_scenario_keys
         : undefined,
@@ -262,7 +264,7 @@ export function useRunDetail(
           }
         : null,
     };
-  }, [execution, envName, summary]);
+  }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
       total: summary?.total ?? 0,
@@ -743,7 +745,16 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
         Object.values(evalMetrics).some((metric) =>
           ["pending", "running"].includes(metric?.error_localizer_status),
         );
-      return isScoring || isLocalizing ? 3000 : false;
+      const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
+        data?.status?.toLowerCase(),
+      );
+      return liveCall ||
+        isScoring ||
+        isLocalizing ||
+        data?.csat_status === "pending" ||
+        data?.scoring_status === "pending"
+        ? 3000
+        : false;
     },
   });
 }
