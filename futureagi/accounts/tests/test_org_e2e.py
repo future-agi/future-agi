@@ -1567,16 +1567,16 @@ def test_invite_of_other_org_user_stays_inactive_until_accept(
     before accept lets the inviting org's IdP sign in as the other org's user.
     """
     other_org = Organization.objects.create(name="Other Org")
-    victim = _make_user(
+    invitee = _make_user(
         other_org,
-        "victim@other.example",
+        "invitee@other.example",
         OrganizationRoles.OWNER,
         Level.OWNER,
     )
 
     resp = _invite_user(
         owner_client,
-        ["victim@other.example"],
+        ["invitee@other.example"],
         Level.MEMBER,
         workspace_access=[
             {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
@@ -1585,21 +1585,83 @@ def test_invite_of_other_org_user_stays_inactive_until_accept(
 
     assert resp.status_code == status.HTTP_200_OK
     membership = OrganizationMembership.no_workspace_objects.get(
-        user=victim, organization=org
+        user=invitee, organization=org
     )
     assert membership.is_active is False
     assert membership.deleted is False
     invite = OrganizationInvite.objects.get(
-        organization=org, target_email="victim@other.example"
+        organization=org, target_email="invitee@other.example"
     )
     assert invite.status == InviteStatus.PENDING
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-        user=victim, workspace=default_ws
+        user=invitee, workspace=default_ws
     )
     assert workspace_membership.is_active is False
 
-    invite.accept(victim)
+    invite.accept(invitee)
     membership.refresh_from_db()
     workspace_membership.refresh_from_db()
     assert membership.is_active is True
     assert workspace_membership.is_active is True
+
+
+@pytest.mark.django_db
+def test_resending_an_invite_to_another_org_user_keeps_it_pending(owner_client, org):
+    """Sending the same invite again is not the user's accept."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "resend@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+
+    for _ in range(2):
+        resp = _invite_user(owner_client, ["resend@other.example"], Level.MEMBER)
+        assert resp.status_code == status.HTTP_200_OK
+        result = resp.json()["result"]
+        assert "resend@other.example" in result["invited"]
+        assert "resend@other.example" not in result.get("already_members", [])
+
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is False
+    assert (
+        OrganizationInvite.objects.get(
+            organization=org, target_email="resend@other.example"
+        ).status
+        == InviteStatus.PENDING
+    )
+
+
+@pytest.mark.django_db
+def test_invite_after_a_cancelled_one_still_waits_for_accept(owner_client, org):
+    """Cancelling and inviting again does not activate a user who never accepted."""
+    other_org = Organization.objects.create(name="Other Org")
+    invitee = _make_user(
+        other_org, "again@other.example", OrganizationRoles.OWNER, Level.OWNER
+    )
+    _invite_user(owner_client, ["again@other.example"], Level.MEMBER)
+    invite = OrganizationInvite.objects.get(
+        organization=org, target_email="again@other.example"
+    )
+    resp = owner_client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+
+    resp = _invite_user(owner_client, ["again@other.example"], Level.MEMBER)
+    assert resp.status_code == status.HTTP_200_OK
+
+    membership = OrganizationMembership.all_objects.get(
+        user=invitee, organization=org, deleted=False
+    )
+    assert membership.is_active is False
+    pending = OrganizationInvite.objects.get(
+        organization=org,
+        target_email="again@other.example",
+        status=InviteStatus.PENDING,
+    )
+    pending.accept(invitee)
+    membership.refresh_from_db()
+    assert membership.is_active is True

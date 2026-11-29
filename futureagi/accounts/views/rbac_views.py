@@ -189,6 +189,13 @@ class InviteCreateAPIView(APIView):
                         continue
 
                 with transaction.atomic():
+                    # Read before the upsert below: an invite already pending
+                    # here means this call re-sends it, not a return.
+                    awaiting_accept = OrganizationInvite.objects.filter(
+                        organization=organization,
+                        target_email=email,
+                        status=InviteStatus.PENDING,
+                    ).exists()
                     invite, created = OrganizationInvite.objects.update_or_create(
                         organization=organization,
                         target_email=email,
@@ -207,6 +214,7 @@ class InviteCreateAPIView(APIView):
                         user,
                         target_org_level,
                         workspace_access,
+                        awaiting_accept=awaiting_accept,
                     )
 
                     existing = User.objects.filter(email=email).first()
@@ -263,7 +271,13 @@ class InviteCreateAPIView(APIView):
         return gm.success_response(result)
 
     def _dual_write_legacy(
-        self, email, organization, inviter, org_level, workspace_access
+        self,
+        email,
+        organization,
+        inviter,
+        org_level,
+        workspace_access,
+        awaiting_accept=False,
     ):
         """
         Create/update User + OrganizationMembership + WorkspaceMembership
@@ -303,13 +317,21 @@ class InviteCreateAPIView(APIView):
                     pk=existing_membership.pk
                 ).update(**update_fields)
             else:
-                # A prior membership in THIS org (deactivated or cancelled) is
-                # reactivated: that user already accepted this org once.
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Activating
                 # them here would satisfy the SAML membership check before
                 # they accept the invite.
                 membership_active = existing_membership is not None
+                if existing_user.is_active:
+                    # For an account that is active elsewhere, only a member
+                    # who was removed from this org comes back at once. A
+                    # membership still waiting on an earlier invite, or one
+                    # whose invite was cancelled, waits for the user to accept.
+                    membership_active = (
+                        existing_membership is not None
+                        and not existing_membership.deleted
+                        and not awaiting_accept
+                    )
                 OrganizationMembership.all_objects.update_or_create(
                     user=existing_user,
                     organization=organization,
@@ -502,6 +524,16 @@ class InviteCancelAPIView(APIView):
                     user=user,
                     workspace__organization=organization,
                 ).update(is_active=False, deleted=True, deleted_at=now)
+            else:
+                # An account active in another org that never accepted this
+                # invite: its waiting membership goes too, so a later invite
+                # asks again instead of restoring it.
+                OrganizationMembership._base_manager.filter(
+                    user=user,
+                    organization=organization,
+                    is_active=False,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=timezone.now())
         except User.DoesNotExist:
             pass
 
