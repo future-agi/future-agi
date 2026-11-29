@@ -60,6 +60,8 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
+      // Unused Conversations widget: sends raw page URLs outside before_send.
+      disable_conversations: true,
       // Disable in local dev
       disable_session_recording: CURRENT_ENVIRONMENT === "local",
       loaded: (ph) => {
