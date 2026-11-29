@@ -496,6 +496,39 @@ class TestLinks:
 
 
 class TestCreate:
+    def test_evidence_read_precedes_environment_row_lock(
+        self, environment, issue, user, boundaries
+    ):
+        picks = _members(issue, 1)
+        with (
+            _roots(_sdk(picks)) as reader,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            fetch = reader.return_value.roots_by_trace_ids
+            read = fetch.side_effect
+            locked_at_read = []
+
+            def trace_read(*args, **kwargs):
+                locked_at_read.append(
+                    any(
+                        "FOR UPDATE" in query["sql"]
+                        and HostedHarnessJob._meta.db_table in query["sql"]
+                        for query in queries.captured_queries
+                    )
+                )
+                return read(*args, **kwargs)
+
+            fetch.side_effect = trace_read
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=picks,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+        assert locked_at_read == [False]
+
     def test_the_picks_are_imported_and_drafted(
         self, environment, issue, user, boundaries
     ):
@@ -616,7 +649,7 @@ class TestCreate:
         (second,) = _members(other, 1)
         session = str(uuid.uuid4())
         traces = dict.fromkeys((first, second), ("chain", session))
-        at_environment_lock = Event()
+        at_source_lock = Event()
 
         def start(owner, pick):
             return jobs.create_issue_job(
@@ -628,20 +661,20 @@ class TestCreate:
                 environments=_mine(environment),
             )
 
-        def signal_lock(execute, sql, params, many, context):
-            if (
-                isinstance(sql, str)
-                and "FOR UPDATE" in sql
-                and HostedHarnessJob._meta.db_table in sql
-            ):
-                at_environment_lock.set()
-            return execute(sql, params, many, context)
+        acquire = jobs.advisory_xact_lock
+
+        def signal_source_lock(key):
+            if key.startswith("issue-epoch-source:"):
+                at_source_lock.set()
+            acquire(key)
 
         def start_second():
             with (
                 closing(connection),
                 workspace_context(workspace, organization=user.organization),
-                connection.execute_wrapper(signal_lock),
+                patch.object(
+                    jobs, "advisory_xact_lock", side_effect=signal_source_lock
+                ),
             ):
                 return start(other, second)
 
@@ -656,9 +689,9 @@ class TestCreate:
                 case = winner.evidence_import.cases.get()
                 assert case.digest == case.content_digest == ""
                 contender = pool.submit(start_second)
-                # Keep the winner invisible until the contender requests the row.
+                # Keep the winner invisible until the contender requests the same source.
                 # A check made before that lock would already have missed the case.
-                assert at_environment_lock.wait(10), "second start did not reach lock"
+                assert at_source_lock.wait(10), "second start did not reach lock"
             with pytest.raises(HostedHarnessError) as refused:
                 contender.result(timeout=10)
 
