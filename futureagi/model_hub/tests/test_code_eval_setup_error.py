@@ -209,3 +209,59 @@ def test_other_code_eval_failures_stay_generic(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert PRIVATE_ERROR not in str(response.data)
     assert "could not be completed" in str(response.data)
+
+
+# With network off the backend adds NETWORK_OFF_NOTICE to a failed run's
+# error, but never to a setup error: those are recognised by their exact text.
+@pytest.mark.parametrize(
+    "message",
+    [NO_NODE_MESSAGE, sandbox.EXECUTOR_NETWORK_OFF_UNENFORCEABLE],
+    ids=["no-node", "network-off-unenforceable"],
+)
+def test_a_setup_error_with_network_off_keeps_its_text(
+    message, executor_answers, settings
+):
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    settings.CODE_EVAL_NETWORK = False
+    executor_answers(
+        {"status": "error", "data": message, "setup_error": True, "network": False}
+    )
+
+    with pytest.raises(CodeEvalSetupError) as raised:
+        custom_code_eval(JS_CODE, language="javascript", output="a")
+
+    assert str(raised.value) == message
+
+
+def test_another_error_with_network_off_gets_the_notice(executor_answers, settings):
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    settings.CODE_EVAL_NETWORK = False
+    executor_answers(
+        {"status": "error", "data": "Runtime error: URLError", "network": False}
+    )
+
+    with pytest.raises(ValueError) as raised:
+        custom_code_eval(JS_CODE, language="javascript", output="a")
+
+    assert not isinstance(raised.value, CodeEvalSetupError)
+    assert sandbox.NETWORK_OFF_NOTICE in str(raised.value)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("call", [_playground, _test_evaluation])
+def test_the_sandbox_hint_still_shows_with_network_off(
+    call, auth_client, user, workspace, executor_answers, settings
+):
+    settings.CODE_EVAL_NETWORK = False
+    executor_answers({**NO_NODE_RESULT, "network": False})
+
+    response = call(auth_client, _js_code_eval(user, workspace))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert NO_NODE_MESSAGE in str(response.data)
+    assert sandbox.NETWORK_OFF_NOTICE not in str(response.data)
+    assert "Please retry" not in str(response.data)

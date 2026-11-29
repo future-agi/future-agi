@@ -12,9 +12,12 @@ These tests drive both runners with a real code-eval template and read the
 """
 
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from agentic_eval.core_evals.fi_utils import sandbox
 from agentic_eval.core_evals.fi_utils.fi_code_execution import CODE_EVAL_ORG_KEY
@@ -22,6 +25,7 @@ from tfc.middleware.workspace_context import clear_workspace_context
 
 CODE = "def evaluate(output, expected, **kwargs):\n    return output == expected\n"
 OTHER_ORG = "00000000-0000-4000-8000-0000000000ab"
+SYSTEM_EVALS = Path(__file__).resolve().parents[1] / "model_hub" / "system_evals"
 
 
 @pytest.fixture
@@ -277,3 +281,150 @@ def test_a_background_evaluation_run_keeps_its_orgs_network_setting(
     _run_single_evaluation_sync(str(evaluation.id))
 
     assert [r["network"] for r in executor] == [True, False]
+
+
+# --- built-in evals whose own code connects to other hosts -------------------
+
+
+def _system_eval(name):
+    path = SYSTEM_EVALS / "function" / f"{name}.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _system_code(definition):
+    config = definition.get("config") or {}
+    return config.get("code") or definition.get("code") or ""
+
+
+@pytest.fixture
+def api_call_template():
+    """The built-in api_call eval as seed_system_evals installs it: no
+    organization, system-owned, its code from model_hub/system_evals."""
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    definition = _system_eval("api_call")
+    return EvalTemplate.no_workspace_objects.create(
+        name="api_call",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        eval_type="code",
+        config=definition["config"],
+        visible_ui=False,
+        allow_edit=False,
+        output_type_normalized="pass_fail",
+        pass_threshold=0.5,
+    )
+
+
+API_CALL_INPUTS = {"response": "a", "url": "http://scorer.test/score"}
+
+
+def _run_api_call(template, organization_id):
+    from evaluations.engine.runner import EvalRequest, run_eval
+
+    return run_eval(
+        EvalRequest(
+            eval_template=template,
+            inputs=dict(API_CALL_INPUTS),
+            organization_id=organization_id,
+        )
+    )
+
+
+@pytest.mark.django_db
+class TestBuiltInEvalsThatNeedNetwork:
+    """With network off they fail with the reason instead of returning the
+    0.0 their own error handling would report as a score."""
+
+    def test_network_off_for_the_org_fails_without_running(
+        self, settings, api_call_template, executor, user
+    ):
+        from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+
+        _network_off_except(settings, user.organization_id)
+
+        with pytest.raises(CodeEvalSetupError) as raised:
+            _run_api_call(api_call_template, OTHER_ORG)
+
+        assert str(raised.value) == sandbox.BUILTIN_NEEDS_NETWORK_MESSAGE
+        assert sandbox.NETWORK_OFF_NOTICE in str(raised.value)
+        assert executor == []
+
+    def test_an_org_with_network_runs_it_with_network(
+        self, settings, api_call_template, executor, user
+    ):
+        _network_off_except(settings, user.organization_id)
+
+        _run_api_call(api_call_template, str(user.organization_id))
+
+        assert [r["network"] for r in executor] == [True]
+
+    def test_the_executors_own_network_off_fails_it_too(
+        self, settings, api_call_template, executor, user, monkeypatch
+    ):
+        # CODE_EXECUTOR_NETWORK=false on the executor: asked for network, it
+        # runs the code without and says so.
+        from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+
+        settings.CODE_EVAL_NETWORK = True
+        settings.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+        settings.CODE_EVAL_NETWORK_DISABLED_ORGS = ""
+        asked = []
+
+        class _Answer:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return json.dumps(
+                    {
+                        "status": "success",
+                        "data": {"score": 0.0, "reason": "API call failed"},
+                        "network": False,
+                    }
+                ).encode()
+
+        def urlopen(request, timeout):
+            asked.append(json.loads(request.data)["network"])
+            return _Answer()
+
+        monkeypatch.setattr(sandbox.urllib.request, "urlopen", urlopen)
+
+        with pytest.raises(CodeEvalSetupError) as raised:
+            _run_api_call(api_call_template, str(user.organization_id))
+
+        assert asked == [True]
+        assert str(raised.value) == sandbox.BUILTIN_NEEDS_NETWORK_MESSAGE
+
+
+@pytest.mark.parametrize("name", sorted(sandbox.NETWORK_BUILTIN_EVALS))
+def test_each_built_in_that_needs_network_is_known_by_its_code(name):
+    code = _system_code(_system_eval(name))
+    assert code
+    assert sandbox._builtin_needs_network(code)
+
+
+def test_other_code_is_not_taken_for_a_built_in():
+    assert not sandbox._builtin_needs_network(CODE)
+    assert sandbox._builtin_network_refusal(CODE, False) is None
+
+
+_CONNECTS = re.compile(
+    r"urlopen|\brequests\.|\bhttpx\b|http\.client|socket\.create_connection|\bfetch\("
+)
+
+
+def test_every_system_code_eval_that_connects_is_listed():
+    """A new built-in that calls another host must be added to
+    NETWORK_BUILTIN_EVALS, or it scores 0.0 with network off."""
+    connecting = set()
+    for path in sorted(SYSTEM_EVALS.glob("*/*.yaml")):
+        definition = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if _CONNECTS.search(_system_code(definition)):
+            connecting.add(definition["name"])
+    assert connecting == sandbox.NETWORK_BUILTIN_EVALS

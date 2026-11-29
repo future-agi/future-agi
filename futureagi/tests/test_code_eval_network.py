@@ -299,3 +299,54 @@ def test_the_notice_is_not_added_when_network_is_on(settings, monkeypatch):
     result = sandbox._call_executor_service("def evaluate(): ...", {}, "python", 5)
 
     assert result["data"] == "Runtime error"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("true", True),
+        ("1", True),
+        (" YES ", True),
+        ("on", True),
+        ("", True),
+        ("false", False),
+        ("0", False),
+        ("No", False),
+        ("off", False),
+    ],
+)
+def test_the_backend_setting_is_read_strictly(settings, value, expected):
+    from agentic_eval.core_evals.fi_utils.sandbox import code_eval_network_allowed
+
+    settings.CODE_EVAL_NETWORK = value
+    settings.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+    settings.CODE_EVAL_NETWORK_DISABLED_ORGS = ""
+    assert code_eval_network_allowed("org-1") is expected
+
+
+@pytest.mark.parametrize("value", ["flase", "disabled", "true,", "none"])
+def test_an_unknown_backend_setting_turns_network_off(settings, value):
+    from structlog.testing import capture_logs
+
+    from agentic_eval.core_evals.fi_utils.sandbox import code_eval_network_allowed
+
+    settings.CODE_EVAL_NETWORK = value
+    settings.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+    settings.CODE_EVAL_NETWORK_DISABLED_ORGS = ""
+    with capture_logs() as logs:
+        allowed = code_eval_network_allowed("org-1")
+
+    assert allowed is False
+    assert "code_eval_network_setting_invalid" in [
+        entry["event"] for entry in logs if entry["log_level"] == "warning"
+    ]
+
+
+def test_the_backend_knows_the_executors_network_off_text(executor):
+    # custom_code_eval shows a setup error only when it knows its exact text.
+    from agentic_eval.core_evals.fi_utils import sandbox
+
+    assert (
+        executor.NETWORK_OFF_UNENFORCEABLE == sandbox.EXECUTOR_NETWORK_OFF_UNENFORCEABLE
+    )
+    assert sandbox.EXECUTOR_NETWORK_OFF_UNENFORCEABLE in sandbox.SETUP_ERROR_MESSAGES
