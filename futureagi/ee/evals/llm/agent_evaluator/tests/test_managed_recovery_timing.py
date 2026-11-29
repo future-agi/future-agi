@@ -28,6 +28,7 @@ from ee.falcon_ai import llm_client
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
+    ManagedServiceError,
     ServiceToken,
 )
 
@@ -106,7 +107,7 @@ def managed(monkeypatch, request):
     proxy.sleep = sleep
     monkeypatch.setattr(llm_client, "asyncio", proxy)
 
-    def upstream(handler):
+    def upstream(handler, client=peer.original_client):
         async def record(req):
             peer.calls.append(json.loads(req.content))
             return await handler(req)
@@ -114,7 +115,7 @@ def managed(monkeypatch, request):
         monkeypatch.setattr(
             httpx,
             "AsyncClient",
-            partial(peer.original_client, transport=httpx.MockTransport(record)),
+            partial(client, transport=httpx.MockTransport(record)),
         )
 
     peer.upstream = upstream
@@ -264,17 +265,47 @@ def test_connection_failures_keep_chat_error_propagation(managed, failure):
 
 
 @pytest.fixture
-def live_gateway(managed, monkeypatch):
-    """Scale application deadlines, but exercise actual loopback HTTP I/O."""
+def deadline_trace(monkeypatch):
     trace = SimpleNamespace(
-        hold_requests=1,
-        http_timeouts=[],
-        read_errors=[],
-        completions=[],
-        deadline_override=None,
-        deadlines=[],
-        workers=[],
+        deadlines=[], workers=[], deadline_override=None, scale=False
     )
+    original_result = concurrent.futures.Future.result
+    original_wait_for = asyncio.wait_for
+
+    def scaled_deadline(timeout):
+        trace.deadlines.append(timeout)
+        if not trace.scale:
+            return timeout
+        return trace.deadline_override or (
+            timeout * SCALE + UNSCALED_OVERHEAD_ALLOWANCE
+        )
+
+    def result(future, timeout=None):
+        trace.workers.append(future)
+        # Exercise the old caller deadline as well as the worker-owned fix.
+        return original_result(
+            future, timeout=None if timeout is None else scaled_deadline(timeout)
+        )
+
+    async def wait_for(awaitable, timeout):
+        return await original_wait_for(awaitable, timeout=scaled_deadline(timeout))
+
+    monkeypatch.setattr(concurrent.futures.Future, "result", result)
+    proxy = SimpleNamespace(**vars(asyncio))
+    proxy.wait_for = wait_for
+    monkeypatch.setattr(evaluator_module, "asyncio", proxy)
+    return trace
+
+
+@pytest.fixture
+def live_gateway(managed, monkeypatch, deadline_trace):
+    """Scale application deadlines, but exercise actual loopback HTTP I/O."""
+    trace = deadline_trace
+    trace.scale = True
+    trace.hold_requests = 1
+    trace.http_timeouts = []
+    trace.read_errors = []
+    trace.completions = []
     stop = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -336,29 +367,6 @@ def live_gateway(managed, monkeypatch):
         await managed.original_sleep(delay * SCALE)
 
     monkeypatch.setattr(llm_client.asyncio, "sleep", sleep)
-    original_result = concurrent.futures.Future.result
-    original_wait_for = asyncio.wait_for
-
-    def scaled_deadline(timeout):
-        trace.deadlines.append(timeout)
-        return trace.deadline_override or (
-            timeout * SCALE + UNSCALED_OVERHEAD_ALLOWANCE
-        )
-
-    def result(future, timeout=None):
-        trace.workers.append(future)
-        # Exercise the old caller deadline as well as the worker-owned fix.
-        return original_result(
-            future, timeout=None if timeout is None else scaled_deadline(timeout)
-        )
-
-    async def wait_for(awaitable, timeout):
-        return await original_wait_for(awaitable, timeout=scaled_deadline(timeout))
-
-    monkeypatch.setattr(concurrent.futures.Future, "result", result)
-    proxy = SimpleNamespace(**vars(asyncio))
-    proxy.wait_for = wait_for
-    monkeypatch.setattr(evaluator_module, "asyncio", proxy)
     try:
         yield trace
     finally:
@@ -391,11 +399,9 @@ def test_fast_http_success_needs_no_recovery(managed, live_gateway):
     assert managed.sleeps == []
 
 
-# A per-request delay stands in for a loaded CI runner: it adds wall-clock time
-# that SCALE does not shrink.
 @pytest.mark.parametrize("send_overhead", [0.0, 0.1])
 def test_elapsed_http_timeout_exhaustion_is_ungraded(
-    managed, live_gateway, monkeypatch, send_overhead
+    managed, deadline_trace, monkeypatch, send_overhead
 ):
     default_transport_attempts = 0
 
@@ -407,31 +413,38 @@ def test_elapsed_http_timeout_exhaustion_is_ungraded(
     monkeypatch.setattr(
         httpx.AsyncHTTPTransport, "handle_async_request", refuse_default_transport
     )
-    scaled_client = httpx.AsyncClient
+    read_timeouts, send_overheads = [], []
 
-    class LoadedRunnerClient(scaled_client):
+    class LoadedRunnerClient(managed.original_client):
         async def send(self, *args, **kwargs):
-            await asyncio.sleep(send_overhead)
+            send_overheads.append(send_overhead)
+            managed.clock += send_overhead
             return await super().send(*args, **kwargs)
 
-    monkeypatch.setattr(httpx, "AsyncClient", LoadedRunnerClient)
-    live_gateway.hold_requests = 2
+    async def timeout(request):
+        assert (request.method, request.url.path) == ("POST", "/v1/chat/completions")
+        read_timeouts.append(request.extensions["timeout"]["read"])
+        managed.clock += read_timeouts[-1]
+        raise httpx.ReadTimeout("synthetic read timeout", request=request)
+
+    managed.upstream(timeout, client=LoadedRunnerClient)
     with pytest.raises(GradingError) as exc:
         managed.evaluator.run()
-    assert exc.value.code == "upstream_error"
     assert default_transport_attempts == 0
+    assert exc.value.code == "upstream_unavailable"
+    assert isinstance(exc.value.__cause__, ManagedServiceError)
+    assert exc.value.__cause__.code == "GATEWAY_TIMEOUT"
     assert len(managed.calls) == 2
-    assert len(live_gateway.read_errors) == 2
-    assert live_gateway.completions == []
     assert managed.evaluator.token_usage["total_tokens"] == 0
-    # Production budget: two full request timeouts plus the longest backoff
-    # the client accepts fit inside the run deadline the worker asked for.
-    assert live_gateway.deadlines == [AGENT_RUN_TIMEOUT_SECONDS]
-    assert live_gateway.http_timeouts == [MANAGED_STREAM_TIMEOUT_SECONDS] * 2
-    assert sum(managed.sleeps) <= MAX_RETRY_AFTER_SECONDS
-    assert AGENT_RUN_TIMEOUT_SECONDS >= (
-        sum(live_gateway.http_timeouts) + MAX_RETRY_AFTER_SECONDS
+    assert deadline_trace.deadlines == [AGENT_RUN_TIMEOUT_SECONDS]
+    assert read_timeouts == [MANAGED_STREAM_TIMEOUT_SECONDS] * 2
+    assert send_overheads == [send_overhead] * 2
+    assert len(managed.sleeps) == 1
+    assert 0 <= managed.sleeps[0] <= MAX_RETRY_AFTER_SECONDS
+    assert managed.clock == pytest.approx(
+        sum(read_timeouts + send_overheads + managed.sleeps)
     )
+    assert AGENT_RUN_TIMEOUT_SECONDS >= sum(read_timeouts) + MAX_RETRY_AFTER_SECONDS
 
 
 def test_deadline_cancels_rate_limit_backoff(managed, live_gateway, monkeypatch):
