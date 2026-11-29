@@ -52,6 +52,11 @@ def is_hub_model_id(value: Any) -> bool:
     )
 
 
+def is_builtin_module_ref(class_ref: Any) -> bool:
+    """A model's modules.json may only name sentence-transformers' own modules."""
+    return isinstance(class_ref, str) and class_ref.startswith("sentence_transformers.")
+
+
 def instance_key(model_name: str, params: Mapping[str, Any]) -> str:
     """Cache key for a model instance. Arguments are hashed, so credentials
     never appear in the key (it is logged and returned in errors)."""

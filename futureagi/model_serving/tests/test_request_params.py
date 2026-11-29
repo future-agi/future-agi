@@ -4,6 +4,7 @@ from app.utils.request_params import (
     RequestParamsError,
     check_request_params,
     instance_key,
+    is_builtin_module_ref,
     is_hub_model_id,
     is_request_instance,
     keys_to_unload,
@@ -71,6 +72,32 @@ def test_hub_model_ids_are_accepted(value):
 )
 def test_paths_and_urls_are_not_hub_model_ids(value):
     assert not is_hub_model_id(value)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "sentence_transformers.models.Transformer",
+        "sentence_transformers.models.Pooling",
+        "sentence_transformers.models.Normalize",
+    ],
+)
+def test_built_in_module_types_are_allowed(ref):
+    assert is_builtin_module_ref(ref)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "json.JSONDecoder",
+        "fixture_type.FixtureModule",
+        "sentence_transformersx.M",
+        "",
+        None,
+    ],
+)
+def test_other_module_types_are_refused(ref):
+    assert not is_builtin_module_ref(ref)
 
 
 def test_the_cache_key_never_contains_the_credential():
