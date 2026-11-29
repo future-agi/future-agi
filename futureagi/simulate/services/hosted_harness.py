@@ -81,6 +81,20 @@ def run_max_duration_seconds(runtime_seconds: int, scenarios: int) -> int:
     return max(runtime_seconds, scenarios * RUN_SECONDS_PER_SCENARIO)
 
 
+def _validate_provider_runtime(runtime_seconds: int) -> None:
+    """Refuse runs whose derived lifetime cannot fit the selected sandbox plan."""
+    from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+    max_ttl_seconds = sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl_seconds and runtime_seconds > max_ttl_seconds:
+        raise HostedHarnessError(
+            "run_too_large",
+            f"selected run requires {runtime_seconds} seconds, but the E2B plan "
+            f"allows at most {max_ttl_seconds} seconds",
+            status_code=400,
+        )
+
+
 def _active_attempt_budget_seconds(job: HostedHarnessJob) -> int:
     """Budget an active capability for authoring plus scenario execution."""
 
@@ -656,6 +670,7 @@ def create_selected_harness_run(
         runtime["max_duration_seconds"] = run_max_duration_seconds(
             runtime["max_duration_seconds"], len(manifest)
         )
+        _validate_provider_runtime(runtime["max_duration_seconds"])
         if seed is not None:
             child_payload["seed"] = seed
         if parallelism is not None:

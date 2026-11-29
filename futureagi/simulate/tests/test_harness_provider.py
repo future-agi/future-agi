@@ -2017,3 +2017,56 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
         )
     assert created is True
     assert run.test_execution.trials == 2
+
+
+@pytest.mark.django_db
+def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=2),
+        idempotency_key="e2b-lifetime-environment",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "E2B lifetime suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    with override_settings(
+        HOSTED_SANDBOX_PROVIDER="e2b",
+        ALK_E2B_MAX_TTL_SECONDS=700,
+        ALK_E2B_TEMPLATE_CPU_UNITS=4,
+        ALK_E2B_TEMPLATE_MEMORY_MB=8192,
+        ALK_E2B_TEMPLATE_DISK_GB=10,
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b"],
+                trials=1,
+                idempotency_key="overlong-e2b-run",
+            )
+
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "E2B" in refused.value.message
