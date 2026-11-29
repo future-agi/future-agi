@@ -443,6 +443,30 @@ def create_selected_harness_run(
             f"selected scenarios × trials must not exceed {max_executions}",
             status_code=400,
         )
+    if coding_agent_key_id is not None:
+        idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
+    child_idempotency_key = run_idempotency_key(environment, idempotency_key)
+    request = {
+        "versions": [
+            str(v) if v is not None else None for v in (picks or VersionPicks()).ids()
+        ],
+        "scenario_keys": scenario_keys,
+        "trials": trials,
+        "rerun_of": str(rerun_of.id) if rerun_of is not None else None,
+        "fix_run": str(fix_run.id) if fix_run is not None else None,
+        "seed": seed,
+        "parallelism": parallelism,
+        "verify": verify,
+        "for_agent_fix": for_agent_fix,
+    }
+    same_key = HostedHarnessJob.no_workspace_objects.filter(
+        organization_id=environment.organization_id,
+        idempotency_key=child_idempotency_key,
+    )
+    existing = same_key.first()
+    if existing is not None and _matches_run_request(existing, environment, request):
+        return existing, False
+
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
     unreadable: HostedHarnessError | None = None
@@ -463,17 +487,7 @@ def create_selected_harness_run(
     # Before the lock as well: the validation job it starts, and its dispatch, must commit
     # although the 409 it raises would roll the run's transaction back.
     released: set[str] = set()
-    # A request whose key already made a run is answered, or refused, under the lock below.
-    repeated = HostedHarnessJob.no_workspace_objects.filter(
-        organization_id=environment.organization_id,
-        idempotency_key=run_idempotency_key(
-            environment,
-            f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
-            if coding_agent_key_id is not None
-            else idempotency_key,
-        ),
-    ).exists()
-    if planned is not None and not repeated:
+    if planned is not None and existing is None:
         early = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
@@ -512,27 +526,21 @@ def create_selected_harness_run(
                 "environment changed while submitting this Run",
                 status_code=409,
             )
-        if coding_agent_key_id is not None:
-            # A coding agent's request key names only its own runs, never a person's
-            # or another key's, so a repeat can neither read nor re-queue theirs.
-            idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
+        # Another submission may have committed while readiness was being read.
+        existing = same_key.first()
+        if existing is not None and _matches_run_request(
+            existing, environment, request
+        ):
+            return existing, False
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
-        child_idempotency_key = run_idempotency_key(environment, idempotency_key)
         resolved = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
-        if resolved is not None:
-            # A repeated request is answered before anything is written.
-            replayed = _replayed_run(
-                environment,
-                child_idempotency_key,
-                resolved,
-                scenario_keys,
-                trials,
-                seed=seed,
+        if resolved is not None and existing is not None:
+            _check_legacy_run(
+                existing, environment, resolved, scenario_keys, trials, seed
             )
-            if replayed is not None:
-                return replayed, False
+            return existing, False
         if unreadable is not None:
             raise unreadable
         if resolved is not None:
@@ -673,6 +681,9 @@ def create_selected_harness_run(
             child_metadata.pop(key, None)
         if coding_agent_key_id is not None:
             child_metadata["coding_agent_key_id"] = coding_agent_key_id
+        # A legacy unpinned replay still compares its original payload digest.
+        if existing is None:
+            child_metadata["run_request"] = request
         child_metadata.update(
             {
                 "environment_job_id": str(environment.id),
@@ -705,6 +716,7 @@ def create_selected_harness_run(
             child_payload,
             idempotency_key=child_idempotency_key,
             workspace=environment.workspace,
+            request_digest=canonical_digest(request) if existing is None else None,
         )
         if not created:
             return child, False
@@ -1627,21 +1639,52 @@ def job_pins(
     )
 
 
-def _replayed_run(
+def _version_key_conflict() -> HostedHarnessError:
+    return HostedHarnessError(
+        "idempotency_key_reused",
+        "This request key was already used for a run of other versions; start a new run",
+        status_code=409,
+    )
+
+
+def _matches_run_request(
+    existing: HostedHarnessJob, environment: HostedHarnessJob, request: dict[str, Any]
+) -> bool:
+    metadata = (existing.payload or {}).get("metadata") or {}
+    original = metadata.get("run_request")
+    if (
+        existing.workspace_id != environment.workspace_id
+        or existing.environment_id != environment.id
+    ):
+        raise HostedHarnessError(
+            "idempotency_conflict", "the idempotency key is reserved", status_code=409
+        )
+    # Older children inherited arbitrary build metadata, but their digest was
+    # computed over the whole payload, not a caller request.
+    if (
+        not isinstance(original, dict)
+        or canonical_digest(original) != existing.request_digest
+    ):
+        return False
+    if original.get("versions") != request["versions"]:
+        raise _version_key_conflict()
+    if original != request:
+        raise HostedHarnessError(
+            "idempotency_conflict",
+            "the idempotency key was already used for a different request",
+            status_code=409,
+        )
+    return True
+
+
+def _check_legacy_run(
+    existing: HostedHarnessJob,
     environment: HostedHarnessJob,
-    idempotency_key: str,
     resolved: ResolvedPins,
     scenario_keys: list[str],
     trials: int,
-    seed: int | None = None,
-) -> HostedHarnessJob | None:
-    """The run an earlier request with this key created, when this one repeats it; a key reused for other versions,
-    scenarios, trials or another seed is refused."""
-    existing = HostedHarnessJob.no_workspace_objects.filter(
-        organization_id=environment.organization_id, idempotency_key=idempotency_key
-    ).first()
-    if existing is None:
-        return None
+    seed: int | None,
+) -> None:
     # By id, so an agent soft-deleted since still reads as the same pin; a run created
     # after the deletion pinned no agent.
     same_agent = existing.agent_version_id in (
@@ -1652,12 +1695,7 @@ def _replayed_run(
         resolved.environment_version.id,
         resolved.suite_version.id,
     ):
-        raise HostedHarnessError(
-            "idempotency_key_reused",
-            "This request key was already used for a run of other versions; start a"
-            " new run",
-            status_code=409,
-        )
+        raise _version_key_conflict()
     metadata = (existing.payload or {}).get("metadata") or {}
     if (
         existing.workspace_id != environment.workspace_id
@@ -1670,7 +1708,6 @@ def _replayed_run(
             "the idempotency key was already used for a different request",
             status_code=409,
         )
-    return existing
 
 
 def _pinned_versions(
