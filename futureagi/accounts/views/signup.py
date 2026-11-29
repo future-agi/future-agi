@@ -154,8 +154,9 @@ def verify_recaptcha(token, action=None):
 
     Every refusal logs one ``recaptcha_rejected`` event with a ``reason``:
     ``missing_secret``, ``missing_token``, ``verification_error`` (Google
-    unreachable or an unreadable answer, logged at error level), ``invalid``,
-    ``action``, ``score`` or ``hostname``.
+    unreachable or an unreadable answer, logged at error level), ``invalid``
+    (at error level when Google rejects the secret), ``action``, ``score`` or
+    ``hostname``.
     """
     if not RECAPTCHA_ENABLED:
         logger.debug("recaptcha verification skipped (disabled)")
@@ -197,9 +198,17 @@ def verify_recaptcha(token, action=None):
 
     if result.get("success") is not True:
         error_codes = result.get("error-codes")
+        error_codes = error_codes if isinstance(error_codes, list) else None
+        # A rejected secret refuses every request, so log it at error level
+        # like an unreachable Google; a bad token stays a warning.
+        secret_rejected = any(
+            code in ("missing-input-secret", "invalid-input-secret")
+            for code in error_codes or ()
+        )
         return _recaptcha_refused(
             "invalid",
-            error_codes=error_codes if isinstance(error_codes, list) else None,
+            level="error" if secret_rejected else "warning",
+            error_codes=error_codes,
         )
     if action and result.get("action") != action:
         return _recaptcha_refused(

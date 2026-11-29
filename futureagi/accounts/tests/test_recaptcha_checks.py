@@ -225,6 +225,20 @@ def test_an_invalid_token_logs_only_googles_error_codes():
     assert rejection["log_level"] == "warning"
 
 
+@pytest.mark.parametrize("code", ["invalid-input-secret", "missing-input-secret"])
+def test_a_rejected_secret_is_logged_at_error_level(code):
+    answer = {"success": False, "error-codes": [code]}
+
+    verdict, records, _ = _verify_logged(answer)
+
+    assert verdict is False
+    (rejection,) = _rejections(records)
+    assert rejection["reason"] == "invalid"
+    assert rejection["error_codes"] == [code]
+    assert rejection["log_level"] == "error"
+    assert SECRET not in repr(records)
+
+
 def test_a_missing_action_fails_when_one_is_expected():
     verdict, records, _ = _verify_logged(_without(GOOD, "action"))
 
