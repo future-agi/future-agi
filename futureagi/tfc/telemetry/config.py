@@ -131,10 +131,10 @@ def _create_exporter():
         )
     else:  # grpc (default)
         from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-            OTLPSpanExporter,
+            OTLPSpanExporter as GRPCSpanExporter,
         )
 
-        return OTLPSpanExporter(
+        return GRPCSpanExporter(
             endpoint=endpoint,
             insecure=True,  # Use insecure for internal cluster communication
         )
