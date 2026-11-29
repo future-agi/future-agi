@@ -15523,7 +15523,7 @@
         "/call-websocket/": {
             "post": {
                 "operationId": "call-websocket_create",
-                "description": "",
+                "description": "Internal relay. Requires the organization's system API key pair and a signed request.",
                 "parameters": [
                     {
                         "name": "data",
@@ -15532,6 +15532,20 @@
                         "schema": {
                             "$ref": "#/definitions/CallWebsocketRequest"
                         }
+                    },
+                    {
+                        "name": "X-Relay-Signature",
+                        "in": "header",
+                        "description": "Internal relay signature for the request.",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "name": "X-Relay-Timestamp",
+                        "in": "header",
+                        "description": "Unix timestamp in seconds for the signed request.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -15556,6 +15570,12 @@
                 },
                 "tags": [
                     "call-websocket"
+                ],
+                "security": [
+                    {
+                        "X-Api-Key": [],
+                        "X-Secret-Key": []
+                    }
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
@@ -25691,6 +25711,12 @@
                             "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -30120,6 +30146,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
@@ -97886,6 +97918,24 @@
                             "$ref": "#/definitions/ProjectDetailResponse"
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -97968,6 +98018,24 @@
                     "204": {
                         "description": ""
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -97977,7 +98045,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -98009,6 +98078,24 @@
                             "$ref": "#/definitions/Project"
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -98018,7 +98105,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -129417,8 +129505,14 @@
             "properties": {
                 "message": {
                     "title": "Message",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-string-or-object": true
                 },
                 "send_to_uuid": {
                     "title": "Send to uuid",
@@ -129427,7 +129521,19 @@
                 },
                 "uuid": {
                     "title": "Uuid",
-                    "type": "string"
+                    "description": "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted delivery; omit or use null for broadcasts.",
+                    "type": "string",
+                    "pattern": "^(?:(?:generate|improve)_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-required-when": {
+                "send_to_uuid": {
+                    "value": true,
+                    "fields": [
+                        "uuid"
+                    ]
                 }
             }
         },
@@ -182137,13 +182243,13 @@
                 "subfolder": {
                     "title": "Subfolder",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
                 },
                 "entry": {
                     "title": "Entry",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
                 },
                 "env_values": {
@@ -200529,7 +200635,7 @@
                 "subfolder": {
                     "title": "Subfolder",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512,
                     "x-nullable": true
                 },

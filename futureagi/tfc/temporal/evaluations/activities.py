@@ -28,6 +28,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
     refactored to work as a Temporal activity.
     """
     close_old_connections()
+    evaluation = None
 
     try:
         from model_hub.models.evaluation import Evaluation, StatusChoices
@@ -89,6 +90,8 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         }
 
     except EvaluationDenied as denial:
+        if evaluation is None:
+            raise
         evaluation.status = StatusChoices.FAILED
         evaluation.error_message = str(denial)
         evaluation.value = None
@@ -102,12 +105,12 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         }
 
     except Exception as e:
+        if evaluation is None:
+            raise  # Let the activity report the original lookup failure.
         from tfc.ee_gates import jev_error_message
 
-        # Mark as failed on any error (matches original behavior)
         evaluation.status = StatusChoices.FAILED
         evaluation.error_message = jev_error_message(e) or str(e)
-        # Don't return here - let finally block save and return
 
         return {
             "evaluation_id": evaluation_id,
@@ -116,11 +119,11 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         }
 
     finally:
-        # Always save (matches original finally block behavior)
-        try:
-            evaluation.save()
-        except Exception:
-            pass  # evaluation might not be defined if initial get() failed
+        if evaluation is not None:
+            try:
+                evaluation.save()
+            except Exception:
+                pass
         close_old_connections()
 
 
