@@ -45,6 +45,7 @@ fail to verify.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
 import os
@@ -83,6 +84,10 @@ IDENTITY_RE = re.compile(
 )
 ISSUER_RE = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~/-]*)?$")
 TOOL_TIMEOUT = 300  # seconds, cosign verify and oras pull each
+# Seconds for all scanner attempts together. The workflow step allows 30
+# minutes, so a slow registry or database mirror ends in a reported "scan
+# could not run" instead of a cancelled step.
+SCAN_BUDGET = 25 * 60
 
 
 class StatementsError(Exception):
@@ -457,11 +462,13 @@ def load_statements(args: argparse.Namespace, result: Result) -> dict | None:
 # ------------------------------------------------------------------ scanning
 
 
-def run_scanner(ref: str, attempts: int = 3) -> dict:
-    """Scanner JSON for `ref`, retrying the database download, then mirrors.
+def run_scanner(ref: str, attempts: int = 3, budget: float = SCAN_BUDGET) -> dict:
+    """Scanner JSON for `ref`, retrying the database download, then mirrors,
+    within `budget` seconds for all attempts together.
 
     Statements are applied by this script, not by the scanner, so the summary
     can count what a statement suppressed."""
+    deadline = time.monotonic() + budget
     cache = Path(os.environ.get("TRIVY_CACHE_DIR", Path.home() / ".cache" / "trivy"))
     cache.mkdir(parents=True, exist_ok=True)
     base = [
@@ -471,19 +478,37 @@ def run_scanner(ref: str, attempts: int = 3) -> dict:
     ]  # fmt: skip
     args = [
         "image", "--quiet", "--scanners", "vuln",
-        "--severity", ",".join(SEVERITIES), "--format", "json", "--timeout", "30m",
+        "--severity", ",".join(SEVERITIES), "--format", "json", "--timeout", "20m",
     ]  # fmt: skip
     db_options: list[list[str]] = [[]] * attempts + [
         ["--db-repository", mirror] for mirror in SCANNER_DB_MIRRORS
     ]
     last = ""
     for number, extra in enumerate(db_options):
-        proc = subprocess.run(
-            [*base, SCANNER_IMAGE, *args, *extra, ref],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            last = f"gave up after {budget:.0f}s; {last}"
+            break
+        name = f"image-scan-{os.getpid()}-{number}"
+        try:
+            proc = subprocess.run(
+                [*base, "--name", name, SCANNER_IMAGE, *args, *extra, ref],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired:
+            # Killing the client leaves the container running; stop it too.
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["docker", "rm", "--force", name],
+                    capture_output=True,
+                    check=False,
+                    timeout=60,
+                )
+            last = f"scanner timed out after {budget:.0f}s"
+            break
         if proc.returncode == 0:
             return json.loads(proc.stdout)
         last = (proc.stderr or proc.stdout).strip()[-2000:]

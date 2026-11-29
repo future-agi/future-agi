@@ -34,34 +34,42 @@ Please include as much of the following as you can:
 
 ### Release image reports
 
-Every release tag reports package findings from each built image and architecture.
-The job summary contains fixable Critical and High counts and finding details;
-a 90-day workflow artifact keeps the per-image JSON and Markdown reports.
-This release uses report mode: findings do not block image publication.
-`release-image-scan-enforce` in `.github/workflows/build-image-multiarch.yml`
-is a default-off switch; it is turned on in a later release after the statement
-baseline is reviewed.
+Every release tag scans each image it builds, on each architecture, before the
+image's tags move. The release run's job summary lists the fixable Critical and
+High package findings per image, and a workflow artifact keeps each image's
+JSON and Markdown report for 90 days.
 
-`deploy/release-statements.lock` pins a signed OpenVEX OCI reference by digest,
-with the expected keyless signer identity and OIDC issuer. It is empty until a
-statement document has been published. With no pin, or when the pin cannot be
-fetched or verified, report mode warns and scans without suppression. A later
-enforce-mode run fails closed. A statement only suppresses a matching finding
-when its status is `not_affected` or `fixed`; its `review_by` date must be
-present and no more than 90 days ahead. Expired or invalid statements suppress
-nothing.
+The report does not block a release yet. The build workflow
+(`.github/workflows/build-image-multiarch.yml`) has a default-off
+`release-image-scan-enforce` switch; it is turned on in a later release, after
+the statement baseline is reviewed. From then on a fixable Critical finding that
+no statement covers stops that image from publishing.
+
+Release statements (OpenVEX) record findings that do not affect an image.
+`deploy/release-statements.lock` pins one signed statements document: its OCI
+reference by `sha256` digest, and the keyless signer identity and OIDC issuer
+it must verify against. The lock is empty until the first document is
+published, and a new document only takes effect through a pull request that
+updates the pin. With no pin, or when the pinned document cannot be fetched or
+verified, a report-mode scan warns and reports every finding; an enforce-mode
+scan fails. A statement covers a finding only while its status is
+`not_affected` or `fixed` and its `review_by` date, at most 90 days ahead, has
+not passed.
 
 **Image patching targets:**
 
-- Base-image digest updates are merged within **7 days** of the weekly digest check.
-- A fixable Critical finding in an R1 release image is fixed in a patch release
-  within **7 days of the R1 tag**. A newly reported Critical starts its 7-day
-  clock at the first release report containing it.
-- A fixable High in the R1 report is fixed within **30 days of the R1 tag**.
-  A newly reported High starts its 30-day clock at the first release report
-  containing it.
-- Every reviewed statement has a `review_by` date no more than **90 days**
-  after it is issued and suppresses nothing after that date.
+- **Base images:** a moved base digest flagged by the weekly digest check is
+  updated within **7 days**. Every release rebuilds on current base digests and
+  the current lock file.
+- **Fixable Critical:** fixed in a patch release within **7 days**, or covered
+  by a reviewed statement.
+- **Fixable High:** fixed within **30 days**, or covered by a reviewed
+  statement.
+- **When the clock starts:** for findings in the first release that publishes
+  this report, at that release's tag; for later findings, when a release report
+  or the digest check first shows them on a shipped image.
+- **Statements expire:** each has a `review_by` date no more than **90 days**
+  after it is issued, covers nothing after that date, and is reviewed again.
 
 ## Scope
 

@@ -123,24 +123,24 @@ CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds)
 
 ### Release image scan reports
 
-Each tag release scans every built image on each architecture before its tags
-move. The release job summary aggregates the fixable Critical and High counts;
-a 90-day artifact retains the per-image JSON and Markdown report. This rollout
-is report-only, so findings do not block image publication.
+`scripts/image_scan.py check` scans one per-architecture image with the
+scanner image pinned by digest, applies the release statements pinned in
+`deploy/release-statements.lock`, and writes `scan.json`, `summary.json` and
+`summary.md`. `build-image-multiarch.yml` runs it on every release build before
+any tag moves, and `release-images.yml` collects the legs into one table with
+`scripts/image_scan.py summarize`. Every image is in report mode, so findings
+never fail a release; the default-off `release-image-scan-enforce` switch is
+turned on in a later release, after the statement baseline is reviewed. The
+report, the lock file and the patching targets are described in
+[SECURITY.md](SECURITY.md#release-image-reports).
 
-The reusable build workflow has a default-off `release-image-scan-enforce`
-switch. It remains false until a later release after the statement baseline is
-reviewed. `deploy/release-statements.lock` is empty until a public signed
-OpenVEX document is pinned by immutable OCI digest together with the expected
-keyless signer identity and issuer. With no pin, or on fetch or verification
-failure, report mode warns and scans without suppression. Enforce mode fails
-closed. Only current `not_affected` or `fixed` statements with a `review_by`
-date no more than 90 days ahead suppress a matching image/package finding.
-
-The release workflow is tag-triggered; pull request CI does not run the full
-release build. `deploy/tests/test_image_scan.py` covers report parsing,
-statements matching, report/enforce behavior and missing or unverifiable pins;
-`deploy/tests/test_image_standards.py` checks workflow structure.
+The release workflow only runs on tags, so pull request CI does not run it end
+to end. Images CI runs `deploy/tests/test_image_scan.py` on saved scanner and
+statement fixtures: per-image counts, statement matching and expiry, report
+versus enforce mode, a missing pin, a failed signature check or fetch, and a
+scanner timeout (warnings in report mode, a failure in enforce mode).
+`deploy/tests/test_image_standards.py` checks that every release image job
+stays in report mode.
 
 ### Image conventions
 

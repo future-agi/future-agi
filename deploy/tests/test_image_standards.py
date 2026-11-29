@@ -2563,8 +2563,6 @@ class Workflows(unittest.TestCase):
             "deploy/tests/fixtures/image-scan/release-statements.json",
             "scripts/image_scan.py",
             "scripts/docs_site.py",
-            "SECURITY.md",
-            "TESTING.md",
             ".github/workflows/release-images.yml",
         ):
             with self.subTest(path=path):
@@ -2601,22 +2599,38 @@ class Workflows(unittest.TestCase):
             scan_step["env"]["MODE"],
             "${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}",
         )
+        # Report mode never fails the leg; enforce mode does.
+        report_only = "${{ !inputs.release-image-scan-enforce }}"
+        self.assertEqual(scan_step["continue-on-error"], report_only)
+        self.assertEqual(scan_step["env"]["IMAGE_NAME"], "${{ inputs.image }}")
+        for name in ("Check release statements pin", "Set up release statement tools"):
+            with self.subTest(step=name):
+                step = next(s for s in steps if s.get("name") == name)
+                self.assertEqual(step["continue-on-error"], report_only)
         upload = next(s for s in steps if s.get("name") == "Upload image scan report")
         self.assertEqual(upload["with"]["retention-days"], 90)
 
         jobs = yaml_jobs(WORKFLOWS / "release-images.yml")
+        callers = [
+            name
+            for name, job in jobs.items()
+            if job.get("uses") == "./.github/workflows/build-image-multiarch.yml"
+        ]
         self.assertEqual(
-            jobs["build"]["with"]["release-image-scan-enforce"], False
+            sorted(callers),
+            [
+                "backend",
+                "backend-slim",
+                "build",
+                "code-executor",
+                "serving-gpu",
+                "simulation-runner",
+                "standalone",
+            ],
         )
-        for name in (
-            "serving-gpu",
-            "code-executor",
-            "backend",
-            "backend-slim",
-            "standalone",
-            "simulation-runner",
-        ):
+        for name in callers:
             with self.subTest(job=name):
+                # Report mode for every image in this release.
                 self.assertIs(jobs[name]["with"]["release-image-scan-enforce"], False)
         self.assertEqual(
             jobs["image-scan-report"]["needs"],

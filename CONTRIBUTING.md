@@ -237,6 +237,8 @@ We release a new version of the Docker images roughly every two weeks, and SDK m
 
 Release notes live at [futureagi.com/changelog](https://futureagi.com/changelog).
 
+Each release tag also publishes a package report for every image it builds; see [Release image reports](SECURITY.md#release-image-reports) for the report, the statements lock file and the patching targets.
+
 ---
 
 ## Thanks

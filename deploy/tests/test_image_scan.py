@@ -257,6 +257,64 @@ class ImageScan(unittest.TestCase):
         )
         self.assertIn("::error title=Image scan::", enforce_output)
 
+    def test_scanner_timeout_warns_in_report_and_fails_closed_in_enforce(self):
+        ref = "docker.io/futureagi/future-agi@sha256:" + "b" * 64
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            if argv[:2] == ["docker", "run"]:
+                raise scan.subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        results = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("report", "enforce"):
+                out = Path(tmp) / mode
+                stdout = io.StringIO()
+                with (
+                    mock.patch.dict(
+                        "os.environ",
+                        {
+                            "TRIVY_CACHE_DIR": str(Path(tmp) / "cache"),
+                            "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary.md"),
+                        },
+                    ),
+                    mock.patch.object(scan.subprocess, "run", side_effect=fake_run),
+                    mock.patch.object(scan.time, "sleep"),
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    code = scan.main(
+                        ["check", "--ref", ref, "--mode", mode, "--out", str(out)]
+                    )
+                summary = json.loads((out / "summary.json").read_text("utf-8"))
+                results[mode] = (code, summary, stdout.getvalue())
+        report_code, report_summary, report_output = results["report"]
+        self.assertEqual(report_code, 0)
+        self.assertFalse(report_summary["scanned"])
+        self.assertTrue(
+            any("timed out" in p for p in report_summary["problems"])
+        )
+        self.assertIn("::warning title=Image scan::", report_output)
+        enforce_code, enforce_summary, enforce_output = results["enforce"]
+        self.assertEqual(enforce_code, 2)
+        self.assertFalse(enforce_summary["scanned"])
+        self.assertIn("::error title=Image scan::", enforce_output)
+        scanner_calls = [c for c in calls if c[:2] == ["docker", "run"]]
+        # One attempt per mode: a timeout spends the whole budget.
+        self.assertEqual(len(scanner_calls), 2)
+        self.assertIn(scan.SCANNER_IMAGE, scanner_calls[0])
+        self.assertIn(["docker", "rm", "--force"], [c[:3] for c in calls])
+
+    def test_statements_match_the_repository_not_the_tag_suffix(self):
+        self.assertEqual(
+            scan.repository_name(
+                "docker.io/futureagi/future-agi:v1.60.0-slim@sha256:" + "c" * 64
+            ),
+            "futureagi/future-agi",
+        )
+        self.assertEqual(scan.repository_name("nginx"), "library/nginx")
+
     def test_scanner_image_is_pinned_by_digest(self):
         self.assertRegex(
             scan.SCANNER_IMAGE,
