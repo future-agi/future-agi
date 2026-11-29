@@ -135,10 +135,17 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 		if !ok {
 			return fmt.Errorf("missing classification content")
 		}
-		if strings.TrimSpace(content) == "" {
+		words := strings.Fields(strings.ToLower(content))
+		if len(words) == 0 {
 			return fmt.Errorf("empty classification")
 		}
-		if reason := choice["finish_reason"]; reason != "stop" {
+		// Only a passing verdict needs a complete completion: a cut-off
+		// answer that already starts with the flag still flags the content.
+		flag := "yes"
+		if _, ok := a.(*llamaGuardAdapter); ok {
+			flag = "unsafe"
+		}
+		if reason := choice["finish_reason"]; words[0] != flag && reason != "stop" {
 			return fmt.Errorf("incomplete classification: expected finish_reason stop")
 		}
 	case *azureAdapter:
