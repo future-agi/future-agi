@@ -309,7 +309,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.routers import uses_db
+from tfc.routers import primary_required, uses_db
 from tfc.settings.settings import BASE_URL, HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
@@ -886,14 +886,28 @@ class AddRowsFromFile(CreateAPIView):
         return columns, new_columns
 
     @classmethod
+    @primary_required
     @transaction.atomic
-    def _write_import(cls, dataset, data, column_types, resolve):
+    def _write_import(cls, dataset, data, column_types, resolve, prepared):
         batch_size = 1000
         # Concurrent appends must see the latest column config and row order.
         dataset = Dataset.objects.select_for_update(of=("self",)).get(
             pk=dataset.pk, organization_id=dataset.organization_id
         )
         columns, new_columns = cls._import_columns(dataset, column_types)
+        pending = [
+            col
+            for col in columns
+            if col.name in column_types
+            and col.data_type
+            in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
+            and (col.name, col.data_type) not in prepared
+        ]
+        if pending:
+            # Reject invalid headers before writing any media to storage.
+            for column in new_columns:
+                column.full_clean()
+            return pending
         for column in new_columns:
             column.save(force_insert=True)
             dataset.column_order.append(str(column.pk))
@@ -956,6 +970,7 @@ class AddRowsFromFile(CreateAPIView):
                         cells.clear()
             if cells:
                 Cell.objects.bulk_create(cells)
+        return []
 
     @validated_request(
         request_serializer=AddRowsFromFileRequestSerializer,
@@ -1023,22 +1038,17 @@ class AddRowsFromFile(CreateAPIView):
             column_types = {
                 name: determine_data_type(data[name]) for name in data.columns
             }
-            columns, _ = self._import_columns(dataset, column_types)
             resolve = self._media_resolver(dataset_id)
-            # Finish external I/O before acquiring the dataset write lock. If
-            # the schema changes concurrently, resolve honours the final type.
-            media = [
-                col
-                for col in columns
-                if col.name in data.columns
-                and col.data_type
-                in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
-            ]
-            if media:
+            prepared = set()
+            # Only do network I/O after releasing the dataset lock. A concurrent
+            # retype can add work, but each (file column, media type) is prepared once.
+            while pending := self._write_import(
+                dataset, data, column_types, resolve, prepared
+            ):
                 for index, record in data.iterrows():
-                    for col in media:
-                        resolve(index, col, record[col.name])
-            self._write_import(dataset, data, column_types, resolve)
+                    for column in pending:
+                        resolve(index, column, record[column.name])
+                prepared.update((column.name, column.data_type) for column in pending)
 
             return self._gm.success_response(
                 f"{data.shape[0]} Row(s) added successfully"

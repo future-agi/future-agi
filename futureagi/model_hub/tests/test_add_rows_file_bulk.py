@@ -2,7 +2,7 @@
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -114,18 +114,14 @@ def test_media_values_are_final_when_import_returns(auth_client, dataset, monkey
     ) == ["stored-image", None]
 
 
-def test_failed_import_rolls_back_new_column_backfill_and_rows(
-    auth_client, dataset, monkeypatch
-):
-    original = Cell.objects.bulk_create
-
-    def reject_imported_cells(objects, **kwargs):
-        if any(cell.value == "item-1" for cell in objects):
+def test_failed_import_rolls_back_new_column_backfill_and_rows(auth_client, dataset):
+    def reject_imported_cells(execute, sql, params, many, context):
+        if sql.startswith('INSERT INTO "model_hub_cell"') and "item-1" in params:
             raise DatabaseError("simulated write failure")
-        return original(objects, **kwargs)
+        return execute(sql, params, many, context)
 
-    monkeypatch.setattr(Cell.objects, "bulk_create", reject_imported_cells)
-    response = upload(auth_client, dataset)
+    with connection.execute_wrapper(reject_imported_cells):
+        response = upload(auth_client, dataset)
     assert response.status_code == 500
     dataset.refresh_from_db()
     assert dataset.column_order == []
