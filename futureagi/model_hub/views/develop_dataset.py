@@ -1039,7 +1039,7 @@ class AddRowsFromFile(CreateAPIView):
                 name: determine_data_type(data[name]) for name in data.columns
             }
             resolve = self._media_resolver(dataset_id)
-            prepared = set()
+            prepared: set[tuple[str, str]] = set()
             # Only do network I/O after releasing the dataset lock. A concurrent
             # retype can add work, but each (file column, media type) is prepared once.
             while pending := self._write_import(
