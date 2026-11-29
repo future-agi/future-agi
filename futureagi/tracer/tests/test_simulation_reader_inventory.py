@@ -2906,6 +2906,8 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # Benchmarks, run by hand against a disposable test database.
+        or module.startswith("tracer.benchmarks.")
     )
 
 
