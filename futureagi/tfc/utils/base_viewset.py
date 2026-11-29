@@ -1,10 +1,41 @@
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
 
+def _has_organization_id(model):
+    return any(
+        getattr(field, "attname", None) == "organization_id"
+        for field in model._meta.get_fields()
+    )
+
+
+def _organization_lookup(model, workspace_lookup):
+    """The lookup that names a row's organization, or None when there is none.
+
+    The row's own organization wins: a row with no project (or no workspace)
+    still belongs to its organization. Otherwise follow the relation the
+    workspace lookup goes through (for example ``project``).
+    """
+    if _has_organization_id(model):
+        return "organization_id"
+    path = workspace_lookup.split("__")[:-1]
+    probe = model
+    for part in path:
+        try:
+            probe = probe._meta.get_field(part).related_model
+        except FieldDoesNotExist:
+            return None
+        if probe is None:
+            return None
+    if path and _has_organization_id(probe):
+        return "__".join(path) + "__organization_id"
+    return None
+
+
 def _default_workspace_q(workspace, workspace_lookup, model):
-    """Default-workspace filter. Null-workspace rows are included only when the
-    model can constrain them to this workspace's organization. A workspace-only
-    model must not see every null-workspace row.
+    """Default-workspace filter. Null-workspace rows are included only when
+    they can be tied to this workspace's organization; a workspace-only
+    model does not see every null-workspace row.
     """
     q = models.Q(**{workspace_lookup: workspace}) | models.Q(
         **{
@@ -12,28 +43,8 @@ def _default_workspace_q(workspace, workspace_lookup, model):
             f"{workspace_lookup}__organization": workspace.organization,
         }
     )
-    if workspace_lookup == "workspace":
-        org_lookup = "organization_id"
-        has_org = any(
-            getattr(field, "attname", None) == "organization_id"
-            for field in model._meta.get_fields()
-        )
-    else:
-        org_lookup = f"{workspace_lookup.removesuffix('__workspace')}__organization_id"
-        has_org = True
-        probe = model
-        for part in workspace_lookup.split("__")[:-1]:
-            try:
-                probe = probe._meta.get_field(part).related_model
-            except Exception:
-                has_org = False
-                break
-        else:
-            has_org = any(
-                getattr(field, "attname", None) == "organization_id"
-                for field in probe._meta.get_fields()
-            )
-    if has_org:
+    org_lookup = _organization_lookup(model, workspace_lookup)
+    if org_lookup:
         q |= models.Q(
             **{
                 f"{workspace_lookup}__isnull": True,

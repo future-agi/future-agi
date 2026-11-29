@@ -178,3 +178,32 @@ def test_project_workspace_null_rows_stay_in_their_org():
     child._base_manager.create(name="child-b", project=proj_b)
     view = _View(BaseModelViewSetMixin, child, default_a)
     assert _ids(view.get_queryset()) == {"child-a"}
+
+
+def _org_project_row(project):
+    return _model(
+        "OrgProjectRow",
+        name=models.CharField(max_length=64),
+        organization=models.ForeignKey(Organization, on_delete=models.CASCADE),
+        project=models.ForeignKey(
+            project, on_delete=models.CASCADE, null=True, blank=True
+        ),
+    )
+
+
+@pytest.mark.django_db
+def test_rows_without_a_project_stay_visible_in_their_own_org():
+    """A row with its own organization and no project (an org-level setting)
+    is still listed in that organization's default workspace, and only there."""
+    user = _user()
+    org_a = _org("csr3667-orgproj-a")
+    org_b = _org("csr3667-orgproj-b")
+    default_a = _workspace(org_a, user, default=True)
+    _workspace(org_b, user, default=True)
+    project, _ = _project_pair()
+    row = _org_project_row(project)
+    _create_tables(project, row)
+    row._base_manager.create(name="org-a-setting", organization=org_a, project=None)
+    row._base_manager.create(name="org-b-setting", organization=org_b, project=None)
+    view = _View(BaseModelViewSetMixin, row, default_a)
+    assert _ids(view.get_queryset()) == {"org-a-setting"}
