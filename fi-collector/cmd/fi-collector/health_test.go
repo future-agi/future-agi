@@ -125,6 +125,9 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	// Zero is a legacy row field only; dev's byte budget remains effective.
 	rec = httptest.NewRecorder()
 	adminHandler(writer, nil, server.New(server.Config{}, writer, nil, nil, nil), nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if bytes.Contains(rec.Body.Bytes(), []byte(`"usage":`)) {
+		t.Fatalf("disabled usage worker reported: %s", rec.Body.String())
+	}
 	if !bytes.Contains(rec.Body.Bytes(), []byte(`"max_pending_rows":0`)) {
 		t.Fatalf("default budget not reported: %s", rec.Body.String())
 	}

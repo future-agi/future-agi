@@ -217,7 +217,9 @@ func main() {
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only, health check endpoint.
-	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, bufferedUsage, log)
+	// A disabled emitter has no worker or counters to report.
+	usageStats, _ := usageEmitter.(usageReporter)
+	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, usageStats, log)
 
 	startAuthWatchers(ctx, authenticator)
 
