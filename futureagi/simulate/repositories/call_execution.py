@@ -72,7 +72,6 @@ class CallExecutionRepository:
                     service_provider_call_id__in=[
                         "",
                         room_name,
-                        f"customer_{room_name}",
                     ]
                 ),
                 Q(provider_call_data__livekit__room_name__isnull=True)
