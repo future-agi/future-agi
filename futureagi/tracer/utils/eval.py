@@ -43,6 +43,7 @@ from tracer.models.observation_span import (
 )
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.services.eval_result_provenance import stamp_execution_project
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.attribute_accessor import span_raw_log
 from tracer.utils.helper import (
@@ -1956,6 +1957,7 @@ def _execute_evaluation(
                 # span (no PG row) and find nothing, so route through the entry.
                 eval_log = _persist_eval_logger(logger_kwargs)
             else:
+                stamp_execution_project(logger_kwargs)
                 try:
                     # Primary: whether this result already has a row decides
                     # between updating it and creating one.
@@ -2218,6 +2220,7 @@ def _persist_eval_logger(logger_kwargs):
     already-materialized entry; otherwise a new EvalLogger row is created."""
     from tracer.services.eval_tasks.entries import persist_eval_result
 
+    stamp_execution_project(logger_kwargs)
     return persist_eval_result(logger_kwargs)
 
 

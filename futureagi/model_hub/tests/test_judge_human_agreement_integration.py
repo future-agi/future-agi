@@ -28,6 +28,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.eval_result_provenance import EXECUTION_PROJECT_KEY
 
 # ---------------------------------------------------------------------------
 # helpers — create everything directly, no fixtures needed
@@ -176,6 +177,7 @@ def _make_label(organization, workspace, **kwargs):
 
 
 def _make_eval_row(observation_span, trace, custom_eval_config, **kwargs):
+    kwargs.setdefault("output_metadata", {EXECUTION_PROJECT_KEY: str(trace.project_id)})
     return EvalLogger.objects.create(
         target_type=EvalTargetType.SPAN,
         observation_span=observation_span,
@@ -723,6 +725,7 @@ class TestJudgeHumanAgreementIntegration:
             target_type=EvalTargetType.TRACE,
             observation_span=span,
             trace=trace,
+            output_metadata={EXECUTION_PROJECT_KEY: str(trace.project_id)},
             custom_eval_config=cfg,
             output_bool=True,
             status="completed",
@@ -827,6 +830,7 @@ class TestJudgeHumanAgreementIntegration:
             target_type=EvalTargetType.TRACE,
             observation_span=span,
             trace=trace,
+            output_metadata={EXECUTION_PROJECT_KEY: str(trace.project_id)},
             custom_eval_config=cfg,
             output_bool=False,
         )
@@ -879,6 +883,7 @@ class TestJudgeHumanAgreementIntegration:
             target_type=EvalTargetType.TRACE,
             observation_span=root_span,
             trace=trace,
+            output_metadata={EXECUTION_PROJECT_KEY: str(trace.project_id)},
             custom_eval_config=cfg,
             output_bool=True,
         )

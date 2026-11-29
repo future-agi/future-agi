@@ -14,6 +14,7 @@ from tracer.models.custom_eval_config import (
     InLineEvalStatus,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.services.eval_result_provenance import stamp_execution_project
 
 
 @temporal_activity(
@@ -102,6 +103,7 @@ def process_in_line_evals():
 
         try:
             logger_kwargs = _get_logger_kwargs(inline_eval, span)
+            stamp_execution_project(logger_kwargs)
             eval_loggers_to_create.append(EvalLogger(**logger_kwargs))
 
             inline_eval.status = InLineEvalStatus.COMPLETED

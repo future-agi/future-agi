@@ -28,6 +28,10 @@ from tracer.models.project import Project
 pytestmark = pytest.mark.django_db
 
 
+def _execution_stamp(project):
+    return {"_fi_execution_project_id": str(project.pk)}
+
+
 def _url(config):
     return f"/tracer/custom-eval-config/{config.pk}/human-agreement/"
 
@@ -63,7 +67,11 @@ def agreement_rows(observe_project, organization, workspace):
     def pair(queue, label, *, age, judge, human):
         span = _make_span(project, trace)
         evaluation = _make_eval_row(
-            span, trace, queue.custom_eval_config, output_bool=judge
+            span,
+            trace,
+            queue.custom_eval_config,
+            output_bool=judge,
+            output_metadata=_execution_stamp(project),
         )
         EvalLogger.objects.filter(pk=evaluation.pk).update(
             created_at=now - timedelta(days=age)
@@ -197,13 +205,16 @@ def source_agreement(request, observe_project, organization, workspace):
             value={"selected": ["pass"]},
         )
 
-    def verdict(ids, *, task_id=None, passed=True):
+    def verdict(ids, *, task_id=None, passed=True, execution_project=None):
         return EvalLogger.objects.create(
             **ids,
             target_type=EvalTargetType.SPAN if is_span else EvalTargetType.TRACE,
             custom_eval_config=config,
             eval_task_id=task_id,
             output_bool=passed,
+            output_metadata=(
+                _execution_stamp(execution_project) if execution_project else None
+            ),
         )
 
     return project, other, config, field, add_item, verdict
@@ -230,7 +241,9 @@ def test_legacy_item_uses_the_rendered_ch_source_project(
     task = EvalTask.objects.create(project=project)
     for ids in (ch_only, stale):
         add_item(ids)
-        verdict(ids, task_id=str(task.pk), passed=ids == ch_only)
+        verdict(
+            ids, task_id=str(task.pk), passed=ids == ch_only, execution_project=project
+        )
 
     def newest(ids, projects):
         assert str(project.pk) in projects
@@ -265,7 +278,7 @@ def test_stamped_items_with_the_same_source_id_remain_project_scoped(
     add_item(ids, project=project)
     add_item(ids, project=other)
     task = EvalTask.objects.create(project=project)
-    verdict(ids, task_id=str(task.pk))
+    verdict(ids, task_id=str(task.pk), execution_project=project)
     get_reader = MagicMock()
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
 
@@ -275,6 +288,39 @@ def test_stamped_items_with_the_same_source_id_remain_project_scoped(
         str(other.pk): (0, {"missing_judge": 1}),
     }
     get_reader.assert_not_called()
+
+
+@pytest.mark.parametrize("stamped", [False, True], ids=["unstamped", "stamped"])
+def test_moved_evaluator_does_not_pair_pre_move_verdict(
+    auth_client, source_agreement, stamped
+):
+    project, other, config, _, add_item, verdict = source_agreement
+    ids = {"observation_span_id": f"span_{uuid4().hex[:16]}", "trace_id": uuid4()}
+    task = EvalTask.objects.create(project=project)
+    verdict(
+        ids,
+        task_id=str(task.pk),
+        passed=False,
+        execution_project=project if stamped else None,
+    )
+    task.project = other
+    task.save(update_fields=["project"])
+    config.project = other
+    config.save(update_fields=["project"])
+    add_item(ids, project=other)
+
+    report = _report(auth_client, config)
+    assert report["n"] == 0
+    assert report["excluded"] == {"missing_judge": 1}
+    assert report["confusion_matrix"] == []
+
+    verdict(ids, task_id=str(task.pk), execution_project=other)
+    report = _report(auth_client, config)
+    assert report["n"] == 1
+    assert report["excluded"] == {}
+    assert report["confusion_matrix"] == [
+        {"judge": "pass", "human": "pass", "count": 1}
+    ]
 
 
 @pytest.mark.parametrize("foreign_org", [False, True], ids=["sibling", "foreign"])

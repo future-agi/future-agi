@@ -21,6 +21,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _normalize_human_score_value,
 )
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
+from tracer.services.eval_result_provenance import EXECUTION_PROJECT_KEY
 
 SLICE_DIMENSIONS = ("project", "queue", "label", "judge_verdict", "week")
 _SPAN = QueueItemSourceType.OBSERVATION_SPAN.value
@@ -37,8 +38,9 @@ def _latest_verdicts(config, items, output_type):
         ids = {item[fk] for item in items if item["source_type"] == source}
         if not ids:
             continue
-        # Both target types carry both FKs. Select the latest row *within*
-        # target and evaluator, with a stable tie-break for simultaneous writes.
+        # Filter before selecting the latest row: an older in-project result
+        # can still be valid. Historical rows without execution provenance are
+        # ambiguous; a task's or evaluator's current project cannot repair them.
         rows = (
             EvalLogger.objects.filter(
                 custom_eval_config_id=config.pk,
@@ -47,7 +49,10 @@ def _latest_verdicts(config, items, output_type):
                 status=EvalEntryStatus.COMPLETED,
                 skipped_reason__isnull=True,
                 error=False,
-                **{f"{fk}__in": ids},
+                **{
+                    f"{fk}__in": ids,
+                    f"output_metadata__{EXECUTION_PROJECT_KEY}": str(config.project_id),
+                },
             )
             .order_by(fk, "-created_at", "-id")
             .distinct(fk)

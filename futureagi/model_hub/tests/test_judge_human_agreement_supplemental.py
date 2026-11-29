@@ -32,6 +32,7 @@ from tracer.models.observation_span import (
 )
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.eval_result_provenance import EXECUTION_PROJECT_KEY
 
 # ---------------------------------------------------------------------------
 # Test helpers
@@ -114,6 +115,7 @@ def _make_label(organization, workspace, label_type="categorical"):
 
 
 def _make_eval_row(observation_span, trace, custom_eval_config, **kwargs):
+    kwargs.setdefault("output_metadata", {EXECUTION_PROJECT_KEY: str(trace.project_id)})
     return EvalLogger.objects.create(
         target_type=EvalTargetType.SPAN,
         observation_span=observation_span,
@@ -215,6 +217,7 @@ class TestJudgeHumanAgreementSupplemental:
             target_type=EvalTargetType.SPAN,
             observation_span=span,
             trace=trace,
+            output_metadata={EXECUTION_PROJECT_KEY: str(trace.project_id)},
             custom_eval_config=cfg,
             status=EvalEntryStatus.COMPLETED,
             error=False,
