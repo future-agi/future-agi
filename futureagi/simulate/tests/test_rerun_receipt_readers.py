@@ -74,6 +74,12 @@ def test_report_keeps_only_unselected_old_result_until_replacement(
         report = harness_run_report.run_report(run, run, manifest)
         return [scenario["trials"] for scenario in report["scenarios"]]
 
+    unselected = rows[1].call_execution
+    unselected.call_metadata = {
+        **unselected.call_metadata,
+        "harness_outcome_status": "passed",
+    }
+    unselected.save(update_fields=["call_metadata"])
     assert outcomes() == [[None], ["passed"]]
     attempt = register_attempt(run.id, endpoint_base_url=BASE_URL).attempt
     run.refresh_from_db()
@@ -81,6 +87,13 @@ def test_report_keeps_only_unselected_old_result_until_replacement(
     HostedHarnessReceipt.no_workspace_objects.filter(execution=rows[0]).update(
         attempt=attempt, attempt_number=attempt.attempt_number, status="failed"
     )
+    selected = rows[0].call_execution
+    selected.status = selected.CallStatus.COMPLETED
+    selected.call_metadata = {
+        **selected.call_metadata,
+        "harness_outcome_status": "failed",
+    }
+    selected.save(update_fields=["status", "call_metadata"])
     assert outcomes() == [["failed"], ["passed"]]
 
 
