@@ -802,6 +802,22 @@ class TestEngineModelCalls:
         assert request.get("max_completion_tokens", request.get("max_tokens", 0)) > 0
         assert committed_usd(fix_run) == 0
 
+    def test_unpaired_surrogate_message_reaches_the_gateway(
+        self, api_client, source_run, gateway
+    ):
+        fix_run = _armed(_fix_run(source_run))
+
+        response = self._complete(
+            api_client,
+            fix_run,
+            messages=[{"role": "user", "content": "thanks \ud83d"}],
+        )
+
+        assert response.status_code == 200, response.content
+        [call] = gateway.call_args_list
+        forwarded = json.loads(call.kwargs["content"])
+        assert forwarded["messages"][0]["content"] == "thanks \ud83d"
+
     def test_overlapping_funded_calls_release_only_their_own_hold(
         self, api_client, source_run, gateway
     ):
