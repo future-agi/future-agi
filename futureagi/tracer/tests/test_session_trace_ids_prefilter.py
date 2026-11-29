@@ -175,7 +175,7 @@ def test_session_trace_ids_never_builds_the_global_survivor_map():
         def query(self, sql, parameters=None, settings=None):
             seen.append((sql, parameters))
             if "FROM spans FINAL" in sql:
-                return SimpleNamespace(result_rows=[(trace,)])
+                return SimpleNamespace(result_rows=[(old, trace)])
             return SimpleNamespace(result_rows=[(old, old), (new, old)])
 
     reader = CHSpanReader.__new__(CHSpanReader)
@@ -209,7 +209,21 @@ def test_session_trace_ids_matches_the_shipped_read(world):
         group_new: {t["a"], t["b"], t["g"]},
         str(uuid.uuid4()): set(),
     }
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from tracer.queries import feed
+
     with get_reader() as reader:
+        with (
+            patch.object(feed, "get_reader", return_value=nullcontext(reader)),
+            patch.object(reader._client, "query", wraps=reader._client.query) as query,
+        ):
+            got_map = feed._session_traces_map(list(expected), world["project"])
+        assert query.call_count == 3  # Remap, live membership, and root times.
+        assert {sid: set(tids) for sid, tids in got_map.items()} == {
+            sid: tids for sid, tids in expected.items() if tids
+        }
         for session_id, traces in expected.items():
             got = set(reader.session_trace_ids(world["project"], session_id))
             assert got == traces, session_id
