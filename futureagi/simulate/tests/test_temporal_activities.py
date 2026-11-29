@@ -941,11 +941,22 @@ class TestFetchAndPersistCallResultActivity:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "usage",
-        [{"tts": {"characters": 200}, "stt": {"duration": 120}}, {}],
-        ids=["updated-usage", "removed-usage"],
+        ("usage", "keep_existing"),
+        [
+            pytest.param(
+                {"tts": {"characters": 200}, "stt": {"duration": 120}},
+                False,
+                id="updated-usage",
+            ),
+            pytest.param({}, True, id="removed-usage"),
+            pytest.param({"stt": {"duration": 120}}, True, id="missing-stage"),
+            pytest.param({"tts": {"model": "test-tts"}}, True, id="missing-quantity"),
+            pytest.param({"tts": {"characters": 0}}, False, id="observed-zero"),
+        ],
     )
-    async def test_livekit_breakdown_uses_priced_usage(self, call_execution, usage):
+    async def test_livekit_breakdown_uses_priced_usage(
+        self, call_execution, usage, keep_existing
+    ):
         from temporalio.testing import ActivityEnvironment
 
         from ee.voice.services.livekit import LivekitService
@@ -963,9 +974,10 @@ class TestFetchAndPersistCallResultActivity:
 
         initial = {"tts": {"characters": 100}}
         initial_cost = float(calculate_call_costs(initial)["tts"])
+        existing = {"tts": {**initial["tts"], "cost": initial_cost}}
         await row.aupdate(
             provider_call_data={"livekit": {"usage": initial}},
-            customer_cost_breakdown={"tts": {**initial["tts"], "cost": initial_cost}},
+            customer_cost_breakdown=existing,
         )
         extract_costs = LivekitService.extract_costs
 
@@ -998,7 +1010,9 @@ class TestFetchAndPersistCallResultActivity:
             stage: {**quantities, "cost": float(expected[stage])}
             for stage, quantities in usage.items()
         }
-        assert call_execution.customer_cost_breakdown == (breakdown or None)
+        assert call_execution.customer_cost_breakdown == (
+            existing if keep_existing else breakdown
+        )
         total_cents = round(float(expected["total"]) * 100)
         assert call_execution.cost_cents == total_cents
         assert call_execution.customer_cost_cents == total_cents
