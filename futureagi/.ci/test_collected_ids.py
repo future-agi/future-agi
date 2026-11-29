@@ -1787,7 +1787,6 @@ class WorkflowTest(unittest.TestCase):
                         },
                     },
                     "policy-self-test": {"result": "success"},
-                    "extended-overlay": {"result": wanted if internal else "skipped"},
                     "update-safety": {"result": "success"},
                     "code-executor-base-pin": {"result": "skipped"},
                 }
