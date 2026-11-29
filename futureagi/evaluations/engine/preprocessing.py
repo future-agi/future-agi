@@ -4,8 +4,9 @@ Input preprocessing for code evals that need external data.
 Runs BEFORE the sandbox. Downloads images, computes embeddings,
 and passes the results as extra kwargs to the sandbox code.
 
-This allows code evals to work with images/audio without needing
-network access or ML models inside the sandbox.
+This lets code evals work with images/audio without ML models inside the
+sandbox, and without network access there, which an organization or
+deployment may turn off (CODE_EVAL_NETWORK).
 """
 
 import base64
@@ -392,9 +393,9 @@ def _preprocess_dead_air_detection(inputs):
     """Compute silence statistics on the backend so the sandbox stays audio-free.
 
     librosa lives in the API image but is not in the sandbox allowlist, and
-    the sandbox has no network access — so we resolve the audio URL here,
-    decode with librosa, and pass the derived numbers to the sandbox as
-    ``_dead_air_*`` kwargs.
+    the sandbox may run without network access (CODE_EVAL_NETWORK) — so we
+    resolve the audio URL here, decode with librosa, and pass the derived
+    numbers to the sandbox as ``_dead_air_*`` kwargs.
 
     `pad_silence=False` is critical here: the canonical loader will otherwise
     pad short clips with synthetic silence to meet the STT min-duration, which

@@ -571,6 +571,41 @@ def _executor_unreachable(reason: object) -> bool:
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
 
 
+NETWORK_OFF_NOTICE = (
+    "Network access is turned off for code evals in this organization, so "
+    "code that connects to other hosts fails."
+)
+
+
+def _org_ids(value) -> frozenset:
+    if isinstance(value, str):
+        value = value.split(",")
+    return frozenset(str(item).strip() for item in value or () if str(item).strip())
+
+
+def code_eval_network_allowed(organization_id=None) -> bool:
+    """Whether code evals for this organization may use the network.
+
+    ``CODE_EVAL_NETWORK`` is the default (on). ``CODE_EVAL_NETWORK_ENABLED_ORGS``
+    and ``CODE_EVAL_NETWORK_DISABLED_ORGS`` override it per organization; with
+    no organization (or none in the request context) the default applies.
+    """
+    if organization_id is None:
+        from tfc.middleware.workspace_context import get_current_organization
+
+        organization = get_current_organization()
+        organization_id = getattr(organization, "id", None)
+    allowed = bool(getattr(settings, "CODE_EVAL_NETWORK", True))
+    if organization_id is None:
+        return allowed
+    org = str(organization_id)
+    if org in _org_ids(getattr(settings, "CODE_EVAL_NETWORK_DISABLED_ORGS", ())):
+        return False
+    if org in _org_ids(getattr(settings, "CODE_EVAL_NETWORK_ENABLED_ORGS", ())):
+        return True
+    return allowed
+
+
 def _executor_error(language: str, message: str, error: str) -> dict:
     logger.warning("code_executor_service_error", language=language, error=error)
     return {"status": "error", "data": f"Code executor error: {message}"}
@@ -600,12 +635,14 @@ def _call_executor_service(
         # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
         # cleanly. The eval body still gets a string for those keys, which
         # matches what `str(kwargs.get(...))` already expects in every system eval.
+        network = code_eval_network_allowed()
         payload = json.dumps(
             {
                 "code": code,
                 "input_data": input_data,
                 "language": language,
                 "timeout": timeout,
+                "network": network,
             },
             default=str,
         ).encode("utf-8")
@@ -648,6 +685,11 @@ def _call_executor_service(
     logger.info(
         "code_executor_service_used", language=language, status=result.get("status")
     )
+    if result.get("network") is False and result.get("status") == "error":
+        # Tell the author why a fetch may have failed.
+        data = result.get("data")
+        if isinstance(data, str) and NETWORK_OFF_NOTICE not in data:
+            result["data"] = f"{data}\n\n{NETWORK_OFF_NOTICE}"
     return result
 
 
