@@ -440,9 +440,12 @@ def test_reconstruct_payload_v2_golden():
     # JSON escapes reach the reader as the six-character sequences and come
     # back unchanged (fixture case unicode_escape_sequences).
     escaped = [c for c in payloads if c["case"] == "unicode_escape_sequences"]
-    assert len(escaped) == 1 and escaped[0]["input_extracted"]
-    for escape in ("\\u00e9", "\\ud83d\\ude80", "\\u2028"):
-        assert escape in escaped[0]["input"], escape
+    assert len(escaped) == 1
+    for side, pair in (("input", rb"\ud83d\ude80"), ("output", rb"\ud83d\ude00")):
+        assert escaped[0][f"{side}_extracted"]
+        wire = escaped[0][side].encode("utf-8")
+        for escape in (rb"\u00e9", pair, rb"\u2028"):
+            assert escape in wire, (side, escape)
     assert {c["case"] for c in payloads if not c["input_extracted"]} >= {
         "non_utf8_stays_inline",
         "plain_text_both_sides",
