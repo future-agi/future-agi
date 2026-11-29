@@ -25284,7 +25284,10 @@ export interface HarnessAgentConfigChangeApi {
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
   archive_artifact_id?: string;
-  /** @maxLength 65536 */
+  /**
+   * @minLength 1
+   * @maxLength 65536
+   */
   prompt?: string;
   settings?: HarnessAgentConfigChangeApi;
   secret_values?: AgentVersionChangeRequestApiSecretValues;

@@ -179882,7 +179882,8 @@
                 "prompt": {
                     "title": "Prompt",
                     "type": "string",
-                    "maxLength": 65536
+                    "maxLength": 65536,
+                    "minLength": 1
                 },
                 "settings": {
                     "$ref": "#/definitions/HarnessAgentConfigChange"

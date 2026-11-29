@@ -64660,6 +64660,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Prompt",
           type: "string",
           maxLength: 65536,
+          minLength: 1,
         },
         settings: {
           $ref: "#/definitions/HarnessAgentConfigChange",

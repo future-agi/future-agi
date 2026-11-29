@@ -55365,6 +55365,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
   archive_artifact_id: zod.string().uuid().optional(),
   prompt: zod
     .string()
+    .min(1)
     .max(simulateAgentDefinitionsVersionsChangeCreateBodyPromptMax)
     .optional(),
   settings: zod
