@@ -1639,7 +1639,6 @@ export function useLegacyTraceAttributeProperties(
   {
     enabled = true,
     source = "traces",
-    sourceScope = source,
     search = "",
     allowWorkspaceScope = false,
     isSimulator = false,
@@ -1649,9 +1648,8 @@ export function useLegacyTraceAttributeProperties(
   const hasScope = Boolean(projectId || allowWorkspaceScope);
   const query = useLegacyDashboardMetricsPaginated({
     category: "custom_attribute",
-    // The legacy endpoint only accepts trace scope. Keep the picker scope
-    // separate so span results still use the span-compatible definitions.
-    source: "traces",
+    // The legacy reader serves span attributes under the traces source.
+    source: source === "spans" ? "traces" : source,
     search,
     projectIds: projectId ? [projectId] : [],
     perEvalConfig: true,
@@ -1661,10 +1659,10 @@ export function useLegacyTraceAttributeProperties(
   const data = useMemo(() => {
     const properties = buildTraceFilterProperties(query.metrics || [], {
       isSimulator,
-      sourceScope,
+      sourceScope: source,
     });
     return propertyFilter ? properties.filter(propertyFilter) : properties;
-  }, [isSimulator, propertyFilter, query.metrics, sourceScope]);
+  }, [isSimulator, propertyFilter, query.metrics, source]);
 
   return {
     ...query,
