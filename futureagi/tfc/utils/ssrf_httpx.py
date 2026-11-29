@@ -12,6 +12,8 @@ irrelevant.
 """
 
 import ipaddress
+import os
+import ssl
 from urllib.parse import urlparse
 
 import anyio
@@ -151,6 +153,17 @@ class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+def tls_verify() -> ssl.SSLContext | bool:
+    """Certificate trust for these clients. They set trust_env=False so proxy
+    variables stay out, which in httpx 0.28 also drops SSL_CERT_FILE and
+    SSL_CERT_DIR (the Helm chart's global.caBundle); honour those here."""
+    if cafile := os.environ.get("SSL_CERT_FILE"):
+        return ssl.create_default_context(cafile=cafile)
+    if capath := os.environ.get("SSL_CERT_DIR"):
+        return ssl.create_default_context(capath=capath)
+    return True
+
+
 def _install_backend(transport, backend) -> None:
     # httpx 0.28 builds its httpcore pool without a backend argument; the pool
     # keeps the backend it uses for every new connection on this attribute.
@@ -164,12 +177,15 @@ def pinned_client(
     *, allow_private: bool = False, follow_redirects: bool = False, **kwargs
 ) -> httpx.Client:
     """An ``httpx.Client`` that connects only to checked addresses."""
-    transport = httpx.HTTPTransport()
+    verify = tls_verify()
+    # With a transport given, httpx uses the transport's verify setting.
+    transport = httpx.HTTPTransport(verify=verify)
     _install_backend(transport, _PinnedBackend(allow_private))
     return httpx.Client(
         transport=transport,
         follow_redirects=follow_redirects,
         trust_env=False,
+        verify=verify,
         **kwargs,
     )
 
@@ -178,11 +194,13 @@ def pinned_async_client(
     *, allow_private: bool = False, follow_redirects: bool = False, **kwargs
 ) -> httpx.AsyncClient:
     """An ``httpx.AsyncClient`` that connects only to checked addresses."""
-    transport = httpx.AsyncHTTPTransport()
+    verify = tls_verify()
+    transport = httpx.AsyncHTTPTransport(verify=verify)
     _install_backend(transport, _AsyncPinnedBackend(allow_private))
     return httpx.AsyncClient(
         transport=transport,
         follow_redirects=follow_redirects,
         trust_env=False,
+        verify=verify,
         **kwargs,
     )

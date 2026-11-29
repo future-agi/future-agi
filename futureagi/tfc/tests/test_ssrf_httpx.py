@@ -3,6 +3,7 @@ is the one connected to."""
 
 import asyncio
 import socket
+import ssl
 
 import httpcore
 import httpx
@@ -305,3 +306,18 @@ def test_numeric_forms_are_refused_at_connect_too(connects, host):
         with pytest.raises((SsrfBlocked, httpx.InvalidURL)):
             client.get(f"http://{host}/")
     assert connects == []
+
+
+def test_private_ca_bundle_from_the_environment_is_honoured(monkeypatch, tmp_path):
+    import certifi
+
+    from tfc.utils.ssrf_httpx import tls_verify
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    assert tls_verify() is True
+
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    context = tls_verify()
+    assert context is not True
+    assert context.verify_mode is ssl.CERT_REQUIRED
