@@ -5,13 +5,9 @@ import Box from "@mui/material/Box";
 import { useLocation } from "react-router";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import lazyWithRetry from "src/utils/lazyWithRetry";
+// Only shown after "use template"; the template drawer preloads it.
+import { LazyLoadingTemplate as LoadingTemplate } from "src/sections/workbench/lazy-loading-template";
 import Loader from "./loader";
-
-// Only shown after "use template"; its mascot artwork loads then.
-const LoadingTemplate = lazyWithRetry(
-  () => import("../../sections/workbench/LoadingTemplate"),
-);
 
 // ----------------------------------------------------------------------
 

@@ -88,6 +88,12 @@ const UploadLimitNotification = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [window.location.pathname]);
 
+  // Fetch the pricing dialog while the notification is shown, so it opens
+  // at once when the user clicks upgrade.
+  useEffect(() => {
+    if (showRateLimiter) PricingDialog.preload();
+  }, [showRateLimiter]);
+
   const handleOpenDialog = useCallback(() => {
     setDialogMounted(true);
     setDialogOpen(true);
