@@ -159,6 +159,7 @@ def test_unknown_model_size_is_refused(sizes):
 def hub_wrapper(tmp_path, monkeypatch):
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+    monkeypatch.delenv("SENTENCE_TRANSFORMERS_HOME", raising=False)
     api = Mock()
     load = Mock()
 
@@ -166,8 +167,22 @@ def hub_wrapper(tmp_path, monkeypatch):
         def __init__(self, *args, **kwargs):
             load(*args, **kwargs)
 
-    download = Mock(return_value=str(tmp_path / "modules.json"))
-    (tmp_path / "modules.json").write_text(DEFAULT_MODULES_JSON)
+    # Repository file contents; other JSON files hold "{}", the rest are empty.
+    contents = {"modules.json": DEFAULT_MODULES_JSON}
+
+    def snapshot(repo_id, revision):
+        return tmp_path / repo_id.replace("/", "--") / "snapshots" / revision
+
+    def fetch(repo_id, filename, revision=None, cache_dir=None):
+        # Lays the file out the way the Hub cache does: <snapshot>/<filename>.
+        path = snapshot(repo_id, revision) / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            contents.get(filename, "{}" if filename.endswith(".json") else "")
+        )
+        return str(path)
+
+    download = Mock(side_effect=fetch)
     deps = {
         "sentence_transformers": SimpleNamespace(SentenceTransformer=Loader),
         "openai": Mock(),
@@ -180,7 +195,20 @@ def hub_wrapper(tmp_path, monkeypatch):
             "HuggingFaceEmbeddingModel"
         ]
         wrapper.download = download
+        wrapper.contents = contents
+        wrapper.snapshot = snapshot
         yield wrapper, api.model_info, load
+
+
+def fetched(download):
+    """The file names hf_hub_download fetched, each checked to be at "abc"."""
+    for call in download.call_args_list:
+        assert call.kwargs["revision"] == "abc"
+    return {call.args[1] for call in download.call_args_list}
+
+
+def listing(*files):
+    return [SimpleNamespace(rfilename=name, size=size) for name, size in files]
 
 
 @pytest.mark.parametrize(
@@ -192,24 +220,30 @@ def test_hub_wrapper_refuses_before_loading(hub_wrapper, failure):
         lookup.side_effect = OSError("offline")
     else:
         size = 10**15 if failure == "oversize" else None
-        siblings = None if failure == "no metadata" else [SimpleNamespace(size=size)]
+        siblings = None if failure == "no metadata" else listing(("model.bin", size))
         lookup.return_value = SimpleNamespace(
             id="org/model", siblings=siblings, sha="abc"
         )
     with pytest.raises(RequestParamsError, match="exceeds|determine"):
         wrapper("org/model")
     lookup.assert_called_once_with("org/model", files_metadata=True)
+    wrapper.download.assert_not_called()
     load.assert_not_called()
 
 
 def test_hub_wrapper_loads_checked_snapshot(hub_wrapper):
     wrapper, lookup, load = hub_wrapper
     lookup.return_value = SimpleNamespace(
-        id="org/model", sha="abc", siblings=[SimpleNamespace(size=10)]
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
     )
     wrapper("org/model")
     lookup.assert_called_once_with("org/model", files_metadata=True)
-    load.assert_called_once_with("org/model", revision="abc", trust_remote_code=False)
+    assert fetched(wrapper.download) == {"model.safetensors"}
+    load.assert_called_once_with(
+        str(wrapper.snapshot("org/model", "abc")),
+        local_files_only=True,
+        trust_remote_code=False,
+    )
 
 
 def test_bare_sentence_transformer_name(hub_wrapper):
@@ -219,13 +253,18 @@ def test_bare_sentence_transformer_name(hub_wrapper):
         SimpleNamespace(
             id="sentence-transformers/model",
             sha="abc",
-            siblings=[SimpleNamespace(size=1)],
+            siblings=listing(("model.safetensors", 1)),
         ),
     ]
     wrapper("model")
     assert lookup.call_args_list[-1].args == ("sentence-transformers/model",)
+    assert {call.args[0] for call in wrapper.download.call_args_list} == {
+        "sentence-transformers/model"
+    }
     load.assert_called_once_with(
-        "sentence-transformers/model", revision="abc", trust_remote_code=False
+        str(wrapper.snapshot("sentence-transformers/model", "abc")),
+        local_files_only=True,
+        trust_remote_code=False,
     )
 
 
@@ -236,8 +275,10 @@ def test_offline_hub_loads_from_the_local_cache_without_a_lookup(
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     wrapper(model="owner/name")
     lookup.assert_not_called()
+    wrapper.download.assert_not_called()
     assert load.call_args.args[0] == "owner/name"
     assert load.call_args.kwargs.get("revision") is None
+    assert "local_files_only" not in load.call_args.kwargs
 
 
 # modules.json of sentence-transformers/all-mpnet-base-v2.
@@ -364,25 +405,120 @@ def test_oversized_loaded_weights_are_still_refused():
         request_params.check_model_size(request_params.loaded_file_sizes(files), 10)
 
 
-def test_hub_wrapper_counts_only_loaded_files(hub_wrapper):
+def test_hub_wrapper_fetches_exactly_the_counted_files(hub_wrapper):
     wrapper, lookup, load = hub_wrapper
     lookup.return_value = SimpleNamespace(
         id="sentence-transformers/all-mpnet-base-v2",
         sha="abc",
-        siblings=[
-            SimpleNamespace(rfilename=name, size=size)
-            for name, size in DEFAULT_EMBEDDING_MODEL_FILES
-        ],
+        siblings=listing(*DEFAULT_EMBEDDING_MODEL_FILES),
     )
     wrapper("all-mpnet-base-v2")
-    wrapper.download.assert_called_once_with(
-        "sentence-transformers/all-mpnet-base-v2", "modules.json", revision="abc"
-    )
+    counted = {
+        name
+        for name, _ in request_params.files_to_fetch(
+            DEFAULT_EMBEDDING_MODEL_FILES,
+            request_params.module_dirs(DEFAULT_MODULES_JSON),
+        )
+    }
+    assert fetched(wrapper.download) == counted
+    assert "model.safetensors" in counted and "1_Pooling/config.json" in counted
+    assert not {"pytorch_model.bin", "onnx/model.onnx"} & counted
     load.assert_called_once_with(
-        "sentence-transformers/all-mpnet-base-v2",
-        revision="abc",
+        str(wrapper.snapshot("sentence-transformers/all-mpnet-base-v2", "abc")),
+        local_files_only=True,
         trust_remote_code=False,
     )
+
+
+def test_a_config_selected_weight_format_is_not_fetched(hub_wrapper):
+    # sentence_bert_config.json asks the loader for the TensorFlow weights,
+    # which the count leaves out; the load reads only the fetched files.
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["sentence_bert_config.json"] = (
+        '{"max_seq_length": 128, "model_args": {"from_tf": true}}'
+    )
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("sentence_bert_config.json", 60),
+            ("config.json", 1),
+            ("model.safetensors", 10),
+            ("tf_model.h5", 10**15),
+        ),
+    )
+    wrapper("org/model")
+    assert "tf_model.h5" not in fetched(wrapper.download)
+    assert load.call_args.args == (str(wrapper.snapshot("org/model", "abc")),)
+    assert load.call_args.kwargs["local_files_only"] is True
+
+
+@pytest.mark.parametrize("path", ["*", "1_Pooling*", "blob/[ab]", "x?", "..", "a/./b"])
+def test_a_module_path_that_is_not_one_directory_is_refused(path):
+    text = f'[{{"idx": 0, "path": ""}}, {{"idx": 1, "path": "{path}"}}]'
+    with pytest.raises(RequestParamsError, match="determine"):
+        request_params.module_dirs(text)
+
+
+def test_hub_wrapper_refuses_a_glob_module_path(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["modules.json"] = (
+        '[{"idx": 0, "name": "0", "path": "", '
+        '"type": "sentence_transformers.models.Transformer"}, '
+        '{"idx": 1, "name": "1", "path": "bl*", '
+        '"type": "sentence_transformers.models.Pooling"}]'
+    )
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("model.safetensors", 10),
+            ("blob/huge.bin", 10**15),
+        ),
+    )
+    with pytest.raises(RequestParamsError, match="determine"):
+        wrapper("org/model")
+    assert fetched(wrapper.download) == {"modules.json"}
+    load.assert_not_called()
+
+
+def test_a_tokenizer_from_another_repository_is_refused(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["1_Pooling/sentence_bert_config.json"] = (
+        '{"tokenizer_name_or_path": "other/repo"}'
+    )
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("model.safetensors", 10),
+            ("1_Pooling/sentence_bert_config.json", 40),
+        ),
+    )
+    with pytest.raises(RequestParamsError, match="tokenizer"):
+        wrapper("org/model")
+    load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("sentence_bert_config.json", True),
+        ("2_Dense/sentence_xlm-roberta_config.json", True),
+        ("config_sentence_transformers.json", False),
+        ("config.json", False),
+    ],
+)
+def test_sbert_config_names(name, expected):
+    assert request_params.is_sbert_config(name) is expected
+
+
+def test_files_without_a_name_are_refused():
+    with pytest.raises(RequestParamsError, match="determine"):
+        request_params.files_to_fetch([("", 1), ("config.json", 1)])
 
 
 def test_a_model_refusal_keeps_its_reason_in_the_422_answer():
@@ -406,6 +542,8 @@ def test_transformers_offline_alone_loads_from_the_local_cache(
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
     wrapper(model="owner/name")
     lookup.assert_not_called()
+    wrapper.download.assert_not_called()
+    assert load.call_args.args[0] == "owner/name"
     assert load.call_args.kwargs.get("revision") is None
 
 
@@ -422,4 +560,5 @@ def test_an_oversized_module_directory_refuses_before_loading(hub_wrapper):
     )
     with pytest.raises(RequestParamsError, match="exceeds"):
         wrapper("org/model")
+    assert fetched(wrapper.download) == {"modules.json"}
     load.assert_not_called()

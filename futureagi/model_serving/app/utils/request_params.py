@@ -26,7 +26,7 @@ _INSTANCE_PARAMS: dict[str, tuple[str, ...]] = {
 # How many instances built from request arguments stay loaded at once.
 MAX_REQUEST_INSTANCES = max(1, int(os.getenv("MODEL_SERVING_MAX_REQUEST_MODELS", "4")))
 
-# Bytes a request-named Hub model may download (see loaded_file_sizes).
+# Bytes a request-named Hub model may download (see files_to_fetch).
 MAX_MODEL_BYTES = int(os.getenv("MODEL_SERVING_MAX_MODEL_BYTES", str(2 * 1024**3)))
 
 # A Hugging Face Hub model id: `name` or `owner/name`, never a path.
@@ -47,17 +47,25 @@ def check_request_params(model_name: str, params: Mapping[str, Any]) -> None:
         )
 
 
-# SentenceTransformer downloads each module directory named in modules.json
-# whole, and from the repository root only what the torch backend reads:
-# configs, tokenizer files and one weight format (safetensors when present).
-# Root files for other runtimes, and directories no module names, are never
-# fetched, so only they are left out of the count.
+# The files a request-named model downloads: every file in each module
+# directory its modules.json names, and from the repository root what the
+# torch backend reads (configs, tokenizer files and one weight format,
+# safetensors when present). Root files for other runtimes, and directories
+# no module names, are not fetched. The wrapper fetches exactly this list by
+# name at the checked revision and loads only from those local files.
 _OTHER_RUNTIME_SUFFIXES = (".onnx", ".h5", ".msgpack", ".ot", ".tflite", ".mlmodel")
+# Largest modules.json or sentence_*_config.json read before loading.
 MAX_MODULES_JSON_BYTES = 1024 * 1024
+_GLOB_CHARS = frozenset("*?[]")
+_SBERT_CONFIG = re.compile(r"(?:.*/)?sentence_[^/]*_config\.json")
 
 
 def module_dirs(modules_json: str) -> frozenset[str]:
-    """The module directories a repository's modules.json names (root excluded)."""
+    """The module directories a repository's modules.json names (root excluded).
+
+    A path is matched literally; one with glob characters or ``.``/``..``
+    segments does not name a single directory and is refused.
+    """
     try:
         entries = json.loads(modules_json)
     except ValueError as e:
@@ -70,25 +78,33 @@ def module_dirs(modules_json: str) -> frozenset[str]:
         if not isinstance(path, str):
             raise RequestParamsError("Cannot determine Hub model size")
         path = path.strip("/")
+        if _GLOB_CHARS.intersection(path) or {".", ".."}.intersection(path.split("/")):
+            raise RequestParamsError("Cannot determine Hub model size")
         if path:
             dirs.add(path)
     return frozenset(dirs)
 
 
-def loaded_file_sizes(files, modules: frozenset[str] = frozenset()) -> list[int | None]:
-    """Sizes of the repository files a torch-backend load can download.
+def files_to_fetch(
+    files, modules: frozenset[str] = frozenset()
+) -> list[tuple[str, int | None]]:
+    """The ``(path, size)`` entries of ``files`` that a load downloads.
 
-    ``files`` is an iterable of ``(path, size)``; ``modules`` the module
-    directories from modules.json. Every file inside a module directory counts.
+    ``modules`` are the module directories from modules.json. Every file
+    inside a module directory is included.
     """
     files = list(files)
-    names = {name for name, _ in files}
-    sizes = []
+    names = set()
+    for name, _ in files:
+        if not isinstance(name, str) or not name:
+            raise RequestParamsError("Cannot determine Hub model size")
+        names.add(name)
+    picked = []
     for name, size in files:
         folder, _, base = name.rpartition("/")
         if folder:
             if any(folder == d or folder.startswith(f"{d}/") for d in modules):
-                sizes.append(size)
+                picked.append((name, size))
             continue
         if base.endswith(_OTHER_RUNTIME_SUFFIXES):
             continue
@@ -100,8 +116,34 @@ def loaded_file_sizes(files, modules: frozenset[str] = frozenset()) -> list[int 
             and "model.safetensors.index.json" in names
         ):
             continue
-        sizes.append(size)
-    return sizes
+        picked.append((name, size))
+    return picked
+
+
+def loaded_file_sizes(files, modules: frozenset[str] = frozenset()) -> list[int | None]:
+    """Sizes of the files ``files_to_fetch`` picks, the ones the limit counts."""
+    return [size for _, size in files_to_fetch(files, modules)]
+
+
+def is_sbert_config(name: str) -> bool:
+    """A sentence_*_config.json file, at the root or in a module directory."""
+    return _SBERT_CONFIG.fullmatch(name) is not None
+
+
+def check_sbert_config(text: str) -> None:
+    """A sentence_*_config.json may not name a tokenizer from another
+    repository: the loader would read it from there instead of the
+    fetched files."""
+    try:
+        config = json.loads(text)
+    except ValueError as e:
+        raise RequestParamsError("Cannot determine Hub model size") from e
+    if not isinstance(config, dict):
+        raise RequestParamsError("Cannot determine Hub model size")
+    if config.get("tokenizer_name_or_path") is not None:
+        raise RequestParamsError(
+            "Model config names a tokenizer outside the model repository"
+        )
 
 
 def validation_error_detail(exc: Any) -> str:
