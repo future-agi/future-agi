@@ -30,8 +30,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/client.py",
-      "before_sha256": "bb9ca329c5e3562b8995ac97c157249d5b22707811b75a5e424fb864294f9793",
-      "after_sha256": "23074785f6f2ef0e97d5a014625335cb6d6359af7d10e336de59db8c12732880",
+      "before_sha256": "5ab6c1c9055271764551c8c6ff5b5f014b582dfd1c0521d3b25e29cfe36aa8cd",
+      "after_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -43,8 +43,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_trace"
         ],
-        "mitigation": "The unchanged CREATE DATABASE IF NOT EXISTS is database-level and repeatable; it creates an empty namespace and changes no table. This PR changes read admission only: the optional retained-window metadata read gets a bounded budget and is skipped rather than starving the page read, native driver logs for these reads are quieted, and the send guard restores pooled policy after ping/reconnect. The named table reads remain metadata and CDC lag checks. Roll back the client code if needed; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4231#discussion_r4688933888",
+        "mitigation": "Release edge from main to dev for the ClickHouse client. Read transport and budgets only: no DDL, mutation, table, view, dictionary or schema statement is added or changed, and the existing CREATE DATABASE IF NOT EXISTS is untouched. Dev adds a bounded budget for the optional retained-window metadata read (skipped rather than starving the page read), quiets native driver logs for these reads, restores pooled policy after ping/reconnect, binds outer skill-window bounds only where a statement uses them, and caps retained-lookup max_execution_time at the remaining wall time. Rehearsed 28 Nov 2026 on a single node with 10M spans: every read path completed with 0 errors. Roll back the client code if needed; no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/4263#discussion_r4728236742",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -93,7 +93,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py",
-      "before_sha256": "865a7b9ad1fc7370858c981d695f8ef8a92bdc99b34132287bc2f83226f1ac3a",
+      "before_sha256": "98fce48096e41b5bdccf87b7d61efca27224822f47a0412d12dff2d0a6823822",
       "after_sha256": "0513e7322cf9a6705a7144fe4c0fe6bf4adc0f8ad764481c4acb1be53b580226",
       "declaration": {
         "schema_version": 1,
@@ -175,8 +175,8 @@
           "clickhouse:tracer_trace",
           "clickhouse:traces"
         ],
-        "mitigation": "Merge of main into dev: adds main's reviewed dictionary handling (#4162) to dev's rewriter. Replicated mode now appends ON CLUSTER to CREATE [OR REPLACE] DICTIONARY [IF NOT EXISTS] as well as to ordinary views, tables, MVs and ALTER TABLE; no other rewrite changes. Dev side: Pure SQL transformation; the caller submits DDL and records the original file hash per topology. The new branch adds ON CLUSTER once at the ordinary view declaration, leaves the SELECT unchanged, and does not rewrite its engine. It changes the packaged derived_metrics view on the selected cluster, not its backing rows. Existing table/projection transforms retain their prior potentially rewriting DDL. Restore the prior view on every replica or restore the failed transition's backup; reverting code alone does not undo executed DDL. Main side: Replicated-mode rewriter now appends ON CLUSTER to CREATE [OR REPLACE] DICTIONARY [IF NOT EXISTS], with the same object-name grammar as tables and MVs. Table, MV and ALTER handling is unchanged. Affects only dictionary DDL over traces, end_users and trace_sessions (read by spans via dictGet). Exercised with 028 on two-replica production-chart rehearsals (17 and 18 Nov).",
-        "review": "https://github.com/future-agi/future-agi/pull/4162#discussion_r4608730344",
+        "mitigation": "Release edge from main to dev for the replicated-mode rewriter. Dev recognises ordinary CREATE [OR REPLACE] VIEW [IF NOT EXISTS] statements and inserts ON CLUSTER once at the view declaration, leaving the SELECT text untouched and staying idempotent when ON CLUSTER is already present; it adds no engine rewrite for views. The file emits DDL text only: no DML, no mutation, no stored data change. Main's rewriter returns no name for these view statements and would create the packaged derived_metrics view on one replica only, so this change is the fix. Rehearsed 28 Nov 2026 on a 2-replica cluster (ClickHouse 25.3.14.14) with 10M replicated spans: every object, including derived_metrics, lands on both replicas with identical DDL; a re-run applies nothing; re-applying and replaying both derived_metrics view upgrades reaches both replicas with active parts unchanged. Restore the prior view on every replica if needed; reverting code alone does not undo executed DDL.",
+        "review": "https://github.com/future-agi/future-agi/pull/4114#discussion_r4725473860",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
