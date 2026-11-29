@@ -707,6 +707,73 @@ class TestCreate:
         boundaries.drafting.assert_not_called()
 
     @pytest.mark.django_db(transaction=True)
+    def test_review_guard_rechecks_under_environment_lock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        (pick,) = _members(issue, 1)
+        read = jobs.import_evidence
+        check = jobs.sources_awaiting_review
+        made = []
+        checked_under_lock = []
+
+        def plain_import():
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                with _roots(_sdk([pick]), said="Different conversation"):
+                    imported, _ = create_evidence_import(
+                        environment=environment,
+                        project=issue.project,
+                        source_kind="trace",
+                        source_ids=[pick],
+                        user=user,
+                    )
+                return imported.pk
+
+        with (
+            _roots(_sdk([pick])),
+            ThreadPoolExecutor(max_workers=1) as pool,
+            CaptureQueriesContext(connection) as queries,
+        ):
+
+            def after_read(*args):
+                evidence = read(*args)
+                made.append(pool.submit(plain_import).result(timeout=10))
+                return evidence
+
+            def guard(*args, **kwargs):
+                if made:
+                    checked_under_lock.append(
+                        any(
+                            "FOR UPDATE" in q["sql"]
+                            and HostedHarnessJob._meta.db_table in q["sql"]
+                            for q in queries.captured_queries
+                        )
+                    )
+                return check(*args, **kwargs)
+
+            with (
+                patch.object(jobs, "import_evidence", after_read),
+                patch.object(jobs, "sources_awaiting_review", guard),
+                pytest.raises(HostedHarnessError) as refused,
+            ):
+                jobs.create_issue_job(
+                    issue,
+                    environment=environment,
+                    member_ids=[pick],
+                    user=user,
+                    endpoint_base_url="https://platform.test",
+                    environments=_mine(environment),
+                )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert checked_under_lock == [True]
+        case = EvidenceImportCase.objects.get(source_id=pick)
+        assert (case.evidence_import_id, case.status) == (made[0], "pending")
+        boundaries.drafting.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
     def test_concurrent_issue_jobs_cannot_both_take_the_same_session(
         self, environment, issue, user, workspace, boundaries
     ):
