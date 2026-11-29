@@ -1,64 +1,45 @@
 from django.db import migrations, models
 
 
-class BoundedLockSQL(migrations.RunSQL):
-    def _run_with_lock_budget(self, schema_editor, run):
-        schema_editor.execute("SET lock_timeout = '5s'")
-        try:
-            run()
-        finally:
-            # This migration is non-atomic; the connection is reused even on failure.
-            schema_editor.execute("RESET lock_timeout")
-
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        run = super().database_forwards
-        self._run_with_lock_budget(
-            schema_editor, lambda: run(app_label, schema_editor, from_state, to_state)
+def _queue_index(schema_editor):
+    # Resolve the index in the queue table's schema, not a fallback schema.
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT format('%I.%I', ns.nspname, 'annotationqueue_eval_idx'),
+                      idx.indisvalid
+               FROM pg_class AS target
+               JOIN pg_namespace AS ns ON ns.oid = target.relnamespace
+               LEFT JOIN pg_class AS named_index
+                 ON named_index.relnamespace = ns.oid
+                AND named_index.relname = 'annotationqueue_eval_idx'
+               LEFT JOIN pg_index AS idx ON idx.indexrelid = named_index.oid
+                AND idx.indrelid = target.oid
+               WHERE target.oid = 'model_hub_annotationqueue'::regclass"""
         )
+        return cursor.fetchone()
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        run = super().database_backwards
-        self._run_with_lock_budget(
-            schema_editor, lambda: run(app_label, schema_editor, from_state, to_state)
+
+def drop_invalid_index(apps, schema_editor):
+    if schema_editor.collect_sql:
+        schema_editor.collected_sql.append(
+            "-- migrate checks pg_index and drops an invalid leftover concurrently before building."
         )
+        return
+    index, valid = _queue_index(schema_editor)
+    # Concurrent DDL must run as a standalone statement, not inside a DO block.
+    if valid is False:
+        schema_editor.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
 
 
-class RetryableIndexSQL(migrations.RunSQL):
-    def _index(self, schema_editor):
-        # Resolve the index in the queue table's schema, not a fallback schema.
-        with schema_editor.connection.cursor() as cursor:
-            cursor.execute(
-                """SELECT format('%I.%I', ns.nspname, 'annotationqueue_eval_idx'),
-                          idx.indisvalid
-                   FROM pg_class AS target
-                   JOIN pg_namespace AS ns ON ns.oid = target.relnamespace
-                   LEFT JOIN pg_class AS named_index
-                     ON named_index.relnamespace = ns.oid
-                    AND named_index.relname = 'annotationqueue_eval_idx'
-                   LEFT JOIN pg_index AS idx ON idx.indexrelid = named_index.oid
-                    AND idx.indrelid = target.oid
-                   WHERE target.oid = 'model_hub_annotationqueue'::regclass"""
-            )
-            return cursor.fetchone()
-
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        if schema_editor.collect_sql:
-            schema_editor.collected_sql.append(
-                "-- migrate checks pg_index and drops an invalid leftover concurrently before building."
-            )
-        else:
-            index, valid = self._index(schema_editor)
-            # DROP INDEX CONCURRENTLY must run separately, outside a DO/transaction.
-            if valid is False:
-                schema_editor.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
-        super().database_forwards(app_label, schema_editor, from_state, to_state)
-
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        if schema_editor.collect_sql:
-            super().database_backwards(app_label, schema_editor, from_state, to_state)
-        else:
-            index, _ = self._index(schema_editor)
-            schema_editor.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
+def drop_index(apps, schema_editor):
+    if schema_editor.collect_sql:
+        schema_editor.collected_sql.append(
+            "-- migrate drops the queue's schema-qualified index concurrently if present."
+        )
+        return
+    index, valid = _queue_index(schema_editor)
+    if valid is not None:
+        schema_editor.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
 
 
 class Migration(migrations.Migration):
@@ -85,12 +66,13 @@ class Migration(migrations.Migration):
                 ),
             ],
             database_operations=[
-                BoundedLockSQL(
-                    # No default: pre-existing rows read NULL with no heap rewrite.
-                    # Database SET NULL also works when rolling back just the code:
-                    # the old ORM does not know this reverse relation exists.
+                migrations.RunSQL(
+                    # SET, DDL and RESET share the DO statement's transaction.
+                    # Failure rolls back SET too, without leaking into the session.
+                    # No default means existing rows read NULL without a rewrite.
                     """DO $$
                     BEGIN
+                        SET lock_timeout = '5s';
                         ALTER TABLE model_hub_annotationqueue
                             ADD COLUMN IF NOT EXISTS custom_eval_config_id uuid;
                         IF NOT EXISTS (
@@ -104,18 +86,26 @@ class Migration(migrations.Migration):
                                 REFERENCES tracer_custom_eval_config (id) ON DELETE SET NULL
                                 DEFERRABLE INITIALLY DEFERRED NOT VALID;
                         END IF;
+                        RESET lock_timeout;
                     END;
                     $$""",
-                    "ALTER TABLE model_hub_annotationqueue DROP COLUMN IF EXISTS custom_eval_config_id",
+                    """DO $$
+                    BEGIN
+                        SET lock_timeout = '5s';
+                        ALTER TABLE model_hub_annotationqueue DROP COLUMN IF EXISTS custom_eval_config_id;
+                        RESET lock_timeout;
+                    END;
+                    $$""",
                 ),
                 migrations.RunSQL(
                     "ALTER TABLE model_hub_annotationqueue VALIDATE CONSTRAINT annotationqueue_eval_fk",
                     migrations.RunSQL.noop,
                 ),
-                RetryableIndexSQL(
+                migrations.RunPython(drop_invalid_index, drop_index),
+                migrations.RunSQL(
                     "CREATE INDEX CONCURRENTLY IF NOT EXISTS annotationqueue_eval_idx "
                     "ON model_hub_annotationqueue (custom_eval_config_id)",
-                    "DROP INDEX CONCURRENTLY IF EXISTS annotationqueue_eval_idx",
+                    migrations.RunSQL.noop,
                 ),
             ],
         ),
