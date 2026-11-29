@@ -12,6 +12,7 @@ from app.utils.request_params import (
     check_model_size,
     is_builtin_module_ref,
     is_hub_model_id,
+    loaded_file_sizes,
 )
 
 from .base import ModelServing
@@ -93,7 +94,13 @@ def _checked_hub_snapshot(model: str) -> tuple[str, str | None]:
     except Exception as e:
         raise RequestParamsError("Cannot determine Hub model size") from e
 
-    check_model_size([file.size for file in info.siblings] if info.siblings else None)
+    check_model_size(
+        loaded_file_sizes(
+            (getattr(file, "rfilename", ""), file.size) for file in info.siblings
+        )
+        if info.siblings
+        else None
+    )
     # A bare id can be rewritten by SentenceTransformer to a different repo.
     if not info.sha or not info.id or "/" not in info.id:
         raise RequestParamsError("Cannot determine Hub model revision")

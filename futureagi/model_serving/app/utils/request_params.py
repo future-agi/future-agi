@@ -26,7 +26,7 @@ _INSTANCE_PARAMS: dict[str, tuple[str, ...]] = {
 # How many instances built from request arguments stay loaded at once.
 MAX_REQUEST_INSTANCES = max(1, int(os.getenv("MODEL_SERVING_MAX_REQUEST_MODELS", "4")))
 
-# Total repository bytes permitted for a request-named Hub model.
+# Bytes a request-named Hub model may download (see loaded_file_sizes).
 MAX_MODEL_BYTES = int(os.getenv("MODEL_SERVING_MAX_MODEL_BYTES", str(2 * 1024**3)))
 
 # A Hugging Face Hub model id: `name` or `owner/name`, never a path.
@@ -45,6 +45,50 @@ def check_request_params(model_name: str, params: Mapping[str, Any]) -> None:
         raise RequestParamsError(
             f"Model '{model_name}' does not accept: {', '.join(unexpected)}"
         )
+
+
+# With the default torch backend, SentenceTransformer downloads its module
+# configs and one weight format (safetensors when the repo has it). Files for
+# other runtimes are never fetched, so they do not count toward the limit.
+_OTHER_RUNTIME_DIRS = ("onnx", "openvino")
+_OTHER_RUNTIME_SUFFIXES = (".onnx", ".h5", ".msgpack", ".ot", ".tflite", ".mlmodel")
+
+
+def loaded_file_sizes(files) -> list[int | None]:
+    """Sizes of the repository files a torch-backend load can download.
+
+    ``files`` is an iterable of ``(path, size)``. Anything not known to be
+    skipped is counted.
+    """
+    files = list(files)
+    names = {name for name, _ in files}
+    sizes = []
+    for name, size in files:
+        folder, _, base = name.rpartition("/")
+        prefix = f"{folder}/" if folder else ""
+        if set(folder.split("/")) & set(_OTHER_RUNTIME_DIRS):
+            continue
+        if base.endswith(_OTHER_RUNTIME_SUFFIXES):
+            continue
+        if base == "pytorch_model.bin" and f"{prefix}model.safetensors" in names:
+            continue
+        if (
+            base.startswith("pytorch_model-")
+            and base.endswith(".bin")
+            and f"{prefix}model.safetensors.index.json" in names
+        ):
+            continue
+        sizes.append(size)
+    return sizes
+
+
+def validation_error_detail(exc: Any) -> str:
+    """The text a 422 answer carries: the refusal reason this service raised
+    itself, or a generic message for anything else."""
+    detail = getattr(exc, "detail", None)
+    if getattr(exc, "status_code", None) == 422 and isinstance(detail, str):
+        return detail
+    return "Validation error"
 
 
 def check_model_size(

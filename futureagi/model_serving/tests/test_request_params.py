@@ -233,3 +233,111 @@ def test_offline_hub_loads_from_the_local_cache_without_a_lookup(
     lookup.assert_not_called()
     assert load.call_args.args[0] == "owner/name"
     assert load.call_args.kwargs.get("revision") is None
+
+
+# The file listing of sentence-transformers/all-mpnet-base-v2, the product's
+# default vector-DB embedding model (Hub API, files_metadata).
+DEFAULT_EMBEDDING_MODEL_FILES = [
+    (".gitattributes", 1229),
+    ("1_Pooling/config.json", 190),
+    ("README.md", 11612),
+    ("config.json", 571),
+    ("config_sentence_transformers.json", 116),
+    ("data_config.json", 39265),
+    ("model.safetensors", 437971872),
+    ("modules.json", 349),
+    ("onnx/model.onnx", 435826548),
+    ("onnx/model_O1.onnx", 435730180),
+    ("onnx/model_O2.onnx", 435666661),
+    ("onnx/model_O3.onnx", 435666516),
+    ("onnx/model_O4.onnx", 217894954),
+    ("onnx/model_qint8_arm64.onnx", 110124379),
+    ("onnx/model_qint8_avx512.onnx", 110124379),
+    ("onnx/model_qint8_avx512_vnni.onnx", 110124379),
+    ("onnx/model_quint8_avx2.onnx", 110207323),
+    ("openvino/openvino_model.bin", 435583684),
+    ("openvino/openvino_model.xml", 432773),
+    ("openvino/openvino_model_qint8_quantized.bin", 109974792),
+    ("openvino/openvino_model_qint8_quantized.xml", 741875),
+    ("pytorch_model.bin", 438011953),
+    ("sentence_bert_config.json", 53),
+    ("special_tokens_map.json", 239),
+    ("tokenizer.json", 466021),
+    ("tokenizer_config.json", 363),
+    ("train_script.py", 13123),
+    ("vocab.txt", 231536),
+]
+
+
+def test_the_default_embedding_model_fits_the_default_limit():
+    whole_repo = sum(size for _, size in DEFAULT_EMBEDDING_MODEL_FILES)
+    assert whole_repo > request_params.MAX_MODEL_BYTES
+    request_params.check_model_size(
+        request_params.loaded_file_sizes(DEFAULT_EMBEDDING_MODEL_FILES)
+    )
+
+
+def test_only_files_a_torch_load_fetches_are_counted():
+    files = [
+        ("config.json", 1),
+        ("model.safetensors", 10),
+        ("pytorch_model.bin", 100),
+        ("tf_model.h5", 1000),
+        ("flax_model.msgpack", 1000),
+        ("rust_model.ot", 1000),
+        ("model.onnx", 1000),
+        ("onnx/model.onnx", 1000),
+        ("openvino/openvino_model.bin", 1000),
+        ("2_Dense/model.safetensors", 7),
+        ("2_Dense/pytorch_model.bin", 70),
+    ]
+    assert sorted(request_params.loaded_file_sizes(files)) == [1, 7, 10]
+
+
+def test_torch_weights_count_when_there_is_no_safetensors_file():
+    files = [("config.json", 1), ("pytorch_model.bin", 100)]
+    assert sorted(request_params.loaded_file_sizes(files)) == [1, 100]
+    sharded = [
+        ("model.safetensors.index.json", 1),
+        ("model-00001-of-00002.safetensors", 5),
+        ("pytorch_model-00001-of-00002.bin", 50),
+    ]
+    assert sorted(request_params.loaded_file_sizes(sharded)) == [1, 5]
+
+
+def test_oversized_loaded_weights_are_still_refused():
+    files = [("config.json", 1), ("model.safetensors", 11), ("onnx/model.onnx", 1)]
+    with pytest.raises(RequestParamsError, match="exceeds"):
+        request_params.check_model_size(request_params.loaded_file_sizes(files), 10)
+
+
+def test_hub_wrapper_counts_only_loaded_files(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="sentence-transformers/all-mpnet-base-v2",
+        sha="abc",
+        siblings=[
+            SimpleNamespace(rfilename=name, size=size)
+            for name, size in DEFAULT_EMBEDDING_MODEL_FILES
+        ],
+    )
+    wrapper("all-mpnet-base-v2")
+    load.assert_called_once_with(
+        "sentence-transformers/all-mpnet-base-v2",
+        revision="abc",
+        trust_remote_code=False,
+    )
+
+
+def test_a_model_refusal_keeps_its_reason_in_the_422_answer():
+    refusal = SimpleNamespace(
+        status_code=422, detail="Hub model size 11 exceeds the 10-byte limit"
+    )
+    assert request_params.validation_error_detail(refusal) == refusal.detail
+    assert (
+        request_params.validation_error_detail(
+            SimpleNamespace(status_code=422, detail=[{"loc": ["body"]}])
+        )
+        == "Validation error"
+    )
+    assert request_params.validation_error_detail(ValueError("x")) == "Validation error"
