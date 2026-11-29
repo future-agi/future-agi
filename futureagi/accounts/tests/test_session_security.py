@@ -723,6 +723,43 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
     assert home.is_active is True
 
 
+@pytest.mark.django_db
+def test_login_with_only_a_pending_invite_signs_into_that_org(
+    api_client, user, organization
+):
+    """A user whose only membership is a pending invite gets into that org."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(is_active=False)
+    other = Organization.objects.create(name="Inviting Org")
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=other,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=other,
+        target_email=user.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+    )
+
+    resp = _login(api_client, user.email)
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json().get("requires_org_setup") is not True
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+    user.refresh_from_db()
+    assert user.config.get("currentOrganizationId") == str(other.id)
+
+
 # ---------------------------------------------------------------------------
 # E. Token Tamper Detection
 # ---------------------------------------------------------------------------
