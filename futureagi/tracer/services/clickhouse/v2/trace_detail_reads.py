@@ -18,11 +18,16 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Protocol
 
+import structlog
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
+    is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+
+logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
 _MAX_PHYSICAL_SPANS = 1000
@@ -98,6 +103,10 @@ class TraceDetailRead:
     annotations: tuple[dict[str, Any], ...]
     query_count: int
     elapsed_ms: float
+    # Optional enrichments failed independently of the complete span tree.
+    # Bounds, deadline and core content failures never return a partial read.
+    eval_unavailable: bool = False
+    annotation_unavailable: bool = False
 
 
 class TraceDetailReadBuilder:
@@ -121,7 +130,8 @@ class TraceDetailReadBuilder:
                 trace_id,
                 id AS span_id,
                 start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                max(_version) AS latest_version
             FROM {self.TABLE}
             PREWHERE project_id IN %(detail_project_ids)s
               AND trace_id = %(detail_trace_id)s
@@ -138,9 +148,12 @@ class TraceDetailReadBuilder:
     def build_span_anchor_query(self, span_id: str) -> tuple[str, dict[str, Any]]:
         """Resolve one span id inside the authorized project scope.
 
-        Span ids are not a globally unique physical identity.  Collapse every
-        candidate identity to its latest tombstone state and keep a sentinel so
-        an id collision can never become an arbitrary ``LIMIT 1`` choice.
+        Span ids are not a globally unique physical identity: a replay,
+        re-import or shared provider account writes the same span into
+        several projects.  Collapse every candidate identity to its latest
+        tombstone state and pick the most recently written live copy, so an
+        id collision is a deterministic choice rather than an arbitrary
+        ``LIMIT 1``.
         """
 
         return (
@@ -150,13 +163,16 @@ class TraceDetailReadBuilder:
                 trace_id,
                 id AS span_id,
                 start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                max(_version) AS latest_version
             FROM {self.TABLE}
             PREWHERE project_id IN %(detail_project_ids)s
               AND id = %(detail_span_id)s
             GROUP BY project_id, trace_id, id, start_time
-            ORDER BY start_time DESC, trace_id DESC, project_id DESC
-            LIMIT 3
+            HAVING latest_is_deleted = 0
+            ORDER BY latest_version DESC, project_id DESC, trace_id DESC,
+                     start_time DESC
+            LIMIT 1
             """,
             {
                 "detail_project_ids": self.project_ids,
@@ -193,6 +209,38 @@ class TraceDetailReadBuilder:
             ),
             "detail_content_limit": len(identities) + 1,
         }
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            is_trajectory_store_read_enabled,
+        )
+
+        include_traj = is_trajectory_store_read_enabled()
+        traj_outer = (
+            """,
+                latest_input_item_hashes AS input_item_hashes,
+                latest_output_item_hashes AS output_item_hashes,
+                latest_tool_def_hashes AS tool_def_hashes,
+                latest_item_scope_id AS item_scope_id,
+                latest_payload_encoding AS payload_encoding,
+                latest_payload_envelope AS payload_envelope"""
+            if include_traj
+            else ""
+        )
+        traj_inner = (
+            """
+                    argMax(input_item_hashes, _version)
+                        AS latest_input_item_hashes,
+                    argMax(output_item_hashes, _version)
+                        AS latest_output_item_hashes,
+                    argMax(tool_def_hashes, _version)
+                        AS latest_tool_def_hashes,
+                    argMax(item_scope_id, _version) AS latest_item_scope_id,
+                    argMax(payload_encoding, _version)
+                        AS latest_payload_encoding,
+                    argMax(payload_envelope, _version)
+                        AS latest_payload_envelope,"""
+            if include_traj
+            else ""
+        )
         return (
             f"""
             SELECT
@@ -224,7 +272,7 @@ class TraceDetailReadBuilder:
                 toJSONString(latest_metadata) AS metadata_json,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
-                latest_attrs_bool AS attrs_bool
+                latest_attrs_bool AS attrs_bool{traj_outer}
             FROM (
                 SELECT
                     project_id AS grouped_project_id,
@@ -261,7 +309,7 @@ class TraceDetailReadBuilder:
                     argMax(metadata, _version) AS latest_metadata,
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
-                    argMax(attrs_bool, _version) AS latest_attrs_bool,
+                    argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
                     argMax(is_deleted, _version) AS latest_is_deleted
                 FROM {self.TABLE}
                 PREWHERE project_id IN %(detail_project_ids)s
@@ -325,7 +373,10 @@ class TraceDetailReadBuilder:
                 latest_error AS error,
                 latest_error_message AS error_message,
                 latest_status AS status,
-                latest_skipped_reason AS skipped_reason
+                latest_skipped_reason AS skipped_reason,
+                latest_created_at AS created_at,
+                latest_target_type AS target_type,
+                toString(grouped_eval_id) AS log_id
             FROM (
                 SELECT
                     id AS grouped_eval_id,
@@ -344,6 +395,8 @@ class TraceDetailReadBuilder:
                         AS latest_error_message,
                     {status_aggregate} AS latest_status,
                     {skipped_reason_aggregate} AS latest_skipped_reason,
+                    argMax(created_at, {version}) AS latest_created_at,
+                    argMax(target_type, {version}) AS latest_target_type,
                     {deleted} AS latest_is_deleted
                 FROM {table}
                 PREWHERE trace_id = %(detail_eval_trace_id)s
@@ -432,6 +485,7 @@ def read_trace_detail(
         params: dict[str, Any],
         *,
         max_result_rows: int,
+        allow_unknown_identifier: bool = False,
     ) -> list[dict[str, Any]]:
         nonlocal query_count
         remaining_ms = int((deadline - monotonic()) * 1000)
@@ -447,7 +501,9 @@ def read_trace_detail(
         except Exception as exc:
             if is_read_budget_error(exc):
                 raise TraceDetailReadUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
+            if is_clickhouse_query_error(exc) or (
+                allow_unknown_identifier and is_clickhouse_unknown_identifier(exc)
+            ):
                 raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
             raise
         query_count += 1
@@ -462,13 +518,8 @@ def read_trace_detail(
     if len(identity_rows) > _MAX_PHYSICAL_SPANS:
         raise TraceDetailReadUnavailable("span_limit_exceeded")
 
-    identities = [
-        PhysicalSpanIdentity(
-            project_id=str(row.get("project_id") or ""),
-            trace_id=str(row.get("trace_id") or ""),
-            span_id=str(row.get("span_id") or ""),
-            start_time=row["start_time"],
-        )
+    live_rows = [
+        row
         for row in identity_rows
         if not row.get("latest_is_deleted")
         and row.get("project_id")
@@ -476,12 +527,29 @@ def read_trace_detail(
         and row.get("span_id")
         and isinstance(row.get("start_time"), datetime)
     ]
-    if not identities:
+    if not live_rows:
         raise TraceDetailNotFound
 
-    projects = {identity.project_id for identity in identities}
-    if len(projects) != 1:
-        raise TraceDetailReadUnavailable("ambiguous_trace_identity")
+    # A trace id is not unique across projects: a replay, re-import or shared
+    # provider account writes the same trace into several projects. Every
+    # candidate is already inside the authorized scope, so serve the most
+    # recently written copy as one project's coherent tree.
+    project_id = str(
+        max(
+            live_rows,
+            key=lambda row: (row.get("latest_version") or 0, str(row["project_id"])),
+        )["project_id"]
+    )
+    identities = [
+        PhysicalSpanIdentity(
+            project_id=project_id,
+            trace_id=str(row["trace_id"]),
+            span_id=str(row["span_id"]),
+            start_time=row["start_time"],
+        )
+        for row in live_rows
+        if str(row["project_id"]) == project_id
+    ]
     duplicate_ids = [
         span_id
         for span_id, count in Counter(
@@ -504,7 +572,15 @@ def read_trace_detail(
             raise TraceDetailReadUnavailable("incomplete_content_replay")
         content_rows.extend(rows)
 
-    project_id = next(iter(projects))
+    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
+
+    hydrate_span_dicts(
+        content_rows,
+        lambda sql, params: execute(sql, params, max_result_rows=10_000),
+        project_id_fallback=project_id,
+        attr_key="span_attributes",
+    )
+
     span_ids = [identity.span_id for identity in identities]
 
     # The eval table has no tracer-project column. Resolve the selected
@@ -529,28 +605,52 @@ def read_trace_detail(
         span_ids=span_ids,
         eval_config_ids=eval_config_ids,
     )
-    eval_rows = (
-        execute(
-            eval_query,
-            eval_params,
-            max_result_rows=_MAX_EVAL_ROWS + 1,
+    eval_unavailable = False
+    try:
+        eval_rows = (
+            execute(
+                eval_query,
+                eval_params,
+                max_result_rows=_MAX_EVAL_ROWS + 1,
+            )
+            if eval_query
+            else []
         )
-        if eval_query
-        else []
-    )
+    except TraceDetailReadUnavailable as exc:
+        # Only the enrichment query's ClickHouse execution failure becomes an
+        # explicit unavailable marker. A proven read-budget/deadline/bounds
+        # failure remains a 503 because a partial read must never look complete.
+        if exc.code != "clickhouse_query_failed":
+            raise
+        eval_rows = []
+        eval_unavailable = True
     if len(eval_rows) > _MAX_EVAL_ROWS:
         raise TraceDetailReadUnavailable("eval_limit_exceeded")
 
     annotation_rows: list[dict[str, Any]] = []
+    annotation_unavailable = False
     if include_annotations:
         annotation_query, annotation_params = builder.build_annotation_query(
             project_id=project_id, span_ids=span_ids
         )
-        annotation_rows = execute(
-            annotation_query,
-            annotation_params,
-            max_result_rows=_MAX_ANNOTATION_ROWS + 1,
-        )
+        try:
+            annotation_rows = execute(
+                annotation_query,
+                annotation_params,
+                max_result_rows=_MAX_ANNOTATION_ROWS + 1,
+                # Some score-table replicas lack the project scope column. Do
+                # not retry unscoped or weaken classification for core reads.
+                allow_unknown_identifier=True,
+            )
+        except TraceDetailReadUnavailable as exc:
+            if exc.code != "clickhouse_query_failed":
+                raise
+            annotation_unavailable = True
+            logger.warning(
+                "trace_detail_annotations_unavailable",
+                trace_id=trace_id,
+                error_code=exc.code,
+            )
     if len(annotation_rows) > _MAX_ANNOTATION_ROWS:
         raise TraceDetailReadUnavailable("annotation_limit_exceeded")
 
@@ -559,7 +659,9 @@ def read_trace_detail(
         spans=tuple(content_rows),
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
+        eval_unavailable=eval_unavailable,
         annotations=tuple(annotation_rows),
+        annotation_unavailable=annotation_unavailable,
         query_count=query_count,
         elapsed_ms=(monotonic() - started) * 1000,
     )
@@ -577,8 +679,8 @@ def read_span_detail(
     """Resolve a public span id, then reuse the exact trace-detail replay.
 
     The light anchor and the trace replay share one request wall budget.  A
-    tombstoned id is absent; multiple live physical identities are ambiguous
-    and fail closed rather than leaking or selecting another project's row.
+    tombstoned id is absent; when several live physical identities share the
+    id, the most recently written one inside the authorized scope is served.
     """
 
     started = monotonic()
@@ -593,7 +695,7 @@ def read_span_detail(
             anchor_query,
             anchor_params,
             timeout_ms=min(_QUERY_TIMEOUT_MS, remaining_ms),
-            settings={**_READ_SETTINGS, "max_result_rows": 3},
+            settings={**_READ_SETTINGS, "max_result_rows": 1},
         )
     except Exception as exc:
         if is_read_budget_error(exc):
@@ -602,14 +704,11 @@ def read_span_detail(
             raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
         raise
 
-    anchor_rows = list(anchor_result.data or [])
-    if len(anchor_rows) > 2:
-        raise TraceDetailReadUnavailable("span_anchor_limit_exceeded")
-    live_rows = [row for row in anchor_rows if not row.get("latest_is_deleted")]
+    live_rows = [
+        row for row in anchor_result.data or [] if not row.get("latest_is_deleted")
+    ]
     if not live_rows:
         raise TraceDetailNotFound
-    if len(live_rows) != 1:
-        raise TraceDetailReadUnavailable("ambiguous_span_identity")
 
     anchor = live_rows[0]
     project_id = str(anchor.get("project_id") or "")

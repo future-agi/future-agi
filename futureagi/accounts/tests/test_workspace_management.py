@@ -13,11 +13,15 @@ Comprehensive tests for workspace_management.py endpoints:
 - ManageTeamView
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from rest_framework import status
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -181,6 +185,28 @@ class TestWorkspaceListAPIView:
         """Can sort workspaces."""
         response = auth_client.get("/accounts/workspace/list/", {"sort": "-created_at"})
         assert response.status_code == status.HTTP_200_OK
+
+    def test_list_workspaces_dates_carry_time_and_offset(self, auth_client, workspace):
+        """Start and last-updated dates are full instants, not bare dates.
+
+        The list shows them as a local date and time; a bare date parses as
+        midnight UTC, which a browser west of UTC shows as the day before.
+        """
+        created = datetime(2026, 9, 28, 16, 8, 30, tzinfo=UTC)
+        updated = datetime(2026, 9, 28, 16, 16, 5, tzinfo=UTC)
+        # update() bypasses auto_now/auto_now_add.
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(
+            created_at=created, updated_at=updated
+        )
+
+        response = auth_client.get("/accounts/workspace/list/")
+
+        assert response.status_code == status.HTTP_200_OK
+        row = next(
+            r for r in response.json()["results"] if r["id"] == str(workspace.id)
+        )
+        assert datetime.fromisoformat(row["start_data"]) == created
+        assert datetime.fromisoformat(row["last_update_date"]) == updated
 
 
 # =============================================================================
@@ -843,6 +869,46 @@ class TestSwitchWorkspaceAPIView:
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
+
+    @pytest.mark.parametrize(
+        ("level", "role", "allowed"),
+        [
+            (Level.ADMIN, OrganizationRoles.MEMBER, True),
+            (Level.MEMBER, OrganizationRoles.ADMIN, False),
+            (None, OrganizationRoles.WORKSPACE_ADMIN, False),
+            (None, OrganizationRoles.ADMIN, True),
+        ],
+    )
+    def test_list_and_switch_use_org_level(
+        self, member_client, member_user, second_workspace, level, role, allowed
+    ):
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=member_user,
+            organization=second_workspace.organization,
+            defaults={"level": level, "role": role},
+        )
+        target_id = str(second_workspace.id)
+
+        listing = member_client.get("/accounts/workspace/list/")
+        assert listing.status_code == status.HTTP_200_OK
+        listed_ids = {row["id"] for row in listing.json()["results"]}
+        assert (target_id in listed_ids) == allowed
+
+        switch = member_client.post(
+            "/accounts/workspace/switch/",
+            {"new_workspace_id": target_id},
+            format="json",
+        )
+        if allowed:
+            assert switch.status_code == status.HTTP_200_OK
+            result = switch.json()["result"]
+            assert result["access_type"] == "global_access"
+            assert result["user_role"] == OrganizationRoles.WORKSPACE_ADMIN
+        else:
+            assert switch.status_code == status.HTTP_403_FORBIDDEN
+
+        member_user.refresh_from_db()
+        assert (member_user.config.get("defaultWorkspaceId") == target_id) == allowed
 
     def test_switch_workspace_member_no_global_access(
         self, member_client, second_workspace

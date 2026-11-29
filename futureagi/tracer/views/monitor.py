@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import structlog
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
@@ -14,7 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
@@ -29,12 +30,17 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.models.project import Project
+from tracer.permissions.metrics import MonitorWritePermission
 from tracer.serializers.monitor import (
     UserAlertMonitorBulkMuteRequestSerializer,
+    UserAlertMonitorCreateResponseSerializer,
     UserAlertMonitorDetailSerializer,
     UserAlertMonitorDuplicateResponseSerializer,
     UserAlertMonitorDuplicateSerializer,
+    UserAlertMonitorEntitlementResponseSerializer,
     UserAlertMonitorGraphResponseSerializer,
+    UserAlertMonitorListQuerySerializer,
+    UserAlertMonitorListResponseSerializer,
     UserAlertMonitorLogResolveRequestSerializer,
     UserAlertMonitorLogResolveResponseSerializer,
     UserAlertMonitorLogSerializer,
@@ -46,7 +52,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
 )
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError
+from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -72,7 +78,7 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
 
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer
 
     def _current_organization(self):
@@ -146,7 +152,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return query_Set.filter(id=user_alert_id)
 
         search_text = self.request.query_params.get("search_text")
-        page_number, page_size = _parse_page_params(self.request.query_params)
+        page_params = getattr(
+            self.request, "validated_query_data", self.request.query_params
+        )
+        page_number, page_size = _parse_page_params(page_params)
         project_ids = self.request.query_params.getlist("project_id")
         status_filters = self.request.query_params.getlist("status")
         metric_type_filters = self.request.query_params.getlist("metric_type")
@@ -349,11 +358,21 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def _update_monitor(self, request, *, partial):
         try:
-            instance = self.get_object()
-            data = self._scope_safe_update_data(request, instance, partial=partial)
+            with transaction.atomic():
+                instance = self.get_object()
+                # Lock and re-read the row: the save below writes every
+                # column, so a recipient removed by an unsubscribe link while
+                # this request ran would otherwise be put back.
+                instance = (
+                    UserAlertMonitor.no_workspace_objects.select_for_update().get(
+                        pk=instance.pk
+                    )
+                )
+                data = self._scope_safe_update_data(request, instance, partial=partial)
 
-            serializer = self.get_serializer(instance, data=data, partial=partial)
-            if serializer.is_valid():
+                serializer = self.get_serializer(instance, data=data, partial=partial)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
                 updated_instance = serializer.save()
                 updated_instance.logs.append(
                     {
@@ -364,8 +383,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
-            else:
-                return self._gm.bad_request(serializer.errors)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
@@ -459,14 +476,17 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 f"Error occurred while updating User Alerts: {str(e)}"
             )
 
-    @action(detail=False, methods=["get"])
+    @validated_request(
+        query_serializer=UserAlertMonitorListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+        responses={
+            200: UserAlertMonitorListResponseSerializer,
+            400: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
     def list_monitors(self, request, *args, **kwargs):
-        try:
-            _page_number, page_size = _parse_page_params(self.request.query_params)
-        except ValueError:
-            return self._gm.bad_request(
-                {"pagination": "page_number and page_size must be integers."}
-            )
+        page_size = request.validated_query_data["page_size"]
         try:
             queryset, total_records = self.get_queryset()
             queryset = queryset.prefetch_related("useralertmonitorlog_set")
@@ -522,9 +542,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             # Server-side failure: log the detail, return a generic 5xx (a 400
             # with raw str(e) both misclassifies it and leaks internals).
-            logger.error(
-                "monitor_list_failed", error=str(e), exc_info=True
-            )
+            logger.error("monitor_list_failed", error=str(e), exc_info=True)
             return self._gm.internal_server_error_response(
                 "Failed to fetch monitors list"
             )
@@ -532,6 +550,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
+        responses={
+            200: UserAlertMonitorCreateResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
+        },
     )
     def create(self, request, *args, **kwargs):
         from tfc.ee_gating import EEResource, check_ee_can_create
@@ -628,6 +650,23 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 {"name": f"An alert with the name '{new_name}' already exists."}
             )
 
+        threshold_metric_value = monitor.threshold_metric_value
+        if (
+            monitor.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value
+            and monitor.metric
+        ):
+            eval_config = (
+                CustomEvalConfig.objects.filter(
+                    id=monitor.metric,
+                    project=monitor.project,
+                    deleted=False,
+                )
+                .select_related("eval_template")
+                .first()
+            )
+            if eval_config and not uses_choice_threshold(eval_config.eval_template):
+                threshold_metric_value = None
+
         duplicated_monitor = UserAlertMonitor.objects.create(
             organization=org,
             workspace=monitor.workspace,
@@ -638,7 +677,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             metric=monitor.metric,
             threshold_operator=monitor.threshold_operator,
             threshold_type=monitor.threshold_type,
-            threshold_metric_value=monitor.threshold_metric_value,
+            threshold_metric_value=threshold_metric_value,
             critical_threshold_value=monitor.critical_threshold_value,
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
@@ -646,6 +685,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
+            webhook_url=monitor.webhook_url,
             is_mute=False,
             filters=monitor.filters,
             logs=[
@@ -690,7 +730,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "output_type": "system_metric",
                 }
                 for value, label in MonitorMetricTypeChoices.choices
-                if value != MonitorMetricTypeChoices.EVALUATION_METRICS.value
+                if value
+                not in {
+                    MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+                    MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                }
             ]
 
             eval_options = [
@@ -873,7 +917,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
 class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorLogSerializer
 
     def _current_organization(self):
