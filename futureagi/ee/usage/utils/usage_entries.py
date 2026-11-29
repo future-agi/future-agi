@@ -2,10 +2,12 @@ import json
 import math
 import traceback
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from decimal import Decimal
 from io import BytesIO
 from math import ceil
+from typing import Any
 
 import requests
 import structlog
@@ -1085,6 +1087,16 @@ def create_organization_subscription_if_not_exists(organization):
     return organization_subscription
 
 
+@dataclass(frozen=True)
+class _BlockedWindow:
+    """One rolling window that refuses the next call, and when it admits one."""
+
+    window: str
+    legacy_time: str
+    limit: int
+    reset_at: datetime | None
+
+
 def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
     """Return whether a call is blocked and, when possible, when it can retry.
 
@@ -1175,7 +1187,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         else:
             type_filter = {"api_call_type": api_call_type_instance}
 
-        blocked = []
+        blocked: list[_BlockedWindow] = []
         for window, legacy_time, duration, limit in windows:
             if limit is None:
                 continue
@@ -1192,7 +1204,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             if count < limit:
                 continue
 
-            reset_at = None
+            reset_at: datetime | None = None
             # The (count - limit)-th oldest call is the one that must leave
             # before one new call is admitted.  A missing row means a race or
             # database inconsistency; keep the denial but do not guess.
@@ -1211,13 +1223,12 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             if oldest_required:
                 reset_at = oldest_required[0] + duration
             blocked.append(
-                {
-                    "window": window,
-                    "legacy_time": legacy_time,
-                    "duration": window,
-                    "limit": limit,
-                    "reset_at": reset_at,
-                }
+                _BlockedWindow(
+                    window=window,
+                    legacy_time=legacy_time,
+                    limit=limit,
+                    reset_at=reset_at,
+                )
             )
 
         if not blocked:
@@ -1226,19 +1237,19 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         # The latest window is the one that determines when all blocking
         # windows admit a call.  Keep the legacy keys for existing consumers.
         unknown_reset = datetime.max.replace(tzinfo=dt_timezone.utc)
-        chosen = max(blocked, key=lambda item: item["reset_at"] or unknown_reset)
-        config = {
+        chosen = max(blocked, key=lambda item: item.reset_at or unknown_reset)
+        config: dict[str, Any] = {
             "api_call_type": limited_type,
-            "time": chosen["legacy_time"],
+            "time": chosen.legacy_time,
             "title": " ".join(call_type.split("_")),
-            "duration": chosen["duration"],
-            "window": chosen["window"],
-            "limit": chosen["limit"],
+            "duration": chosen.window,
+            "window": chosen.window,
+            "limit": chosen.limit,
         }
-        if chosen["reset_at"] is not None and all(
-            item["reset_at"] is not None for item in blocked
+        if chosen.reset_at is not None and all(
+            item.reset_at is not None for item in blocked
         ):
-            reset_time = chosen["reset_at"].astimezone(dt_timezone.utc)
+            reset_time = chosen.reset_at.astimezone(dt_timezone.utc)
             config["reset_at"] = reset_time.isoformat()
         return True, config
     except Exception as e:
