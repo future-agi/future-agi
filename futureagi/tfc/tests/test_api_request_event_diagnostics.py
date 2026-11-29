@@ -176,9 +176,7 @@ def _logged_request_id_and_header(**headers):
     seen = {}
 
     def view(_request):
-        seen["request_id"] = structlog.contextvars.get_contextvars().get(
-            "request_id"
-        )
+        seen["request_id"] = structlog.contextvars.get_contextvars().get("request_id")
         return HttpResponse()
 
     chain = OTelContextMiddleware(CallbackRequestMiddleware(view))
