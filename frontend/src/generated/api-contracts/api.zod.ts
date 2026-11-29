@@ -11455,13 +11455,37 @@ export const ApiTracesSpanAttributeValuesListResponse = zod.object({
   query_window_end: zod.string().datetime({ offset: true }),
 });
 
+/**
+ * Internal relay. Requires the organization's system API key pair and a signed request.
+ */
 export const callWebsocketCreateBodySendToUuidDefault = false;
 
-export const CallWebsocketCreateBody = zod.object({
-  message: zod.string().min(1),
-  send_to_uuid: zod.boolean().default(callWebsocketCreateBodySendToUuidDefault),
-  uuid: zod.string().optional(),
-});
+export const callWebsocketCreateBodyUuidRegExp = new RegExp(
+  "^(?:(?:generate|improve)_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])",
+);
+
+export const CallWebsocketCreateBody = zod
+  .object({
+    message: zod.union([
+      zod.string(),
+      zod.record(zod.string(), jsonValueSchema),
+    ]),
+    send_to_uuid: zod
+      .boolean()
+      .default(callWebsocketCreateBodySendToUuidDefault),
+    uuid: zod
+      .string()
+      .min(1)
+      .regex(callWebsocketCreateBodyUuidRegExp)
+      .nullish()
+      .describe(
+        "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted delivery; omit or use null for broadcasts.",
+      ),
+  })
+  .refine((value) => !value.send_to_uuid || value.uuid != null, {
+    path: ["uuid"],
+    message: "A UUID is required for targeted delivery.",
+  });
 
 export const callWebsocketCreateResponseStatusDefault = true;
 
@@ -56916,12 +56940,12 @@ export const simulateAgentsConnectCreateBodyCommitShaRegExp = new RegExp(
 export const simulateAgentsConnectCreateBodySubfolderMax = 512;
 
 export const simulateAgentsConnectCreateBodySubfolderRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 export const simulateAgentsConnectCreateBodyEntryMax = 512;
 
 export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
@@ -75712,7 +75736,9 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
       name: zod.string().min(1),
       use_case: zod.string(),
       origin: zod.enum(["base", "specialized", "custom"]),
-      trials: zod.array(zod.enum(["passed", "failed", "errored", "skipped"])),
+      trials: zod.array(
+        zod.enum(["passed", "failed", "errored", "skipped", "no_score"]),
+      ),
       pass_1: zod.number(),
       passed_all: zod.boolean(),
     }),
@@ -79123,7 +79149,7 @@ export const simulateApiHarnessJobsCreateBodySourceInstallationIdMax = 255;
 export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
@@ -79488,7 +79514,7 @@ export const simulateApiHarnessJobsPreflightBodySourceSubfolderMax = 512;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderRegExp =
   new RegExp(
-    "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+    "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
   );
 
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;

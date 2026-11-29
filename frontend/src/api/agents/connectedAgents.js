@@ -62,8 +62,12 @@ const fetchConnectedAgents = async (args) => {
   return res.data;
 };
 
-export function useConnectedAgents({ page, pageSize, search, filters }) {
+export function useConnectedAgents(
+  { page, pageSize, search, filters },
+  { refetchOnWindowFocus } = {},
+) {
   return useQuery({
+    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
     queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
     queryFn: () => fetchConnectedAgents({ page, pageSize, search, filters }),
     select: (d) => ({
