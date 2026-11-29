@@ -364,10 +364,40 @@ type ServerConfig struct {
 	// that are reloaded when they change.
 	TLS ServerTLSConfig `yaml:"tls" json:"tls"`
 
+	// SecurityHeaders are the baseline response headers on every response.
+	SecurityHeaders SecurityHeadersConfig `yaml:"security_headers" json:"security_headers"`
+
 	// envErrors are listener switches in the environment that are not true
 	// or false; Validate refuses them.
 	envErrors []string
 }
+
+// SecurityHeadersConfig sets the baseline response headers: nosniff, frame
+// DENY, no-referrer and a CSP that loads nothing on every response, and
+// Strict-Transport-Security on requests that arrived over HTTPS.
+type SecurityHeadersConfig struct {
+	// Enabled is nil for on, so a config file that predates it gets them.
+	Enabled *bool `yaml:"enabled" json:"enabled,omitempty"`
+	// HSTSMaxAge is the Strict-Transport-Security max-age; one year by
+	// default, 0 to send no Strict-Transport-Security.
+	HSTSMaxAge time.Duration `yaml:"hsts_max_age" json:"hsts_max_age"`
+	// HSTSIncludeSubdomains adds includeSubDomains. Turn it on only once
+	// every subdomain of the gateway's host serves HTTPS.
+	HSTSIncludeSubdomains bool `yaml:"hsts_include_subdomains" json:"hsts_include_subdomains"`
+	// HSTSPreload adds preload; it needs includeSubDomains and a max-age of
+	// at least a year.
+	HSTSPreload bool `yaml:"hsts_preload" json:"hsts_preload"`
+}
+
+// Security header defaults and limits.
+const (
+	DefaultHSTSMaxAge = 365 * 24 * time.Hour
+	// MinHSTSPreloadMaxAge is the shortest max-age a preload list accepts.
+	MinHSTSPreloadMaxAge = 365 * 24 * time.Hour
+)
+
+// On reports whether the security headers are sent.
+func (s SecurityHeadersConfig) On() bool { return s.Enabled == nil || *s.Enabled }
 
 // ServerTLSConfig is the gateway's own HTTPS listener.
 type ServerTLSConfig struct {
@@ -1123,6 +1153,9 @@ func loadDefaults() *Config {
 				MinVersion:     DefaultTLSMinVersion,
 				ReloadInterval: DefaultTLSReloadInterval,
 			},
+			SecurityHeaders: SecurityHeadersConfig{
+				HSTSMaxAge: DefaultHSTSMaxAge,
+			},
 		},
 		Providers: make(map[string]ProviderConfig),
 		ModelMap:  make(map[string]string),
@@ -1395,6 +1428,16 @@ func loadFromEnv(cfg *Config) {
 	}
 	envDuration("AGENTCC_TLS_RELOAD_INTERVAL", &cfg.Server.TLS.ReloadInterval)
 
+	// Security response headers. A switch that is not true or false fails
+	// startup, as the listener switches do.
+	if os.Getenv("AGENTCC_SECURITY_HEADERS_ENABLED") != "" {
+		headersOn := cfg.Server.SecurityHeaders.On()
+		cfg.Server.envListenerSwitch("AGENTCC_SECURITY_HEADERS_ENABLED", &headersOn)
+		cfg.Server.SecurityHeaders.Enabled = &headersOn
+	}
+	envDuration("AGENTCC_HSTS_MAX_AGE", &cfg.Server.SecurityHeaders.HSTSMaxAge)
+	cfg.Server.envListenerSwitch("AGENTCC_HSTS_INCLUDE_SUBDOMAINS", &cfg.Server.SecurityHeaders.HSTSIncludeSubdomains)
+
 	// Control plane env overrides.
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
 		cfg.ControlPlane.URL = v
@@ -1468,6 +1511,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.Server.SecurityHeaders.validate(); err != nil {
 		return err
 	}
 	if c.Server.ReadTimeout <= 0 {
@@ -1653,6 +1699,19 @@ func (s ServerConfig) validateListeners() error {
 	}
 	if t.ReloadInterval <= 0 || t.ReloadInterval > MaxTLSReloadInterval {
 		return fmt.Errorf("server.tls.reload_interval must be above 0 and at most %s, got %s", MaxTLSReloadInterval, t.ReloadInterval)
+	}
+	return nil
+}
+
+// validate refuses a Strict-Transport-Security setting a browser would not
+// apply as written. It is checked while the headers are off too, so turning
+// them on later cannot surface an old mistake.
+func (s SecurityHeadersConfig) validate() error {
+	if s.HSTSMaxAge < 0 {
+		return fmt.Errorf("server.security_headers.hsts_max_age must be 0 or more, got %s", s.HSTSMaxAge)
+	}
+	if s.HSTSPreload && (!s.HSTSIncludeSubdomains || s.HSTSMaxAge < MinHSTSPreloadMaxAge) {
+		return fmt.Errorf("server.security_headers.hsts_preload needs hsts_include_subdomains and an hsts_max_age of at least %s", MinHSTSPreloadMaxAge)
 	}
 	return nil
 }
