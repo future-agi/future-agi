@@ -1955,9 +1955,10 @@ class HostedHarnessProvider:
         jobs = HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), organization=organization, workspace=workspace
         ).order_by("-created_at", "-id")
-        if "page_size" in request.query_params or "cursor" in request.query_params:
+        params = getattr(request, "query_params", {})
+        if "page_size" in params or "cursor" in params:
             try:
-                size = int(request.query_params.get("page_size", 100))
+                size = int(params.get("page_size", 100))
                 if not 1 <= size <= 100:
                     raise ValueError
             except (TypeError, ValueError):
