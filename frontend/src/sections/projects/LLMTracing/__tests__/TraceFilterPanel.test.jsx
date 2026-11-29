@@ -1099,6 +1099,54 @@ describe("TraceFilterPanel workspace property scope", () => {
     },
   );
 
+  it("uses trace scope on the legacy endpoint for a spans picker search", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue({
+      data: {
+        result: {
+          metrics: [],
+          total: 0,
+          page: 1,
+          has_more: false,
+        },
+      },
+    });
+    propertyCatalogMock.mockReturnValue({
+      metrics: [],
+      legacyFallbackRequired: true,
+      usesUnifiedCatalog: false,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      isSuccess: false,
+    });
+
+    const { anchorEl } = renderPanel({
+      source: "spans",
+      projectId: "project-spans-search",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+      target: { value: "missing_span_key" },
+    });
+
+    await waitFor(() => {
+      const matchingCall = get.mock.calls.find(
+        ([url, config]) =>
+          url === endpoints.dashboard.metrics &&
+          config?.params?.category === "custom_attribute" &&
+          config?.params?.search === "missing_span_key",
+      );
+      expect(matchingCall?.[1]?.params).toEqual(
+        expect.objectContaining({ source: "traces" }),
+      );
+      expect(matchingCall?.[1]?.params).not.toHaveProperty("source", "spans");
+    });
+    expect(screen.getByText("No properties found")).toBeInTheDocument();
+
+    document.body.removeChild(anchorEl);
+    get.mockRestore();
+  });
+
   it("does not read property inventories for a mounted but closed panel", () => {
     propertyCatalogMock.mockReturnValue({
       metrics: [],
