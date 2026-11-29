@@ -292,74 +292,33 @@ class TestClientOwner:
     async def test_concurrent_code_exchanges_keep_the_atomic_owner(
         self, monkeypatch, provider
     ):
-        """Force both exchanges to contend on the real atomic cache.add.
-
-        The bounded barrier fails if only one exchange reaches the claim, and
-        the explicit call-count assertion fails if an implementation bypasses
-        cache.add (for example, with a get-then-set update).
-        """
+        """Both exchanges reach the real atomic cache.add for the owner claim
+        at the same moment, and exactly one of them wins it."""
         client_id = CLIENT.client_id
-        meta_key = f"{CLIENT_META_PREFIX}{client_id}"
+        meta_key = _registered_client_meta(client_id)
         owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
-        cache.set(
-            meta_key,
-            {"registered_at": int(time.time()), "source": "source-hash"},
-            CLIENT_TTL,
+        codes = [_stored_code(f"code-{user}", user) for user in ("user-a", "user-b")]
+        calls = _CacheCalls(
+            owner_key=owner_key, claim_barrier=Barrier(2), meta_key=meta_key
         )
-        codes = [
-            FutureAGIAuthorizationCode(
-                code=f"code-{user_id}",
-                scopes=["evaluations"],
-                expires_at=time.time() + 600,
-                client_id=client_id,
-                code_challenge="challenge-value",
-                redirect_uri="https://client.example.com/callback",
-                redirect_uri_provided_explicitly=True,
-                user_id=user_id,
-                organization_id=f"org-{user_id}",
-            )
-            for user_id in ("user-a", "user-b")
-        ]
-        for code in codes:
-            cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
-
-        claim_barrier = Barrier(2)
-        claim_lock = Lock()
-        claim_calls = []
-        claim_results = []
-        original_get = cache.get
-        backend_type = type(caches["default"])
-        backend_add = backend_type.add
-
-        def synchronized_add(backend, key, value, *args, **kwargs):
-            if key != owner_key:
-                return backend_add(backend, key, value, *args, **kwargs)
-            with claim_lock:
-                claim_calls.append(key)
-            # Both workers must arrive before either performs the real add.
-            # A bounded wait makes partial contention fail without hanging.
-            claim_barrier.wait(timeout=5)
-            added = backend_add(backend, key, value, *args, **kwargs)
-            with claim_lock:
-                claim_results.append(added)
-            return added
-
-        # Patch the backend method so each thread-local cache instance pauses
-        # before its real add; the atomic primitive itself is not mocked.
-        monkeypatch.setattr(backend_type, "add", synchronized_add)
+        monkeypatch.setattr(oauth_provider, "cache", calls.provider_cache())
 
         async def exchange(code):
             # Separate ThreadSensitiveContexts model separate ASGI workers,
             # which can race against the shared production Redis cache.
             async with ThreadSensitiveContext():
-                await provider.exchange_authorization_code(CLIENT, code)
+                return await provider.exchange_authorization_code(CLIENT, code)
 
-        await asyncio.gather(*(exchange(code) for code in codes))
+        issued = await asyncio.gather(*(exchange(code) for code in codes))
 
-        owner = original_get(owner_key)
-        meta = original_get(meta_key)
-        assert claim_calls == [owner_key, owner_key]
-        assert sorted(claim_results) == [False, True]
+        owner = cache.get(owner_key)
+        meta = cache.get(meta_key)
+        # Every claim went through the intercepted add, exactly one stored the
+        # owner key, and every code was consumed by exactly one DEL.
+        calls.assert_claims(2, owner_set=owner is not None)
+        calls.assert_owner_writes(owner, meta_writes=2)
+        calls.assert_code_deletes(codes, consumed=2)
+        assert len(issued) == 2
         assert owner["owner_user_id"] in {"user-a", "user-b"}
         assert owner["owner_organization_id"] == f"org-{owner['owner_user_id']}"
         assert meta["owner_user_id"] == owner["owner_user_id"]
@@ -370,70 +329,49 @@ class TestClientOwner:
         self, monkeypatch, provider, failure
     ):
         client_id = CLIENT.client_id
-        code = FutureAGIAuthorizationCode(
-            code="retryable-code",
-            scopes=["evaluations"],
-            expires_at=time.time() + 600,
-            client_id=client_id,
-            code_challenge="challenge-value",
-            redirect_uri="https://client.example.com/callback",
-            redirect_uri_provided_explicitly=True,
-            user_id="user-a",
-            organization_id="org-a",
-        )
-        code_key = f"{CODE_PREFIX}{code.code}"
+        meta_key = _registered_client_meta(client_id)
         owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
-        meta_key = f"{CLIENT_META_PREFIX}{client_id}"
-        cache.set(
-            meta_key,
-            {"registered_at": int(time.time()), "source": "source-hash"},
-            CLIENT_TTL,
-        )
-        code_data = code.model_dump(mode="json")
-        cache.set(code_key, code_data, 600)
-
-        backend_type = type(caches["default"])
-        backend_add = backend_type.add
-        backend_set = backend_type.set
-        token_writes = []
+        code = _stored_code("retryable-code", "user-a", "org-a")
+        code_key = f"{CODE_PREFIX}{code.code}"
+        code_data = cache.get(code_key)
         message = f"owner {failure} unavailable"
-
-        def fail_owner_claim(backend, key, value, *args, **kwargs):
-            if failure == "claim" and key == owner_key:
-                raise RuntimeError(message)
-            return backend_add(backend, key, value, *args, **kwargs)
-
-        def fail_owner_metadata(backend, key, value, *args, **kwargs):
-            if key.startswith((ACCESS_PREFIX, REFRESH_PREFIX)):
-                token_writes.append(key)
-            if failure == "metadata" and key == meta_key:
-                raise RuntimeError(message)
-            return backend_set(backend, key, value, *args, **kwargs)
-
-        monkeypatch.setattr(backend_type, "add", fail_owner_claim)
-        monkeypatch.setattr(backend_type, "set", fail_owner_metadata)
+        calls = _CacheCalls(
+            owner_key=owner_key,
+            fail_claim=message if failure == "claim" else None,
+            meta_key=meta_key,
+            fail_meta=message if failure == "metadata" else None,
+        )
+        monkeypatch.setattr(oauth_provider, "cache", calls.provider_cache())
 
         with pytest.raises(RuntimeError, match=message):
             await provider.exchange_authorization_code(CLIENT, code)
 
         assert cache.get(code_key) == code_data
-        assert token_writes == []
+        assert calls.token_writes == []
+        assert calls.code_deletes == []
         assert cache.get(meta_key).get("owner_user_id") is None
-        claimed = cache.get(owner_key)
         if failure == "claim":
-            assert claimed is None
+            assert calls.claim_attempts == 1
+            assert calls.claim_results == []
+            assert cache.get(owner_key) is None
         else:
-            assert claimed == {
+            calls.assert_claims(1, owner_set=cache.get(owner_key) is not None)
+            assert cache.get(owner_key) == {
                 "owner_user_id": "user-a",
                 "owner_organization_id": "org-a",
             }
 
-        # Restore the real backend methods and retry the same still-cached code.
-        monkeypatch.setattr(backend_type, "add", backend_add)
-        monkeypatch.setattr(backend_type, "set", backend_set)
+        # The same still-cached code completes once storage recovers.
+        retry = _CacheCalls(owner_key=owner_key, meta_key=meta_key)
+        monkeypatch.setattr(oauth_provider, "cache", retry.provider_cache())
         issued = await provider.exchange_authorization_code(CLIENT, code)
 
-        assert cache.get(code_key) is None
+        # A claim already stored by the failed attempt is reused, not re-added.
+        retry.assert_claims(
+            1 if failure == "claim" else 0,
+            owner_set=cache.get(owner_key) is not None,
+        )
+        retry.assert_code_deletes([code], consumed=1)
         assert cache.get(owner_key) == {
             "owner_user_id": "user-a",
             "owner_organization_id": "org-a",
@@ -448,46 +386,13 @@ class TestClientOwner:
         self, monkeypatch, provider
     ):
         client_id = CLIENT.client_id
-        code = FutureAGIAuthorizationCode(
-            code="duplicate-code",
-            scopes=["evaluations"],
-            expires_at=time.time() + 600,
-            client_id=client_id,
-            code_challenge="challenge-value",
-            redirect_uri="https://client.example.com/callback",
-            redirect_uri_provided_explicitly=True,
-            user_id="user-a",
-            organization_id="org-a",
-        )
-        code_key = f"{CODE_PREFIX}{code.code}"
+        meta_key = _registered_client_meta(client_id)
         owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
-        meta_key = f"{CLIENT_META_PREFIX}{client_id}"
-        cache.set(
-            meta_key,
-            {"registered_at": int(time.time()), "source": "source-hash"},
-            CLIENT_TTL,
+        code = _stored_code("duplicate-code", "user-a", "org-a")
+        calls = _CacheCalls(
+            owner_key=owner_key, claim_barrier=Barrier(2), meta_key=meta_key
         )
-        cache.set(code_key, code.model_dump(mode="json"), 600)
-
-        claim_barrier = Barrier(2)
-        claim_lock = Lock()
-        claim_calls = []
-        claim_results = []
-        backend_type = type(caches["default"])
-        backend_add = backend_type.add
-
-        def synchronized_add(backend, key, value, *args, **kwargs):
-            if key != owner_key:
-                return backend_add(backend, key, value, *args, **kwargs)
-            with claim_lock:
-                claim_calls.append(key)
-            claim_barrier.wait(timeout=5)
-            added = backend_add(backend, key, value, *args, **kwargs)
-            with claim_lock:
-                claim_results.append(added)
-            return added
-
-        monkeypatch.setattr(backend_type, "add", synchronized_add)
+        monkeypatch.setattr(oauth_provider, "cache", calls.provider_cache())
 
         async def exchange_duplicate():
             async with ThreadSensitiveContext():
@@ -501,12 +406,13 @@ class TestClientOwner:
             outcome for outcome in outcomes if not isinstance(outcome, BaseException)
         ]
 
-        assert claim_calls == [owner_key, owner_key]
-        assert sorted(claim_results) == [False, True]
+        calls.assert_claims(2, owner_set=cache.get(owner_key) is not None)
+        calls.assert_owner_writes(cache.get(owner_key), meta_writes=2)
+        # Both submissions tried to consume the code; one DEL removed it.
+        calls.assert_code_deletes([code, code], consumed=1)
         assert len(refused) == 1
         assert refused[0].error == "invalid_grant"
         assert len(issued) == 1
-        assert cache.get(code_key) is None
         assert cache.get(owner_key) == {
             "owner_user_id": "user-a",
             "owner_organization_id": "org-a",
@@ -514,6 +420,165 @@ class TestClientOwner:
         meta = cache.get(meta_key)
         assert meta["owner_user_id"] == "user-a"
         assert meta["owner_organization_id"] == "org-a"
+
+
+def _registered_client_meta(client_id):
+    meta_key = f"{CLIENT_META_PREFIX}{client_id}"
+    cache.set(
+        meta_key,
+        {"registered_at": int(time.time()), "source": "source-hash"},
+        CLIENT_TTL,
+    )
+    return meta_key
+
+
+def _stored_code(code_value, user_id, organization_id=None):
+    code = FutureAGIAuthorizationCode(
+        code=code_value,
+        scopes=["evaluations"],
+        expires_at=time.time() + 600,
+        client_id=CLIENT.client_id,
+        code_challenge="challenge-value",
+        redirect_uri="https://client.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=user_id,
+        organization_id=organization_id or f"org-{user_id}",
+    )
+    cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
+    return code
+
+
+class _CacheCalls:
+    """Records, and optionally fails or synchronizes, the provider's owner
+    claim, owner-metadata write, code DEL and token writes.
+
+    It replaces ``mcp_server.oauth_provider.cache``, not a backend class or
+    instance: other tests can leave an instance attribute on the shared cache
+    (a monkeypatch undo on ``django.core.cache.cache`` does), which would hide
+    a class-level patch. Each operation is looked up on ``caches["default"]``
+    when it is called, in the calling thread, as ``django.core.cache.cache``
+    does, so the real per-thread backend runs underneath.
+    """
+
+    def __init__(
+        self,
+        *,
+        owner_key,
+        claim_barrier=None,
+        fail_claim=None,
+        meta_key=None,
+        fail_meta=None,
+    ):
+        self.owner_key = owner_key
+        self.claim_barrier = claim_barrier
+        self.fail_claim = fail_claim
+        self.meta_key = meta_key
+        self.fail_meta = fail_meta
+        self.lock = Lock()
+        self.claim_attempts = 0
+        self.claim_results = []
+        self.code_deletes = []
+        self.token_writes = []
+        self.owner_writes = []
+        self.meta_writes = []
+
+    def provider_cache(self):
+        return _ProviderCache(self)
+
+    def add(self, key, value, *args, **kwargs):
+        real_add = caches["default"].add
+        if key != self.owner_key:
+            return real_add(key, value, *args, **kwargs)
+        with self.lock:
+            self.claim_attempts += 1
+        if self.fail_claim:
+            raise RuntimeError(self.fail_claim)
+        if self.claim_barrier is not None:
+            # Both claimants arrive before either runs the real add; a bounded
+            # wait fails a lone claimant instead of hanging.
+            self.claim_barrier.wait(timeout=5)
+        added = real_add(key, value, *args, **kwargs)
+        with self.lock:
+            self.claim_results.append(added)
+        return added
+
+    def set(self, key, value, *args, **kwargs):
+        if key.startswith((ACCESS_PREFIX, REFRESH_PREFIX)):
+            with self.lock:
+                self.token_writes.append(key)
+        if key == self.owner_key:
+            with self.lock:
+                self.owner_writes.append(("set", value))
+        if self.fail_meta and key == self.meta_key:
+            raise RuntimeError(self.fail_meta)
+        if key == self.meta_key:
+            with self.lock:
+                self.meta_writes.append(dict(value))
+        return caches["default"].set(key, value, *args, **kwargs)
+
+    def delete(self, key, *args, **kwargs):
+        if key == self.owner_key:
+            with self.lock:
+                self.owner_writes.append(("delete", None))
+        deleted = caches["default"].delete(key, *args, **kwargs)
+        if key.startswith(CODE_PREFIX):
+            with self.lock:
+                self.code_deletes.append((key, deleted))
+        return deleted
+
+    def assert_claims(self, expected, *, owner_set):
+        assert self.claim_attempts == expected, (
+            f"{self.claim_attempts} owner claims reached the intercepted add, "
+            f"expected {expected}: the claim bypassed cache.add"
+        )
+        assert len(self.claim_results) == expected
+        # One intercepted add stored the owner key; with no add this call, an
+        # earlier attempt's claim is the one that stands.
+        assert self.claim_results.count(True) == (1 if expected else 0)
+        assert owner_set, "no owner claim is stored"
+
+    def assert_owner_writes(self, owner, *, meta_writes):
+        # The owner key is written only by the atomic add; a later set or
+        # delete would let the last writer replace the claimed owner.
+        assert self.owner_writes == [], (
+            f"owner key changed outside cache.add: {self.owner_writes}"
+        )
+        # Every exchange mirrors the claimed winner into the client record,
+        # never its own proposal, whichever write lands last.
+        assert len(self.meta_writes) == meta_writes
+        for written in self.meta_writes:
+            assert written["owner_user_id"] == owner["owner_user_id"]
+            assert written["owner_organization_id"] == owner["owner_organization_id"]
+
+    def assert_code_deletes(self, codes, *, consumed):
+        keys = sorted(f"{CODE_PREFIX}{code.code}" for code in codes)
+        assert sorted(key for key, _ in self.code_deletes) == keys, (
+            f"code DELs {self.code_deletes} do not match the exchanges"
+        )
+        assert [deleted for _, deleted in self.code_deletes].count(True) == consumed
+        for key in set(keys):
+            assert cache.get(key) is None
+
+
+class _ProviderCache:
+    """Stands in for ``mcp_server.oauth_provider.cache``. add, set and delete
+    go through the recorder; anything else resolves on ``caches["default"]``
+    at access time, in the calling thread."""
+
+    def __init__(self, calls):
+        self._calls = calls
+
+    def add(self, *args, **kwargs):
+        return self._calls.add(*args, **kwargs)
+
+    def set(self, *args, **kwargs):
+        return self._calls.set(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        return self._calls.delete(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(caches["default"], name)
 
 
 REGISTRATION = {
