@@ -495,7 +495,7 @@ def test_health_client_preserves_destination_and_profile_without_sharing_pool(re
 def test_every_health_query_has_a_short_transport_timeout(
     configure, real_clients, monkeypatch, stage, warm_pool, server_readonly
 ):
-    """A real slow native read must fail promptly, even inside application mode.
+    """Each native health read must use its short cap, even in application mode.
 
     Substitute one three-second statement at the driver boundary, below the
     health checker. This exercises the actual server and socket timeout (not a
@@ -522,7 +522,7 @@ def test_every_health_query_has_a_short_transport_timeout(
 
     original_create = HealthCheckClient._create_client
     drivers = []
-    delayed = False
+    observed_timeouts = []
     needle = {
         "metadata": "system.columns",
         "parts": "FROM system.parts",
@@ -535,25 +535,37 @@ def test_every_health_query_has_a_short_transport_timeout(
         execute = driver.execute
 
         def execute_with_delay(sql, *args, **kwargs):
-            nonlocal delayed
-            if needle in sql and not delayed:
-                delayed = True
-                execute("SELECT sleep(3)", settings=kwargs.get("settings"))
+            if needle in sql and not observed_timeouts:
+                settings = kwargs.get("settings")
+                connection = driver.connection
+                observed_timeouts.append(
+                    (
+                        connection.send_receive_timeout,
+                        connection.socket.gettimeout(),
+                        None if settings is None else settings.get("max_execution_time"),
+                    )
+                )
+                execute("SELECT sleep(3)", settings=settings)
             return execute(sql, *args, **kwargs)
 
         monkeypatch.setattr(driver, "execute", execute_with_delay)
         return driver
 
     monkeypatch.setattr(HealthCheckClient, "_create_client", create_client)
-    started = monotonic()
     with application_read_context():
         result = health_tests.response()
-    elapsed = monotonic() - started
-    assert delayed, "The intended real query was not exercised"
+    # The cap applies to this statement, not to the entire health request.
+    assert observed_timeouts, f"The {stage} query was not exercised"
+    transport, socket_timeout, server_timeout = observed_timeouts[0]
+    assert 0 < transport <= cap
+    assert socket_timeout is not None and 0 < socket_timeout <= cap
+    if server_readonly:
+        assert server_timeout is None  # The server profile forbids overrides.
+    else:
+        assert server_timeout is not None and 0 < server_timeout <= cap
     assert result.status_code == 200
     assert result.data["status"] == "degraded", result.data
     assert result.data["clickhouse_connected"] is True, result.data
-    assert elapsed < cap + 0.5, f"{stage} health query took {elapsed:.3f}s"
     assert health_tests.response().data["status"] == "healthy"
     assert all(not driver.connection.connected for driver in drivers)
     driver = client._get_client()
