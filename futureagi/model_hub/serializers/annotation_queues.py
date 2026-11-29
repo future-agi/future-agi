@@ -26,6 +26,10 @@ from model_hub.models.annotation_queues import (
 from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
+from model_hub.utils.annotation_queue_evaluator import (
+    available_queue_evaluators,
+    usable_queue_evaluator,
+)
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
     CollectorSourceCache,
@@ -39,7 +43,6 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.serializers.filters import (
     StrictInputSerializer,
-    filter_list_field,
     skill_filter_list_field,
 )
 
@@ -130,26 +133,18 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     )
 
     def get_fields(self):
-        """Scope ``custom_eval_config`` to the caller's organization.
-
-        ``PrimaryKeyRelatedField`` resolves submitted PKs against its
-        queryset (anything outside it fails validation with "does not
-        exist"), so narrowing it here already rejects cross-org UUIDs at
-        the field layer. The org/project checks in
-        ``validate_custom_eval_config`` stay as defence-in-depth (and cover
-        the non-request fallback path below), while this filter gives the
-        rejection a clear "does not exist" message and reads as org-scoped
-        at definition time. The ``objects.all()`` default is only used for
-        non-request contexts (e.g. OpenAPI schema generation) where no org
-        is available.
-        """
         fields = super().get_fields()
-        organization, _workspace = self._request_org_workspace()
-        if organization:
-            fields["custom_eval_config"].queryset = CustomEvalConfig.objects.filter(
-                project__organization=organization
-            )
+        organization, workspace = self._request_org_workspace()
+        fields["custom_eval_config"].queryset = available_queue_evaluators(
+            getattr(organization, "pk", None), getattr(workspace, "pk", None)
+        )
         return fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.custom_eval_config_id and usable_queue_evaluator(instance) is None:
+            data["custom_eval_config"] = None
+        return data
 
     class Meta:
         model = AnnotationQueue
@@ -243,35 +238,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             normalized[str(user_id)] = role_list
         return normalized
 
-    def validate_custom_eval_config(self, value):
-        if value is None:
-            return value
-        organization, _workspace = self._request_org_workspace()
-        if organization and value.project.organization_id != organization.id:
-            raise serializers.ValidationError(
-                "Evaluator does not belong to your organization."
-            )
-        queue_project_id = self._queue_project_id()
-        if not queue_project_id or str(value.project_id) != queue_project_id:
-            raise serializers.ValidationError(
-                "Evaluator must belong to the same project as the queue."
-            )
-        if value.deleted or value.project.deleted:
-            raise serializers.ValidationError("Evaluator is no longer available.")
-        if (
-            _workspace
-            and not Project.objects.filter(
-                self._workspace_visibility_q(organization, _workspace),
-                pk=value.project_id,
-                organization=organization,
-                deleted=False,
-            ).exists()
-        ):
-            raise serializers.ValidationError(
-                "Evaluator is not available in this workspace."
-            )
-        return value
-
     def _request_org_workspace(self):
         request = self.context.get("request")
         if not request:
@@ -282,24 +248,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             None,
         )
         return organization, getattr(request, "workspace", None)
-
-    def _queue_project_id(self):
-        resolved = self.context.get("_resolved_project")
-        if resolved is not None:
-            return str(resolved.pk)
-
-        if self.instance and getattr(self.instance, "project_id", None):
-            return str(self.instance.project_id)
-
-        request = self.context.get("request")
-        if not request:
-            return None
-
-        request_data = getattr(request, "data", None) or {}
-        project_id = request_data.get("project_id")
-        if project_id:
-            return str(project_id)
-        return None
 
     def _workspace_visibility_q(self, organization, workspace):
         if not workspace:
@@ -386,20 +334,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         return attrs
 
     def _resolve_and_stash_project(self, attrs):
-        """Resolve ``project_id`` from the request body on create and stash the
-        validated ``Project`` for :meth:`validate_custom_eval_config` and
-        :meth:`create`.
-
-        ``project`` is a read-only serializer field (validated_data never
-        carries it), so without this resolution a fresh queue has no project
-        at validation time and the same-project evaluator guard would silently
-        pass on create. The lookup is org-scoped and rejects unknown ids with
-        a 400 — a bare ``.first()`` would let the queue silently drop its
-        project (or worse, a non-org-scoped one would let a client anchor the
-        queue onto another tenant's project).
-        """
+        """Validate optional project metadata independently of the evaluator link."""
         if self.instance:
-            return  # update path: the guard reads instance.project_id
+            return
 
         request = self.context.get("request")
         request_data = getattr(request, "data", None) or {}
@@ -410,6 +347,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         organization, _workspace = self._request_org_workspace()
         try:
             project = Project.objects.get(
+                self._workspace_visibility_q(organization, _workspace),
                 id=project_id,
                 organization=organization,
                 deleted=False,
@@ -418,7 +356,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"project_id": "Project not found in your organization."}
             ) from exc
-        self.context["_resolved_project"] = project
         attrs["project"] = project
 
     def _viewer_membership(self, obj, user):
@@ -531,12 +468,6 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         label_ids = validated_data.pop("label_ids", [])
         annotator_ids = validated_data.pop("annotator_ids", [])
         annotator_roles = validated_data.pop("annotator_roles", {})
-
-        # ``project`` is read-only on the serializer; on create the org-scoped
-        # resolution happens in ``_resolve_and_stash_project`` (validate phase),
-        # which also stashes the instance so the same-project evaluator guard
-        # and this write use one validated ``Project``.
-        validated_data.setdefault("project", self.context.get("_resolved_project"))
 
         queue = AnnotationQueue(**validated_data)
         queue.save()

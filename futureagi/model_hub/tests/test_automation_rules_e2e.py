@@ -2664,8 +2664,9 @@ class TestAutomationRulesE2E:
     # -----------------------------------------------------------------------
     # 33. Default queues can add from a selected source outside their default
     # -----------------------------------------------------------------------
-    def test_default_queue_rule_scope_can_target_selected_project(
-        self, auth_client, organization, workspace
+    @pytest.mark.parametrize("linked", [False, True], ids=["default", "evaluator-linked"])
+    def test_workspace_queue_rule_scope_can_target_selected_project(
+        self, auth_client, organization, workspace, linked
     ):
         """Default queues are flexible: their bound project is only the
         automatic direct-annotation landing source, not a rule hard limit."""
@@ -2674,9 +2675,15 @@ class TestAutomationRulesE2E:
         match = _create_trace(project_b, name="default-queue-cross-project")
 
         queue_id = _create_queue(auth_client, name="Default bound to A")
+        from model_hub.tests.test_judge_human_agreement_integration import (
+            _make_custom_eval_config,
+            _make_eval_template,
+        )
+        config = _make_custom_eval_config(project_b, _make_eval_template(organization, workspace)) if linked else None
         AnnotationQueue.objects.filter(pk=queue_id).update(
             project=project_a,
-            is_default=True,
+            is_default=not linked,
+            custom_eval_config=config,
         )
 
         resp = auth_client.post(

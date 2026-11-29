@@ -6,21 +6,18 @@ import structlog
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError
-from django.db.models import DateTimeField, F, FloatField, OuterRef, Q, Subquery
+from django.db.models import DateTimeField, F, FloatField, Q
 from django.db.models.functions import Cast
 
 from model_hub.constants import ANNOTATION_LABEL_VALUE_KEYS
 from model_hub.models.choices import (
-    AnnotationQueueStatusChoices,
     AnnotatorRole,
     AutomationRuleTriggerFrequency,
     QueueItemSourceType,
-    ScoreSource,
 )
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
-from tracer.models.observation_span import EvalEntryStatus, EvalTargetType
 
 if TYPE_CHECKING:
     from model_hub.models.annotation_queues import AutomationRule
@@ -2270,260 +2267,10 @@ def _majority_value(values):
 
 
 def _calculate_judge_human_agreement(queue):
-    """Calculate agreement between the evaluator linked to *queue* and the
-    human annotators across the queue's trace and observation-span sourced
-    items.
+    """Compatibility wrapper for queue serializers and legacy callers."""
+    from model_hub.services.human_agreement import queue_human_agreement
 
-    Returns ``None`` when no evaluator is linked, the queue isn't completed,
-    the eval template has no normalized output type, or the queue holds no
-    trace/observation-span sourced items — so the caller can distinguish
-    "not configured" / "not ready" from "0 % agreement".  Otherwise a dict
-    is returned, possibly with ``overall_agreement: None`` and
-    ``total_comparisons: 0`` when items exist but no human scores overlap
-    with the linked evaluator's latest completed eval rows.
-
-    Judge-vs-human agreement is only meaningful once annotation work is
-    finished, so non-``COMPLETED`` queues (draft / active / paused) return
-    ``None`` — the human-human stats are unaffected.
-
-    .. note::
-
-        The caller **must** ensure *queue* was fetched with
-        ``select_related("custom_eval_config__eval_template")`` — otherwise
-        accessing ``queue.custom_eval_config.eval_template`` triggers two
-        extra queries per invocation.
-    """
-    if queue.custom_eval_config_id is None:
-        return None
-
-    # Only completed queues have stable, interpretable agreement metrics.
-    # Active/paused/draft queues are still being (re)annotated, so their
-    # numbers would churn — skip judge-vs-human until the queue is completed.
-    if queue.status != AnnotationQueueStatusChoices.COMPLETED.value:
-        return None
-
-    from collections import defaultdict
-
-    from model_hub.models.score import Score
-    from tracer.models.observation_span import EvalLogger
-
-    output_type = queue.custom_eval_config.eval_template.output_type_normalized
-    # EvalTemplate.output_type_normalized is nullable; when absent the
-    # normalisation logic has no defined path, so bail early.
-    if output_type is None:
-        return None
-
-    # Compatible annotation label types for this evaluator's output type.
-    # Judge-vs-human comparison is only meaningful when the human label can
-    # produce a value in the same namespace as the judge output; otherwise
-    # the comparison would silently report 0% on every item.
-    comparable_types = _comparable_label_types(output_type)
-
-    # Observation-span-sourced items join EvalLogger directly on the span FK.
-    # Trace-sourced items join on the trace FK (the eval's target_type is
-    # "trace", anchored to the trace's root span).  Dataset-, prototype-run,
-    # call-execution- and trace-session-sourced items have no equivalent eval
-    # path today, so they are excluded.
-    span_rows = list(
-        queue.items.filter(
-            deleted=False,
-            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-            observation_span_id__isnull=False,
-        ).values_list("id", "observation_span_id")
-    )
-    trace_rows = list(
-        queue.items.filter(
-            deleted=False,
-            source_type=QueueItemSourceType.TRACE.value,
-            trace_id__isnull=False,
-        ).values_list("id", "trace_id")
-    )
-
-    if not span_rows and not trace_rows:
-        return None
-
-    # Build the join keys (span ids + trace ids) and the item→source map for
-    # both source types in a single pass each.
-    span_ids = [str(sid) for _id, sid in span_rows]
-    trace_ids = [str(tid) for _id, tid in trace_rows]
-    item_source_map: dict[str, tuple[str, str]] = {}  # item_id -> (kind, source_id)
-    for item_id, obs_span_id in span_rows:
-        item_source_map[str(item_id)] = ("span", str(obs_span_id))
-    for item_id, trace_id in trace_rows:
-        item_source_map[str(item_id)] = ("trace", str(trace_id))
-
-    # One latest completed, non-error, non-skipped eval row per source,
-    # filtered to the linked config.  ``skipped`` rows carry a
-    # ``skipped_reason`` and are excluded from completion metrics elsewhere
-    # (see tracer's eval-viewer), so they are excluded here too.
-    # ``target_type`` MUST gate the *inner* subquery too, not just the outer
-    # filter: span- and trace-level rows share the same two FK columns (a
-    # trace row is anchored to the trace's root span), so without it a newer
-    # span-level row would win the inner selection on a trace-sourced item and
-    # then be dropped by the outer target_type filter — silently losing that
-    # comparison (and vice versa for trace rows leaking into span items).
-    def _latest_eval(source_field, target_type):
-        return (
-            EvalLogger.objects.filter(
-                **{f"{source_field}_id": OuterRef(source_field)},
-                custom_eval_config_id=queue.custom_eval_config_id,
-                target_type=target_type,
-                error=False,
-                status=EvalEntryStatus.COMPLETED,
-                skipped_reason__isnull=True,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .values("id")[:1]
-        )
-
-    eval_rows = []
-    if span_ids:
-        eval_rows += list(
-            EvalLogger.objects.filter(
-                id=Subquery(_latest_eval("observation_span", EvalTargetType.SPAN)),
-                observation_span_id__in=span_ids,
-                deleted=False,
-            ).values(
-                "observation_span_id",
-                "output_bool",
-                "output_float",
-                "output_str",
-                "output_str_list",
-            )
-        )
-    if trace_ids:
-        eval_rows += list(
-            EvalLogger.objects.filter(
-                id=Subquery(_latest_eval("trace", EvalTargetType.TRACE)),
-                trace_id__in=trace_ids,
-                target_type=EvalTargetType.TRACE,
-                deleted=False,
-            ).values(
-                "trace_id",
-                "output_bool",
-                "output_float",
-                "output_str",
-                "output_str_list",
-            )
-        )
-
-    eval_map = {}
-    for row in eval_rows:
-        # Each row came from either the span query or the trace query.
-        sid = row.get("observation_span_id") or row.get("trace_id")
-        if sid is None:
-            continue
-        eval_map[str(sid)] = _normalize_eval_output(row, output_type)
-
-    # Human scores for those items (any annotator, per-label majority).
-    human_scores = Score.objects.filter(
-        queue_item_id__in=list(item_source_map.keys()),
-        deleted=False,
-        score_source=ScoreSource.HUMAN.value,
-    ).values(
-        "queue_item_id",
-        "label_id",
-        "label__name",
-        "label__type",
-        "label__settings",
-        "value",
-    )
-
-    item_label_human = defaultdict(list)
-    label_info = {}
-    for s in human_scores:
-        key = (s["queue_item_id"], s["label_id"])
-        item_label_human[key].append(s["value"])
-        if s["label_id"] not in label_info:
-            label_info[s["label_id"]] = {
-                "name": s["label__name"],
-                "type": s["label__type"],
-                "settings": s["label__settings"],
-            }
-
-    # Per-label judge-vs-human agreement.  Accumulate agree / total here
-    # so the overall summary is derived from the same loop, not recomputed
-    # from rounded percentages.  Labels whose type is incompatible with the
-    # evaluator's output type are reported as not comparable rather than a
-    # misleading 0%.
-    label_results = {}
-    all_agree = 0
-    all_total = 0
-    for label_id, info in label_info.items():
-        # Incompatible label type → cannot compare judge vs human.
-        if info["type"] not in comparable_types or not _matching_label_scale(
-            info["settings"], output_type, queue.custom_eval_config
-        ):
-            label_results[str(label_id)] = {
-                "label_name": info["name"],
-                "label_type": info["type"],
-                "judge_human_agreement": None,
-                "total_comparisons": 0,
-                "comparable": False,
-            }
-            continue
-
-        agree = 0
-        total = 0
-        for (qi_id, lid), human_vals in item_label_human.items():
-            if lid != label_id:
-                continue
-            source = item_source_map.get(str(qi_id))
-            if source is None:
-                continue
-            eval_val = eval_map.get(source[1])
-            if eval_val is None:
-                continue
-            human_majority = _majority_value(human_vals)
-            # Skip when annotators are tied — without a clear human
-            # position there is nothing for the judge to be compared with.
-            if human_majority is None:
-                continue
-            total += 1
-            human_value = _normalize_human_score_value(
-                human_majority, info["type"], output_type
-            )
-            if human_value is None:
-                # A value that can't be unwrapped is not comparable; don't
-                # count it as a (dis)agreement.
-                total -= 1
-                continue
-            judge_value = _normalize_value(eval_val)
-            # Compare case-insensitively: annotators type "Passed"/"YES"/
-            # "toxic" while the judge emits its own casing — letter case must
-            # not manufacture disagreement.
-            if isinstance(judge_value, str) and isinstance(human_value, str):
-                judge_value = judge_value.casefold()
-                human_value = human_value.casefold()
-            if judge_value == human_value:
-                agree += 1
-
-        all_agree += agree
-        all_total += total
-
-        label_results[str(label_id)] = {
-            "label_name": info["name"],
-            "label_type": info["type"],
-            "judge_human_agreement": (round(agree / total, 3) if total > 0 else None),
-            "total_comparisons": total,
-            "comparable": True,
-        }
-
-    overall = all_agree / all_total if all_total > 0 else None
-
-    evaluator_name = (
-        queue.custom_eval_config.name
-        or getattr(queue.custom_eval_config.eval_template, "name", "")
-        or str(queue.custom_eval_config_id)
-    )
-
-    return {
-        "evaluator_name": evaluator_name,
-        "overall_agreement": (round(overall, 3) if overall is not None else None),
-        "total_comparisons": int(all_total),
-        "labels": label_results,
-    }
+    return queue_human_agreement(queue)
 
 
 def _unit_interval_value(value):
@@ -2685,39 +2432,18 @@ def _cohens_kappa(item_label_map, label_id):
     When there are 3+ annotators on an item, every pair is compared using
     ``itertools.combinations`` rather than only the first two entries.
     """
+    from collections import Counter
     from itertools import combinations
 
-    all_values = []
-    pairs = []
-    for (_qi_id, lid), entries in item_label_map.items():
-        if lid != label_id or len(entries) < 2:
-            continue
-        # Compare ALL annotator pairs, not just the first two
-        for (_, v1_raw), (_, v2_raw) in combinations(entries, 2):
-            v1 = _normalize_value(v1_raw)
-            v2 = _normalize_value(v2_raw)
-            pairs.append((v1, v2))
-            all_values.extend([v1, v2])
+    from model_hub.utils.agreement_metrics import _cohens_kappa as raw_kappa
 
-    if not pairs:
-        return None
-
-    n = len(pairs)
-    categories = list(set(all_values))
-
-    # Observed agreement
-    p_o = sum(1 for v1, v2 in pairs if v1 == v2) / n
-
-    # Expected agreement
-    p_e = 0
-    for cat in categories:
-        p1 = sum(1 for v1, _ in pairs if v1 == cat) / n
-        p2 = sum(1 for _, v2 in pairs if v2 == cat) / n
-        p_e += p1 * p2
-
-    if p_e >= 1:
-        return 1.0
-    return (p_o - p_e) / (1 - p_e)
+    matrix = Counter(
+        (_normalize_value(first), _normalize_value(second))
+        for (_, lid), entries in item_label_map.items()
+        if lid == label_id
+        for (_, first), (_, second) in combinations(entries, 2)
+    )
+    return raw_kappa(matrix)
 
 
 def _annotator_pair_agreement(item_label_map):
@@ -3701,8 +3427,17 @@ def _evaluate_filter_mode_rule(
             else scope_project_id or queue.agent_definition_id
         )
     else:
+        # Calibration queues can take a project-scoped rule anywhere in the
+        # same workspace. Ordinary project queues retain their existing lock.
+        project_locked = queue_scope_locked
+        if project_locked and queue.custom_eval_config_id:
+            from model_hub.utils.annotation_queue_evaluator import (
+                usable_queue_evaluator,
+            )
+
+            project_locked = usable_queue_evaluator(queue) is None
         if (
-            queue_scope_locked
+            project_locked
             and queue.project_id
             and scope_project_id
             and str(scope_project_id) != str(queue.project_id)
@@ -3715,7 +3450,7 @@ def _evaluate_filter_mode_rule(
             }
         project_id = (
             queue.project_id
-            if queue_scope_locked and queue.project_id
+            if project_locked and queue.project_id
             else scope_project_id or queue.project_id
         )
     if source_type == QueueItemSourceType.TRACE.value:

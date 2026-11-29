@@ -521,7 +521,7 @@ class TestCreateQueue:
             workspace=workspace,
         ).exists()
 
-    def test_create_rejects_cross_project_evaluator(
+    def test_create_allows_workspace_evaluator_from_another_project(
         self, auth_client, organization, workspace, user
     ):
         project = Project.objects.create(
@@ -565,12 +565,10 @@ class TestCreateQueue:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert "project" in str(resp.data).lower()
-        assert not AnnotationQueue.objects.filter(
-            name="Project Scoped Queue",
-            organization=organization,
-        ).exists()
+        assert resp.status_code == status.HTTP_201_CREATED, resp.data
+        queue = AnnotationQueue.objects.get(pk=resp.data["id"])
+        assert queue.project_id == project.pk
+        assert queue.custom_eval_config_id == custom_eval_config.pk
 
     def test_create_rejects_cross_org_project_id(
         self, auth_client, organization, workspace, user
@@ -1398,16 +1396,9 @@ class TestUpdateQueue:
         queue = AnnotationQueue.objects.get(pk=queue_id)
         assert queue.custom_eval_config_id is None
 
-    def test_update_rejects_cross_project_evaluator(
+    def test_update_allows_workspace_evaluator_from_another_project(
         self, auth_client, organization, workspace, user
     ):
-        """PATCH binding a same-org / different-project evaluator is rejected
-        by ``validate_custom_eval_config``.
-
-        The field-layer org-scoped queryset lets this one through (both
-        projects share the caller's org), so the project guard in
-        ``validate_custom_eval_config`` is the check under test.
-        """
         project = Project.objects.create(
             name="Update Queue Project",
             organization=organization,
@@ -1458,10 +1449,9 @@ class TestUpdateQueue:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert "project" in str(resp.data).lower()
+        assert resp.status_code == status.HTTP_200_OK, resp.data
         queue = AnnotationQueue.objects.get(pk=queue_id)
-        assert queue.custom_eval_config_id is None
+        assert queue.custom_eval_config_id == cross_project_config.pk
 
 
 # ---------------------------------------------------------------------------

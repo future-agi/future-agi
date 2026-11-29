@@ -110,7 +110,7 @@ def test_real_database_scale_controls_denominator(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("state", ["projectless", "deleted", "workspace"])
-def test_unavailable_evaluator_links_rejected(organization, workspace, user, state):
+def test_evaluator_link_uses_workspace_not_queue_project(organization, workspace, user, state):
     from accounts.models.workspace import Workspace
     from model_hub.serializers.annotation_queues import AnnotationQueueSerializer
 
@@ -142,6 +142,10 @@ def test_unavailable_evaluator_links_rejected(organization, workspace, user, sta
         partial=True,
         context={"request": request},
     )
+    if state == "projectless":
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.save().custom_eval_config_id == config.pk
+        return
     assert not serializer.is_valid()
     assert "custom_eval_config" in serializer.errors
 
@@ -308,3 +312,24 @@ def test_categorical_casefold_before_sorting_through_agreement_api(
     assert result["labels"][str(label.pk)]["comparable"] is True
     assert result["total_comparisons"] == (0 if expected is None else 1)
     assert result["overall_agreement"] == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("state", ["deleted", "moved"])
+def test_link_is_rechecked_on_serialization_and_agreement(organization, workspace, user, state):
+    from accounts.models.workspace import Workspace
+    from model_hub.serializers.annotation_queues import AnnotationQueueSerializer
+
+    project = _make_project(organization, workspace)
+    config = _make_custom_eval_config(project, _make_eval_template(organization, workspace))
+    queue = _make_queue(organization, workspace, project, custom_eval_config=config)
+    span = _make_span(project, _make_trace(project))
+    _make_queue_item(queue, span, organization)
+    assert str(AnnotationQueueSerializer(queue).data["custom_eval_config"]) == str(config.pk)
+    if state == "deleted":
+        type(config).objects.filter(pk=config.pk).update(deleted=True)
+    else:
+        other = Workspace.no_workspace_objects.create(name="Other", organization=organization, created_by=user)
+        type(project).no_workspace_objects.filter(pk=project.pk).update(workspace=other)
+    assert AnnotationQueueSerializer(queue).data["custom_eval_config"] is None
+    assert _calculate_judge_human_agreement(queue) is None

@@ -10,10 +10,10 @@ Coverage:
       * returns None when no evaluator is linked / no span-sourced items;
       * returns null agreement when judge and human scores don't overlap;
       * computes per-label and overall agreement correctly;
-      * the latest-non-error eval Subquery is built with the right gates
+      * the latest-non-error eval query is built with the right gates
         (error=False, status=COMPLETED, skipped_reason__isnull, deleted=False).
 
-Note: the *execution* of the Subquery (real error-filtering and
+Note: the *execution* of the query (real error-filtering and
 ``-created_at`` ordering) is covered by the integration tests, which run
 against a real DB. These unit tests only assert the query *signature*, so a
 regression that drops a gate fails fast instead of silently passing.
@@ -22,7 +22,7 @@ regression that drops a gate fails fast instead of silently passing.
 import unittest
 from unittest.mock import MagicMock, patch
 
-from django.db.models import Subquery
+from django.utils import timezone
 
 from model_hub.utils.annotation_queue_helpers import (
     _calculate_judge_human_agreement,
@@ -244,24 +244,48 @@ class TestNormalizeHumanScoreValue(unittest.TestCase):
         )
 
 
-class TestCalculateJudgeHumanAgreement(unittest.TestCase):
-    """The function is called with a mocked ``AnnotationQueue``. Database
-    queries are mocked so the tests stay fast and deterministic. Note: because
-    the Subquery is not executed under a MagicMock, tests that care about the
-    *latest non-error eval row* assert on the query signature rather than on a
-    result that the mock would fabricate (and that would false-pass)."""
-
-    def test_returns_none_when_no_evaluator_linked(self):
+class MockAgreementRead(unittest.TestCase):
+    def make_queue(self):
         queue = MagicMock()
+        queue.custom_eval_config.pk = "eval-config-1"
+        queue.custom_eval_config.project_id = "project-1"
+        link = patch(
+            "model_hub.utils.annotation_queue_evaluator.usable_queue_evaluator",
+            return_value=queue.custom_eval_config,
+        )
+        link.start()
+        self.addCleanup(link.stop)
+        items = patch("model_hub.services.human_agreement._completed_items")
+        self.items = items.start().return_value
+        self.items.iterator.return_value = iter(())
+        self.addCleanup(items.stop)
+        return queue
+
+    def with_spans(self, *pairs):
+        self.items.iterator.return_value = iter(
+            [
+                {
+                    "id": item,
+                    "queue_id": "queue-1",
+                    "project_id": "project-1",
+                    "source_type": "observation_span",
+                    "observation_span_id": span,
+                    "trace_id": None,
+                }
+                for item, span in pairs
+            ]
+        )
+
+
+class TestCalculateJudgeHumanAgreement(MockAgreementRead):
+    def test_returns_none_when_no_evaluator_linked(self):
+        queue = self.make_queue()
         queue.custom_eval_config_id = None
         queue.status = "completed"
         assert _calculate_judge_human_agreement(queue) is None
 
-    def test_returns_none_when_queue_not_completed(self):
-        """A linked evaluator on a non-COMPLETED queue must not produce a
-        judge-vs-human stat — agreement is only meaningful once annotation is
-        finished. The test sets status to ``active`` to exercise the gate."""
-        queue = MagicMock()
+    def test_active_queue_without_completed_items_returns_none(self):
+        queue = self.make_queue()
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "pass_fail"
         queue.status = "active"
@@ -272,14 +296,14 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
     def test_returns_none_when_no_span_sourced_items(
         self, mock_score_objects, mock_eval_objects
     ):
-        queue = MagicMock()
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "pass_fail"
         queue.custom_eval_config.name = "Safety Eval"
 
         # No observation_span-sourced items in the queue.
-        queue.items.filter.return_value.values_list.return_value = []
+        self.with_spans()
 
         assert _calculate_judge_human_agreement(queue) is None
 
@@ -293,17 +317,17 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
         never renders a blank label. This single test covers both the None
         and "" cases (both are falsy in the ``name or template.name or id``
         chain)."""
-        queue = MagicMock()
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "pass_fail"
         queue.custom_eval_config.name = None
         queue.custom_eval_config.eval_template.name = ""
 
-        queue.items.filter.return_value.values_list.return_value = [
+        self.with_spans(
             ("item-1", "span-1"),
-        ]
-        mock_eval_objects.filter.return_value.values.return_value = []
+        )
+        mock_eval_objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = []
         mock_score_objects.filter.return_value.values.return_value = []
 
         result = _calculate_judge_human_agreement(queue)
@@ -311,39 +335,25 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
 
     @patch("tracer.models.observation_span.EvalLogger.objects")
     @patch("model_hub.models.score.Score.objects")
-    def test_latest_eval_subquery_gates_on_error_and_status(
+    def test_latest_eval_query_gates_on_error_and_status(
         self, mock_score_objects, mock_eval_objects
     ):
-        """The inner Subquery that selects the latest eval row per source must
-        be built with the right gates (error=False, status=COMPLETED,
-        skipped_reason__isnull=True, deleted=False, matching config id). Under
-        a MagicMock the Subquery is never executed, so we assert on the *call
-        signature*: dropping any gate from ``_latest_eval`` changes these
-        kwargs and fails the assertion. The actual filtering/ordering is
-        covered by the integration tests against a real DB."""
-        queue = MagicMock()
+        """The target and completion gates apply before picking the latest row."""
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "pass_fail"
         queue.custom_eval_config.name = "Safety Eval"
 
-        queue.items.filter.return_value.values_list.return_value = [
+        self.with_spans(
             ("item-1", "span-1"),
-        ]
-        mock_eval_objects.filter.return_value.values.return_value = []
+        )
+        mock_eval_objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = []
         mock_score_objects.filter.return_value.values.return_value = []
 
         _calculate_judge_human_agreement(queue)
 
-        # The inner latest-eval filter carries the gates; the outer filter only
-        # carries id=Subquery(...), observation_span_id__in, deleted=False.
-        inner = [
-            c.kwargs
-            for c in mock_eval_objects.filter.call_args_list
-            if c.kwargs.get("error") is False
-        ]
-        assert inner, "expected an inner latest-eval filter gated on error=False"
-        gate = inner[0]
+        gate = mock_eval_objects.filter.call_args.kwargs
         assert gate.get("error") is False
         assert gate.get("status") == EvalEntryStatus.COMPLETED
         assert gate.get("skipped_reason__isnull") is True
@@ -355,13 +365,13 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
         # silently losing the comparison.
         assert gate.get("target_type") == EvalTargetType.SPAN
 
-        # The outer filter must wrap the inner one in a Subquery on id.
-        outer = [
-            c
-            for c in mock_eval_objects.filter.call_args_list
-            if any(isinstance(v, Subquery) for v in c.kwargs.values())
-        ]
-        assert outer, "expected the outer eval-row filter to use a Subquery on id"
+        rows = mock_eval_objects.filter.return_value
+        rows.order_by.assert_called_once_with(
+            "observation_span_id", "-created_at", "-id"
+        )
+        rows.order_by.return_value.distinct.assert_called_once_with(
+            "observation_span_id"
+        )
 
     @patch("tracer.models.observation_span.EvalLogger.objects")
     @patch("model_hub.models.score.Score.objects")
@@ -370,20 +380,21 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
     ):
         """Two items, two labels. Judge agrees on label-1, disagrees on
         label-2. Overall = 2/4 = 0.5."""
-        queue = MagicMock()
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "pass_fail"
         queue.custom_eval_config.name = "Safety Eval"
 
-        queue.items.filter.return_value.values_list.return_value = [
+        self.with_spans(
             ("item-1", "span-1"),
             ("item-2", "span-2"),
-        ]
+        )
 
         # Judge: pass on span-1, fail on span-2.
-        mock_eval_objects.filter.return_value.values.return_value = [
+        mock_eval_objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = [
             {
+                "created_at": timezone.now(),
                 "observation_span_id": "span-1",
                 "output_bool": True,
                 "output_float": None,
@@ -391,6 +402,7 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
                 "output_str_list": [],
             },
             {
+                "created_at": timezone.now(),
                 "observation_span_id": "span-2",
                 "output_bool": False,
                 "output_float": None,
@@ -452,18 +464,19 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
     def test_handles_no_overlapping_scores(self, mock_score_objects, mock_eval_objects):
         """When span evals exist but no human scores overlap, return empty
         labels and null overall agreement."""
-        queue = MagicMock()
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "percentage"
         queue.custom_eval_config.name = "Score Eval"
 
-        queue.items.filter.return_value.values_list.return_value = [
+        self.with_spans(
             ("item-1", "span-1"),
-        ]
+        )
 
-        mock_eval_objects.filter.return_value.values.return_value = [
+        mock_eval_objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = [
             {
+                "created_at": timezone.now(),
                 "observation_span_id": "span-1",
                 "output_bool": None,
                 "output_float": 0.95,
@@ -482,7 +495,7 @@ class TestCalculateJudgeHumanAgreement(unittest.TestCase):
         assert result["labels"] == {}
 
 
-class TestPercentageEndToEnd(unittest.TestCase):
+class TestPercentageEndToEnd(MockAgreementRead):
     """A percentage judge must agree with a human numeric dict value after
     both sides round to two decimals. This exercises the full agreement path
     (not just the normalize helper) for the percentage output type."""
@@ -492,19 +505,20 @@ class TestPercentageEndToEnd(unittest.TestCase):
     def test_percentage_judge_agrees_with_numeric_dict(
         self, mock_score_objects, mock_eval_objects
     ):
-        queue = MagicMock()
+        queue = self.make_queue()
         queue.status = "completed"
         queue.custom_eval_config_id = "eval-config-1"
         queue.custom_eval_config.eval_template.output_type_normalized = "percentage"
         queue.custom_eval_config.name = "Score Eval"
 
-        queue.items.filter.return_value.values_list.return_value = [
+        self.with_spans(
             ("item-1", "span-1"),
-        ]
+        )
 
         # Judge: 0.876 → "0.88"
-        mock_eval_objects.filter.return_value.values.return_value = [
+        mock_eval_objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = [
             {
+                "created_at": timezone.now(),
                 "observation_span_id": "span-1",
                 "output_bool": None,
                 "output_float": 0.876,
