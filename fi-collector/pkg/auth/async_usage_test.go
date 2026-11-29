@@ -10,6 +10,61 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+func TestBufferedUsageSnapshotAndCloseTotals(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	var logs bytes.Buffer
+	u := NewBufferedUsageEmitter(rdb, nil, slog.New(slog.NewJSONHandler(&logs, nil)), 0)
+	started, release := make(chan struct{}), make(chan struct{})
+	valid := func() map[string]any { return map[string]any{"event": "test"} }
+	u.submit(func() map[string]any {
+		close(started)
+		<-release
+		return valid()
+	})
+	<-started
+	// A malformed XADD fails without invalidating its siblings; a nil entry
+	// intentionally emits no command and must not be counted as a write.
+	u.submit(func() map[string]any { return map[string]any{} })
+	u.submit(func() map[string]any { return nil })
+	for i := 2; i < usageQueueSize+3; i++ {
+		u.submit(valid)
+	}
+	if got := u.UsageSnapshot(); got != (UsageSnapshot{Queued: usageQueueSize, Dropped: 3}) {
+		t.Errorf("snapshot before drain = %+v", got)
+	}
+	close(release)
+	u.Close()
+	u.Close()
+	want := UsageSnapshot{Written: usageQueueSize - 1, Failed: 1, Dropped: 3}
+	if got := u.UsageSnapshot(); got != want {
+		t.Fatalf("drained snapshot = %+v, want %+v", got, want)
+	}
+	closeLogs := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var rec struct {
+			Message string `json:"msg"`
+			Queued  *int   `json:"queued"`
+			Written uint64 `json:"written_total"`
+			Failed  uint64 `json:"failed_total"`
+			Dropped uint64 `json:"dropped_total"`
+		}
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Message == "usage worker closed" {
+			closeLogs++
+			if rec.Queued == nil || *rec.Queued != 0 || rec.Written != want.Written || rec.Failed != want.Failed || rec.Dropped != want.Dropped {
+				t.Errorf("unexpected close log: %s", line)
+			}
+		}
+	}
+	if closeLogs != 1 {
+		t.Errorf("got %d close logs, want one", closeLogs)
+	}
+}
+
 // slowUsageRTT models network latency, not Redis command execution time:
 // a standalone XADD and a pipeline of XADDs each pay one round trip.
 type slowUsageRTT struct{ delay time.Duration }

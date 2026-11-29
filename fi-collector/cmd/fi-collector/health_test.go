@@ -53,6 +53,10 @@ func TestHealthBodyReportsSimulationRouting(t *testing.T) {
 	}
 }
 
+type usageStub auth.UsageSnapshot
+
+func (u usageStub) UsageSnapshot() auth.UsageSnapshot { return auth.UsageSnapshot(u) }
+
 func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	t.Setenv("FI_BUILD_REVISION", "0123456789abcdef0123456789abcdef01234567")
 	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
@@ -62,7 +66,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	defer writer.Close()
 	srv := server.New(server.Config{BatchMaxRows: 17}, writer, nil, nil, nil)
 	rec := httptest.NewRecorder()
-	adminHandler(writer, nil, srv).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, srv, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d", rec.Code)
 	}
@@ -77,6 +81,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 			MaxHTTPBodyBytes int   `json:"max_http_body_bytes"`
 		} `json:"limits"`
 		Admission *server.Admission   `json:"admission"`
+		Usage     map[string]uint64   `json:"usage"`
 		Writer    *chwriter.Policy    `json:"writer"`
 		Ingest    *server.IngestStats `json:"ingest"`
 	}
@@ -85,6 +90,11 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	}
 	if body.Status != "ok" || body.Limits.MaxPendingRows != 0 || body.Limits.BatchMaxRows != 17 || body.Limits.BatchMaxAgeMS != 5000 || body.Limits.MaxHTTPBodyBytes != 16<<20 {
 		t.Fatalf("limits not reported as in force: %s", rec.Body.String())
+	}
+	for _, key := range []string{"queued", "written", "failed", "dropped"} {
+		if n, ok := body.Usage[key]; !ok || n != 0 {
+			t.Fatalf("disabled usage worker: %s", rec.Body.String())
+		}
 	}
 	// Backlog counts are observational, separate from effective byte admission.
 	if body.Admission == nil || body.Admission.MaxPendingRows != 0 || body.Admission.BufferedRows != 0 || body.Admission.PendingRows != 0 {
@@ -114,7 +124,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	}
 	// Zero is a legacy row field only; dev's byte budget remains effective.
 	rec = httptest.NewRecorder()
-	adminHandler(writer, nil, server.New(server.Config{}, writer, nil, nil, nil)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, server.New(server.Config{}, writer, nil, nil, nil), nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if !bytes.Contains(rec.Body.Bytes(), []byte(`"max_pending_rows":0`)) {
 		t.Fatalf("default budget not reported: %s", rec.Body.String())
 	}
@@ -130,7 +140,7 @@ func TestAdminHealthFeedsTheBenchmarkBacklogSampler(t *testing.T) {
 	}
 	defer writer.Close()
 	srv := server.New(server.Config{IngestBudgetMiB: 77}, writer, nil, nil, nil)
-	admin := httptest.NewServer(adminHandler(writer, nil, srv))
+	admin := httptest.NewServer(adminHandler(writer, nil, srv, nil))
 	defer admin.Close()
 	resp, err := http.Get(admin.URL + "/healthz")
 	if err != nil {

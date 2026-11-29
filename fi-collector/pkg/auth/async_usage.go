@@ -24,6 +24,26 @@ type usageWorker struct {
 	mu       sync.Mutex
 	deadline time.Time
 	dropped  atomic.Uint64
+	written  atomic.Uint64
+	failed   atomic.Uint64
+	closeLog sync.Once
+}
+
+// UsageSnapshot reports the current queue depth (excluding the in-flight batch)
+// and process-lifetime outcomes for the buffered billing worker.
+type UsageSnapshot struct {
+	Queued  int    `json:"queued"`
+	Written uint64 `json:"written"`
+	Failed  uint64 `json:"failed"`
+	Dropped uint64 `json:"dropped"`
+}
+
+func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
+	if u == nil || u.worker == nil {
+		return UsageSnapshot{}
+	}
+	w := u.worker
+	return UsageSnapshot{Queued: len(w.queue), Written: w.written.Load(), Failed: w.failed.Load(), Dropped: w.dropped.Load()}
 }
 
 // NewBufferedUsageEmitter starts the collector's best-effort billing worker.
@@ -73,14 +93,26 @@ collect:
 			break collect
 		}
 	}
-	if cmds, err := pipe.Exec(ctx); err != nil {
-		// A command-level Redis error doesn't invalidate sibling replies.
-		for _, cmd := range cmds {
-			if err := cmd.Err(); err != nil {
-				u.log.Warn("usage event emit failed", "err", err)
-			}
+	cmds, err := pipe.Exec(ctx)
+	if err == nil {
+		u.worker.written.Add(uint64(len(cmds)))
+		return
+	}
+	// A command-level Redis error doesn't invalidate successful sibling replies.
+	var failed uint64
+	for _, cmd := range cmds {
+		if err := cmd.Err(); err != nil {
+			failed++
+			u.log.Warn("usage event emit failed", "err", err)
 		}
 	}
+	if failed == 0 {
+		// A pipeline-level failure without replies is not a confirmed write.
+		failed = uint64(len(cmds))
+		u.log.Warn("usage batch emit failed", "err", err)
+	}
+	u.worker.failed.Add(failed)
+	u.worker.written.Add(uint64(len(cmds)) - failed)
 }
 
 func (u *UsageEmitter) submit(emit usageFields) {
@@ -133,4 +165,8 @@ func (u *UsageEmitter) Close() {
 	<-w.done
 	timer.Stop()
 	w.cancel()
+	w.closeLog.Do(func() {
+		s := u.UsageSnapshot()
+		u.log.Info("usage worker closed", "queued", s.Queued, "written_total", s.Written, "failed_total", s.Failed, "dropped_total", s.Dropped)
+	})
 }
