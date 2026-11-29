@@ -43,7 +43,6 @@ from model_hub.views.dynamic_columns import (
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
-    PreviewDatasetOperationView,
     add_vector_db_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
@@ -1395,14 +1394,37 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
 
     def _check_vector_failure(self, failure, *, rerun=False, preview=False):
         dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
-        destination = Column.objects.create(dataset=dataset, name="Matches", data_type=source.data_type, source=source.source)
+        destination = Column.objects.create(
+            dataset=dataset,
+            name="Matches",
+            data_type=source.data_type,
+            source=source.source,
+        )
         if rerun:
             # A rerun may have both a stale cell and a newly added row.
-            Cell.objects.create(dataset=dataset, column=destination, row=rows[0], value="stale")
+            Cell.objects.create(
+                dataset=dataset, column=destination, row=rows[0], value="stale"
+            )
         if failure != "missing key":
-            ApiKey.objects.create(organization=self.organization, workspace=self.workspace, provider="huggingface", key="fixture")
-        config = {"column_id": str(source.id), "sub_type": "pinecone", "embedding_config": {"type": "huggingface", "model": "not/a/hub-id" if failure == "model" else "owner/model"}}
-        reason = {"model": "The embedding model must be a Hugging Face model id, like owner/name.", "missing key": "API key not configured for huggingface. Please add your API key in settings.", "index": "index unavailable"}[failure]
+            ApiKey.objects.create(
+                organization=self.organization,
+                workspace=self.workspace,
+                provider="huggingface",
+                key="fixture",
+            )
+        config = {
+            "column_id": str(source.id),
+            "sub_type": "pinecone",
+            "embedding_config": {
+                "type": "huggingface",
+                "model": "not/a/hub-id" if failure == "model" else "owner/model",
+            },
+        }
+        reason = {
+            "model": "The embedding model must be a Hugging Face model id, like owner/name.",
+            "missing key": "API key not configured for huggingface. Please add your API key in settings.",
+            "index": "index unavailable",
+        }[failure]
 
         def submit(fn, *args):
             future = Future()
@@ -1412,26 +1434,61 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
         with (
             patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
             patch("model_hub.views.dynamic_columns.require_serving"),
-            patch("agentic_eval.core.embeddings.serving_client.serving_available", return_value=True),
+            patch(
+                "agentic_eval.core.embeddings.serving_client.serving_available",
+                return_value=True,
+            ),
             patch("requests.Session.post") as post,
-            patch("model_hub.views.dynamic_columns.AddVectorDBColumnView._query_pinecone", side_effect=RuntimeError("index unavailable")) as query,
+            patch(
+                "model_hub.views.dynamic_columns.AddVectorDBColumnView._query_pinecone",
+                side_effect=RuntimeError("index unavailable"),
+            ) as query,
         ):
             pool.return_value.__enter__.return_value.submit.side_effect = submit
             post.return_value.status_code = 200
             post.return_value.json.return_value = {"embeddings": [[0.1, 0.2]]}
             if preview:
-                result = PreviewDatasetOperationView()._preview_vector_db(config, rows, self.organization.id, dataset)
-                assert [item.get("details") for item in result] == [{"reason": reason}] * len(rows)
+                url = reverse(
+                    "preview-dataset-operation",
+                    kwargs={"dataset_id": dataset.id, "operation_type": "vector_db"},
+                )
+                response = self.client.post(
+                    url, {"column_id": str(source.id), "config": config}, format="json"
+                )
+                assert response.status_code == status.HTTP_200_OK
+                result = response.json()["result"]["preview_results"]
+                assert [item.get("details") for item in result] == [
+                    {"reason": reason}
+                ] * len(rows)
                 assert all(reason in item["output"] for item in result)
             else:
-                add_vector_db_column_async._original_func(config, dataset.id, 1, source.id, self.organization.id, destination.id, self.workspace.id, is_rerun=rerun)
+                add_vector_db_column_async._original_func(
+                    config,
+                    dataset.id,
+                    1,
+                    source.id,
+                    self.organization.id,
+                    destination.id,
+                    self.workspace.id,
+                    is_rerun=rerun,
+                )
                 cells = list(Cell.objects.filter(column=destination))
                 assert len(cells) == len(rows)
-                assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
-                assert all(cell.value is None and json.loads(cell.value_infos) == {"reason": reason} for cell in cells)
+                assert [cell.status for cell in cells] == [
+                    CellStatus.ERROR.value
+                ] * len(rows)
+                assert all(
+                    cell.value is None
+                    and json.loads(cell.value_infos) == {"reason": reason}
+                    for cell in cells
+                )
                 destination.refresh_from_db()
                 assert destination.status == StatusType.FAILED.value
-            assert query.call_count == post.call_count == (len(rows) if failure == "index" else 0)
+            assert (
+                query.call_count
+                == post.call_count
+                == (len(rows) if failure == "index" else 0)
+            )
 
     def test_worker_refused_model(self):
         self._check_vector_failure("model")
