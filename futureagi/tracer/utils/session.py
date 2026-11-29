@@ -296,7 +296,10 @@ def _try_session_navigation_ch(
 
         # Latest-live session metrics and first/last root messages are returned
         # together, avoiding the legacy raw-RMT scan and two extra round trips.
-        nav_query, nav_params = builder.build_session_navigation_query()
+        reads_messages = _navigation_reads_messages(filters, sort_params)
+        nav_query, nav_params = builder.build_session_navigation_query(
+            message_refs=reads_messages
+        )
 
         nav_result = service.execute_ch_query(
             nav_query,
@@ -306,13 +309,19 @@ def _try_session_navigation_ch(
 
         if not nav_result.data:
             return None
-        _hydrate_navigation_messages(
+        if not _hydrate_navigation_messages(
             nav_result.data,
             service,
             filters=filters,
             sort_params=sort_params,
             deadline=deadline,
-        )
+        ):
+            logger.warning(
+                "ch_session_navigation_message_hydration_too_large",
+                project_id=str(project_id),
+                sessions=len(nav_result.data),
+            )
+            return None
 
         # Build result list matching PG format
         result = []
@@ -382,6 +391,12 @@ def _try_session_navigation_ch(
 
 
 _NAVIGATION_MESSAGE_COLUMNS = ("first_message", "last_message")
+# The most items queries a message-reading navigation spends rebuilding its
+# sessions' messages (each query reads a bounded batch of stored items).
+# Above it the navigation has no arrows rather than spend its deadline
+# rebuilding every session's messages. The navigation query itself still
+# returns one ref per session; this bounds the item reads.
+NAVIGATION_MAX_ITEMS_QUERIES = 2
 
 
 def _navigation_reads_messages(filters, sort_params) -> bool:
@@ -396,6 +411,29 @@ def _navigation_reads_messages(filters, sort_params) -> bool:
     return False
 
 
+def _navigation_items_queries(values, state) -> int:
+    """How many items queries hydrating ``values`` needs (the refs
+    ``hydrate_refs`` sends to the items table; inline refs read none)."""
+    from tracer.services.clickhouse.v2 import trajectory_hydration as th
+    from tracer.services.clickhouse.v2.trajectory_refs import is_content_ref
+
+    if not state.projects_pointers:
+        return 0
+    refs = []
+    for value in values:
+        if not (is_content_ref(value) and value[2] == th.ENCODING_ITEMS_V1):
+            continue
+        project, scope = str(value[1] or ""), str(value[4] or "")
+        for item_hash in (*(value[5] or ()), *(value[6] or ())):
+            refs.append(
+                (
+                    project,
+                    *th._resolve_scope_and_hash(th._normalize_hash(item_hash), scope),
+                )
+            )
+    return len(th._chunk_project_refs(refs))
+
+
 def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadline):
     """Replace the navigation rows' message refs with text, in place.
 
@@ -404,6 +442,10 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
     navigation orders sessions by the content an inline row holds; otherwise
     each ref is replaced by its stored text, which nothing reads. Plain
     values (dev rows) are left as they are.
+
+    Returns False, reading no item, when the refs need more than
+    ``NAVIGATION_MAX_ITEMS_QUERIES`` items queries: the navigation then has
+    no arrows instead of ordering sessions by previews.
     """
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         trajectory_read_state,
@@ -422,20 +464,25 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
         if is_content_ref(row.get(column))
     ]
     if not slots:
-        return
+        return True
     if not _navigation_reads_messages(filters, sort_params):
         for row, column in slots:
             row[column] = ref_text(row[column])
-        return
+        return True
+    values = [row[column] for row, column in slots]
+    state = trajectory_read_state()
+    if _navigation_items_queries(values, state) > NAVIGATION_MAX_ITEMS_QUERIES:
+        return False
     hydrated = hydrate_refs(
-        [row[column] for row, column in slots],
+        values,
         column="input",
         query_fn=analytics_items_query(service, timeout_ms=deadline.remaining_ms),
-        state=trajectory_read_state(),
+        state=state,
         surface="session_navigation",
     )
     for (row, column), side in zip(slots, hydrated, strict=True):
         row[column] = side.text if side.text is not None else ""
+    return True
 
 
 def get_session_navigation(

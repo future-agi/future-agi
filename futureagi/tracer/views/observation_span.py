@@ -1856,7 +1856,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryHydrationUnavailable,
+            )
+
+            # Trajectory content that cannot be read right now (items not yet
+            # visible, an items query failure, a refused logical read) is the
+            # same retryable 503 the observe span list and trace list answer.
+            if (
+                is_read_budget_error(exc)
+                or is_clickhouse_query_error(exc)
+                or isinstance(exc, TrajectoryHydrationUnavailable)
+            ):
                 logger.warning(
                     "span_list_query_unavailable",
                     project_version_id=str(project_version_id),

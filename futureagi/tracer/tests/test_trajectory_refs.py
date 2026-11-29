@@ -476,6 +476,104 @@ def test_navigation_hydrates_only_when_a_filter_or_sort_reads_a_message(monkeypa
     assert rows[0]["first_message"] == "full" and len(calls) == 1
 
 
+def test_navigation_reading_no_message_keeps_the_dev_sql_while_ready():
+    """A navigation whose filters and sorts read no message selects no ref:
+    nothing reads its messages, so READY emits exactly the dev SQL."""
+    from tracer.services.clickhouse.v2.query_builders.session_analytics import (
+        SessionAnalyticsQueryBuilderV2,
+    )
+
+    def build(state, **kwargs):
+        with pinned_read_state(state):
+            return SessionAnalyticsQueryBuilderV2(
+                project_id=PROJECT, filters=[]
+            ).build_session_navigation_query(**kwargs)[0]
+
+    dev = build(TrajectoryReadState.NOT_READY)
+    assert build(TrajectoryReadState.READY, message_refs=False) == dev
+    assert build(TrajectoryReadState.NOT_READY, message_refs=False) == dev
+    assert "payload_envelope" in build(TrajectoryReadState.READY)
+
+
+def test_navigation_passes_whether_it_reads_a_message_to_the_builder(monkeypatch):
+    from tracer.services.clickhouse.v2.query_builders import session_analytics
+    from tracer.utils import session as session_utils
+
+    seen = []
+
+    def build(self, *, message_refs=True):
+        seen.append(message_refs)
+        return "SELECT 1", {}
+
+    monkeypatch.setattr(
+        session_analytics.SessionAnalyticsQueryBuilderV2,
+        "build_session_navigation_query",
+        build,
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: SimpleNamespace(
+            execute_ch_query=lambda *a, **k: SimpleNamespace(data=[])
+        ),
+    )
+    for sort_params, expected in (
+        ([], False),
+        ([{"column_id": "last_message", "direction": "desc"}], True),
+    ):
+        assert (
+            session_utils._try_session_navigation_ch(
+                None,
+                PROJECT,
+                "s1",
+                {"filters": [], "sort_params": sort_params},
+            )
+            is None
+        )
+        assert seen[-1] is expected
+
+
+def test_navigation_over_the_item_bound_reads_no_item(monkeypatch):
+    """Rebuilding every session's messages above the bound would spend the
+    navigation's deadline: it reads no item and reports that it did not."""
+    from tracer.utils import session as session_utils
+
+    calls = []
+    monkeypatch.setattr(
+        trajectory_refs,
+        "hydrate_refs",
+        lambda values, **kw: (
+            calls.append(values)
+            or [trajectory_refs.SideText("full", th.CONTENT_HYDRATED) for _ in values]
+        ),
+    )
+    monkeypatch.setattr(session_utils, "NAVIGATION_MAX_ITEMS_QUERIES", 1)
+    monkeypatch.setattr(th, "_MAX_PAIRS_PER_QUERY", 3)
+
+    def ref(*hashes, encoding="items_v1"):
+        return ("[preview]", PROJECT, encoding, "{}", SCOPE, list(hashes), [], OLD)
+
+    deadline = SimpleNamespace(remaining_ms=lambda: 1000)
+    sort = [{"column_id": "first_message", "direction": "asc"}]
+    # Shared items count once; inline refs read none.
+    rows = [
+        {"first_message": ref("a", "b"), "last_message": ref("b", "c")},
+        {"first_message": ref("x", "y", "z", encoding="inline"), "last_message": ""},
+    ]
+    with pinned_read_state(TrajectoryReadState.READY):
+        assert session_utils._hydrate_navigation_messages(
+            rows, object(), filters=[], sort_params=sort, deadline=deadline
+        )
+    assert len(calls) == 1 and rows[0]["first_message"] == "full"
+    rows = [
+        {"first_message": ref("a", "b"), "last_message": ref("c", "d")},
+    ]
+    with pinned_read_state(TrajectoryReadState.READY):
+        assert not session_utils._hydrate_navigation_messages(
+            rows, object(), filters=[], sort_params=sort, deadline=deadline
+        )
+    assert len(calls) == 1
+
+
 def test_trace_content_replay_keeps_the_dev_sql_while_not_ready():
     from tracer.services.clickhouse.v2.query_builders.trace_list import (
         FIRST_LLM_POINTER_COLUMNS,

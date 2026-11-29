@@ -198,8 +198,15 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         """
         return query, params
 
-    def build_session_navigation_query(self) -> tuple[str, dict[str, Any]]:
-        """Return latest-live session aggregates and root messages in one read."""
+    def build_session_navigation_query(
+        self, *, message_refs: bool = True
+    ) -> tuple[str, dict[str, Any]]:
+        """Return latest-live session aggregates and root messages in one read.
+
+        ``message_refs=False`` (the navigation's filters and sorts read no
+        message) keeps the stored column even while the store is readable:
+        nothing reads the messages, so no row carries a content ref.
+        """
 
         params = dict(self.params)
         time_scope = self._time_scope(params)
@@ -218,7 +225,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         # While the store is readable, each root's message is a content ref
         # (``trajectory_refs``): the caller hydrates the ones it reads.
         message_value = "input"
-        if trajectory_read_state().projects_pointers:
+        if message_refs and trajectory_read_state().projects_pointers:
             from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
 
             message_value = content_ref_sql("input")
