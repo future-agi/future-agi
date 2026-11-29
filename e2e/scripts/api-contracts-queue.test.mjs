@@ -111,34 +111,60 @@ test('queue refs must be valid target branches', t => {
   for (const ref of ['dev', 'refs/tags/dev', 'refs/heads/dev..next']) assert.notEqual(run(ref).status, 0);
 });
 
-test('private checkout requires a unique internal PR head for every merge back to the event base', async () => {
+test('private checkout requires a unique internal PR head for every merge in the landed queue chain', async () => {
   const run = Object.getPrototypeOf(async function () {}).constructor('github', 'context', provenance.with.script);
   const repo = 'org/repo';
-  const ctx = { repo: { owner: 'org', repo: 'repo' }, payload: {
-    merge_group: { head_sha: 'second', base_sha: 'base', base_ref: 'refs/heads/dev' },
+  const landedBase = 'landed';
+  const ctx = (head_sha = 'member-3', base_sha = 'member-2') => ({ repo: { owner: 'org', repo: 'repo' }, payload: {
+    merge_group: { head_sha, base_sha, base_ref: 'refs/heads/dev' },
     repository: { full_name: repo },
-  } };
+  } });
   const pr = (sha, fullName = repo) => ({ head: { sha, repo: { full_name: fullName } }, base: { ref: 'dev', repo: { full_name: repo } } });
-  const parents = { second: ['first', 'pr2'], first: ['base', 'pr1'] };
-  async function verify(earlierPulls, links = parents) {
+  const chain = {
+    'member-3': ['member-2', 'pr3'],
+    'member-2': ['member-1', 'pr2'],
+    'member-1': [landedBase, 'pr1'],
+  };
+  const validPulls = { pr1: [pr('pr1')], pr2: [pr('pr2')], pr3: [pr('pr3')] };
+  async function verify({ links = chain, pulls = validPulls, head_sha, base_sha } = {}) {
     const lookup = () => {};
     await run({ rest: {
-      git: { async getCommit({ commit_sha: sha }) {
-        return { data: { sha, parents: links[sha].map(parent => ({ sha: parent })) } };
-      } }, repos: { listPullRequestsAssociatedWithCommit: lookup },
+      repos: {
+        async compareCommits({ basehead }) {
+          assert.equal(basehead, `dev...${head_sha || 'member-3'}`);
+          return { data: { merge_base_commit: { sha: landedBase } } };
+        },
+        async getCommit({ ref }) {
+          const parents = links[ref];
+          if (!parents) throw new Error(`missing fixture commit ${ref}`);
+          return { data: { sha: ref, parents: parents.map(sha => ({ sha })) } };
+        },
+        listPullRequestsAssociatedWithCommit: lookup,
+      },
     }, async paginate(endpoint, { commit_sha: sha }) {
       assert.equal(endpoint, lookup);
-      if (sha === 'pr2') return [pr('pr2')];
-      assert.equal(sha, 'pr1');
-      return earlierPulls;
-    } }, ctx);
+      return pulls[sha] || [];
+    } }, ctx(head_sha, base_sha));
   }
-  await verify([pr('pr1')]);
-  for (const earlier of [[], [pr('pr1', 'fork/repo')], [pr('stale')], [pr('pr1'), pr('pr1', 'fork/repo')],
-    [{ ...pr('pr1'), head: { sha: 'pr1', repo: null } }]]) {
-    await assert.rejects(verify(earlier), /unique same-repository PR/);
-  }
-  await assert.rejects(verify([pr('pr1')], { ...parents, first: ['base'] }), /Cannot identify merge group member/);
+
+  // The merge_group base is the entry ahead, so all earlier members are checked.
+  await verify();
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1', 'fork/repo')] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('stale')] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [{ ...pr('pr1'), head: { sha: 'pr1', repo: null } }] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ pulls: { ...validPulls, pr1: [pr('pr1'), pr('pr1')] } }), /unique same-repository PR/);
+  await assert.rejects(verify({ base_sha: 'not-on-chain' }), /not on the landed first-parent chain/);
+  await assert.rejects(verify({ links: { ...chain, 'member-1': ['root', 'pr1'], root: [] } }), /Cannot identify merge group member/);
+
+  const longChain = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [
+    `member-${index}`,
+    [index === 0 ? landedBase : `member-${index - 1}`, `pr${index}`],
+  ]));
+  const longPulls = Object.fromEntries(Object.keys(longChain).map((_, index) => [`pr${index}`, [pr(`pr${index}`)]]));
+  await assert.rejects(verify({ links: longChain, pulls: longPulls, head_sha: 'member-20', base_sha: 'member-19' }), /exceeds 20 members/);
+
+  await verify({ links: { only: [landedBase, 'pr-only'] }, pulls: { 'pr-only': [pr('pr-only')] }, head_sha: 'only', base_sha: landedBase });
 });
 
 test('the final check accepts only successful work or an intentional skip', () => {

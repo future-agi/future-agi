@@ -180,13 +180,33 @@ jobs:
             // event's tree, not today's queue (which may have been reordered).
             const { head_sha, base_sha, base_ref } = context.payload.merge_group;
             const repo = `${context.repo.owner}/${context.repo.repo}`;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.rest.repos.compareCommits({
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            const maxMembers = 20;
             let cursor = head_sha;
-            if (cursor === base_sha) throw new Error('Empty merge group');
-            while (cursor !== base_sha) {
-              const { data: commit } = await github.rest.git.getCommit({ ...context.repo, commit_sha: cursor });
-              if (commit.sha !== cursor || commit.parents.length !== 2) {
+            let members = 0;
+            let foundQueueBase = base_sha === landedBase;
+            const seen = new Set();
+            if (cursor === landedBase) throw new Error('Empty merge group');
+            while (cursor !== landedBase) {
+              if (members >= maxMembers) {
+                throw new Error(`Merge group exceeds ${maxMembers} members`);
+              }
+              if (seen.has(cursor)) throw new Error(`Merge group chain repeats at ${cursor}`);
+              seen.add(cursor);
+              const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: cursor });
+              if (commit.sha !== cursor || commit.parents?.length !== 2) {
                 throw new Error(`Cannot identify merge group member at ${cursor}`);
               }
+              if (cursor === base_sha) foundQueueBase = true;
               const [previous, member] = commit.parents;
               const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
                 ...context.repo, commit_sha: member.sha, per_page: 100,
@@ -197,7 +217,9 @@ jobs:
                 throw new Error(`Cannot verify a unique same-repository PR for ${member.sha}`);
               }
               cursor = previous.sha;
+              members += 1;
             }
+            if (!foundQueueBase) throw new Error('Merge group base is not on the landed first-parent chain');
 
   frontend-contracts:
     needs: changes
