@@ -833,6 +833,10 @@ if all(
     for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 ):
     CELERY_RESULT_EXPIRES = None
+# Hosted workers consume `default`; the self-hosted entrypoint consumes `celery`.
+# Route only the built-in cleanup, without changing other tasks or its schedule.
+if is_cloud_env(CLOUD_DEPLOYMENT):
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": "default"}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
