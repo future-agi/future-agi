@@ -1,7 +1,7 @@
 """Hard-delete outbox recovery before, during and after Metrics installation."""
 
 from contextlib import nullcontext
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -187,35 +187,52 @@ def test_all_configured_members_must_prove_absence(
     from tracer.services.derived_metrics import erasure_install
 
     request = hard_delete(observe_project, "project")
-    execute = pre_metrics.execute
-    members = [(1, 1, "local", 9000, 1), (2, 1, "remote", 9000, 0)]
     monkeypatch.setenv("CH_CLUSTER_NAME", "metric_test")
+    members = [(1, 1, "chi-local", 9000, 1), (2, 1, "chi-remote", 9000, 0)]
+    table_rows = [
+        ("clickhouse-service.clickhouse.svc.cluster.local", "local-server", "spans"),
+        ("chi-futureagi-clickhouse-cluster-cluster-0-1", "remote-server", "spans"),
+    ]
+    if remote_shape == "partial":
+        table_rows.append(
+            (
+                "chi-futureagi-clickhouse-cluster-cluster-0-1",
+                "remote-server",
+                "derived_metrics",
+            )
+        )
+    schema_rows = []
+    if remote_shape == "ledger":
+        schema_rows.append(
+            (
+                "chi-futureagi-clickhouse-cluster-cluster-0-1",
+                "remote-server",
+                erasure_install.FILES[0],
+            )
+        )
 
     def local(sql, params=None):
         if "FROM system.clusters" in sql:
             assert params == {"cluster": "metric_test"}
             return members
-        return execute(sql, params)
+        if "clusterAllReplicas" in sql:
+            if remote_shape == "offline":
+                raise ConnectionError
+            if "system.tables" in sql:
+                return table_rows
+            assert "schema_versions" in sql
+            return schema_rows
+        return pre_metrics.client.execute(sql, params)
 
-    def remote(sql, params=None):
-        if remote_shape == "offline":
-            raise ConnectionError
-        if "serverUUID()" in sql:
-            return [(str(uuid4()),)]
-        if "FROM system.tables" in sql:
-            names = [row[0] for row in execute(sql, params)]
-            if remote_shape == "partial":
-                names.append("derived_metrics")
-            return [(name,) for name in names]
-        if remote_shape == "ledger" and "FROM schema_versions" in sql:
-            return [(1,)]
-        return execute(sql, params)
-
-    connect = Mock(return_value=nullcontext(Mock(execute=remote)))
-    monkeypatch.setattr(erasure_install, "snapshot_store", connect)
+    monkeypatch.setattr(erasure_install, "_inventory", lambda store, database: ("local-server", False))
+    monkeypatch.setattr(
+        erasure_install,
+        "snapshot_store",
+        lambda **kwargs: pytest.fail("replica host must not be dialed"),
+        raising=False,
+    )
     monkeypatch.setattr(pre_metrics, "execute", local)
     assert erasure.sweep() == int(remote_shape == "absent")
-    connect.assert_called_once_with(endpoint=("remote", 9000))
     request.refresh_from_db()
     if remote_shape == "absent":
         assert request.receipts["live_metric_rows"]["replicas_checked"] == 2

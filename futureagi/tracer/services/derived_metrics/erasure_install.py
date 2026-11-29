@@ -19,7 +19,6 @@ from tracer.models.derived_metric import (
 )
 from tracer.services.clickhouse.v2 import get_v2_config
 from tracer.services.derived_metrics import schema_install
-from tracer.services.derived_metrics.snapshots import snapshot_store
 from tracer.services.derived_metrics.storage import SCHEMA_FILES, TABLES
 
 # The proof covers every object the snapshot purge and the live-row purge touch.
@@ -133,6 +132,57 @@ def _replicas(store, cluster):
     )
 
 
+def _replica_inventories(store, database, cluster, replicas):
+    """Read every replica through the local server's distributed connection."""
+    table_rows = store.execute(
+        "SELECT hostName(), serverUUID(), name "
+        "FROM clusterAllReplicas(%(cluster)s, system.tables) "
+        "WHERE database = %(database)s AND name IN %(names)s",
+        {
+            "cluster": cluster,
+            "database": database,
+            "names": (*NAMES, "spans"),
+        },
+    )
+    schema_rows = store.execute(
+        "SELECT hostName(), serverUUID(), filename "
+        "FROM clusterAllReplicas(%(cluster)s, schema_versions) "
+        "WHERE filename IN %(files)s",
+        {"cluster": cluster, "files": FILES},
+    )
+    inventories = {}
+    for host, server, name in table_rows:
+        key = str(server)
+        inventory = inventories.setdefault(
+            key, {"host": str(host), "names": set(), "files": set()}
+        )
+        inventory["names"].add(name)
+    for host, server, filename in schema_rows:
+        key = str(server)
+        inventory = inventories.setdefault(
+            key, {"host": str(host), "names": set(), "files": set()}
+        )
+        inventory["files"].add(filename)
+
+    hosts = {inventory["host"] for inventory in inventories.values()}
+    if len(hosts) != len(replicas) or len(inventories) != len(replicas):
+        raise MetricStateConflict("metric replica fan-out is incomplete")
+    states = []
+    for inventory in inventories.values():
+        names = inventory["names"] & set(NAMES)
+        if "spans" not in inventory["names"]:
+            raise MetricStateConflict("base catalog visibility is unproven")
+        if names == set(NAMES):
+            states.append(True)
+        elif names:
+            raise MetricStateConflict("metric catalog is incomplete")
+        elif inventory["files"]:
+            raise MetricStateConflict("metric schema history is present")
+        else:
+            states.append(False)
+    return inventories, states
+
+
 def absence_proof(store, request):
     targets = {"project": request.project_key, "organization": request.organization_key}
     key = targets.get(request.scope_kind)
@@ -152,13 +202,12 @@ def absence_proof(store, request):
     else:
         if sum(row[4] for row in replicas) != 1:
             raise MetricStateConflict("metric erasure target is not a cluster member")
-        for _shard, _replica, host, port, is_local in replicas:
-            if not is_local:
-                with snapshot_store(endpoint=(host, port)) as remote:
-                    server, remote_installed = _inventory(remote, database)
-                if server in servers or installed != remote_installed:
-                    raise MetricStateConflict("metric replica inventories disagree")
-                servers.add(server)
+        inventories, states = _replica_inventories(store, database, cluster, replicas)
+        if local not in inventories:
+            raise MetricStateConflict("local server is absent from replica fan-out")
+        if installed not in states or any(state != installed for state in states):
+            raise MetricStateConflict("metric replica inventories disagree")
+        servers.update(inventories)
         if replicas != _replicas(store, cluster):
             raise MetricStateConflict("metric erasure topology changed")
     if installed:
