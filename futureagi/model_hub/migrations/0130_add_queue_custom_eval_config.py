@@ -1,6 +1,29 @@
 from django.db import migrations, models
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:model_hub_annotationqueue",
+        "postgres:tracer_custom_eval_config",
+    ],
+    "mitigation": (
+        "Adds a nullable UUID column without a default or backfill, so existing queue "
+        "rows read NULL without a table rewrite. A guarded, NOT VALID foreign key is "
+        "validated separately; the index is built concurrently, and an invalid "
+        "leftover index is dropped concurrently before retry. The short DDL sets a "
+        "5s lock_timeout and resets it in the same DO block. Production counts are "
+        "US: 231 annotationqueue and 49,017 custom_eval_config rows; EU: 4 and 533. "
+        "Reverse drops the index concurrently and removes the nullable column with "
+        "the same lock timeout."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/1684#discussion_r4732773372",
+    "large_volume_rehearsal": True,
+}
+
+
 def _queue_index(schema_editor):
     # Resolve the index in the queue table's schema, not a fallback schema.
     with schema_editor.connection.cursor() as cursor:
