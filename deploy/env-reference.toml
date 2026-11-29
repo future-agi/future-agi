@@ -1513,7 +1513,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["SERVING_PORT"]
     default = "`8080`"
     setups = ["D"]
-    text = "Embedding model server."
+    text = "Embedding model server, `127.0.0.1`."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_PORT"]
@@ -1555,7 +1555,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["TEMPORAL_UI_PORT"]
     default = "`8085`"
     setups = ["D"]
-    text = "Temporal UI (`all` or `observability` profile, or `./bin/dev --distributed`)."
+    text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PEERDB_PORT"]
@@ -1567,7 +1567,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["PEERDB_UI_PORT"]
     default = "`3001`"
     setups = ["D"]
-    text = "PeerDB UI (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
+    text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
