@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"fmt"
 	"hash/maphash"
 	"log/slog"
@@ -85,33 +84,34 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.ingestionBillingMode(orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
-	u.submit(func(ctx context.Context) {
+	u.submit(func() map[string]any {
 		if mode == "storage" {
 			if payloadBytes > 0 {
-				u.xadd(ctx, map[string]any{
+				return map[string]any{
 					"event_id":   billingEventID(dedupKey),
 					"org_id":     orgID,
 					"event_type": "observe_add",
 					"timestamp":  now,
 					"amount":     strconv.FormatInt(payloadBytes, 10),
 					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
-				})
+				}
 			}
-			return
+			return nil
 		}
 
 		// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
 		tracingUnits := numTraces + numSpans
 		if tracingUnits > 0 {
-			u.xadd(ctx, map[string]any{
+			return map[string]any{
 				"event_id":   billingEventID(dedupKey),
 				"org_id":     orgID,
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
 				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-			})
+			}
 		}
+		return nil
 	})
 }
 
@@ -137,7 +137,7 @@ func (u *UsageEmitter) EmitIngestionDedup(
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.ingestionBillingMode(orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
-	u.submit(func(ctx context.Context) {
+	u.submit(func() map[string]any {
 		if mode == "storage" {
 			amount := rawBytes
 			basis := "raw_shadow"
@@ -146,7 +146,7 @@ func (u *UsageEmitter) EmitIngestionDedup(
 				basis = "deduped_storage"
 			}
 			if amount > 0 {
-				u.xadd(ctx, map[string]any{
+				return map[string]any{
 					"event_id":   billingEventID(dedupKey),
 					"org_id":     orgID,
 					"event_type": "observe_add",
@@ -156,33 +156,31 @@ func (u *UsageEmitter) EmitIngestionDedup(
 						`{"spans":%d,"source":"fi-collector","billing_basis":%q,"raw_bytes":%d,"stored_bytes":%d,"new_item_bytes":%d,"dedup_saved_bytes":%d,"new_items":%d,"reused_items":%d}`,
 						numSpans, basis, rawBytes, storedBytes, newItemBytes, savedBytes, newItems, reusedItems,
 					),
-				})
+				}
 			}
-			return
+			return nil
 		}
 
 		tracingUnits := numTraces + numSpans
 		if tracingUnits > 0 {
-			u.xadd(ctx, map[string]any{
+			return map[string]any{
 				"event_id":   billingEventID(dedupKey),
 				"org_id":     orgID,
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
 				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-			})
+			}
 		}
+		return nil
 	})
 }
 
-func (u *UsageEmitter) xadd(ctx context.Context, fields map[string]any) {
-	err := u.rdb.XAdd(ctx, &redis.XAddArgs{
+func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {
+	return &redis.XAddArgs{
 		Stream: usageStreamKey,
 		MaxLen: u.maxLen,
 		Approx: true,
 		Values: fields,
-	}).Err()
-	if err != nil {
-		u.log.Warn("usage event emit failed", "err", err)
 	}
 }

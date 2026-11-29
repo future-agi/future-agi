@@ -11,10 +11,14 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const usageBatchSize = 128
+
+type usageFields func() map[string]any
+
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
 // or request context. One worker preserves submission order without blocking ingest.
 type usageWorker struct {
-	queue    chan func(context.Context)
+	queue    chan usageFields
 	done     chan struct{}
 	cancel   context.CancelFunc
 	mu       sync.Mutex
@@ -30,40 +34,65 @@ func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &usageWorker{queue: make(chan func(context.Context), usageQueueSize), done: make(chan struct{}), cancel: cancel}
+	w := &usageWorker{queue: make(chan usageFields, usageQueueSize), done: make(chan struct{}), cancel: cancel}
 	u.worker = w
 	go func() {
 		defer close(w.done)
-		for emit := range w.queue {
+		for first := range w.queue {
 			if ctx.Err() != nil {
 				u.dropUsage()
 				continue
 			}
-			w.mu.Lock()
-			deadline := w.deadline
-			w.mu.Unlock()
-			if deadline.IsZero() {
-				emitWithDeadline(ctx, emit)
-			} else {
-				drainCtx, stop := context.WithDeadline(ctx, deadline)
-				emit(drainCtx)
-				stop()
-			}
+			u.writeBatch(ctx, first)
 		}
 	}()
 	return u
 }
 
-func emitWithDeadline(parent context.Context, emit func(context.Context)) {
+// Drain only the available backlog: an isolated event never waits to form a batch.
+func (u *UsageEmitter) writeBatch(parent context.Context, first usageFields) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	emit(ctx)
+	pipe := u.rdb.Pipeline()
+	next := first
+collect:
+	for i := 1; ; i++ {
+		if fields := next(); fields != nil {
+			pipe.XAdd(ctx, u.xaddArgs(fields))
+		}
+		if i == usageBatchSize {
+			break
+		}
+		select {
+		case entry, ok := <-u.worker.queue:
+			if !ok {
+				break collect
+			}
+			next = entry
+		default:
+			break collect
+		}
+	}
+	if cmds, err := pipe.Exec(ctx); err != nil {
+		// A command-level Redis error doesn't invalidate sibling replies.
+		for _, cmd := range cmds {
+			if err := cmd.Err(); err != nil {
+				u.log.Warn("usage event emit failed", "err", err)
+			}
+		}
+	}
 }
 
-func (u *UsageEmitter) submit(emit func(context.Context)) {
+func (u *UsageEmitter) submit(emit usageFields) {
 	w := u.worker
 	if w == nil {
-		emitWithDeadline(context.Background(), emit)
+		if fields := emit(); fields != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+				u.log.Warn("usage event emit failed", "err", err)
+			}
+		}
 		return
 	}
 	w.mu.Lock()
