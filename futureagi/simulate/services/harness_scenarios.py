@@ -1102,24 +1102,45 @@ def _row_value(row: HostedHarnessScenario, orm_path: str) -> Any:
     return getattr(value, tail, None)
 
 
-def _filter_terms(params) -> Iterator[tuple[str, str, list[str], bool]]:
-    """The filter panel's query params as (field, ORM path, values, negated)."""
+_TEXT_MATCHES = {
+    "contains": ("icontains", False),
+    "not_contains": ("icontains", True),
+    "starts_with": ("istartswith", False),
+}
+
+
+def _filter_terms(params) -> Iterator[tuple[str, str, list[str], bool, str]]:
+    """Parse only catalogue fields and supported text predicates, never raw ORM paths."""
     for key in params.keys():
         negated = key.endswith("_not")
         field = key[:-4] if negated else key
+        field, separator, operator = field.partition("__")
+        lookup = "in"
+        if separator:
+            if (
+                _BY_VALUE.get(field, {}).get("type") != "string"
+                or operator not in _TEXT_MATCHES
+                or negated
+            ):
+                continue
+            lookup, negated = _TEXT_MATCHES[operator]
         if field not in _BY_VALUE:
             continue
         values = [one for one in params.getlist(key) if one not in (None, "")]
         if not values:
             continue
-        yield field, _orm_path(field), values, negated
+        yield field, _orm_path(field), values, negated, lookup
 
 
 def _filtered_rows(rows: ScenarioRows, params) -> ScenarioRows:
-    for field, path, values, negated in _filter_terms(params):
+    for field, path, values, negated, lookup in _filter_terms(params):
 
         def matches(
-            row: HostedHarnessScenario, path=path, field=field, values=values
+            row: HostedHarnessScenario,
+            path=path,
+            field=field,
+            values=values,
+            lookup=lookup,
         ) -> bool:
             if field == "actors":
                 ids = {str(one.get("id")) for one in row.actors or []}
@@ -1127,6 +1148,14 @@ def _filtered_rows(rows: ScenarioRows, params) -> ScenarioRows:
                     not ids if one == NO_CALL_ACTOR else one in ids for one in values
                 )
             held = _row_value(row, path)
+            if lookup == "icontains":
+                return isinstance(held, str) and any(
+                    one.lower() in held.lower() for one in values
+                )
+            if lookup == "istartswith":
+                return isinstance(held, str) and any(
+                    held.lower().startswith(one.lower()) for one in values
+                )
             if field in _LIST_FIELDS:
                 return isinstance(held, list) and any(one in held for one in values)
             return held in values
@@ -1139,7 +1168,7 @@ def apply_filters(queryset: QuerySet, params) -> QuerySet:
     """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix negates."""
     if isinstance(queryset, ScenarioRows):
         return _filtered_rows(queryset, params)
-    for field, path, values, negated in _filter_terms(params):
+    for field, path, values, negated, lookup in _filter_terms(params):
         if field == "actors":
             matches = Q()
             for value in values:
@@ -1148,16 +1177,12 @@ def apply_filters(queryset: QuerySet, params) -> QuerySet:
                 queryset.exclude(matches) if negated else queryset.filter(matches)
             )
             continue
-        lookup = (
-            f"{path}__contains"
-            if _BY_VALUE[field]["value"] in _LIST_FIELDS
-            else f"{path}__in"
-        )
+        if field in _LIST_FIELDS:
+            lookup = "contains"
         matches = Q()
         for value in values:
-            matches |= Q(
-                **{lookup: [value] if lookup.endswith("contains") else [value]}
-            )
+            operand = [value] if lookup in {"in", "contains"} else value
+            matches |= Q(**{f"{path}__{lookup}": operand})
         queryset = queryset.exclude(matches) if negated else queryset.filter(matches)
     return queryset
 
