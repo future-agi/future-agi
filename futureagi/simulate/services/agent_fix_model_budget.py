@@ -5,11 +5,21 @@ from decimal import Decimal
 from fractions import Fraction
 from math import ceil
 
-# Flat customer quote before markup, in USD per million tokens. These exceed
-# the engine catalog's standard text rates, but are NOT a provider price
-# guarantee: settlement must cap the customer's charge at the returned hold.
-_INPUT_RATE = 30
-_OUTPUT_RATE = 150
+# Standard input/output USD per million tokens from the gateway's bundled
+# internal/modeldb/litellm.json. The gateway snapshot is not in the Django image.
+# Keys use the engine's routed IDs (e.g. claude-opus-5.5 -> claude-opus-5-5).
+_ENGINE_RATES = {
+    "anthropic/claude-opus-5.5": (Fraction(4), Fraction(20)),
+    "anthropic/claude-sonnet-5.5": (Fraction(2), Fraction(10)),
+    "openai/gpt-6.1-sol": (Fraction(2), Fraction(10)),
+    "openai/gpt-6-luna": (Fraction("0.10"), Fraction("0.50")),
+    # No direct DeepSeek row. Use the highest standard rates for this model
+    # across catalog routes (inferenceapis/deepseek-v4.1-flash).
+    "deepseek/deepseek-v4.1-flash": (Fraction("0.40"), Fraction("1.60")),
+}
+# Preserve the previous conservative quote for operator-allowlisted custom IDs
+# without a known rate. The caller, not this pricing table, authorizes models.
+_UNLISTED_RATES = (Fraction(30), Fraction(150))
 _MAX_OUTPUT = 16384
 
 
@@ -81,7 +91,8 @@ def plan(request: dict, available: Decimal, markup: Decimal) -> tuple[dict, Deci
     messages = request.get("messages")
     if not isinstance(messages, list):
         raise _invalid("messages must be a list")
-    input_tokens = 32
+    text_bytes = 0
+    framing_tokens = 32
     for msg in messages:
         if not isinstance(msg, dict) or msg.keys() - {
             "role",
@@ -114,14 +125,15 @@ def plan(request: dict, available: Decimal, markup: Decimal) -> tuple[dict, Deci
                 raise _invalid("only text messages are priced")
         elif content is not None and not isinstance(content, str):
             raise _invalid("only text messages are priced")
+        framing_tokens += 32
         if isinstance(content, str) and msg.keys() == {"role", "content"}:
-            input_tokens += 32 + len(msg["role"]) + _text_bytes(content)
+            text_bytes += len(msg["role"]) + _text_bytes(content)
         else:
-            input_tokens += 32 + len(json.dumps(msg).encode())
+            text_bytes += _text_bytes(json.dumps(msg, ensure_ascii=False))
     bounded = dict(request)
     for key in ("tools", "tool_choice", "response_format", "stop"):
         if key in request:
-            input_tokens += len(json.dumps(request[key]).encode())
+            text_bytes += _text_bytes(json.dumps(request[key], ensure_ascii=False))
     for key, upper in (("temperature", 2), ("top_p", 1)):
         if key in request:
             value = request[key]
@@ -143,8 +155,23 @@ def plan(request: dict, available: Decimal, markup: Decimal) -> tuple[dict, Deci
     factor = _money(markup) / 100  # per-million USD -> ledger ticks
     if factor <= 0:
         raise ModelBudgetError("fix_model_pricing_invalid", "invalid markup", 503)
-    prompt = input_tokens * _INPUT_RATE * factor
-    per_token = _OUTPUT_RATE * factor
+    rates = _ENGINE_RATES.get(request["model"])
+    if rates is None:
+        input_rate, output_rate = _UNLISTED_RATES
+        input_tokens = framing_tokens + text_bytes
+    else:
+        input_rate, output_rate = rates
+        # Estimate coding transcripts at three UTF-8 bytes/token; keep a 25%
+        # margin for tokenization and price variation. This is a reservation,
+        # not an invoice: settlement still caps the receipt at the held amount.
+        input_tokens = framing_tokens + (text_bytes + 2) // 3
+        factor *= Fraction(5, 4)
+        if request["model"].startswith("openai/") and input_tokens > 272_000:
+            # Both configured OpenAI models have these long-context multipliers.
+            input_rate *= 2
+            output_rate *= Fraction(3, 2)
+    prompt = input_tokens * input_rate * factor
+    per_token = output_rate * factor
     output = min(limit, (room - prompt) // per_token)
     if output < 1:
         raise ModelBudgetError(

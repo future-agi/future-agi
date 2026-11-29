@@ -53,6 +53,28 @@ def test_local_function_schemas_and_structured_replies_remain_part_of_the_quote(
     assert hold > smaller_hold
 
 
+@pytest.mark.parametrize(
+    "model, maximum_hold",
+    [
+        ("anthropic/claude-opus-5.5", "1.60"),
+        ("anthropic/claude-sonnet-5.5", "0.80"),
+        ("openai/gpt-6.1-sol", "0.80"),
+        ("openai/gpt-6-luna", "0.04"),
+    ],
+)
+def test_default_budget_funds_requested_reply_on_coding_transcript(model, maximum_hold):
+    request = {
+        "model": model,
+        "messages": [
+            {"role": "tool", "tool_call_id": "read", "content": "line = 1\n" * 66_666}
+        ],
+        "max_tokens": 16_384,
+    }
+    bounded, hold = plan(request, Decimal("15"), Decimal("1"))
+    assert bounded == request
+    assert 0 < hold <= Decimal(maximum_hold)
+
+
 def test_fractional_room_rounds_down_and_hold_rounds_up():
     request = {"model": "engine", "messages": []}
     # One output token costs .00111 including framing; two would cost .00126.
