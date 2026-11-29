@@ -823,7 +823,9 @@ AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 # a "rabbitmq" host that no longer ships; a legacy Celery worker needs
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
-CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+CELERY_RESULT_BACKEND = "tfc.result_backend:BatchedDatabaseBackend"
+# Keep the task below the Redis transport's one-hour visibility window.
+CELERY_TASK_ANNOTATIONS = {"celery.backend_cleanup": {"time_limit": 900}}
 # While results expire, beat schedules a daily celery.backend_cleanup task that
 # only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
 # and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
