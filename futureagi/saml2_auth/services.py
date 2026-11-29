@@ -243,6 +243,9 @@ def _metadata_entity_id(idp: SAMLMetadataModel) -> str | None:
         raise SamlDenied("idp_unavailable") from None
 
 
+ADMIN_LOGIN_PURPOSE = "django-admin"
+
+
 def validate_next_path(value: str | None) -> str:
     """Accept only a bounded, same-origin relative post-login path."""
 
@@ -299,7 +302,12 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
 
 
 def admit_attempt(
-    *, user: User, idp: SAMLMetadataModel, binder: str, next_path: str
+    *,
+    user: User,
+    idp: SAMLMetadataModel,
+    binder: str,
+    next_path: str,
+    admin: bool = False,
 ) -> Any:
     """TX-I: bound, per-user admission for a new login attempt."""
 
@@ -336,7 +344,7 @@ def admit_attempt(
             organization_id=idp.organization_id,
             user_hint=user,
             binder_hash=hashlib.sha256(binder.encode()).hexdigest(),
-            next_path=validate_next_path(next_path),
+            next_path=ADMIN_LOGIN_PURPOSE if admin else validate_next_path(next_path),
             expires_at=now + timedelta(seconds=settings.SAML_ATTEMPT_TTL_SECONDS),
         )
 
@@ -461,8 +469,8 @@ def record_failure(attempt_id: Any, reason: str) -> None:
 
 def issue_token(
     *, attempt_id: Any, user: User, not_on_or_after: datetime | None
-) -> str:
-    """TX-B: revalidate the login's live tenancy state and mint one credential."""
+) -> str | None:
+    """TX-B: revalidate the login and mint a product credential only for product SSO."""
 
     from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
 
@@ -485,13 +493,22 @@ def issue_token(
             or idp.security_generation != attempt.idp_generation
         ):
             raise SamlDenied("idp_changed")
+        admin = attempt.next_path == ADMIN_LOGIN_PURPOSE
+        if admin:
+            from saml2_auth.admin_login import admin_idp_matches
+
+            if not admin_idp_matches(idp) or not_on_or_after is None:
+                raise SamlDenied("idp_unavailable")
+            if attempt.user_hint_id != user.pk:
+                raise SamlDenied("identity_missing")
         _tx_b_barrier("after_idp")
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id FROM accounts_user WHERE id = %s AND is_active FOR SHARE",
+                "SELECT is_staff FROM accounts_user WHERE id = %s AND is_active FOR SHARE",
                 [str(user.id)],
             )
-            if cursor.fetchone() is None:
+            active_user = cursor.fetchone()
+            if active_user is None or (admin and not active_user[0]):
                 raise SamlDenied("user_inactive")
         _tx_b_barrier("after_user")
         with connection.cursor() as cursor:
@@ -514,6 +531,12 @@ def issue_token(
             not_on_or_after is not None and not_on_or_after <= now
         ):
             raise SamlDenied("attempt_unavailable")
+        SamlLoginAttempt.objects.filter(id=attempt.id).update(
+            state=SamlLoginAttempt.State.CONSUMED,
+            finished_at=now,
+        )
+        if admin:
+            return None
         token = AuthToken.objects.create(
             user=user,
             auth_type=AuthTokenType.ACCESS.value,
@@ -523,10 +546,6 @@ def issue_token(
             scoped_organization_id=attempt.organization_id,
             origin_idp=idp,
             origin_idp_generation=idp.security_generation,
-        )
-        SamlLoginAttempt.objects.filter(id=attempt.id).update(
-            state=SamlLoginAttempt.State.CONSUMED,
-            finished_at=now,
         )
     return generate_encrypted_message({"user_id": str(user.id), "id": str(token.id)})
 

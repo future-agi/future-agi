@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block content %}
+<h1>Verify your second factor</h1>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+<form method="post" id="admin-factor-form">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  {% if totp %}
+    <p>Enter the code from your authenticator app to continue to the admin.</p>
+    <label for="code">Verification code</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+    <button type="submit">Verify code</button>
+  {% endif %}
+  {% if passkey %}
+    <button type="button" id="admin-passkey">Verify with a passkey</button>
+    <p id="admin-passkey-error" class="errornote" role="alert" hidden></p>
+  {% endif %}
+</form>
+{% if passkey %}<script src="{% static 'accounts/admin-passkey.js' %}" defer></script>{% endif %}
+{% endblock %}

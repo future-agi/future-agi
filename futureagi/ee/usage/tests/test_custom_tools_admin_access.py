@@ -8,11 +8,14 @@ exercises only this repo's views and templates.
 import re
 import uuid
 
+import pyotp
 import pytest
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import Client, RequestFactory
+from django.urls import reverse
 
 from accounts.models.user import User
+from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from ee.usage.admin import (
     _custom_tools_read_only,
     custom_pricing_view,
@@ -158,7 +161,12 @@ class TestAdminIndexShowsCustomTools:
     def _index(self, user):
         client = Client()
         client.force_login(user)
-        return client.get("/admin/").content.decode()
+        _, _, secret = create_totp_device(user)
+        code = pyotp.TOTP(secret).now()
+        assert confirm_totp_device(user, code)
+        verified = client.post(reverse("admin-verify-second-factor"), {"code": code})
+        assert verified.status_code == 302
+        return client.get(reverse("admin:index")).content.decode()
 
     def test_staff_sees_read_only_section(self, staff):
         html = self._index(staff)

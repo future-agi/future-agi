@@ -18,7 +18,6 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from accounts.models.user import User
 from accounts.models.webauthn_credential import WebAuthnCredential
 
 logger = structlog.get_logger(__name__)
@@ -111,7 +110,7 @@ def verify_registration(user, credential_response, expected_challenge, name=""):
     return credential
 
 
-def get_authentication_options(user=None):
+def get_authentication_options(user=None, *, store_challenge=True):
     """Generate WebAuthn authentication options.
     If user provided: include their credential IDs as allowCredentials.
     If None (passwordless): empty allowCredentials for discoverable credentials.
@@ -136,29 +135,28 @@ def get_authentication_options(user=None):
         user_verification=UserVerificationRequirement.PREFERRED,
     )
 
-    # Store challenge in Redis
-    import uuid
-
-    session_id = str(uuid.uuid4())
-    challenge_data = {
-        "challenge": bytes_to_base64url(options.challenge),
-        "user_id": str(user.id) if user else None,
-    }
-    cache.set(
-        f"webauthn_auth_challenge:{session_id}",
-        json.dumps(challenge_data),
-        timeout=WEBAUTHN_CHALLENGE_TTL,
-    )
-
     options_json = json.loads(options_to_json(options))
-    # Include session_id in the response so client can pass it back
-    # Include session_id so the client can pass it back during verification
-    options_json["session_id"] = session_id
+    if store_challenge:
+        import uuid
+
+        session_id = str(uuid.uuid4())
+        challenge_data = {
+            "challenge": bytes_to_base64url(options.challenge),
+            "user_id": str(user.id) if user else None,
+        }
+        cache.set(
+            f"webauthn_auth_challenge:{session_id}",
+            json.dumps(challenge_data),
+            timeout=WEBAUTHN_CHALLENGE_TTL,
+        )
+        options_json["session_id"] = session_id
 
     return options_json, options.challenge
 
 
-def verify_authentication(credential_response, expected_challenge, user=None):
+def verify_authentication(
+    credential_response, expected_challenge, user=None, *, expected_origin=None
+):
     """Verify the WebAuthn authentication response.
     Returns: (user, credential)
     """
@@ -174,7 +172,7 @@ def verify_authentication(credential_response, expected_challenge, user=None):
         credential=credential_response,
         expected_challenge=expected_challenge,
         expected_rp_id=_get_rp_id(),
-        expected_origin=_get_origin(),
+        expected_origin=expected_origin or _get_origin(),
         credential_public_key=base64url_to_bytes(credential.public_key),
         credential_current_sign_count=credential.sign_count,
     )

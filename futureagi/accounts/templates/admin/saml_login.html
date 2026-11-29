@@ -1,0 +1,11 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Sign in to Django admin with SSO</h1>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <label for="email">Work email</label>
+  <input id="email" name="email" type="email" autocomplete="username" maxlength="254" required>
+  <button type="submit">Continue with SSO</button>
+</form>
+{% endblock %}

@@ -316,6 +316,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "accounts.middleware.admin_second_factor.AdminSecondFactorMiddleware",
     "tfc.telemetry.middleware.OTelContextMiddleware",  # OpenTelemetry context enrichment (after auth)
     "tfc.logging.middleware.CallbackRequestMiddleware",  # Request-event formatting for OAuth callbacks.
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -1833,6 +1834,29 @@ GRPC_FRAMEWORK = {
         ("grpc.max_send_message_length", 100 * 1024 * 1024),  # 100MB
     ],
 }
+
+
+# Django admin authentication
+def _env_bool(name: str, default: bool) -> bool:
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+DJANGO_ADMIN_REQUIRE_2FA = _env_bool("DJANGO_ADMIN_REQUIRE_2FA", True)
+DJANGO_ADMIN_WEBAUTHN_ORIGIN = os.getenv("DJANGO_ADMIN_WEBAUTHN_ORIGIN", "").strip()
+DJANGO_ADMIN_SAML_IDP = os.getenv("DJANGO_ADMIN_SAML_IDP", "").strip()
+DJANGO_ADMIN_SAML_METADATA_SHA256 = (
+    os.getenv("DJANGO_ADMIN_SAML_METADATA_SHA256", "").strip().lower()
+)
 
 # WebAuthn / Passkeys
 WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID", "localhost")
