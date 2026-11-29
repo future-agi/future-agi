@@ -666,6 +666,36 @@ class TestSDKTokenEndpointCodeReplay:
         assert response.json()["error"] == "invalid_client_metadata"
         assert response.json()["error_description"]
 
+    async def test_trailing_slash_registration_redirects_then_returns_oauth_error(
+        self, monkeypatch
+    ):
+        # tfc.asgi.http_router forwards /register/ to this app unchanged. The
+        # router answers with a 307 before any route runs, so the client sees
+        # the redirect first and the OAuth error after following it.
+        import httpx
+
+        transport = httpx.ASGITransport(app=self._app(monkeypatch))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            redirect = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+            )
+            followed = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+                follow_redirects=True,
+            )
+
+        assert redirect.status_code == 307
+        assert redirect.headers["location"].endswith("/register")
+        assert [r.status_code for r in followed.history] == [307]
+        assert followed.status_code == 400, followed.text
+        assert followed.json()["error"] == "invalid_client_metadata"
+
     def _token_form(self, client, code_value):
         return {
             "grant_type": "authorization_code",
