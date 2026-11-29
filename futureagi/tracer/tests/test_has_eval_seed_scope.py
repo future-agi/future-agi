@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.v2.query_builders.observe_usage import (
     ObserveTraceListQueryBuilderV2,
@@ -26,7 +27,6 @@ from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.tests._ch_seed import (
     _ensure_ch_eval_logger_table,
     _get_ch_client,
@@ -168,9 +168,7 @@ def test_has_eval_seed_walk_opens_at_one_day_and_widens_to_the_window() -> None:
         SHAPE_END - timedelta(hours=6),
         SHAPE_END,
     )
-    assert short_builder.recommended_filter_initial_slice_width() == timedelta(
-        hours=6
-    )
+    assert short_builder.recommended_filter_initial_slice_width() == timedelta(hours=6)
 
 
 def test_has_annotation_seed_is_not_time_scoped() -> None:
@@ -191,8 +189,6 @@ def test_has_annotation_seed_is_not_time_scoped() -> None:
     assert builder.recommended_filter_initial_slice_width() == timedelta(days=30)
     assert "has_eval_root_start_us" not in seed_sql
     assert not any(key.startswith("has_eval_root") for key in seed_params)
-
-
 
 
 def _insert(client, table: str, rows: list[dict[str, Any]]) -> None:
@@ -220,9 +216,7 @@ def _span(name, trace_id, span_id, parent, project_id, org_id, started):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
-)
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
 def test_has_eval_trace_list_is_project_and_time_scoped_on_clickhouse(
     ch_seed, settings, eval_table
 ) -> None:

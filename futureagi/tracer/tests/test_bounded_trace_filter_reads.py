@@ -1293,9 +1293,9 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
         "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
         "AND sp.start_time < fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s)"
     ) in seed_sql
-    assert seed_params["has_eval_root_start_us_2"] == seed_params[
-        "filter_slice_start_us"
-    ]
+    assert (
+        seed_params["has_eval_root_start_us_2"] == seed_params["filter_slice_start_us"]
+    )
     assert seed_params["has_eval_root_end_us_3"] == seed_params["filter_slice_end_us"]
     assert "candidate_trace_ids" not in seed_sql
     assert "ORDER BY start_time DESC, trace_id DESC" in seed_sql
