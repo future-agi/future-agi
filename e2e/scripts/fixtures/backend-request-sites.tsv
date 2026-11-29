@@ -12,6 +12,7 @@ flows/auth/email-unsubscribe-guards.spec.ts	send request.post valid	2	reviewed f
 flows/auth/first-run-existing-account.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/google-signin.spec.ts	factory context=browser	1	browser; not an API context
 flows/auth/google-signin.spec.ts	factory req=pwRequest	1	ApiClient
+flows/auth/invitation-set-password.spec.ts	binding page,request	1	backendRequestContext
 flows/auth/login.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/logout-clears-previous-account.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/saml-tenant-isolation.spec.ts	binding browser,request	1	backendRequestContext
