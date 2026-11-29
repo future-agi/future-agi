@@ -74,6 +74,7 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
@@ -128,8 +129,12 @@ class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
 account_activation_token = AccountActivationTokenGenerator()
 
 
-def verify_recaptcha(token):
-    """Verify the reCAPTCHA token with Google.
+def verify_recaptcha(token, action=None):
+    """Verify the reCAPTCHA (v3) token with Google.
+
+    A token passes only if Google says it is valid, its score is at least
+    RECAPTCHA_MIN_SCORE, it was issued for ``action`` (when given) and, when
+    RECAPTCHA_HOSTNAMES is set, for one of those hostnames.
 
     Disabled (the self-hosted default unless RECAPTCHA_SECRET_KEY is set) it
     passes without a network call. Enabled without a secret it fails closed:
@@ -165,7 +170,28 @@ def verify_recaptcha(token):
 
     logger.info("recaptcha result", result=result)
 
-    return result.get("success", False)
+    if not result.get("success", False):
+        return False
+    if action and result.get("action") != action:
+        logger.warning(
+            "recaptcha_rejected",
+            reason="action",
+            expected=action,
+            actual=result.get("action"),
+        )
+        return False
+    score = result.get("score")
+    minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if not isinstance(score, int | float) or score < minimum:
+        logger.warning("recaptcha_rejected", reason="score", score=score)
+        return False
+    hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
+    if hostnames and str(result.get("hostname") or "").lower() not in hostnames:
+        logger.warning(
+            "recaptcha_rejected", reason="hostname", hostname=result.get("hostname")
+        )
+        return False
+    return True
 
 
 def _login_payload(user):
@@ -227,8 +253,12 @@ def user_signup(request):
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=request.META.get(
-                    "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
+                ip=(
+                    get_client_ip(request)[0]
+                    if trusted_proxies_configured()
+                    else request.META.get(
+                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
+                    )
                 ),
                 email=email,
                 old_email=bool(request.data.get("old_email")),
@@ -241,7 +271,7 @@ def user_signup(request):
                 "recaptcha verification skipped",
                 reason="local environment" if is_local else "oss deployment",
             )
-        elif not verify_recaptcha(recaptcha_token):
+        elif not verify_recaptcha(recaptcha_token, action="signup"):
             logger.error("recaptcha verification failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
@@ -369,11 +399,14 @@ def activate_account(request, uidb64, token):
     # Rate-limit by IP: 10 requests per minute. Skipped in OSS mode where all
     # traffic shares a single IP (localhost / Docker gateway).
     if not is_oss():
-        ip = request.META.get(
-            "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
-        )
-        if ip:
-            ip = ip.split(",")[0].strip()
+        if trusted_proxies_configured():
+            ip = get_client_ip(request)[0]
+        else:
+            ip = request.META.get(
+                "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
+            )
+            if ip:
+                ip = ip.split(",")[0].strip()
         rate_key = f"activate_account_rate:{ip}"
         attempts = cache.get(rate_key, 0)
         if attempts >= 10:
