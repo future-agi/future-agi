@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -159,6 +159,22 @@ describe("Run from code", () => {
     expect(
       within(panel).getByRole("link", { name: "Settings → MCP Server" }),
     ).toHaveAttribute("href", paths.dashboard.settings.mcpServer);
+  });
+
+  it("reopens on the Python tab after it was closed on another", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: "Node" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Run from code" }),
+      ).toBeNull(),
+    );
+    const again = (await openPanel()).panel;
+    expect(
+      within(again).getByRole("button", { name: "Python" }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("leaves Epochs out where they are not allowed", async () => {

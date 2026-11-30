@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
@@ -115,10 +115,12 @@ export default function RunFromCodeDrawer({
   const { allowed: epochs } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const tabs = visibleTabs(epochs);
   const [tab, setTab] = useState<RunFromCodeTabId>("python");
-  // Back on the first tab each time it opens, and off a tab that went away.
-  useEffect(() => {
-    if (open) setTab("python");
-  }, [open]);
+  // Reset on close, so it reopens on the first tab without showing the last
+  // one first; a tab that went away falls back to the first.
+  const close = () => {
+    setTab("python");
+    onClose();
+  };
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   const input: RunFromCodeInput = {
     envId: env.id,
@@ -165,7 +167,7 @@ export default function RunFromCodeDrawer({
     );
 
   return (
-    <SideDrawer open={open} onClose={onClose} width={640}>
+    <SideDrawer open={open} onClose={close} width={640}>
       <Stack
         role="dialog"
         aria-label={COPY.title}
