@@ -365,6 +365,7 @@ type Output = { place: string; kind: Kind; value: unknown };
 
 const outputsFor = (
   input: string,
+  index: number,
   random: () => number,
 ): { outputs: Output[]; sent: unknown[] } => {
   const outputs: Output[] = [];
@@ -495,6 +496,14 @@ const outputsFor = (
           },
           timestamp: 4,
         },
+        {
+          type: 5,
+          data: {
+            tag: "$recording_started",
+            payload: { reason: "url_trigger_matched", matchedUrl: input },
+          },
+          timestamp: 5,
+        },
       ],
     },
   });
@@ -502,7 +511,11 @@ const outputsFor = (
   const records = (replay?.properties.$snapshot_data ?? []) as {
     data: {
       href?: unknown;
-      payload?: { href?: unknown; requests?: { name: unknown }[] };
+      payload?: {
+        href?: unknown;
+        matchedUrl?: unknown;
+        requests?: { name: unknown }[];
+      };
     };
   }[];
   outputs.push({
@@ -525,6 +538,64 @@ const outputsFor = (
       place: `replay navigation name ${i}`,
       kind: "page",
       value: name,
+    });
+  });
+  outputs.push({
+    place: "replay $recording_started matchedUrl",
+    kind: "page",
+    value: records[4]?.data.payload?.matchedUrl,
+  });
+
+  // Stack frames in an inline script name this document, with whatever query
+  // and fragment it has. The query and fragment are taken from the index and
+  // the input, so the generator's sequence is the same as without them.
+  const m = MARKER(index);
+  const documentAddress = `${window.location.origin}${window.location.pathname}`;
+  const queries = QUERIES(m);
+  const fragments = FRAGMENTS(m);
+  const frameAddresses = [
+    `${documentAddress}${queries[index % queries.length]}${fragments[index % fragments.length]}`,
+    `${documentAddress}?${input}`,
+    `${documentAddress}#${input}`,
+  ];
+  const exception = projectEventPageAddresses({
+    uuid: "synthetic-uuid",
+    event: "$exception",
+    properties: {
+      $exception_list: [
+        {
+          type: "Error",
+          value: "synthetic",
+          stacktrace: {
+            type: "raw",
+            frames: frameAddresses.map((address) => ({
+              platform: "web:javascript",
+              filename: address,
+              abs_path: address,
+              function: "?",
+              in_app: true,
+              lineno: 1,
+              colno: 1,
+            })),
+          },
+        },
+      ],
+    },
+  });
+  sent.push(exception);
+  const [projectedException] = (exception?.properties.$exception_list ??
+    []) as { stacktrace?: { frames?: Properties[] } }[];
+  frameAddresses.forEach((_, i) => {
+    const projectedFrame = projectedException?.stacktrace?.frames?.[i];
+    outputs.push({
+      place: `exception frame ${i} filename`,
+      kind: "page",
+      value: projectedFrame?.filename,
+    });
+    outputs.push({
+      place: `exception frame ${i} abs_path`,
+      kind: "page",
+      value: projectedFrame?.abs_path,
     });
   });
 
@@ -571,7 +642,7 @@ describe("PostHog address projection, generated inputs", () => {
     for (let index = 0; index < COUNT; index += 1) {
       const input = generate(random, index);
       const marker = MARKER(index);
-      const { outputs, sent } = outputsFor(input, random);
+      const { outputs, sent } = outputsFor(input, index, random);
       for (const { place, kind, value } of outputs) {
         checked += 1;
         if (!allowed(kind, input, value)) {
