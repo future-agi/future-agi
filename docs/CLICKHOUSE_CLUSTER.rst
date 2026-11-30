@@ -109,18 +109,22 @@ Required before production sign-off (not implied by Helm rendering):
 Durability and availability
 ---------------------------
 
-``insertQuorum: 2`` is the reference durability policy. A successful synchronous
-write to a shard has two acknowledged replicas. With two replicas, losing one
-preserves already acknowledged rows and permits reads, **but strict-quorum
-writes fail**. Two copies plus a surviving write quorum after a replica loss
-requires at least three replicas with quorum two. There is no setting that gives
-a two-replica shard both these guarantees during a partition.
+The opt-in bundled cluster has three shards, each with two replicas. Its
+foreground ClickHouse insert waits for **one copy per affected shard**
+(``insertQuorum: 1``). If one replica stops, its peer can continue to accept
+writes while Keeper has a majority. If the only replica holding a new write
+fails before it replicates, **an acknowledged row can be lost**. An OTLP success
+response acknowledges the collector's acceptance of telemetry, not a ClickHouse
+commit or a replica count. The default single-node install does not use these
+cluster settings.
 
-``insertQuorum: 1`` is an explicit availability tradeoff: a surviving replica
-can accept writes, but an acknowledged write can be lost if its only durable
-copy fails before replication. The acceptance fixture exercises this weaker mode
-separately and never labels it zero-data-loss. Keeper majority is also required;
-three Keeper voters tolerate one voter loss, not two. Replication is not backup.
+Set ``clickhouse.cluster.insertQuorum: 2`` to require two acknowledged copies.
+With two replicas, the affected shard then refuses writes while either replica
+is unavailable. To keep that guarantee and still write through one replica loss,
+provision at least three replicas per shard with quorum two. Higher-replica
+bundled profiles and external clusters still default to two when unspecified;
+configure the same quorum on all external server profiles and clients.
+Three Keeper voters tolerate one voter loss, not two. Replication is not backup.
 
 Foreground Distributed forwarding avoids acknowledging a file in the initiator's
 background distribution queue as if it were replicated data. It does not make a
@@ -163,7 +167,7 @@ The profile therefore sets, and the preflight requires:
   silently serving older rows (ClickHouse's default is to fall back).
 * ``select_sequential_consistency = 0``, explicitly. ClickHouse honours it only
   with ``insert_quorum_parallel=0``, which rejects concurrent quorum INSERTs
-  into a table; that would serialise ingestion. With quorum == replicas (the
+  into a table; that would serialise ingestion. With quorum == replicas (a
   2/2 reference) an acknowledged write is already on every replica, so it is
   not needed; with quorum < replicas the delay ceiling is the bound.
 
@@ -204,6 +208,15 @@ primary key. Do not change a key or the
 shard count in place. A schema name ending in ``_local`` is an administrative
 surface, not an app/query-workbench dataset.
 
+Metrics and trajectory rollout flags remain independent of schema provisioning.
+The sharded planner preserves packaged tables and can copy their project history;
+schema presence does not qualify their writers, retention, or erasure. Leave
+``METRICS_ENABLED=0`` on this topology until Metrics maintenance has a reviewed
+sharded implementation: a single-node ``ALTER ... DELETE`` or ``OPTIMIZE`` cannot
+run against a Distributed alias. Do not enable direct-local source-intent delivery
+for a Distributed store. Keep trajectory pointer writes disabled until item-first
+delivery and readback have been qualified on the intended topology.
+
 Install and external cluster contract
 -------------------------------------
 
@@ -230,7 +243,8 @@ macro, a unique replica macro within its shard, access to Keeper, and a ``tiered
 storage policy. Replicated paths contain installation prefix/database/shard/table.
 The schema receipt table deliberately uses one global replication group with
 ``{shard}-{replica}`` identities, so another shard cannot miss migration history.
-Configure the following profile on all application and remote-cluster users::
+For the external example (quorum two), configure the following profile on all
+application and remote-cluster users::
 
   async_insert = 0
   distributed_foreground_insert = 1
@@ -319,6 +333,13 @@ least-privilege app roles and certificate/credential rotation are operator gates
 Operating a sharded cluster
 ---------------------------
 
+Discovery, schema plan output, health and migration planning/reconciliation are
+read-only commands. Use exact option names. Schema ``--apply`` and migration
+``--backfill`` require the existing authorized operator process; read-only flags
+cannot be mixed with write modes. Set ``LOG_STREAM=stderr`` when redirecting
+JSON or SQL output. If health cannot read the initiator inventory, the other
+checks are marked ``not_checked``, not healthy.
+
 ``python manage.py ch25_cluster_health`` is the runtime check. Run it from any
 backend pod of the release (it uses the process's own ClickHouse settings and
 ``CH_CLUSTER_*`` topology) on a schedule and before and after every
@@ -355,7 +376,8 @@ starting points, not tuned SLOs; override them with ``--threshold NAME=VALUE``.
   A slot did not answer. Reads keep working from the other replica of that
   shard; with 2 replicas and ``insertQuorum: 2`` strict writes to that shard
   fail until it returns (see "Durability and availability"). Restore the
-  node; switching to quorum 1 is an explicit single-copy risk decision.
+  node. The bundled default (quorum 1) continues writing on the surviving
+  replica without a two-copy guarantee.
 ``version_skew`` / ``timezone_skew`` (critical)
   Nodes report different ``version()`` / ``serverTimezone()``. Finish the
   one-replica-at-a-time upgrade; give every node the same server timezone.
@@ -519,14 +541,20 @@ Migration, backfill, cutover and rollback
    recreate the table. Ordinary CREATE VIEW is made retryable with IF NOT EXISTS;
    CREATE OR REPLACE VIEW retains replacement semantics and is applied ON CLUSTER
    after column additions, refreshing SELECT-star projections over logical tables.
-   A repair is a new numbered receipt, never a rewrite of prior receipts.
+   A repair is a new numbered receipt, never a rewrite of prior receipts. The two 028 files have distinct
+   full-filename identities. The metadata repair replaces only its three dictionaries
+   on every node; their source still uses the node-local named collection.
    MODIFY/DROP/mutations and replacement of storage tables/MVs are refused.
 3. Pause all canonical writers (collectors, workers, maintenance/backfills,
    metadata and eval writes), drain acknowledged work and record the cutover
    watermark. This release provides a bounded downtime migration, not an online
    CDC migration between ClickHouse clusters. The PostgreSQL outbox remains
    captured while its drain is paused; never discard its pending rows.
-4. Copy with ``ch25_cluster_migrate`` (see "Migration tooling"), run from the
+4. The source and target must agree on insertable column names, types and order.
+   If a source lacks later columns (for example, the trajectory pointers added
+   by 040), stop and qualify the version alignment on a restored copy first.
+   The copier does not fill, discard or reinterpret historical columns.
+   Copy with ``ch25_cluster_migrate`` (see "Migration tooling"), run from the
    new release (its own ClickHouse settings are the target). It copies the
    latest dimension/remap/trace records first, preserving IDs, versions,
    timestamps and tombstones, and warms the target dictionaries before spans.
@@ -534,7 +562,9 @@ Migration, backfill, cutover and rollback
    their local MVs populate rollups. Do **not** also copy the same rollups.
    For direct aggregate-state migration instead, use a separately reviewed plan
    with no overlapping MV population; never backfill once per replica.
-5. Backfill in fixed, ordered project/time chunks. Select explicit non-materialized
+5. When using ``--since`` and ``--until``, the normalized UTC lower bound must
+   be strictly earlier than the upper bound (exclusive) at whole-second precision.
+   Backfill in fixed, ordered project/time chunks. Select explicit non-materialized
    column names from ``system.columns``; do not assume historical column order.
    Stream bounded blocks and preserve the source values of DEFAULT columns.
    Record source count, identity/version checksum, destination checksum and a
@@ -695,11 +725,9 @@ Static/contract tests from the repository root::
 
 ``hack/test_cluster.py`` also compares every single-node rendering
 (``examples/bundled.yaml``, ``examples/external.yaml``) with the chart at the
-merge-base with dev (``hack/single-node-baseline.json``): the only differences
-allowed are the listed env additions ``CH_CLUSTER_ENABLED``, ``CH_CLUSTER_NAME``,
-``CH_CLUSTER_KEEPER_PREFIX``, ``CH_CLUSTER_SHARDS``, ``CH_CLUSTER_REPLICAS``,
-``CH_CLUSTER_INSERT_QUORUM`` (backend pods) and ``FI_CH_DISTRIBUTED``,
-``FI_CH_INSERT_QUORUM`` (collector). Regenerate the digests only against a
+pinned development baseline (``hack/single-node-baseline.json``). Cluster-only
+environment variables are absent; the comparison excludes only the randomized
+values of generated Secrets, not their key names or any pod settings. Regenerate the digests only against a
 new merge-base: ``python deploy/helm/futureagi/hack/test_cluster.py
 --write-single-node-baseline <sha>``. Keeper readiness and startup use kubelet
 TCP probes, which need no binary inside the image.
@@ -727,8 +755,9 @@ argument. Version-only curated users/sessions are covered for replacement, not
 logical soft-delete filtering. It also checks a scan of the raw Keeper
 DDL-queue entries for the server password (dictionaries must name the
 collection, logins must use the salted digest), the replica-loss policy and,
-after the stopped replica returns, convergence of the quorum=1 row and rollup
-states with its peer. It also runs the ``ch25_cluster_health`` library three
+after the stopped replica returns, convergence of both one-copy writes and rollup states with its peer. The
+bundled-default probe sends from another shard with no quorum override and
+checks the new row on the only available physical replica before restart. It also runs the ``ch25_cluster_health`` library three
 times: healthy on the fresh cluster, the stopped replica reported within 60 s
 (``node_unreachable`` and ``replica_inactive``) and healthy again after the
 replica returns; the hosted runner's own ``disk_free`` warning is recorded,
@@ -764,8 +793,8 @@ executed connection proof. The runner then runs actual Django migrations,
 replays the native bootstrap, creates every inspected CDC mirror/dependent view,
 and proves captured insert/update/delete through the real outbox installer/drain.
 It then applies a later additive table/MV/column migration without replacing the
-baseline and checks global rollups plus strict and explicitly weaker failure
-policies. An evidence JSON gate refuses absent/skipped proofs. Only this job's
+baseline and checks global rollups, foreground writes on the bundled default
+during a replica outage, explicit one-copy writes and strict-quorum refusal. An evidence JSON gate refuses absent/skipped proofs. Only this job's
 uniquely named project is removed; sanitized logs/evidence are uploaded for seven
 days, never the generated password/config files. No GKE/EKS resources are created.
 

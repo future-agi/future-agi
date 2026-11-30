@@ -139,12 +139,6 @@ is only port-forwarded). */ -}}
       "CH_DATABASE" $v.clickhouse.database
       "CH25_DATABASE" $v.clickhouse.database
       "CH_USE_REPLICATED_ENGINES" "false"
-      "CH_CLUSTER_ENABLED" (toString $v.clickhouse.cluster.enabled)
-      "CH_CLUSTER_NAME" $v.clickhouse.cluster.name
-      "CH_CLUSTER_KEEPER_PREFIX" $v.clickhouse.cluster.keeperPathPrefix
-      "CH_CLUSTER_SHARDS" (toString $v.clickhouse.cluster.shards)
-      "CH_CLUSTER_REPLICAS" (toString $v.clickhouse.cluster.replicas)
-      "CH_CLUSTER_INSERT_QUORUM" (toString $v.clickhouse.cluster.insertQuorum)
       "CH25_DROP_LEGACY_CDC_CHAIN" "true"
       "CH25_EVAL_LOGGER_TABLE" "tracer_eval_logger"
       "CH25_QUERY_TYPES_V2_ONLY" "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,eval_metrics,filter_builder,trace_detail,annotation_labels"
@@ -195,8 +189,15 @@ a public URL, and every origin while it is only port-forwarded. */ -}}
 {{- end -}}
 {{- if and $cors (ne $cors "*") }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
 {{- if $csrf }}{{ $_ := set $plain "EXTRA_CSRF_ORIGINS" (join "," $csrf) }}{{ end -}}
-{{- /* Read-staleness ceiling, cluster mode only: the single-node env is unchanged. */ -}}
-{{- if $v.clickhouse.cluster.enabled }}{{ $_ := set $plain "CH_CLUSTER_MAX_REPLICA_DELAY_S" (toString (int $v.clickhouse.cluster.maxReplicaDelaySeconds)) }}{{ end -}}
+{{- if $v.clickhouse.cluster.enabled -}}
+{{- $_ := set $plain "CH_CLUSTER_ENABLED" "true" -}}
+{{- $_ := set $plain "CH_CLUSTER_NAME" $v.clickhouse.cluster.name -}}
+{{- $_ := set $plain "CH_CLUSTER_KEEPER_PREFIX" $v.clickhouse.cluster.keeperPathPrefix -}}
+{{- $_ := set $plain "CH_CLUSTER_SHARDS" (toString $v.clickhouse.cluster.shards) -}}
+{{- $_ := set $plain "CH_CLUSTER_REPLICAS" (toString $v.clickhouse.cluster.replicas) -}}
+{{- $_ := set $plain "CH_CLUSTER_INSERT_QUORUM" (include "futureagi.clickhouse.insertQuorum" $root) -}}
+{{- $_ := set $plain "CH_CLUSTER_MAX_REPLICA_DELAY_S" (toString (int $v.clickhouse.cluster.maxReplicaDelaySeconds)) -}}
+{{- end -}}
 {{- with $v.urls.gateway }}{{ $_ := set $plain "AGENTCC_GATEWAY_PUBLIC_URL" . }}{{ end -}}
 {{- /* Django's pooled connection (PGBOUNCER_*) and read replica. PG_HOST stays
 the direct server: the outbox CDC's advisory lock needs a session. */ -}}
@@ -329,8 +330,6 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- $plain := dict
       "FI_CH_URL" (printf "http://%s:%s" (include "futureagi.clickhouse.host" $root) (include "futureagi.clickhouse.httpPort" $root))
       "FI_CH_DATABASE" $v.clickhouse.database
-      "FI_CH_DISTRIBUTED" (toString $v.clickhouse.cluster.enabled)
-      "FI_CH_INSERT_QUORUM" (ternary (toString $v.clickhouse.cluster.insertQuorum) "0" $v.clickhouse.cluster.enabled)
       "FI_CH_USERNAME" $v.clickhouse.user
       "FI_PG_WRITE_HOST" $pgHost
       "FI_PG_WRITE_PORT" $pgPort
@@ -351,6 +350,10 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
       "FI_OBSERVED_CATALOG_MAX_SPOOL_BYTES" "268435456"
       "GOMEMLIMIT" $v.fiCollector.goMemLimit
 -}}
+{{- if $v.clickhouse.cluster.enabled -}}
+{{- $_ := set $plain "FI_CH_DISTRIBUTED" "true" -}}
+{{- $_ := set $plain "FI_CH_INSERT_QUORUM" (include "futureagi.clickhouse.insertQuorum" $root) -}}
+{{- end -}}
 {{- /* Ingest limits: unset (0) leaves the collector's own defaults. */ -}}
 {{- range $key, $name := dict "ingestBudgetMiB" "FI_INGEST_BUDGET_MIB" "maxBodyMiB" "FI_OTLP_MAX_BODY_MIB" "grpcMaxRecvMiB" "FI_GRPC_MAX_RECV_MIB" "maxConnections" "FI_OTLP_MAX_CONNECTIONS" -}}
 {{- with get $v.fiCollector $key -}}{{- $_ := set $plain $name (toString .) -}}{{- end -}}
@@ -361,7 +364,7 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- if $v.clickhouse.cluster.enabled -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_CLUSTER" $v.clickhouse.cluster.name -}}
-{{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_INSERT_QUORUM" (toString $v.clickhouse.cluster.insertQuorum) -}}
+{{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_INSERT_QUORUM" (include "futureagi.clickhouse.insertQuorum" $root) -}}
 {{- end -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}

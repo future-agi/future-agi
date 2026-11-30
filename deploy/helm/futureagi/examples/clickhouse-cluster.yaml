@@ -9,7 +9,9 @@ clickhouse:
     privateNetwork: true
     shards: 3
     replicas: 2
-    insertQuorum: 2
+    # Default for two bundled replicas: one foreground ACK per affected shard.
+    # Uncomment to require two (writes then fail during a replica outage).
+    # insertQuorum: 2
   bundled:
     lowMemory: false
     resources:

@@ -45,7 +45,7 @@ Renders nothing when the values are consistent.
 {{- if not $v.clickhouse.cluster.privateNetwork -}}
 {{- $errors = append $errors "cluster mode requires clickhouse.cluster.privateNetwork=true: private HTTP/native endpoints or an encrypting mesh; public plaintext endpoints are unsupported" -}}
 {{- end -}}
-{{- if gt (int $v.clickhouse.cluster.insertQuorum) (int $v.clickhouse.cluster.replicas) -}}
+{{- if gt (int (include "futureagi.clickhouse.insertQuorum" .)) (int $v.clickhouse.cluster.replicas) -}}
 {{- $errors = append $errors "clickhouse.cluster.insertQuorum must not exceed replicas" -}}
 {{- end -}}
 {{- if and (eq $v.clickhouse.mode "bundled") (not $v.networkPolicy.enabled) -}}

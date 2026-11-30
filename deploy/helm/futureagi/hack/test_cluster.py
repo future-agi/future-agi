@@ -17,21 +17,21 @@ import yaml
 
 CHART = Path(__file__).resolve().parents[1]
 REPOSITORY = CHART.parents[2]
-# Single-node renderings must equal the merge-base with dev (pinned dev
-# 44285494beb2797506c7394f52e7383300019ace) except for these env additions.
+# Compare to independently rendered, pinned development manifests.
 SINGLE_NODE_BASELINE = CHART / "hack/single-node-baseline.json"
 SINGLE_NODE_VALUES = ("examples/bundled.yaml", "examples/external.yaml")
-INTENDED_ENV_ADDITIONS = frozenset(
+CLUSTER_ONLY_ENV = frozenset(
     {
-        # Backend/worker/bootstrap pods: the opt-in switch and its (unused
-        # while disabled) topology description.
+        # No topology env is injected into disabled backend or collector pods.
         "CH_CLUSTER_ENABLED",
         "CH_CLUSTER_NAME",
         "CH_CLUSTER_KEEPER_PREFIX",
         "CH_CLUSTER_SHARDS",
         "CH_CLUSTER_REPLICAS",
         "CH_CLUSTER_INSERT_QUORUM",
-        # Collector: Distributed acknowledgement mode, false/0 on a single node.
+        "CH_CLUSTER_MAX_REPLICA_DELAY_S",
+        "FI_OBSERVED_CATALOG_CH_CLUSTER",
+        "FI_OBSERVED_CATALOG_CH_INSERT_QUORUM",
         "FI_CH_DISTRIBUTED",
         "FI_CH_INSERT_QUORUM",
     }
@@ -41,31 +41,17 @@ INTENDED_ENV_ADDITIONS = frozenset(
 def render_chart(chart, values, *extra):
     args = [os.environ.get("HELM", "helm"), "template", "fixture", str(chart)]
     for value in values:
-        args += ["-f", str(CHART / value)]
+        args += ["-f", str(chart / value)]
     result = subprocess.run(args + list(extra), check=True, capture_output=True, text=True)
     return [obj for obj in yaml.safe_load_all(result.stdout) if obj]
 
 
 def _strip(obj):
-    """Remove the intended env additions and per-render random Secret values."""
+    """Ignore only per-render random Secret values; preserve every pod env entry."""
     if obj.get("kind") == "Secret":
         for key in ("data", "stringData"):
             if key in obj:
                 obj[key] = sorted(obj[key])  # random per render; keep key names
-    stack = [obj]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            env = node.get("env")
-            if isinstance(env, list):
-                node["env"] = [
-                    item
-                    for item in env
-                    if not (isinstance(item, dict) and item.get("name") in INTENDED_ENV_ADDITIONS)
-                ]
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
     return obj
 
 
@@ -176,7 +162,7 @@ class ClusterChartTests(unittest.TestCase):
             self.assertTrue(all(r.find("password").get("from_env") for r in replicas))
         self.assertEqual(len(set(hosts)), 6)
         users = ET.fromstring(config["users.xml"])
-        self.assertEqual(users.findtext("profiles/default/insert_quorum"), "2")
+        self.assertEqual(users.findtext("profiles/default/insert_quorum"), "1")
         self.assertEqual(
             users.findtext("profiles/default/distributed_foreground_insert"), "1"
         )
@@ -213,6 +199,25 @@ class ClusterChartTests(unittest.TestCase):
         }
         self.assertEqual(env["CH_CLUSTER_ENABLED"], "true")
         self.assertEqual(env["CH_HOST"], "clickhouse.internal.example")
+
+    def test_profile_and_all_writers_agree_on_effective_quorum(self):
+        # null exercises a chart default rather than the example's explicit setting.
+        for external, replicas, setting, expected in (
+            (False, 2, "null", "1"), (False, 2, "2", "2"), (False, 3, "null", "2"), (False, 3, "3", "3"),
+            (True, 2, "null", "2"), (True, 2, "1", "1"), (True, 3, "2", "2"),
+        ):
+            with self.subTest(external=external, replicas=replicas, setting=setting):
+                objects = render(f"clickhouse.cluster.replicas={replicas}",
+                                 f"clickhouse.cluster.insertQuorum={setting}", external=external)
+                for component, key in (("backend", "CH_CLUSTER_INSERT_QUORUM"),
+                                       ("fi-collector", "FI_CH_INSERT_QUORUM")):
+                    pod = next(o for o in objects if o["kind"] == "Deployment"
+                               and o["metadata"]["name"].endswith(component))
+                    env = {e["name"]: e.get("value") for e in pod["spec"]["template"]["spec"]["containers"][0]["env"]}
+                    self.assertEqual(env[key], expected)
+                if not external:
+                    config = next(o["data"] for o in objects if "cluster.xml" in o.get("data", {}))
+                    self.assertEqual(ET.fromstring(config["users.xml"]).findtext("profiles/default/insert_quorum"), expected)
 
     def test_invalid_profiles_fail_before_deployment(self):
         for override in (
@@ -294,19 +299,18 @@ class ClusterReadAndCredentialContractTests(unittest.TestCase):
             with self.subTest(override=override):
                 render(override, success=False)
 
-    def test_single_node_output_matches_merge_base_except_listed_env(self):
+    def test_single_node_output_matches_merge_base(self):
         baseline = json.loads(SINGLE_NODE_BASELINE.read_text())
-        self.assertEqual(sorted(baseline["intended_env_additions"]), sorted(INTENDED_ENV_ADDITIONS))
+        self.assertEqual(baseline["intended_env_additions"], [])
         self.assertEqual(list(baseline["values"]), list(SINGLE_NODE_VALUES))
         current = single_node_digests(CHART)
         self.assertEqual(sorted(current), sorted(baseline["objects"]), "object set changed")
         changed = sorted(k for k, v in current.items() if baseline["objects"][k] != v)
-        self.assertEqual(changed, [], "single-node objects differ beyond the listed env additions")
-        # The additions are really present (the comparison is not vacuous).
-        rendered = json.dumps(render_chart(CHART, SINGLE_NODE_VALUES[:1]))
-        for name in INTENDED_ENV_ADDITIONS:
-            self.assertIn(f'"name": "{name}"', rendered)
-        self.assertNotIn("CH_CLUSTER_MAX_REPLICA_DELAY_S", rendered)
+        self.assertEqual(changed, [], "single-node manifests differ from development")
+        for values in SINGLE_NODE_VALUES:
+            rendered = json.dumps(render_chart(CHART, (values,)))
+            for name in CLUSTER_ONLY_ENV:
+                self.assertNotIn(f'"name": "{name}"', rendered)
 
     def test_committed_baseline_is_the_merge_base_rendering(self):
         baseline = json.loads(SINGLE_NODE_BASELINE.read_text())
@@ -321,7 +325,7 @@ def write_single_node_baseline(revision):
     data = {
         "base": revision,
         "values": list(SINGLE_NODE_VALUES),
-        "intended_env_additions": sorted(INTENDED_ENV_ADDITIONS),
+        "intended_env_additions": [],
         "objects": base_chart_digests(revision),
     }
     SINGLE_NODE_BASELINE.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")

@@ -1519,7 +1519,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `clickhouse.cluster.shards` | `3` | Immutable at install. Changing shard count requires resharding into a new database. |
 | `clickhouse.cluster.replicas` | `2` | Replicas per shard. Two copies is the small reference profile. |
 | `clickhouse.cluster.keeperPathPrefix` | `"/futureagi/clickhouse"` | Keeper namespace, unique per installation. The database/shard/table are appended. |
-| `clickhouse.cluster.insertQuorum` | `2` | Successful writes require this many copies. 2 blocks writes with one of two replicas unavailable; 1 prioritizes availability, not two-copy durability. |
+| `clickhouse.cluster.insertQuorum` | `null` | Copies required per shard for a foreground insert. Unset: 1 for bundled two-replica shards, 2 for external or higher-replica clusters. Set 2 to require both copies of a two-replica shard; writes then fail if either copy is unavailable. |
 | `clickhouse.cluster.privateNetwork` | `false` | Explicit acknowledgement that HTTP/native traffic needs a private network or an encrypting service mesh. Public endpoints are unsupported. |
 | `clickhouse.cluster.maxReplicaDelaySeconds` | `30` | Distributed reads skip a replica lagging this many seconds or more and fail (never fall back to a staler replica) when every replica of a shard lags. Lower is fresher but fails more reads during replication backlogs. |
 | `clickhouse.cluster.keeper.replicas` | `3` | Bundled Keeper voting members; production requires an odd majority (3 or 5). |

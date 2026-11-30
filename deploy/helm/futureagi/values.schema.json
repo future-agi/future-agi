@@ -807,10 +807,13 @@
               "description": "Keeper namespace, unique per installation. The database/shard/table are appended."
             },
             "insertQuorum": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 1,
               "maximum": 5,
-              "description": "Successful writes require this many copies. 2 blocks writes with one of two replicas unavailable; 1 prioritizes availability, not two-copy durability."
+              "description": "Copies required per shard for a foreground insert. Unset: 1 for bundled two-replica shards, 2 for external or higher-replica clusters. Set 2 to require both copies of a two-replica shard; writes then fail if either copy is unavailable."
             },
             "privateNetwork": {
               "type": "boolean",

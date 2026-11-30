@@ -81,7 +81,7 @@ RULES: list[tuple[str, dict]] = [
     ("clickhouse.cluster.name", {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}),
     ("clickhouse.cluster.shards", {"minimum": 1, "maximum": 64}),
     ("clickhouse.cluster.replicas", {"minimum": 2, "maximum": 5}),
-    ("clickhouse.cluster.insertQuorum", {"minimum": 1, "maximum": 5}),
+    ("clickhouse.cluster.insertQuorum", {"type": ["integer", "null"], "minimum": 1, "maximum": 5}),
     ("clickhouse.cluster.maxReplicaDelaySeconds", {"minimum": 1, "maximum": 3600}),
     ("clickhouse.cluster.keeper.replicas", {"enum": [3, 5]}),
     (

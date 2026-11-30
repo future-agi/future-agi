@@ -104,7 +104,7 @@ def environment(fixture):
         "CH_CLUSTER_KEEPER_PREFIX": "/acceptance",
         "CH_CLUSTER_SHARDS": "3",
         "CH_CLUSTER_REPLICAS": "2",
-        "CH_CLUSTER_INSERT_QUORUM": "2",
+        "CH_CLUSTER_INSERT_QUORUM": "1",
         "PROPERTY_CATALOG_DATABASE": CATALOG_DATABASE,
         "PROPERTY_CATALOG_CH_HOST": HOST,
         "PROPERTY_CATALOG_CH_PORT": str(fixture["native_port"]),

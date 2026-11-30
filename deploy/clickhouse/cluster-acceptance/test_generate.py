@@ -38,6 +38,11 @@ class FixtureBoundsTests(unittest.TestCase):
             self.assertEqual(
                 fixture["clickhouse_image"], "clickhouse/clickhouse-server:25.3.14.14"
             )
+            profile = ET.parse(target / "users.xml").find("profiles/default")
+            assert profile is not None
+            self.assertEqual(profile.findtext("insert_quorum"), "1")
+            self.assertEqual(profile.findtext("distributed_foreground_insert"), "1")
+            self.assertEqual(profile.findtext("async_insert"), "0")
             for xml in target.glob("*.xml"):
                 ET.fromstring(xml.read_text())
                 self.assertEqual(xml.stat().st_mode & 0o777, 0o644)

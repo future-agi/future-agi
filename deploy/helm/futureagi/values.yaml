@@ -347,8 +347,8 @@ clickhouse:
     replicas: 2
     # -- Keeper namespace, unique per installation. The database/shard/table are appended.
     keeperPathPrefix: /futureagi/clickhouse
-    # -- Successful writes require this many copies. 2 blocks writes with one of two replicas unavailable; 1 prioritizes availability, not two-copy durability.
-    insertQuorum: 2
+    # -- Copies required per shard for a foreground insert. Unset: 1 for bundled two-replica shards, 2 for external or higher-replica clusters. Set 2 to require both copies of a two-replica shard; writes then fail if either copy is unavailable.
+    insertQuorum: null
     # -- Explicit acknowledgement that HTTP/native traffic needs a private network or an encrypting service mesh. Public endpoints are unsupported.
     privateNetwork: false
     # -- Distributed reads skip a replica lagging this many seconds or more and fail (never fall back to a staler replica) when every replica of a shard lags. Lower is fresher but fails more reads during replication backlogs.

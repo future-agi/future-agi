@@ -254,6 +254,25 @@ class ProofHelperTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 acceptance.prove_recovery_convergence(broken, "id", "p")
 
+    def test_bundled_outage_ack_requires_foreground_profile_and_physical_row(self):
+        from unittest.mock import Mock
+
+        for profile, copies, queued, passes in (
+            ((1, 1, 0), 1, 0, True), ((2, 1, 0), 1, 0, False),
+            ((1, 0, 0), 1, 0, False), ((1, 1, 1), 1, 0, False),
+            ((1, 1, 0), 0, 0, False), ((1, 1, 0), 1, 1, False),
+        ):
+            with self.subTest(profile=profile, copies=copies, queued=queued):
+                router, survivor = Mock(), Mock()
+                router.query.side_effect = [_Result([profile]), _Result([(queued,)])]
+                survivor.query.return_value = _Result([(copies,)])
+                if passes:
+                    acceptance.prove_bundled_outage_insert(router, survivor, ["new"], ["id"])
+                    router.insert.assert_called_once_with("acceptance_v1.spans", [["new"]], column_names=["id"])
+                else:
+                    with self.assertRaises(AssertionError):
+                        acceptance.prove_bundled_outage_insert(router, survivor, ["new"], ["id"])
+
     def test_every_new_proof_is_required_by_the_hosted_gate(self):
         workflow = (HERE.parents[2] / ".github/workflows/clickhouse-cluster-ci.yml").read_text()
         for flag in (

@@ -33,7 +33,7 @@ def run(directory, allow_faults, application=False):
 
     directory = initialize_runtime(directory)
     fixture = json.loads((directory / "fixture.json").read_text())
-    if not fixture["project"].startswith("fagi-cluster-"):
+    if not re.fullmatch(r"fagi-cluster-[0-9a-f]{10}", fixture["project"]):
         raise ValueError("not an isolated acceptance fixture")
     if application:
         from fixture_connections import configure
@@ -81,7 +81,7 @@ def run(directory, allow_faults, application=False):
                     raise
                 time.sleep(1)
     topology = ClusterTopology(
-        "acceptance_v1", "acceptance", "/acceptance", insert_quorum=2
+        "acceptance_v1", "acceptance", "/acceptance", insert_quorum=1
     )
     plan = native_plan(topology)
     admin = clients[0]
@@ -132,6 +132,9 @@ def run(directory, allow_faults, application=False):
     verify_columns(admin, topology, plan + upgrades)
     assert apply_plan(clients[4], topology, plan + upgrades) == 0
     evidence["post_bootstrap_additive_upgrade"] = True
+    # The healthy-phase read-after-write tests exercise the strict policy on
+    # every shard. Keep the separate survivor client on its *server default*.
+    admin.set_client_setting("insert_quorum", 2)
     project, session, user = [str(uuid.uuid4()) for _ in range(3)]
     ids = [str(uuid.uuid4()) for _ in range(90)]
     stamp = datetime(2026, 10, 1, 1, tzinfo=UTC)
@@ -333,11 +336,17 @@ def run(directory, allow_faults, application=False):
                 settings={"insert_quorum": 2, "insert_quorum_timeout": 1000},
             )
         except Exception as exc:
-            if "quorum" not in str(exc).lower() and "replica" not in str(exc).lower():
+            # Do not count arbitrary connection, permission or schema errors as
+            # a strict-quorum refusal. ClickHouse reports TOO_FEW_LIVE_REPLICAS
+            # immediately or an UNKNOWN_STATUS_OF_INSERT on quorum timeout.
+            message = str(exc)
+            if not ("TOO_FEW_LIVE_REPLICAS" in message or (
+                "UNKNOWN_STATUS_OF_INSERT" in message and "quorum" in message.lower()
+            )):
                 raise
         else:
             raise AssertionError("quorum=2 incorrectly acknowledged one available copy")
-        # Availability mode is an explicit weaker policy, not a durability claim.
+        # Keep the explicit one-copy override proof as well as the bundled default.
         fault_row[0] = str(uuid.uuid4())
         survivor.insert(
             "acceptance_v1.spans",
@@ -352,12 +361,14 @@ def run(directory, allow_faults, application=False):
             ).first_row[0]
             >= 91
         )
-        assert (
-            survivor.query(
-                "SELECT sum(data_files) FROM system.distribution_queue"
-            ).first_row[0]
-            == 0
-        )
+        # A count over the whole project could include an ambiguous strict insert.
+        # Prove the exact new ID is on the surviving physical replica. Do not
+        # override the quorum on this INSERT: that would mask a wrong default.
+        bundled_row = [str(uuid.uuid4()), *fault_row[1:]]
+        # ch21 is neither replica in shard 1. Its Distributed insert has to
+        # forward to ch12 while ch11 is unavailable, not merely insert locally.
+        prove_bundled_outage_insert(clients[2], survivor, bundled_row, columns)
+        assert survivor.query("SELECT sum(data_files) FROM system.distribution_queue").first_row[0] == 0
         subprocess.run(compose + ["start", "ch11"], check=True)
         stopped.remove("ch11")
         deadline = time.monotonic() + 90
@@ -381,6 +392,8 @@ def run(directory, allow_faults, application=False):
         )
         assert found == 90
         evidence.update(prove_recovery_convergence(clients, fault_row[0], project))
+        evidence.update(prove_recovery_convergence(clients, bundled_row[0], project))
+        evidence["bundled_default_write_during_replica_loss"] = True
         evidence.update(prove_health_after_recovery(clients[0], topology, applied))
         evidence.update(
             replica_loss=True,
@@ -390,13 +403,27 @@ def run(directory, allow_faults, application=False):
         )
         (directory / "evidence.json").write_text(json.dumps(evidence, indent=2))
         print(
-            "PASS acknowledged pre-fault data survived; strict quorum refused unsafe ack; explicit quorum=1 writes continued; queue empty; replica caught up and converged"
+            "PASS acknowledged pre-fault data survived; strict quorum refused unsafe ack; bundled default and explicit quorum=1 writes continued; queue empty; replica caught up and converged"
         )
     finally:
         for name in stopped:
             subprocess.run(compose + ["start", name], check=True)
         for client in clients:
             client.close()
+
+
+def prove_bundled_outage_insert(coordinator, survivor, row, columns):
+    """A foreground ACK from a different shard means this exact row is at the survivor."""
+    settings = coordinator.query(
+        "SELECT toUInt64(getSetting('insert_quorum')), getSetting('distributed_foreground_insert'), getSetting('async_insert')"
+    ).first_row
+    assert tuple(settings) == (1, 1, 0), settings
+    coordinator.insert("acceptance_v1.spans", [row], column_names=columns)
+    assert survivor.query(
+        "SELECT count() FROM acceptance_v1.spans_local WHERE id = %(id)s",
+        parameters={"id": row[0]},
+    ).first_row[0] == 1
+    assert coordinator.query("SELECT sum(data_files) FROM system.distribution_queue").first_row[0] == 0
 
 
 def _sync(client, table, seconds=90):
@@ -529,11 +556,11 @@ def ddl_queue_problems(entries, secret, collection="futureagi_dictionary_source"
     for value in queries:
         if secret in value:
             problems.append("a replicated DDL entry carries the server password")
-        if "CREATE DICTIONARY" in value and f"NAME {collection}" not in value:
+        if re.search(r"\bCREATE (?:OR REPLACE )?DICTIONARY\b", value) and f"NAME {collection}" not in value:
             problems.append("a replicated dictionary is not bound to the named collection")
         if re.search(r"\b(CREATE|ALTER) USER\b", value) and "sha256_hash" not in value:
             problems.append("a replicated login is not created from a salted digest")
-    if not any("CREATE DICTIONARY" in value for value in queries):
+    if not any(re.search(r"\bCREATE (?:OR REPLACE )?DICTIONARY\b", value) for value in queries):
         problems.append("no replicated dictionary DDL to inspect")
     return problems
 
@@ -586,6 +613,18 @@ def _base_type(data_type):
 NATIVE_IDENTITY_TABLES = frozenset(
     {
         "backfill_checkpoints",
+        "derived_metric_commits",
+        "metric_field_values",
+        "metric_field_values_checkpoint",
+        "metric_bucket_totals",
+        "metric_bucket_totals_checkpoint",
+        "metric_unit_state",
+        "metric_source_dependencies",
+        "metric_bucket_retired_parts",
+        "list_current_root_facts",
+        "list_current_members",
+        "list_current_user_activity",
+        "trajectory_items",
         "end_user_id_remap",
         "end_users",
         "property_catalog_activations",
