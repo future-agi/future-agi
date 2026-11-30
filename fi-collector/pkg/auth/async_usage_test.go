@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -183,6 +185,7 @@ func TestDedupUsageDropsIfContextExpiresDuringBillingModeLookup(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("dedup emission did not finish after billing-mode lookup deadline")
 	}
+	u.Close()
 	if got := u.UsageSnapshot(); got.Dropped != 1 || got.Queued != 0 || got.Written != 0 {
 		t.Fatalf("expired lookup snapshot=%+v, want dropped=1 queued=0 written=0", got)
 	}
