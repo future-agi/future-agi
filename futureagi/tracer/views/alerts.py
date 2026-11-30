@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from tfc.ee_gating import EEResource, check_ee_can_create
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.feed_alert import FeedAlertTrigger
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
@@ -152,7 +153,7 @@ class AlertWriteRequestSerializer(serializers.Serializer):
     )
     is_mute = serializers.BooleanField(required=False)
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
+        child=IDNAEmailField(), required=False
     )
 
 
@@ -223,7 +224,7 @@ class AlertItemSerializer(serializers.Serializer):
         child=serializers.JSONField(), required=False, allow_null=True
     )
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
+        child=IDNAEmailField(), required=False
     )
 
 

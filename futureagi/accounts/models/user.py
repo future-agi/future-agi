@@ -13,6 +13,7 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from tfc.utils.email_fields import AccountEmailField
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
 from tracer.services.derived_metrics.pg_response_hooks import (
@@ -46,7 +47,7 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
-    email = models.EmailField(unique=True)
+    email = AccountEmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
