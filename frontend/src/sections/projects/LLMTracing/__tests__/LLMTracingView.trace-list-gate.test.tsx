@@ -1,5 +1,5 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
@@ -121,7 +121,7 @@ vi.mock("../TraceGrid", async () => {
   return {
     default: ReactModule.forwardRef((props: Props, _ref) => {
       harness.traceGridProps.push(props);
-      return null;
+      return <div data-testid={`trace-grid-${props.compareType}`} />;
     }),
   };
 });
@@ -338,6 +338,24 @@ describe("LLMTracingView trace list gate", () => {
     },
   );
 
+  it("shows the early trace list only once project detail confirms the source", async () => {
+    remember({ "project-1": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(screen.getByTestId("trace-grid-primary")).not.toBeVisible();
+    // Laid out but invisible: a grid inside display: none requests no rows.
+    const box = screen.getByTestId("trace-grid-primary").parentElement!;
+    expect(window.getComputedStyle(box).display).toBe("block");
+    expect(window.getComputedStyle(box).visibility).toBe("hidden");
+
+    harness.projectDetail = { source: "observe" };
+    rerender(view());
+    await waitFor(() =>
+      expect(screen.getByTestId("trace-grid-primary")).toBeVisible(),
+    );
+    expect(lastPrimaryTraceGrid()?.enabled).toBe(true);
+  });
+
   it("waits for project detail when nothing is remembered for the project", async () => {
     remember({ "project-2": "observe" });
     const { rerender } = render(view());
@@ -375,6 +393,8 @@ describe("LLMTracingView trace list gate", () => {
     remember({ "project-1": "observe" });
     const { rerender } = render(view());
     await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    // The list may start from the remembered source, but stays hidden.
+    expect(screen.getByTestId("trace-grid-primary")).not.toBeVisible();
 
     harness.projectDetail = { source: "simulator" };
     rerender(view());
@@ -384,6 +404,12 @@ describe("LLMTracingView trace list gate", () => {
         true,
       ),
     );
+    expect(screen.getByTestId("trace-grid-primary")).not.toBeVisible();
+    expect(
+      window.getComputedStyle(
+        screen.getByTestId("trace-grid-primary").parentElement!,
+      ).display,
+    ).toBe("none");
     expect(
       JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
     ).toEqual({ "project-1": "simulator" });

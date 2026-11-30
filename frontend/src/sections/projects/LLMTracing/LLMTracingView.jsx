@@ -1304,10 +1304,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     },
     [projectSource],
   );
+  // The trace/span grids only show once project detail confirms a
+  // non-simulator source, so a stale remembered source never shows the wrong
+  // list. Their requests may start earlier from the remembered source.
   const traceListProjectReady = isTraceListProjectReady({
+    projectId: observeId,
+    projectSource,
+    allowOrgScope: isUserMode,
+  });
+  const traceListRequestReady = isTraceListProjectReady({
     projectId: observeId,
     projectSource: projectSource ?? rememberedProjectSource,
     allowOrgScope: isUserMode,
+  });
+  // A grid started from the remembered source stays laid out but invisible
+  // (the grid requests no rows while display is none) until project detail
+  // confirms the source; a confirmed simulator source removes it.
+  const traceListBoxSx = (selected) => ({
+    display: selected && traceListRequestReady ? "block" : "none",
+    visibility: traceListProjectReady ? "visible" : "hidden",
   });
   // The Voice screen lists voice calls (list_voice_calls), so its trace graph
   // must count the same population rather than every trace in the project.
@@ -5471,14 +5486,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 onSelectAll={() => setFilterSelectionMode(true)}
               />
               <Box
-                sx={{
-                  display:
-                    selectedTab === "trace" &&
-                    selectedGraph === "primary" &&
-                    traceListProjectReady
-                      ? "block"
-                      : "none",
-                }}
+                sx={traceListBoxSx(
+                  selectedTab === "trace" && selectedGraph === "primary",
+                )}
               >
                 <Suspense fallback={<ComponentLoader />}>
                   <TraceGrid
@@ -5505,7 +5515,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     canonicalColumnsRef={canonicalTraceColumnsRef}
                     showErrors={showErrors}
                     enabled={
-                      traceListProjectReady &&
+                      traceListRequestReady &&
                       selectedTab === "trace" &&
                       selectedGraph === "primary"
                     }
@@ -5514,14 +5524,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 </Suspense>
               </Box>
               <Box
-                sx={{
-                  display:
-                    selectedTab === "trace" &&
-                    selectedGraph === "compare" &&
-                    traceListProjectReady
-                      ? "block"
-                      : "none",
-                }}
+                sx={traceListBoxSx(
+                  selectedTab === "trace" && selectedGraph === "compare",
+                )}
               >
                 <Suspense fallback={<ComponentLoader />}>
                   <TraceGrid
@@ -5547,7 +5552,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     projectId={observeId}
                     showErrors={showErrors}
                     enabled={
-                      traceListProjectReady &&
+                      traceListRequestReady &&
                       selectedTab === "trace" &&
                       selectedGraph === "compare"
                     }
@@ -5585,14 +5590,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 />
               </Box>
               <Box
-                sx={{
-                  display:
-                    selectedTab === "spans" &&
-                    selectedGraph === "primary" &&
-                    traceListProjectReady
-                      ? "block"
-                      : "none",
-                }}
+                sx={traceListBoxSx(
+                  selectedTab === "spans" && selectedGraph === "primary",
+                )}
               >
                 <Suspense fallback={<ComponentLoader />}>
                   <SpanGrid
@@ -5616,7 +5616,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     compareType="primary"
                     hideDetailDrawer={selectedGraph !== "primary"}
                     enabled={
-                      traceListProjectReady &&
+                      traceListRequestReady &&
                       selectedTab === "spans" &&
                       selectedGraph === "primary"
                     }
@@ -5624,14 +5624,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 </Suspense>
               </Box>
               <Box
-                sx={{
-                  display:
-                    selectedTab === "spans" &&
-                    selectedGraph === "compare" &&
-                    traceListProjectReady
-                      ? "block"
-                      : "none",
-                }}
+                sx={traceListBoxSx(
+                  selectedTab === "spans" && selectedGraph === "compare",
+                )}
               >
                 <Suspense fallback={<ComponentLoader />}>
                   <SpanGrid
@@ -5655,7 +5650,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     compareType="compare"
                     hideDetailDrawer={selectedGraph !== "compare"}
                     enabled={
-                      traceListProjectReady &&
+                      traceListRequestReady &&
                       selectedTab === "spans" &&
                       selectedGraph === "compare"
                     }
