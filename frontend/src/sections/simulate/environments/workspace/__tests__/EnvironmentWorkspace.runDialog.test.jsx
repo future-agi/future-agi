@@ -247,6 +247,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -309,6 +310,7 @@ describe("EnvironmentWorkspace run start", () => {
     const user = userEvent.setup();
     renderWorkspace();
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     const run = await screen.findByRole("button", { name: /^Run$/ });
     await waitFor(() => expect(run).toBeEnabled());
     await user.click(run);
@@ -328,6 +330,7 @@ describe("EnvironmentWorkspace run start", () => {
 
     dialogPicks.current = {};
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.getByTestId("run-dialog")).toHaveTextContent(
       JSON.stringify({ trials: 1 }),
@@ -601,6 +604,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     axios.get.mockClear();
     await user.click(screen.getByRole("button", { name: "submit picks" }));
     await waitFor(() =>

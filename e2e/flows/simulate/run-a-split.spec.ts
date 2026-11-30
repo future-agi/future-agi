@@ -37,6 +37,8 @@ const RUN = (env: string) => `${ENVIRONMENTS}/${env}/run/`;
 // lockedVersionSplitInline). The run button reads Run, Run anyway or "Run <n> scenarios"
 // (RUN_DIALOG_COPY.run, runAnyway, runCount), as readiness has it.
 const RUN_BUTTON = 'Run simulation';
+// Run simulation opens a menu (WORKSPACE_COPY.runHere); Run here opens the run plan.
+const RUN_HERE = /^Run here/;
 const DIALOG_TITLE = 'Run plan';
 const SPLIT_FIELD = /^Split/;
 const RUN_ACTION = /^Run( anyway| \d+ scenarios?)?$/;
@@ -77,7 +79,7 @@ test(
       steps: [
         'seed a built, versioned environment with 12 scorable scenarios (e2e/lib/harness_environment_seed.py)',
         'lock its default environment and scenario versions through the API (versions/lock)',
-        'open the environment and choose Run simulation',
+        'open the environment, open Run simulation and choose Run here',
         'in the Run dialog pick "Test split · 4 scenarios" in the Split field, read the split line, and choose Run',
         'land on the run\'s page, read its title, and hover its sub-line',
         'open the Runs tab and read the run\'s row',
@@ -125,6 +127,7 @@ test(
     await test.step('open the Run dialog and pick the test split', async () => {
       await page.goto(`/dashboard/simulate/environments/${env}`);
       await page.getByRole('button', { name: RUN_BUTTON }).click({ timeout: UI_READY });
+      await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
       await dialog.getByRole('combobox', { name: SPLIT_FIELD }).click({ timeout: UI_READY });
       await page.getByRole('option', { name: testOption(TEST_TASKS), exact: true }).click({ timeout: UI_READY });
