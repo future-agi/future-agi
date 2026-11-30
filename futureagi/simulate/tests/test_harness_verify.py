@@ -1107,6 +1107,21 @@ class TestWithoutASuiteVersion:
         assert refused.value.code == "coding_agent_needs_suite_version"
         assert refused.value.status_code == 409
 
+    def test_a_verify_is_refused_with_nothing_held_back(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.tests.test_harness_versioning_backfill import _legacy
+
+        settings.HARNESS_VERSIONING_ENABLED = False
+        legacy = _legacy(user, workspace, "no-suite-verify", storage)
+        assert legacy.suite_version_id is None
+
+        with pytest.raises(HostedHarnessError) as refused:
+            start_verify(legacy, agent_version_id=uuid4(), trials=1)
+
+        assert refused.value.code == "held_back_empty"
+        assert refused.value.status_code == 409
+
     def test_the_reads_refuse_rather_than_hide_nothing(self, environment, keys):
         from simulate.views.harness_environment import _held_back_from
 

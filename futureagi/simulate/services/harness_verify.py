@@ -66,9 +66,7 @@ def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
         lock = _pair_lock(locked)
         if _behind(chosen, locked.suite_version_id, lock):
             chosen = (
-                _carried(locked, chosen)
-                if lock is None
-                else _test_split(locked, chosen, lock)
+                _carried(locked, chosen) if lock is None else _test_split(chosen, lock)
             )
             metadata = dict(locked.payload.get("metadata") or {})
             metadata[HELD_BACK_METADATA_KEY] = {
@@ -137,19 +135,18 @@ def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack
     )
 
 
-def _test_split(
-    environment: HostedHarnessJob, chosen: HeldBack | None, lock: LockedVersionSplits
-) -> HeldBack:
+def _test_split(chosen: HeldBack | None, lock: LockedVersionSplits) -> HeldBack:
     """The held-back cases on a locked default pair: the lock's test split, so a verify
     proves a version only on cases its lock keeps out of training. A train case the
     hash held back becomes shown. A case held back that the suite dropped stays held
-    back, and every case seen so far stays seen unless the lock tests it."""
+    back, and every case seen so far stays seen unless the lock tests it. The lock is
+    the default pair's, so its suite is the default suite."""
     before = set(chosen.scenario_keys) if chosen is not None else set()
     seen = set(chosen.seen_keys) if chosen is not None else set()
-    keys = set(_suite_keys(environment.suite_version_id))
+    keys = set(_suite_keys(lock.suite_version_id))
     held = set(lock.test_keys) | (before - keys)
     return HeldBack(
-        suite_version_id=environment.suite_version_id,
+        suite_version_id=lock.suite_version_id,
         scenario_keys=tuple(sorted(held)),
         seen_keys=tuple(sorted(seen.union(keys) - held)),
         locked_version_id=lock.id,
@@ -202,7 +199,8 @@ def start_verify(
     chosen = ensure_held_back(environment)
     if (existing := version_verify(environment, agent_version_id)) is not None:
         return existing
-    # A case its suite dropped stays held back but can no longer run.
+    # A case its suite dropped stays held back but can no longer run. Without a suite
+    # version nothing was held back, so there is nothing to run either.
     cases = (
         sorted(
             set(chosen.scenario_keys).intersection(_suite_keys(chosen.suite_version_id))
@@ -210,7 +208,7 @@ def start_verify(
         if chosen is not None
         else []
     )
-    if not cases:
+    if chosen is None or not cases:
         raise HostedHarnessError(
             "held_back_empty",
             "this environment's scenarios include no held-back case to verify on",

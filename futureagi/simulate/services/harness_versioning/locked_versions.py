@@ -433,6 +433,8 @@ class LockedVersionSplits:
 
     id: UUID
     label: str
+    # The suite version of its pair, whose members the splits key.
+    suite_version_id: UUID
     splits: Mapping[str, str]
 
     @property
@@ -477,6 +479,7 @@ def _splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
     return LockedVersionSplits(
         id=locked_version.id,
         label=locked_version.label,
+        suite_version_id=locked_version.suite_version_id,
         splits={key: members[scenario_id] for scenario_id, key in keys},
     )
 
