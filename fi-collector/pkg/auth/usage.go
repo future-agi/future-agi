@@ -130,15 +130,48 @@ func (u *UsageEmitter) EmitIngestionDedup(
 	billDeduped bool,
 	dedupKey string,
 ) {
+	u.emitIngestionDedup(context.Background(), false, orgID, numTraces, numSpans, rawBytes,
+		storedBytes, newItemBytes, savedBytes, newItems, reusedItems, billDeduped, dedupKey)
+}
+
+// EmitIngestionDedupContext emits after the server's drain-time billing
+// decision. It waits for a bounded queue slot under the drain-wide context so a
+// healthy Redis burst larger than the queue is backpressured, not dropped.
+func (u *UsageEmitter) EmitIngestionDedupContext(
+	ctx context.Context,
+	orgID string,
+	numTraces, numSpans int,
+	rawBytes, storedBytes, newItemBytes, savedBytes int64,
+	newItems, reusedItems int,
+	billDeduped bool,
+	dedupKey string,
+) {
+	u.emitIngestionDedup(ctx, true, orgID, numTraces, numSpans, rawBytes,
+		storedBytes, newItemBytes, savedBytes, newItems, reusedItems, billDeduped, dedupKey)
+}
+
+func (u *UsageEmitter) emitIngestionDedup(
+	ctx context.Context,
+	backpressure bool,
+	orgID string,
+	numTraces, numSpans int,
+	rawBytes, storedBytes, newItemBytes, savedBytes int64,
+	newItems, reusedItems int,
+	billDeduped bool,
+	dedupKey string,
+) {
 	if u == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	// Bind the billing dimension to acceptance, not to the time a queued
 	// write reaches Redis. A fresh mode needs no network round-trip.
-	mode := u.ingestionBillingMode(orgID)
+	mode := u.tracingBillingMode(ctx, orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
-	u.submit(func() map[string]any {
+	emit := func() map[string]any {
 		if mode == "storage" {
 			amount := rawBytes
 			basis := "raw_shadow"
@@ -174,7 +207,12 @@ func (u *UsageEmitter) EmitIngestionDedup(
 			}
 		}
 		return nil
-	})
+	}
+	if backpressure {
+		u.submitContext(ctx, emit)
+	} else {
+		u.submit(emit)
+	}
 }
 
 func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {

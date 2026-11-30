@@ -100,9 +100,9 @@ func TestBufferedUsageSlowRedisThroughput(t *testing.T) {
 	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
 	defer u.Close()
 
-	// Synthetic per-pod load: 200 accepted requests/s for 2 seconds. A
-	// serial worker at 20 ms RTT writes at most 100 of these 400 events
-	// during intake, overflowing its 256-slot queue before shutdown.
+	// Synthetic per-pod load: 200 accepted requests/s for 2 seconds. The
+	// pipeline drains accepted work in batches; shutdown must flush any backlog
+	// that remains after intake.
 	const count = 400
 	start := time.Now()
 	for i := 0; i < count; i++ {

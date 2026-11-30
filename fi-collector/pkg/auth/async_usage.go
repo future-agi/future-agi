@@ -11,22 +11,27 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const usageBatchSize = 128
+const (
+	usageBatchSize     = 128
+	usageSubmitTimeout = 5 * time.Second
+)
 
 type usageFields func() map[string]any
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
 // or request context. One worker preserves submission order without blocking ingest.
 type usageWorker struct {
-	queue    chan usageFields
-	done     chan struct{}
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	deadline time.Time
-	dropped  atomic.Uint64
-	written  atomic.Uint64
-	failed   atomic.Uint64
-	closeLog sync.Once
+	queue       chan usageFields
+	done        chan struct{}
+	closing     chan struct{}
+	closingOnce sync.Once
+	cancel      context.CancelFunc
+	mu          sync.RWMutex
+	deadline    time.Time
+	dropped     atomic.Uint64
+	written     atomic.Uint64
+	failed      atomic.Uint64
+	closeLog    sync.Once
 }
 
 // UsageSnapshot reports the current queue depth (excluding the in-flight batch)
@@ -54,7 +59,12 @@ func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &usageWorker{queue: make(chan usageFields, usageQueueSize), done: make(chan struct{}), cancel: cancel}
+	w := &usageWorker{
+		queue:   make(chan usageFields, usageQueueSize),
+		done:    make(chan struct{}),
+		closing: make(chan struct{}),
+		cancel:  cancel,
+	}
 	u.worker = w
 	go func() {
 		defer close(w.done)
@@ -140,6 +150,56 @@ func (u *UsageEmitter) submit(emit usageFields) {
 	u.dropUsage()
 }
 
+// submitContext applies backpressure for drain-side dedup events. Ordinary
+// request-path usage remains best-effort via submit; a drain can wait for the
+// bounded worker queue to make room, but only until its shared drain deadline.
+func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
+	if u == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, usageSubmitTimeout)
+		defer cancel()
+	}
+	w := u.worker
+	if w == nil {
+		fields := emit()
+		if fields == nil {
+			return
+		}
+		if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+			u.log.Warn("usage event emit failed", "err", err)
+		}
+		return
+	}
+
+	w.mu.RLock()
+	if !w.deadline.IsZero() {
+		w.mu.RUnlock()
+		u.dropUsage()
+		return
+	}
+	select {
+	case w.queue <- emit:
+		w.mu.RUnlock()
+		return
+	default:
+	}
+	select {
+	case w.queue <- emit:
+		w.mu.RUnlock()
+		return
+	case <-ctx.Done():
+	case <-w.closing:
+	}
+	w.mu.RUnlock()
+	u.dropUsage()
+}
+
 func (u *UsageEmitter) dropUsage() {
 	n := u.worker.dropped.Add(1)
 	if n&(n-1) == 0 {
@@ -154,6 +214,7 @@ func (u *UsageEmitter) Close() {
 		return
 	}
 	w := u.worker
+	w.closingOnce.Do(func() { close(w.closing) })
 	w.mu.Lock()
 	if w.deadline.IsZero() {
 		w.deadline = time.Now().Add(2 * time.Second)

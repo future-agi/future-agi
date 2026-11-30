@@ -170,7 +170,8 @@ jobs:
               TestValidateKeyFallsBackWhenTheColumnDisappears \
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
-              TestEnsureSimulationProject
+              TestEnsureSimulationProject \
+              TestPostgresColdBillingModeWaitsForAuthoritativeResult
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1
