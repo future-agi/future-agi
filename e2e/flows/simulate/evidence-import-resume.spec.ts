@@ -11,6 +11,7 @@ import { seedEnvironment } from '../../lib/environment-seed';
 // then a discard) and by DraftImports.test.jsx and EvidenceReviewDrawer.test.jsx.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
+// 0. seed A's first turn with other text: the read of A's stored transcript fails.
 // 1. seed B before A: the strip and the list read A first.
 // 2. resume B instead of A: the review opens on B.
 // 3. press Cancel in the confirm: no DELETE is sent.
@@ -56,7 +57,9 @@ test(
   async ({ page, actor, probe }, testInfo) => {
     // Seeding + six UI_READY browser steps (tab, strip, resume, close, confirm, after).
     test.setTimeout(420_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    // Digits joined by underscores: a base-36 word can be read as a name and redacted, which
+    // would change the stored names the strip, the review and the confirm show.
+    const suffix = `${testInfo.workerIndex}-${[...String(Date.now())].join('_')}`;
     const names = { a: `e2e-sim6-${suffix}-a`, b: `e2e-sim6-${suffix}-b`, c: `e2e-sim6-${suffix}-c` };
 
     const environment = seedEnvironment({
@@ -66,11 +69,24 @@ test(
     // Body pinned from EvidenceTranscriptInputSerializer, the wire SIM-E2E-004 captures.
     const seed = async (name: string) => (await actor.api.post<Created>(imports(env), {
       source_kind: 'transcript', production: false,
-      transcripts: [{ name, format: 'text', text: `User: ${name}: where is my refund?\nAgent: It is on its way.` }],
+      transcripts: [{ name, format: 'text', text: `User: ${name}: where is my parcel?\nAgent: It is on its way.` }],
     })).id;
     const a = await seed(names.a);
     const b = await seed(names.b);
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ environment, a, b, names }) });
+    // A's case as stored, after redaction: its name and first user turn are the minted ones.
+    const storedA = await probe.pg<{ transcript: string }>(
+      `SELECT c.transcript::text AS transcript FROM simulate_evidence_import_case c
+        WHERE c.evidence_import_id = $1`, [a]);
+    expect(storedA).toHaveLength(1);
+    const transcriptA = JSON.parse(storedA[0].transcript) as { name: string; turns: { role: string; text: string }[] };
+    const firstUserTurn = transcriptA.turns.find((turn) => turn.role === 'user');
+    await testInfo.attach('stored-first-user-turn', {
+      contentType: 'application/json', body: JSON.stringify({ name: transcriptA.name, turn: firstUserTurn }),
+    });
+    expect(firstUserTurn).toBeDefined();
+    expect(transcriptA.name).toBe(names.a);
+    expect(firstUserTurn!.text).toBe(`${names.a}: where is my refund?`);
 
     const listed = async () => (await actor.api.get<Listed[]>(imports(env))).map((one) => one.id);
     const strip = page.getByTestId('draft-imports');
