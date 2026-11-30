@@ -252,6 +252,28 @@ describe("AgentNextSteps", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps one primary button: the first step still to do", () => {
+    const primaries = (container) =>
+      [...container.querySelectorAll("button.MuiButton-contained")].map(
+        (b) => b.textContent,
+      );
+    // Neither done: Connect traces leads, Build environment stays outlined.
+    const first = renderCard(codeAgent({ environment_count: 0 }));
+    expect(primaries(first.container)).toEqual(["Connect traces"]);
+    first.unmount();
+    // Traces linked: Build environment leads; Change project and Unlink don't.
+    const second = renderCard(
+      codeAgent({ environment_count: 0, observe_project: PRODUCTION }),
+    );
+    expect(primaries(second.container)).toEqual(["Build environment"]);
+    second.unmount();
+    // Both done: nothing left to push, so nothing is primary.
+    const third = renderCard(
+      codeAgent({ environment_count: 1, observe_project: PRODUCTION }),
+    );
+    expect(primaries(third.container)).toEqual([]);
+  });
+
   it("once linked, names the project and marks the step done", () => {
     renderCard(codeAgent({ observe_project: PRODUCTION }));
     expect(traces()).toHaveTextContent("Harbor production");

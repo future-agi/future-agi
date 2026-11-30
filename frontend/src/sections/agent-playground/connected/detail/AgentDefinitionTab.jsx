@@ -32,9 +32,14 @@ import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
 import useAgentRoute from "./useAgentRoute";
+import useClampOverflow from "./useClampOverflow";
 
 function DefinitionRow({ row }) {
   const [expanded, setExpanded] = useState(false);
+  const [valueRef, overflows] = useClampOverflow(
+    row.multiline ? row.value : null,
+    expanded,
+  );
   return (
     <Stack
       direction="row"
@@ -86,6 +91,7 @@ function DefinitionRow({ row }) {
         ) : (
           <>
             <Typography
+              ref={row.multiline ? valueRef : undefined}
               noWrap={!row.multiline}
               title={row.multiline ? undefined : String(row.value)}
               sx={{
@@ -101,18 +107,17 @@ function DefinitionRow({ row }) {
             >
               {row.value}
             </Typography>
-            {row.multiline &&
-              (String(row.value).split("\n").length > 4 ||
-                String(row.value).length > 320) && (
-                <Button
-                  size="small"
-                  color="inherit"
-                  onClick={() => setExpanded((v) => !v)}
-                  sx={{ typography: "s2", minWidth: 0, px: 0.5, mt: 0.25 }}
-                >
-                  {expanded ? "Show less" : "Show the whole prompt"}
-                </Button>
-              )}
+            {/* Shown when the four-line clamp actually hides text. */}
+            {row.multiline && (expanded || overflows) && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setExpanded((v) => !v)}
+                sx={{ typography: "s2", minWidth: 0, px: 0.5, mt: 0.25 }}
+              >
+                {expanded ? "Show less" : "Show the whole prompt"}
+              </Button>
+            )}
           </>
         )}
       </Box>
@@ -126,7 +131,7 @@ DefinitionRow.propTypes = { row: PropTypes.object.isRequired };
 function PromptPanel({ row }) {
   const [open, setOpen] = useState(false);
   const text = String(row.value || "");
-  const long = text.split("\n").length > 6 || text.length > 480;
+  const [textRef, overflows] = useClampOverflow(text, open);
   if (!text.trim()) return null;
   return (
     <Box
@@ -143,16 +148,19 @@ function PromptPanel({ row }) {
         {row.label}
       </Typography>
       <Typography
+        ref={textRef}
+        data-testid="prompt-text"
         sx={{
           typography: "s1",
           lineHeight: "24px",
           whiteSpace: "pre-wrap",
-          ...(!open && long && { maxHeight: 144, overflow: "hidden" }),
+          ...(!open && { maxHeight: 144, overflow: "hidden" }),
         }}
       >
         {text}
       </Typography>
-      {long && (
+      {/* Shown when the six-line clamp actually hides text. */}
+      {(open || overflows) && (
         <Button
           size="small"
           variant="outlined"
@@ -160,7 +168,11 @@ function PromptPanel({ row }) {
           onClick={() => setOpen((v) => !v)}
           endIcon={
             <Iconify
-              icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
               width={16}
             />
           }
@@ -356,8 +368,8 @@ export default function AgentDefinitionTab() {
             <span>
               <Button
                 size="small"
-                variant="contained"
-                color="primary"
+                variant="outlined"
+                color="inherit"
                 disabled={!canEdit}
                 onClick={() => setConnecting(true)}
               >

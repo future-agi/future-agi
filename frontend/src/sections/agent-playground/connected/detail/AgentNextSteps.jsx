@@ -286,6 +286,7 @@ function PathCell({
   action,
   secondary,
   actionNode,
+  primary,
   testId,
 }) {
   return (
@@ -335,7 +336,7 @@ function PathCell({
       )}
       {!actionNode && action && (
         <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          {/* The way forward is the card's main action; a second one stays outlined. */}
+          {/* Only the view's main next step is primary; the rest stay outlined. */}
           {[action, secondary].filter(Boolean).map((one, i) => (
             <CustomTooltip
               key={one.label}
@@ -347,8 +348,8 @@ function PathCell({
               <span>
                 <Button
                   size="small"
-                  variant={i === 0 ? "contained" : "outlined"}
-                  color={i === 0 ? "primary" : "inherit"}
+                  variant={primary && i === 0 ? "contained" : "outlined"}
+                  color={primary && i === 0 ? "primary" : "inherit"}
                   disabled={!!one.disabled}
                   onClick={one.onClick}
                 >
@@ -372,6 +373,7 @@ PathCell.propTypes = {
   action: PropTypes.object,
   secondary: PropTypes.object,
   actionNode: PropTypes.node,
+  primary: PropTypes.bool,
   testId: PropTypes.string,
 };
 
@@ -534,6 +536,11 @@ export default function AgentNextSteps({ agent }) {
     };
   }
 
+  // One primary button for the whole card: the first step not done yet that
+  // has something to press. Done steps' actions stay outlined.
+  const primaryStep =
+    !tracesDone && traces.action ? "traces" : !envDone ? "environment" : null;
+
   const environment = envDone
     ? {
         title: envs.length
@@ -549,7 +556,13 @@ export default function AgentNextSteps({ agent }) {
     : {
         title: "Build an environment",
         body: "Run scenarios against simulated tools, data and callers, and let improvements try fixes.",
-        actionNode: <BuildEnvironmentButton agent={agent} canEdit={canEdit} />,
+        actionNode: (
+          <BuildEnvironmentButton
+            agent={agent}
+            canEdit={canEdit}
+            primary={primaryStep === "environment"}
+          />
+        ),
       };
 
   const copy = confirming && CONFIRM[confirming];
@@ -604,6 +617,7 @@ export default function AgentNextSteps({ agent }) {
         <PathCell
           eyebrow="From real calls"
           done={tracesDone}
+          primary={primaryStep === "traces"}
           testId="next-step-traces"
           {...traces}
         />
