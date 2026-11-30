@@ -1992,7 +1992,7 @@ def _ingest_hosted_transcript(
             segments = []
             asked_at = None
             for message in messages:
-                segment = {
+                segment: dict[str, Any] = {
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
