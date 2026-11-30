@@ -96,7 +96,7 @@ describe("AgentValuesTab", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
 
     expect(row).toHaveTextContent(
-      "builds are refused until it has one again, and runs warn",
+      "builds and runs warn that it is missing until it has one again",
     );
     fireEvent.click(screen.getByRole("button", { name: "Save values" }));
     act(() =>
@@ -108,7 +108,7 @@ describe("AgentValuesTab", () => {
     );
 
     expect(snackbar).toHaveBeenCalledWith(
-      "Builds are refused until DB_URL has a value",
+      "Builds and runs warn until DB_URL has a value",
       { variant: "warning" },
     );
   });

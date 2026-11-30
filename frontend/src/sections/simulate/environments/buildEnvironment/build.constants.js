@@ -139,6 +139,9 @@ export const NUDGE_COPY = {
   },
   rebuild: "Rebuild",
   rebuildAgain: "Rebuild again",
+  rebuildAnyway: "Rebuild anyway",
+  missingValues: (names) =>
+    `This version has no value for ${names.join(", ")}. You can ignore this if the agent's Compose file or the test environment supplies ${names.length === 1 ? "it" : "them"}.`,
   rebuildFor: (action, subject) => `${action}: ${subject}`,
   rebuilding: "Starting…",
   rebuildOff: "Rebuilding is turned off for this environment.",

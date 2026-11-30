@@ -380,3 +380,51 @@ describe("NudgeCard once a rebuild fails", () => {
     expect(items[1]).not.toHaveTextContent("in your unsaved edits");
   });
 });
+
+describe("NudgeCard for a version with missing values", () => {
+  const MISSING =
+    "This version has no value for DB_URL, KEY. You can ignore this if the agent's Compose file or the test environment supplies them.";
+  const missing = { missing_values: ["DB_URL", "KEY"] };
+
+  it.each([
+    ["pending", { state: "pending" }],
+    ["failed", { state: "failed", error: { code: "checks_failed" } }],
+  ])("names them and offers Rebuild anyway on a %s card", async (_, over) => {
+    const user = userEvent.setup();
+    const turn = turnFor({ ...over, ...missing });
+    render(<NudgeCard turn={turn} />);
+
+    expect(screen.getByText(MISSING)).toBeInTheDocument();
+    expect(turn.onRebuild).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Rebuild anyway: Agent v3 changed" }),
+    );
+    expect(turn.onRebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds nothing when skipped", async () => {
+    const user = userEvent.setup();
+    const turn = turnFor({ state: "pending", ...missing });
+    render(<NudgeCard turn={turn} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Skip: Agent v3 changed" }),
+    );
+
+    expect(turn.onSkipNudge).toHaveBeenCalledTimes(1);
+    expect(turn.onRebuild).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["none missing", { missing_values: [] }],
+    ["no list at all", {}],
+  ])("keeps Rebuild with %s", (_, over) => {
+    render(<NudgeCard turn={turnFor({ state: "pending", ...over })} />);
+
+    expect(screen.queryByText(/has no value for/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Rebuild: Agent v3 changed" }),
+    ).toBeInTheDocument();
+  });
+});
