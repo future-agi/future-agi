@@ -1610,12 +1610,18 @@ class PluginProtocolTest(unittest.TestCase):
                     terminal.write_text("")
                     options = ["--ci-full-nodeids"] if full else []
                     self.pytest_run(
-                        root, f"--ci-collected-ids={collected}",
-                        f"--ci-terminal-ids={terminal}", *options,
+                        root,
+                        f"--ci-collected-ids={collected}",
+                        f"--ci-terminal-ids={terminal}",
+                        *options,
                     )
-                    display = nodeid if full else nodeid[:plugin.SHOWN_ID_LENGTH]
-                    self.assertEqual(collected.read_text(), f"{digest[:24]} {display}\n")
-                    self.assertEqual(json.loads(terminal.read_text())[:2], [digest, display])
+                    display = nodeid if full else nodeid[: plugin.SHOWN_ID_LENGTH]
+                    self.assertEqual(
+                        collected.read_text(), f"{digest[:24]} {display}\n"
+                    )
+                    self.assertEqual(
+                        json.loads(terminal.read_text())[:2], [digest, display]
+                    )
 
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:

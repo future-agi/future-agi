@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 MODULE = re.compile(r"ee/cloud/tests/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.py")
@@ -115,7 +116,7 @@ def calibration_hashes(path, *, allow_empty=False):
     if not re.fullmatch(rb"(?:[0-9a-f]{64}\n)+", data):
         raise ValueError("invalid overlay calibration hash file")
     lines = data.decode("ascii").splitlines()
-    if any(a >= b for a, b in zip(lines, lines[1:])):
+    if any(a >= b for a, b in pairwise(lines)):
         raise ValueError("overlay calibration hashes are not sorted and unique")
     return set(lines)
 

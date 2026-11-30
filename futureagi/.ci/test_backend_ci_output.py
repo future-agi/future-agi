@@ -139,14 +139,13 @@ class ExtendedOverlayTest(unittest.TestCase):
         self.assertRegex(
             command,
             r'python3 -I futureagi/\.ci/cloud_suite_report\.py "\$RUNNER_TEMP"\s+'
-            r'\.github/ee-overlay-known-failures\.txt\s+'
-            r'\.github/ee-overlay-collected-floor\.txt\s+'
+            r"\.github/ee-overlay-known-failures\.txt\s+"
+            r"\.github/ee-overlay-collected-floor\.txt\s+"
             r'\.github/ee-overlay-expected-modules\.txt >> "\$GITHUB_STEP_SUMMARY"',
         )
-        self.assertIn('OVERLAY_BOOTSTRAP: "1"', self.job)
         self.assertIn(
             'if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then\n'
-            '            exec 2>/dev/null\n',
+            "            exec 2>/dev/null\n",
             self.job,
         )
         self.assertIn("CLOUD_DEPLOYMENT: DEV", self.job)
@@ -157,6 +156,19 @@ class ExtendedOverlayTest(unittest.TestCase):
         self.assertIn(f" ee/cloud/tests > {os.devnull} 2>&1\n", self.job)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("upload-artifact", self.job)
+
+    def test_bootstrap_is_removed_when_calibration_lands(self):
+        present = [
+            (ROOT / ".github" / f"ee-overlay-{name}.txt").is_file()
+            for name in ("known-failures", "collected-floor", "expected-modules")
+        ]
+        self.assertEqual(
+            any(present), all(present), "land all calibration files together"
+        )
+        if all(present):
+            self.assertNotIn("OVERLAY_BOOTSTRAP:", self.job)
+        else:
+            self.assertIn('OVERLAY_BOOTSTRAP: "1"', self.job)
 
 
 class CloudSuiteReportTest(unittest.TestCase):
@@ -214,7 +226,9 @@ class CloudSuiteReportTest(unittest.TestCase):
         self.terminal.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
     def write_receipts(self, rows, exit_code=1):
-        self.inventory.write_text("".join(f"{key[:24]} {node}\n" for key, node, _ in rows))
+        self.inventory.write_text(
+            "".join(f"{key[:24]} {node}\n" for key, node, _ in rows)
+        )
         self.write_terminal(rows)
         self.exit_status.write_text(f"{exit_code}\n")
 
@@ -252,7 +266,9 @@ class CloudSuiteReportTest(unittest.TestCase):
     def test_unknown_failure_fails_with_empty_known_failures(self):
         self.known.write_text("")
         key = self.digest(self.rows[1][1])
-        self.assert_report(self.run_report(), 1, self.COUNTS + f"Unknown failure: {key}\n")
+        self.assert_report(
+            self.run_report(), 1, self.COUNTS + f"Unknown failure: {key}\n"
+        )
 
     def test_swapped_failure_fails_even_at_equal_count(self):
         fixed = self.digest(self.rows[1][1])
@@ -262,7 +278,8 @@ class CloudSuiteReportTest(unittest.TestCase):
         self.assert_report(
             self.run_report(),
             1,
-            self.COUNTS + f"Unknown failure: {unknown}\nfixed: remove its line: {fixed}\n",
+            self.COUNTS
+            + f"Unknown failure: {unknown}\nfixed: remove its line: {fixed}\n",
         )
 
     def test_listed_failure_now_passing_requires_removing_its_hash(self):
@@ -338,12 +355,15 @@ class CloudSuiteReportTest(unittest.TestCase):
         self.assert_report(
             self.run_report(OVERLAY_BOOTSTRAP="1"),
             1,
-            self.COUNTS + "Extended overlay: failing test identity could not be verified.\n",
+            self.COUNTS
+            + "Extended overlay: failing test identity could not be verified.\n",
         )
 
     def test_bootstrap_still_requires_valid_receipts(self):
         self.terminal.write_text("PRIVATE invalid json")
-        self.assert_report(self.run_report(OVERLAY_BOOTSTRAP="1"), 1, self.INVALID_RECEIPT)
+        self.assert_report(
+            self.run_report(OVERLAY_BOOTSTRAP="1"), 1, self.INVALID_RECEIPT
+        )
 
     def test_zero_collection_and_zero_retention_fail_even_in_bootstrap(self):
         self.rows[0][2][1][1] = "failed"
@@ -407,7 +427,8 @@ class CloudSuiteReportTest(unittest.TestCase):
                 self.assert_report(
                     self.run_report(),
                     1,
-                    self.COUNTS + "Extended overlay: missing or invalid calibration files.\n",
+                    self.COUNTS
+                    + "Extended overlay: missing or invalid calibration files.\n",
                 )
                 path.write_bytes(data)
 
@@ -499,7 +520,9 @@ class CloudSuiteReportTest(unittest.TestCase):
                         self.inventory.read_text().replace(original, rows[1][1])
                     )
                 elif defect in ("exit mismatch", "crash"):
-                    self.exit_status.write_text("0" if defect == "exit mismatch" else "2")
+                    self.exit_status.write_text(
+                        "0" if defect == "exit mismatch" else "2"
+                    )
                 elif defect == "missing exit":
                     self.exit_status.unlink()
                 self.write_terminal(rows)
