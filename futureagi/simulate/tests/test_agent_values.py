@@ -232,6 +232,8 @@ def test_a_code_agent_removes_a_provider_key_it_holds_and_adds_it_back(
     values, names = _held(third["version"]["id"])
     assert values == {**left, "LIVEKIT_API_KEY": "new"}
     assert set(names) == {*left, "LIVEKIT_API_KEY"}
+    # Held together by name: no provider row with only one of the three.
+    assert _own_provider_row(third["version"]["id"]) is None
 
 
 def test_a_provider_key_changed_while_held_by_name_has_one_value(
