@@ -229,22 +229,25 @@ describe("agent reading availability", () => {
     });
     createHarnessJob.mockResolvedValue({ job: { job_id: "job-1" } });
     render();
-    fireEvent.click(screen.getByRole("button", { name: "Upload a folder" }));
+    // The folder drop zone uploads and reads the folder, then the upload
+    // opens on the agents it found.
     const file = new File(["pass"], "agent.py");
     Object.defineProperty(file, "webkitRelativePath", {
       value: "support/agent.py",
     });
-    fireEvent.change(document.querySelector('input[type="file"]'), {
-      target: { files: [file] },
-    });
-    const find = screen.getByRole("button", { name: "Find agents" });
-    await waitFor(() => expect(find).toBeEnabled());
-    expect(uploadHarnessSource).toHaveBeenCalledTimes(1);
-    fireEvent.click(find);
+    fireEvent.change(
+      document.querySelector('input[type="file"][webkitdirectory]'),
+      { target: { files: [file] } },
+    );
     const source = { kind: "archive", archive_artifact_id: "src-1" };
-    expect(startScan).toHaveBeenCalledWith(source, expect.any(Object));
+    await waitFor(() =>
+      expect(startScan).toHaveBeenCalledWith(source, expect.any(Object)),
+    );
+    expect(uploadHarnessSource).toHaveBeenCalledTimes(1);
     fireEvent.click(
-      within(screen.getByTestId("found-agent-Support")).getByRole("radio"),
+      within(await screen.findByTestId("found-agent-Support")).getByRole(
+        "radio",
+      ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
