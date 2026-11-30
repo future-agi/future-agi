@@ -389,6 +389,70 @@ class TestVerdictInconclusive:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestVerdictOutputTypeQuery:
+    """The output-type lookup runs once per poll: one row per template, never one per evaluation, read from the database."""
+
+    def test_many_evaluations_across_two_runs_give_one_row(
+        self, project, user, score_template
+    ):
+        from sdk.utils.cicd_verdict import (
+            project_template_output_types,
+            template_output_rows,
+        )
+
+        _make_run(project, "v1", _done(score_template, 0.9, 0.8, 0.7), user)
+        _make_run(project, "v2", _done(score_template, 0.6, 0.5), user)
+
+        query = template_output_rows(project, [SCORE_TEMPLATE])
+        assert "ORDER BY" not in str(query.query)
+        assert len(list(query)) == 1
+        assert project_template_output_types(project, [SCORE_TEMPLATE]) == {
+            SCORE_TEMPLATE: "score"
+        }
+
+    def test_same_named_templates_of_different_types_are_refused(
+        self, sdk_client, project, user, score_template
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from sdk.utils.cicd_verdict import template_output_rows
+
+        # An organization template with the system template's name, but a choices output.
+        same_name = EvalTemplate.objects.create(
+            name=SCORE_TEMPLATE,
+            description="same name, choices output",
+            eval_id=999104,
+            eval_tags=["test", "cicd"],
+            config={
+                "eval_type_id": "TestEval",
+                "required_keys": ["output"],
+                "optional_keys": [],
+                "output": "choices",
+            },
+            choices=["a", "b"],
+            owner="user",
+            organization=project.organization,
+        )
+        _make_run(project, "v1", _done(score_template, 0.9, 0.8), user)
+        _make_run(
+            project,
+            "v2",
+            _done(score_template, 0.7) + _done(same_name, ["a"], ["b"]),
+            user,
+        )
+
+        assert len(list(template_output_rows(project, [SCORE_TEMPLATE]))) == 2
+        response = _post(
+            sdk_client,
+            project_name=project.name,
+            candidate_version="v2",
+            gates=[{"eval_template": SCORE_TEMPLATE, "min": 1}],
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json()["code"] == "eval_template_not_numeric"
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestVerdictContractNulls:
     """Inconclusive and no-baseline verdicts send nulls. The response contract, the
     serializer the OpenAPI spec is generated from, accepts each one."""

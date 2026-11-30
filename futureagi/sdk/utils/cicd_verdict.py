@@ -102,18 +102,28 @@ def _project_evaluations(project):
     )
 
 
+def template_output_rows(project, template_names):
+    """One row per distinct (template name, template config) with results in ``project``.
+
+    ``order_by()`` clears ``Evaluation.Meta.ordering`` (``-created_at``): an ordering column is added to the
+    SELECT DISTINCT, which would make it one row per evaluation instead of one per template.
+    """
+    return (
+        _project_evaluations(project)
+        .filter(eval_template__name__in=set(template_names))
+        .values("eval_template__name", "eval_template__config")
+        .order_by()
+        .distinct()
+    )
+
+
 def project_template_output_types(project, template_names):
     """Map each template name with results in ``project`` to its output type.
 
     A name missing from the map has no evaluation recorded in any run of the
     project.
     """
-    rows = (
-        _project_evaluations(project)
-        .filter(eval_template__name__in=set(template_names))
-        .values("eval_template__name", "eval_template__config")
-        .distinct()
-    )
+    rows = template_output_rows(project, template_names)
     return merge_output_types(
         (
             row["eval_template__name"],
