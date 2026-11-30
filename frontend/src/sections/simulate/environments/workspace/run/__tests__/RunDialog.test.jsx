@@ -156,9 +156,12 @@ const pickOption = async (user, picker, option) => {
   await user.click(screen.getByRole("combobox", { name: picker }));
   await user.click(screen.getByRole("option", { name: option }));
 };
-// The plan's scenario list says how many it runs.
-const checklistCount = (n) =>
-  within(screen.getByTestId("run-scenarios")).getByText(`${n} selected`);
+// The plan's scenario list says how many of the picked it runs.
+const checklistCount = (n) => {
+  const count = screen.getByTestId("run-scenarios-count");
+  expect(count).toHaveTextContent(new RegExp(`^${n} of `));
+  return count;
+};
 // Run waits until a changed pick of scenarios has been asked about.
 const waitForRun = () => waitFor(() => expect(runButton()).toBeEnabled());
 const runButton = () => screen.getByRole("button", { name: /^Run/ });
@@ -266,7 +269,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v2 (default)");
     expect(
-      screen.getByRole("combobox", { name: "Scenario version" }),
+      screen.getByRole("combobox", { name: "Scenarios" }),
     ).toHaveTextContent("v3 (default)");
 
     await user.click(screen.getByRole("combobox", { name: "Environment" }));
@@ -375,7 +378,7 @@ describe("RunDialog", () => {
       null,
     );
 
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     await pickOption(user, "Environment", "v2 (default)");
     await waitForRun();
     await user.click(screen.getByRole("button", { name: "Run" }));
@@ -466,7 +469,7 @@ describe("RunDialog", () => {
     };
     renderDialog();
 
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(screen.getByTestId("run-error")).toHaveTextContent(
       "This suite version is changing",
     );
@@ -485,7 +488,7 @@ describe("RunDialog", () => {
 
     await pickOption(user, "Environment", "v1");
     expect(within(field("Environment")).getByText(message)).toBeInTheDocument();
-    expect(within(field("Scenario version")).queryByText(message)).toBeNull();
+    expect(within(field("Scenarios")).queryByText(message)).toBeNull();
     expect(screen.queryByTestId("run-error")).toBeNull();
     expect(runButton()).toBeDisabled();
   });
@@ -566,7 +569,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v2 (default)");
     expect(
-      screen.getByRole("combobox", { name: "Scenario version" }),
+      screen.getByRole("combobox", { name: "Scenarios" }),
     ).toHaveTextContent("v3 (default)");
     expect(planCalls.at(-1).picks).toEqual({});
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -587,7 +590,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v1");
     expect(
-      screen.getByRole("combobox", { name: "Scenario version" }),
+      screen.getByRole("combobox", { name: "Scenarios" }),
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -641,7 +644,7 @@ describe("RunDialog", () => {
       "v4 (default)",
     );
     expect(
-      screen.getByRole("combobox", { name: "Scenario version" }),
+      screen.getByRole("combobox", { name: "Scenarios" }),
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -745,7 +748,7 @@ describe("RunDialog", () => {
       error: { statusCode: 409, detail: "Environment is busy" },
     };
     renderDialog();
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(screen.getByTestId("run-error")).toHaveTextContent(
       "Environment is busy",
     );
@@ -761,7 +764,7 @@ describe("RunDialog", () => {
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
     expect(checklistCount(3)).toBeInTheDocument();
 
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(checklistCount(2)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
@@ -823,7 +826,12 @@ describe("RunDialog", () => {
   it("keeps Run off once every scenario is unticked", async () => {
     const user = userEvent.setup();
     renderDialog();
-    await user.click(screen.getByRole("button", { name: "Select none" }));
+    // Some ticked: the header ticks every one first, then none.
+    const every = screen.getByRole("checkbox", {
+      name: "Select every scenario that can run",
+    });
+    await user.click(every);
+    await user.click(every);
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "Pick at least one scenario to run.",
     );
@@ -952,7 +960,7 @@ describe("RunDialog", () => {
     const user = userEvent.setup();
     state.members.s2 = [];
     renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "v2 has no scenarios to run.",
     );
@@ -963,7 +971,7 @@ describe("RunDialog", () => {
     const user = userEvent.setup();
     delete state.members.s2;
     renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
   });
 
@@ -972,7 +980,7 @@ describe("RunDialog", () => {
     renderDialog();
     expect(screen.queryByText(/isn't in|aren't in/)).toBeNull();
 
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(
       screen.getByText(
         "1 selected scenario isn't in v2 and will be skipped: k2",
@@ -984,7 +992,7 @@ describe("RunDialog", () => {
   it("keeps Run off when none of the selected scenarios are in the picked suite", async () => {
     const user = userEvent.setup();
     renderDialog({ scenarioIds: ["k2", "k3"] });
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "None of the selected scenarios are in v2.",
     );
@@ -1020,7 +1028,7 @@ describe("RunDialog", () => {
     renderDialog({ error });
     expect(screen.queryByTestId("run-error")).toBeNull();
     expect(
-      within(field("Scenario version")).getByText(
+      within(field("Scenarios")).getByText(
         "This suite version can't be picked for this environment",
       ),
     ).toBeInTheDocument();
@@ -1029,7 +1037,7 @@ describe("RunDialog", () => {
     ).toBeNull();
 
     // Changing a pick clears it.
-    await pickOption(user, "Scenario version", "v2");
+    await pickOption(user, "Scenarios", "v2");
     expect(
       screen.queryByText(
         "This suite version can't be picked for this environment",
@@ -1124,23 +1132,25 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("run-error")).toBeNull();
   });
 
-  it("folds the seed to one line, New seed until one is typed, and opens it with Edit", async () => {
+  it("keeps the seed in Limits, opened with the pencil, and names a typed seed on the Limits line", async () => {
     const user = userEvent.setup();
     renderDialog();
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent("New seed");
+    expect(screen.getByTestId("run-limits")).not.toHaveTextContent("seed");
     expect(screen.getByTestId("run-seed")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Edit limits" }));
     expect(screen.getByTestId("run-seed")).toBeVisible();
     await user.type(screen.getByTestId("run-seed"), "42");
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent("42");
+    expect(screen.getByTestId("run-limits")).toHaveTextContent("seed 42");
     await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Edit limits" }),
+    ).toBeInTheDocument();
   });
 
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Edit limits" }));
     expect(
       screen.getByText(
         "The same seed draws the same personas and variations again",
@@ -1197,8 +1207,8 @@ describe("RunDialog", () => {
   it("starts a re-run from its run's seed, exactly, past what a JavaScript number holds", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ initialSeed: "7902065059689103066" });
-    expect(screen.getByTestId("run-seed-line")).toHaveTextContent(
-      "7902065059689103066",
+    expect(screen.getByTestId("run-limits")).toHaveTextContent(
+      "seed 7902065059689103066",
     );
     expect(screen.getByTestId("run-seed")).toHaveValue("7902065059689103066");
     await user.click(runButton());
@@ -1255,20 +1265,31 @@ describe("RunDialog", () => {
       state.cases = undefined;
     });
 
-    it("says how many run, why the rest are held back, and runs that many", () => {
+    it("says how many run, groups the held ones by reason, and runs that many", async () => {
+      const user = userEvent.setup();
       state.selection = selection();
       renderDialog();
-      expect(screen.getByText("1 of 2 will run")).toBeInTheDocument();
-      expect(screen.getByText("Held back · 1")).toBeInTheDocument();
+      expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+        "1 of 2 will run",
+      );
       const held = within(screen.getByTestId("run-held-back"));
+      expect(held.getByText("1 scenario")).toBeInTheDocument();
+      await user.click(
+        held.getByRole("button", { name: /Not validated on these versions/ }),
+      );
       expect(held.getByText("Refund twice")).toBeInTheDocument();
       expect(
         held.getByText("Not proved on these versions yet"),
       ).toBeInTheDocument();
+      // Held ones fold out of the list, never ticked.
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "1 of 2 will run · 1 held back",
+      );
       expect(runButton()).toHaveTextContent("Run 1 scenario");
     });
 
-    it("gives each held scenario its own reason, not the ones joined for its row", () => {
+    it("gives each held scenario its own reason, not the ones joined for its row", async () => {
+      const user = userEvent.setup();
       state.selection = selection({
         held_back: {
           count: 2,
@@ -1285,11 +1306,13 @@ describe("RunDialog", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getByText("Archived on 24 Nov")).toBeInTheDocument();
       expect(held.getByText("refund reaches production")).toBeInTheDocument();
+      await user.click(held.getByRole("button", { name: /^Archived/ }));
+      expect(held.getByText("Archived on 24 Nov")).toBeInTheDocument();
+      expect(held.queryByText(/20 Nov/)).toBeNull();
     });
 
-    it("never shows a lifecycle row's joined reasons for a scenario without its own", () => {
+    it("never shows a lifecycle row's joined reasons, and counts the ones the report doesn't name", () => {
       state.selection = selection({
         held_back: {
           count: 3,
@@ -1305,10 +1328,15 @@ describe("RunDialog", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getByText("Archived")).toBeInTheDocument();
       expect(
-        held.getByText("Not validated on these versions · 2"),
+        held.getByRole("button", { name: /^Archived 1 scenario/ }),
       ).toBeInTheDocument();
+      expect(
+        held.getByRole("button", {
+          name: /^Not validated on these versions 2 scenarios/,
+        }),
+      ).toBeInTheDocument();
+      expect(held.queryByText(/; /)).toBeNull();
     });
 
     it("words a held-back code the report sends no text for", () => {
@@ -1328,7 +1356,7 @@ describe("RunDialog", () => {
       ).toBeInTheDocument();
     });
 
-    it("lists five held scenarios, the rest one click away, and counts what the report leaves out", async () => {
+    it("names five of a reason's scenarios, the rest one click away, and counts what the report leaves out", async () => {
       const user = userEvent.setup();
       const keys = ["a", "b", "c", "d", "e", "f"];
       state.selection = selection({
@@ -1344,15 +1372,17 @@ describe("RunDialog", () => {
       });
       renderDialog();
       const held = within(screen.getByTestId("run-held-back"));
-      expect(held.getAllByRole("listitem")).toHaveLength(5);
+      await user.click(held.getByRole("button", { name: /^Not validated/ }));
+      expect(held.getByText("e")).toBeInTheDocument();
+      expect(held.queryByText("f")).toBeNull();
+      await user.click(held.getByRole("button", { name: "Show all 6" }));
+      expect(held.getByText("f")).toBeInTheDocument();
       // A reason no listed scenario carries is still counted.
-      expect(held.getByText("Its proof failed · 2")).toBeInTheDocument();
+      await user.click(held.getByRole("button", { name: /^Its proof failed/ }));
       expect(held.getByText("and 2 more")).toBeInTheDocument();
-      await user.click(held.getByRole("button", { name: "Show 1 more" }));
-      expect(held.getAllByRole("listitem")).toHaveLength(6);
     });
 
-    it("puts the changed-since-proved warning in its own box with every key one click away", async () => {
+    it("puts the changed-since-proved warning under the Readiness row with every key one click away", async () => {
       const user = userEvent.setup();
       state.plans[JSON.stringify({})] = {
         warnings: [

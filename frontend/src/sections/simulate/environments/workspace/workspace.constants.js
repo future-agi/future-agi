@@ -598,10 +598,15 @@ export const RUN_DIALOG_COPY = {
   // How many scenarios the run sends; held ones are never sent.
   runCount: (n) => `Run ${n} ${n === 1 ? "scenario" : "scenarios"}`,
   willRun: (n, of) => `${n} of ${of} will run`,
-  heldBackTitle: (n) => `Held back · ${n}`,
-  heldReason: (text, n) => `${text} · ${n}`,
+  heldBackLabel: "Held back",
+  heldBackNote: "never sent, recorded as not run",
+  heldScenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  howToFix: "How to fix",
+  heldGrid: { scenarios: "Scenarios", saw: "What we saw", fix: "Fix" },
   heldUnlisted: (n) => `and ${n} more`,
-  showMore: (n) => `Show ${n} more`,
+  showAllNames: (n) => `Show all ${n}`,
+  showFewer: "Show fewer",
+  heldFallback: "Held back",
   // Held-back rows in our words: what the report words per scenario, or not at all.
   heldCodes: {
     pair_failed: "These versions failed their check together",

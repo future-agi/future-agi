@@ -22,10 +22,17 @@ PlanRowSkeleton.propTypes = {
 };
 
 /**
- * One row of the run plan: label column, value, an optional action on the right, hairline above. The first row of a
+ * One row of the run plan: label column, value, an optional action on the right and detail under it, hairline above. The first row of a
  * group drops its hairline.
  */
-export default function PlanRow({ label, labelId, htmlFor, action, children }) {
+export default function PlanRow({
+  label,
+  labelId,
+  htmlFor,
+  action,
+  detail,
+  children,
+}) {
   return (
     <Box
       sx={{
@@ -50,6 +57,7 @@ export default function PlanRow({ label, labelId, htmlFor, action, children }) {
       </Typography>
       <Box sx={{ minWidth: 0, typography: "s1" }}>{children}</Box>
       <Box>{action}</Box>
+      {detail && <Box sx={{ gridColumn: "1 / -1", minWidth: 0 }}>{detail}</Box>}
     </Box>
   );
 }
@@ -60,5 +68,7 @@ PlanRow.propTypes = {
   // The control the label names, when the value is one.
   htmlFor: PropTypes.string,
   action: PropTypes.node,
+  // Opens under the row across its full width.
+  detail: PropTypes.node,
   children: PropTypes.node,
 };

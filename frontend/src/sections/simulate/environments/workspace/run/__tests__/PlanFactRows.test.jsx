@@ -33,7 +33,7 @@ describe("PlanFactRows", () => {
     const user = userEvent.setup();
     render(<PlanFactRows env={ENV} evaluations={EVALS} />);
     expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Add evaluation" }));
     await user.click(screen.getByRole("button", { name: "Close picker" }));
     expect(screen.queryByRole("button", { name: "Close picker" })).toBeNull();
     expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
@@ -42,7 +42,28 @@ describe("PlanFactRows", () => {
   it("offers no Add to someone who can't edit the environment", () => {
     vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: false });
     render(<PlanFactRows env={ENV} evaluations={[]} />);
-    expect(screen.getByText("None added yet")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(screen.getByText("None added")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add evaluation" })).toBeNull();
+  });
+
+  it("names the agent's workers, not the environment's actors, and opens where they're listed", async () => {
+    const user = userEvent.setup();
+    const onViewWorkers = vi.fn();
+    render(
+      <PlanFactRows
+        env={{
+          ...ENV,
+          testSubject: { name: "Refunds desk" },
+          workers: [
+            { id: "refund", display_name: "Refunds" },
+            { id: "billing", display_name: "Billing" },
+          ],
+        }}
+        onViewWorkers={onViewWorkers}
+      />,
+    );
+    expect(screen.getByText("Refunds desk + 2 workers")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "View workers" }));
+    expect(onViewWorkers).toHaveBeenCalled();
   });
 });

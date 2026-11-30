@@ -82,9 +82,20 @@ export const READY_TO_RUN_COPY = {
     noVersions: "No versions yet",
     loadError: "Couldn't check",
     nothingPicked: "Pick scenarios to check",
+    cantStart: "Can't start",
+    willRunOf: (n, of) => `${n} of ${of} will run`,
+    allWillRun: (n) => `All ${n} will run`,
+  },
+  // After the verdict, in grey: what's still to know about the check.
+  verdictRest: {
+    failed: "the last check failed",
+    allHeld: (n) => `all ${n} picked scenarios are held back`,
+    unchecked: "not checked for these versions yet",
+    ours: "the check couldn't run on our side, so nothing is held",
+    unavailable: "the check couldn't run on our side, so nothing is held",
+    retry: "the last check didn't finish",
   },
   tryAgain: "Try again",
-  knownLimits: (n) => plural(n, "known limit", "known limits"),
   loadError: "Couldn't check whether these versions are ready to run.",
   noVersions: "Ready to run starts once this environment has versions.",
   groups: {
@@ -162,22 +173,52 @@ export const RUN_PLAN_COPY = {
   trialsLabel: "Trials per scenario",
   scenariosTitle: "Scenarios",
   cantRunHere: (n) => `${n} can't run here`,
-  selectedCount: (n) => `${n} selected`,
-  inVersion: (n, label) =>
-    `${n} in ${label ? `scenario version ${label}` : "this scenario version"}`,
-  selectAll: "Select all",
-  selectNone: "Select none",
+  willRunOf: (n, of) => `${n} of ${of} will run`,
+  heldCount: (n) => `${n} held back`,
+  selectEvery: "Select every scenario that can run",
+  searchScenarios: "Search scenarios",
+  noMatch: "No scenario matches",
+  nothingUntilFixed: "Nothing can run until what's held back below is fixed",
+  nothingRuns: "Nothing can run yet",
+  heldTitle: "Held back",
+  heldNoteSelected: (n) => `${n} selected · never sent, recorded as not run`,
+  heldNoteNone: "can't run for these versions",
+  selectedTag: "selected",
+  howToFix: "How to fix",
+  cantRunTitle: (label) =>
+    label ? `Can't run on environment ${label}` : "Can't run here",
+  cantRunNote: "not part of this run",
   noneSelected: "Pick at least one scenario to run.",
   evaluationsLabel: "Evaluations",
-  addEvaluation: "Add",
-  noEvaluations: "None added yet",
+  addEvaluation: "Add evaluation",
+  noEvaluations: "None added",
+  evaluationsTip: "The scenarios' own checks always run.",
   participantsLabel: "Participants",
+  participants: (agent, n) =>
+    `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
+  viewWorkers: "View workers",
   limitsLabel: "Limits",
+  editLimits: "Edit limits",
+  done: "Done",
+  seedLabel: "Seed",
+  seedDetail: "The same seed draws the same personas and variations again",
+  seedNew: "New",
+  seedIs: (seed) => `seed ${seed}`,
+  noLimits: "None set",
+  perTrial: "Per-trial timeout",
+  longestCall: "Longest call",
+  turnLimit: "Turn limit",
+  setInSettings: "Set in the environment's Settings",
+  turns: (n) => `${n} ${n === 1 ? "turn" : "turns"}`,
+  limitTime: (seconds) => {
+    if (!seconds) return null;
+    return seconds % 60 ? `${seconds} s` : `${seconds / 60} min`;
+  },
   // The environment's end conditions as one line; null when it sets none.
   limits: (end, voice) => {
     const seconds = end?.max_duration_seconds;
     const turns = end?.max_turns;
-    const per = voice ? "a call" : "a conversation";
+    const per = voice ? "a call" : "a trial";
     let time = null;
     if (seconds) {
       time =
@@ -192,7 +233,7 @@ export const RUN_PLAN_COPY = {
   pickers: {
     agent: "Agent",
     environment: "Environment",
-    suite: "Scenario version",
+    suite: "Scenarios",
   },
   // The builder chat's card when a fix ends.
   fixEnd: {

@@ -300,6 +300,15 @@ export default function EnvironmentWorkspace() {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
       }}
+      // The Contract tab lists each worker with its tools; the plan folds to its edge tab, picks kept.
+      onViewWorkers={
+        executionMatch
+          ? undefined
+          : () => {
+              setTab("contract");
+              setRunDialog((open) => open && { ...open, collapsed: true });
+            }
+      }
       // The run page has no builder chat; the workspace page does.
       onGoToChat={
         executionMatch

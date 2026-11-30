@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
+import Iconify from "src/components/iconify";
 import { useRecheck } from "src/api/simulate-environments/readiness";
 import {
   isVersioningDisabled,
@@ -41,6 +42,48 @@ function stateText(state, reason) {
 const areaLabel = (area) => COPY.areas[area] || area;
 
 /**
+ * The Readiness row's verdict: how many of the picked scenarios will run, or why none can start, with what's left
+ * to know after it. Without the report's count it falls back to the check's own state.
+ */
+function verdictOf({ selection, checking, blockers, view, noteState }) {
+  const { running, requested } = selection || {};
+  const counted = Number.isInteger(running) && requested > 0;
+  if (checking) return { title: COPY.summary.checking, role: "info" };
+  if (noteState === "failed")
+    return {
+      title: COPY.summary.cantStart,
+      rest: COPY.verdictRest.failed,
+      role: "danger",
+    };
+  if (noteState === "refused")
+    return { title: COPY.summary.refused, role: "danger" };
+  if (!counted) {
+    if (blockers)
+      return { title: COPY.summary.blockers(blockers), role: "danger" };
+    if (COPY.summary[noteState] && noteState !== "ready")
+      return { title: COPY.summary[noteState], role: STATE_ROLE[noteState] };
+    if (view.open.length)
+      return { title: COPY.summary.toLook(view.open.length), role: "warning" };
+    return { title: COPY.summary.ready, role: "success" };
+  }
+  if (running === 0)
+    return {
+      title: COPY.summary.cantStart,
+      rest: COPY.verdictRest.allHeld(requested),
+      role: "danger",
+    };
+  const some = running < requested;
+  return {
+    title: some
+      ? COPY.summary.willRunOf(running, requested)
+      : COPY.summary.allWillRun(running),
+    // Held-back scenarios are listed by reason under the row, so it only counts.
+    rest: COPY.verdictRest[noteState] ?? null,
+    role: STATE_ROLE[noteState] ?? (some ? "warning" : "success"),
+  };
+}
+
+/**
  * Whether the picked agent, environment and scenario versions can run together: what isn't ready and why, its
  * fix, and a Re-check of the pair. The dialog owns the report; this says when a re-check is being sent.
  */
@@ -56,6 +99,9 @@ export default function ReadyToRunSection({
   onGoToChat,
   stale = false,
   nothingPicked = false,
+  selection = null,
+  notes = null,
+  focus = null,
 }) {
   const recheck = useRecheck(envId);
   const retryAgent = useRetryAgentVersion(envId);
@@ -65,6 +111,7 @@ export default function ReadyToRunSection({
   const [openArea, setOpenArea] = useState(null);
   // After an agent retry, until the report has been read again.
   const [refreshing, setRefreshing] = useState(false);
+  const cardRef = useRef(null);
   const picksKey = JSON.stringify(picks || {});
   const agentId = readiness.data?.pairing?.agent_version?.id;
   const missing = useMissingCredentials(
@@ -88,7 +135,23 @@ export default function ReadyToRunSection({
     resetRecheck();
     resetRetry();
   }, [picksKey, resetRecheck, resetRetry]);
+  // Held back's Fix opens the line that fixes it and brings it into view.
+  useEffect(() => {
+    if (!focus?.area) return undefined;
+    setOpenArea(focus.area);
+    const frame = requestAnimationFrame(() =>
+      cardRef.current
+        ?.querySelector(`[data-area="${focus.area}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [focus]);
 
+  // What the plan says beside the check (held back, changed since proved) stays under the row in every state.
+  const notesBox = (cardFollows) =>
+    notes ? (
+      <Box sx={{ pt: 0.5, pb: cardFollows ? 0 : 1.5 }}>{notes}</Box>
+    ) : null;
   // The Readiness row alone, for the states with no report to show.
   const onlyRow = (value, action = null) => (
     <Box
@@ -98,6 +161,7 @@ export default function ReadyToRunSection({
       <PlanRow label={COPY.rowLabel} action={action}>
         {value}
       </PlanRow>
+      {notesBox(false)}
     </Box>
   );
   // Readiness is asked about picked scenarios only, so a kept answer about earlier picks doesn't apply.
@@ -148,12 +212,12 @@ export default function ReadyToRunSection({
     return (
       <Box
         data-testid="ready-to-run"
-        role="progressbar"
-        aria-busy="true"
-        aria-label={COPY.title}
         sx={{ borderTop: "1px solid", borderColor: "divider" }}
       >
-        <PlanRowSkeleton label={COPY.rowLabel} width={96} />
+        <Box role="progressbar" aria-busy="true" aria-label={COPY.title}>
+          <PlanRowSkeleton label={COPY.rowLabel} width={96} />
+        </Box>
+        {notesBox(false)}
       </Box>
     );
   }
@@ -256,26 +320,16 @@ export default function ReadyToRunSection({
   const hasGroupLines = Object.values(view.groups || {}).some(
     (lines) => lines.length > 0,
   );
-  // The card shows only while there is something to do or the check has something to say.
-  const showCard =
-    checking || Boolean(note) || view.open.length > 0 || hasGroupLines;
   const limitCount =
     view.limits.length + (view.grading.notGradable > 0 ? 1 : 0);
-  let summary = COPY.summary.ready;
-  let summaryRole = "success";
-  if (checking) {
-    summary = COPY.summary.checking;
-    summaryRole = "info";
-  } else if (blockers) {
-    summary = COPY.summary.blockers(blockers);
-    summaryRole = "danger";
-  } else if (note && COPY.summary[noteState]) {
-    summary = COPY.summary[noteState];
-    summaryRole = STATE_ROLE[noteState];
-  } else if (view.open.length) {
-    summary = COPY.summary.toLook(view.open.length);
-    summaryRole = "warning";
-  }
+  // The card shows only while there is something to do, to know, or the check has something to say.
+  const showCard =
+    checking ||
+    Boolean(note) ||
+    view.open.length > 0 ||
+    hasGroupLines ||
+    limitCount > 0;
+  const verdict = verdictOf({ selection, checking, blockers, view, noteState });
   const allReady = view.open.length === 0 && view.limits.length === 0;
 
   return (
@@ -304,35 +358,62 @@ export default function ReadyToRunSection({
           )
         }
       >
-        <CustomTooltip
-          show={!showCard && readyLabels.length > 0}
-          size="small"
-          arrow
-          title={COPY.moreReady(readyLabels, allReady)}
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          minWidth={0}
+          data-testid="readiness-summary"
         >
-          <Box
-            component="span"
-            data-testid="readiness-summary"
-            sx={{ display: "inline-flex" }}
-          >
-            <StatusBadge
-              status={noteState}
-              role={summaryRole}
-              label={summary}
-              variant="dot"
-            />
-          </Box>
-        </CustomTooltip>
+          <StatusBadge
+            status={noteState}
+            role={verdict.role}
+            label={verdict.title}
+            variant="dot"
+            sx={{ flexShrink: 0 }}
+          />
+          {verdict.rest && (
+            <Typography
+              noWrap
+              sx={{ typography: "s1", color: "text.tertiary", minWidth: 0 }}
+            >
+              {`· ${verdict.rest}`}
+            </Typography>
+          )}
+          {readyLabels.length > 0 && (
+            <CustomTooltip
+              show
+              size="small"
+              arrow
+              title={COPY.moreReady(readyLabels, allReady)}
+            >
+              <Box
+                component="span"
+                aria-label={COPY.moreReady(readyLabels, allReady)}
+                sx={{ display: "inline-flex", flexShrink: 0 }}
+              >
+                <Iconify
+                  icon="solar:info-circle-linear"
+                  width={14}
+                  sx={{ color: "text.disabled" }}
+                />
+              </Box>
+            </CustomTooltip>
+          )}
+        </Stack>
       </PlanRow>
+      {notesBox(showCard)}
       <Collapse in={showCard} unmountOnExit>
-        <Box sx={{ ...boxSx, mb: 1 }}>{card()}</Box>
+        <Box sx={{ pt: notes ? 1 : 0.5, pb: 1.5 }}>
+          <Box ref={cardRef} sx={boxSx}>
+            {card()}
+          </Box>
+        </Box>
       </Collapse>
-      {limitCount > 0 && (
-        <KnownLimits count={limitCount}>{limitRows()}</KnownLimits>
-      )}
     </Box>
   );
 
+  // Stated limits never hold a run: plain lines in the card, after what there is to fix.
   function limitRows() {
     return (
       <>
@@ -342,6 +423,7 @@ export default function ReadyToRunSection({
             direction="row"
             spacing={1}
             alignItems="center"
+            data-testid="known-limit"
             sx={dimSx}
           >
             <StatusBadge
@@ -349,9 +431,11 @@ export default function ReadyToRunSection({
               // The status in words too, never the dot's colour alone.
               label={`${areaLabel(line.area)}: ${runStatusOf(line.status).label}`}
               variant="dot"
+              sx={{ flexShrink: 0 }}
             />
             <Typography
               noWrap
+              title={line.reason}
               sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
             >
               {line.reason}
@@ -359,11 +443,18 @@ export default function ReadyToRunSection({
           </Stack>
         ))}
         {view.grading.notGradable > 0 && (
-          <Stack direction="row" spacing={1} alignItems="center" sx={dimSx}>
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            data-testid="known-limit"
+            sx={dimSx}
+          >
             <StatusBadge
               status="partial"
               label={COPY.areas.grading}
               variant="dot"
+              sx={{ flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
               {COPY.notGradable(view.grading.notGradable)}
@@ -383,7 +474,7 @@ export default function ReadyToRunSection({
           alignItems="center"
           sx={{ px: 1.5, py: 1 }}
         >
-          <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+          <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
             <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
               {COPY.title}
             </Box>
@@ -432,6 +523,7 @@ export default function ReadyToRunSection({
         ) : (
           view.open.map((line) => renderLine(line))
         )}
+        {limitRows()}
         {readyLabels.length > 0 && (
           <Stack
             direction="row"
@@ -458,28 +550,6 @@ export default function ReadyToRunSection({
   }
 }
 
-/** The stated limits, always listed under their count: they never hold a run. */
-function KnownLimits({ count, children }) {
-  return (
-    <Box sx={{ pb: 1 }}>
-      <Typography sx={{ typography: "s3", color: "text.tertiary", py: 0.5 }}>
-        {COPY.knownLimits(count)}
-      </Typography>
-      <Box
-        data-testid="known-limits"
-        sx={{ ...boxSx, "& > :first-of-type": { borderTop: 0 } }}
-      >
-        {children}
-      </Box>
-    </Box>
-  );
-}
-
-KnownLimits.propTypes = {
-  count: PropTypes.number.isRequired,
-  children: PropTypes.node,
-};
-
 ReadyToRunSection.propTypes = {
   envId: PropTypes.string,
   picks: PropTypes.object,
@@ -505,4 +575,14 @@ ReadyToRunSection.propTypes = {
   stale: PropTypes.bool,
   // No scenario is picked, so there is nothing to ask readiness about.
   nothingPicked: PropTypes.bool,
+  // The report's selection: how many of the picked scenarios run.
+  selection: PropTypes.shape({
+    running: PropTypes.number,
+    requested: PropTypes.number,
+    held_back: PropTypes.shape({ count: PropTypes.number }),
+  }),
+  // What sits between the row and the card: the held-back scenarios.
+  notes: PropTypes.node,
+  // {area} → open that line and bring it into view; a new object each time it's asked.
+  focus: PropTypes.shape({ area: PropTypes.string }),
 };

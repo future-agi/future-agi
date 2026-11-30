@@ -36,10 +36,8 @@ import PlanRow, { PlanRowSkeleton } from "./PlanRow";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
-import RunSeedLine from "./RunSeedLine";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
-import ChangedSinceProvedBox from "./ChangedSinceProvedBox";
 import ReadyToRunSection from "./readiness/ReadyToRunSection";
 import SwitchPrompt from "./readiness/SwitchPrompt";
 import {
@@ -55,8 +53,8 @@ const CHANGED_SINCE_PROVED = "scenarios_need_revalidation";
 // version, an agent version the server marks pickable (its check passed), and
 // always the default.
 const PICKABLE = VERSION_PIECES;
-// The plan reads what runs first: the scenarios, then who they run against.
-const ROW_ORDER = ["suite", "agent", "environment"];
+// Who runs, where, then which scenarios.
+const ROW_ORDER = ["agent", "environment", "suite"];
 // The run API's limit on trials per scenario.
 const MAX_TRIALS = 20;
 // How long the scenario ticks rest before readiness and the plan are asked about them.
@@ -86,6 +84,7 @@ export default function RunDialog({
   onTrialsChange,
   onScenarioIdsChange,
   evaluations,
+  onViewWorkers,
   initialPicks,
   initialSeed = null,
   onClose,
@@ -126,6 +125,8 @@ export default function RunDialog({
   const seedValue = seed.trim() || null;
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
+  // The Ready to run line Held back's Fix asked for; a new object each ask, so the same line opens again.
+  const [focus, setFocus] = useState(null);
 
   const options = useMemo(
     () =>
@@ -240,6 +241,17 @@ export default function RunDialog({
     [readiness.data],
   );
   useRereadWhenDefaultsMove(env?.id, data?.defaults);
+  // A held-back row's Fix opens the Ready to run line of its area, when that line is shown.
+  const areaOf = useMemo(() => {
+    const shown = new Set(readyView?.open.map((line) => line.area));
+    const byRow = new Map(
+      (readiness.data?.areas || []).flatMap((area) =>
+        (area.rows || []).map((rowId) => [rowId, area.id]),
+      ),
+    );
+    return (rowId) => (shown.has(byRow.get(rowId)) ? byRow.get(rowId) : null);
+  }, [readiness.data, readyView]);
+  const fixHeld = (area) => setFocus({ area });
   const fixOffered = Boolean(readyView?.groups);
   const fixRun =
     useFixRun(env?.id, { enabled: open && fixOffered }).data ?? null;
@@ -516,6 +528,42 @@ export default function RunDialog({
     />
   );
 
+  const heldNotes = (selection?.held_back?.count > 0 || changed.length > 0) && (
+    <Box sx={refreshing ? DIMMED_SX : LIVE_SX}>
+      <HeldBackBox
+        selection={selection}
+        rows={readiness.data?.rows}
+        areaOf={areaOf}
+        changed={changed}
+        onFix={fixHeld}
+      />
+    </Box>
+  );
+  // Held back for these versions: picked ones the server reported, by key, with why.
+  const heldKeys = useMemo(() => {
+    const held = selection?.held_back;
+    const byKey = held?.by_key ?? {};
+    const own = held?.reason_by_key ?? {};
+    return Object.fromEntries(
+      (held?.keys ?? []).map((key) => [
+        key,
+        own[key] ||
+          COPY.heldCodes[byKey[key]] ||
+          selection?.reasons?.[byKey[key]] ||
+          "",
+      ]),
+    );
+  }, [selection]);
+  const firstHeldArea = Object.values(selection?.held_back?.by_key ?? {})
+    .map(areaOf)
+    .find(Boolean);
+  // Scenarios that use a tool which reaches production can't run in this environment, by key, with the tool.
+  const cantRunKeys = Object.fromEntries(
+    blockedTools.flatMap((entry) =>
+      entry.scenarios.map((one) => [one.key, COPY.blockedTool(entry.tool)]),
+    ),
+  );
+
   const body = (close) => {
     if (versions.isLoading) {
       return (
@@ -566,7 +614,6 @@ export default function RunDialog({
       <>
         <Box>
           {ROW_ORDER.map(pickerField)}
-          {trialsRow()}
           {versioned && (
             <ReadyToRunSection
               envId={env?.id}
@@ -575,8 +622,11 @@ export default function RunDialog({
               trials={trials}
               readiness={readiness}
               view={readyView}
+              selection={selection}
               stale={refreshing}
               nothingPicked={runIds?.length === 0}
+              focus={focus}
+              notes={heldNotes}
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -588,20 +638,39 @@ export default function RunDialog({
               onGoToChat={onGoToChat}
             />
           )}
-          <PlanFactRows env={env} evaluations={evaluations} />
+          {trialsRow()}
+          <PlanFactRows
+            env={env}
+            evaluations={evaluations}
+            onViewWorkers={onViewWorkers}
+            seed={{
+              seed,
+              value: seedValue,
+              error: seedError,
+              onChange: (next) => {
+                setSeed(next);
+                setDismissedError(error);
+              },
+            }}
+          />
         </Box>
+        {!versioned && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={members.data}
             loading={members.isLoading}
             isPicked={isPicked}
-            pickedCount={runAll ? memberKeys?.length ?? 0 : runIds.length}
-            heldBack={selection?.held_back?.count ?? 0}
-            versionLabel={suite && named(suite)}
+            heldBack={heldKeys}
+            cantRun={cantRunKeys}
+            envLabel={environment && named(environment)}
             disabled={submitting}
             onToggle={tick}
-            onAll={() => choose(new Set(memberKeys))}
-            onNone={() => choose(new Set())}
+            onSet={(keys, on) => {
+              const next = new Set(runAll ? memberKeys : runIds);
+              keys.forEach((key) => (on ? next.add(key) : next.delete(key)));
+              choose(next);
+            }}
+            onFixHeld={firstHeldArea ? () => fixHeld(firstHeldArea) : null}
           />
         )}
         {switchTargets.map(({ piece, saved }) => (
@@ -644,34 +713,6 @@ export default function RunDialog({
             {line}
           </Typography>
         )}
-        {/* Only when some are held back: otherwise the title, Run and the list already say how many. */}
-        {selection &&
-          !blocked &&
-          Number.isInteger(selection.running) &&
-          selection.running < selection.requested && (
-            <Typography
-              data-testid="run-will-run"
-              sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
-            >
-              {COPY.willRun(selection.running, selection.requested)}
-            </Typography>
-          )}
-        <Box sx={refreshing ? DIMMED_SX : LIVE_SX}>
-          <HeldBackBox
-            shownRows={readyView?.open.map((line) => line.rowId)}
-            selection={selection}
-          />
-          <ChangedSinceProvedBox warnings={changed} />
-        </Box>
-        <RunSeedLine
-          seed={seed}
-          value={seedValue}
-          error={seedError}
-          onChange={(next) => {
-            setSeed(next);
-            setDismissedError(error);
-          }}
-        />
         {drafts?.any && !(fixOffered && fixActive) && (
           <RunPlanNote
             data-testid="run-drafts-note"
@@ -824,7 +865,9 @@ RunDialog.propTypes = {
   onTrialsChange: PropTypes.func,
   // (keys) when the plan's own list changes which scenarios run, so the scenarios table can follow.
   onScenarioIdsChange: PropTypes.func,
-  // The environment's selected evaluations, shown read only.
+  // Opens where the agent's workers are listed in full; absent where that can't open.
+  onViewWorkers: PropTypes.func,
+  // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
   // {agent, environment, suite} → version id, pre-selected (a re-run's versions).
   initialPicks: PropTypes.objectOf(PropTypes.string),

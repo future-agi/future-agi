@@ -792,7 +792,7 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByRole("complementary", { name: "Run plan" }),
     );
     expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.click(dialog.getByRole("button", { name: "Edit limits" }));
     // Browsers can commit Cancel's update at the portal (body) before the
     // same click reaches the document. jsdom otherwise batches past that point.
     document.body.addEventListener("click", () => flushSync(() => {}), {
@@ -854,7 +854,9 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(await screen.findByText("Failed")).toBeInTheDocument();
     expect(screen.queryByText("Building")).toBeNull();
     expect(screen.getByText(PIPELINE_CHECKS_COPY.heading)).toBeInTheDocument();
-    expect(screen.getByText("The build can be retried now.")).toBeInTheDocument();
+    expect(
+      screen.getByText("The build can be retried now."),
+    ).toBeInTheDocument();
   });
 
   it("swaps the build experience for the workspace in place when the job completes", async () => {

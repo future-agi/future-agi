@@ -175,6 +175,7 @@ export default function ReadinessLine({
   return (
     // While a check runs these are the last results: dimmed, nothing to press. A fixed line is already the new one.
     <Box
+      data-area={line.area}
       sx={{
         ...lineSx,
         opacity: checking && !inFlight && state !== "fixed" ? 0.5 : 1,
