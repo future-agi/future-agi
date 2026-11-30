@@ -497,7 +497,7 @@ class VapiRecordingService:
                     url,
                     headers=headers,
                     timeout=timeout_seconds,
-                    verify=verify_ssl,
+                    verify=True,
                     allow_redirects=True,
                 )
                 if response.status_code in (401, 403):

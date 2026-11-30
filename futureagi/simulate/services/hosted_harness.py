@@ -81,6 +81,33 @@ def run_max_duration_seconds(runtime_seconds: int, scenarios: int) -> int:
     return max(runtime_seconds, scenarios * RUN_SECONDS_PER_SCENARIO)
 
 
+def _validate_provider_runtime(environment_seconds: int, runtime_seconds: int) -> None:
+    """Refuse runs whose derived lifetime cannot fit the selected sandbox plan."""
+    from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+    max_ttl_seconds = sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl_seconds is None:
+        return
+    if max_ttl_seconds <= 0:
+        raise HostedHarnessError(
+            "sandbox_requirements_unsupported",
+            "sandbox provider maximum lifetime is not configured",
+            status_code=422,
+        )
+    if runtime_seconds > max_ttl_seconds:
+        guidance = (
+            "reduce the environment runtime before submitting a run"
+            if environment_seconds > max_ttl_seconds
+            else f"select at most {max_ttl_seconds // RUN_SECONDS_PER_SCENARIO} executions (scenarios × trials)"
+        )
+        raise HostedHarnessError(
+            "run_too_large",
+            f"selected run requires {runtime_seconds} seconds, but the E2B plan "
+            f"allows at most {max_ttl_seconds} seconds; {guidance}",
+            status_code=400,
+        )
+
+
 def _active_attempt_budget_seconds(job: HostedHarnessJob) -> int:
     """Budget an active capability for authoring plus scenario execution."""
 
@@ -653,9 +680,11 @@ def create_selected_harness_run(
                     child_payload[name] = json.loads(json.dumps(value))
         child_payload["scenario_count"] = len(manifest)
         runtime = child_payload["runtime"]
+        environment_seconds = runtime["max_duration_seconds"]
         runtime["max_duration_seconds"] = run_max_duration_seconds(
-            runtime["max_duration_seconds"], len(manifest)
+            environment_seconds, len(manifest)
         )
+        _validate_provider_runtime(environment_seconds, runtime["max_duration_seconds"])
         if seed is not None:
             child_payload["seed"] = seed
         if parallelism is not None:
@@ -2921,7 +2950,13 @@ def delete_environment(job: HostedHarnessJob) -> None:
         ):
             evidence_import.delete()
             if evidence_import.drafting_job_id is not None:
-                transaction.on_commit(partial(forget_later, str(evidence_import.id)))
+                transaction.on_commit(
+                    partial(
+                        forget_later,
+                        str(evidence_import.id),
+                        str(evidence_import.drafting_job_id),
+                    )
+                )
         active_children = list(
             HostedHarnessJob.no_workspace_objects.select_for_update()
             .filter(environment=locked)

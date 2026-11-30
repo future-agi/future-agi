@@ -44,16 +44,18 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
+	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer   chwriter.Config               `yaml:"writer"`
-	Server   server.Config                 `yaml:"server"`
-	Auth     auth.Config                   `yaml:"auth"`
-	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Catalog  struct {
+	Writer     chwriter.Config               `yaml:"writer"`
+	Server     server.Config                 `yaml:"server"`
+	Auth       auth.Config                   `yaml:"auth"`
+	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Trajectory trajectory.Config             `yaml:"trajectory"`
+	Catalog    struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
@@ -99,7 +101,11 @@ func main() {
 
 	var rdb *redis.Client
 	if cfg.Auth.RedisAddr != "" {
-		rdb = redis.NewClient(&redis.Options{Addr: cfg.Auth.RedisAddr, Password: cfg.Auth.RedisPass})
+		rdb, err = newRedisClient(cfg.Auth.RedisAddr, cfg.Auth.RedisPass, os.Getenv)
+		if err != nil {
+			log.Error("invalid Redis configuration", "err", err)
+			os.Exit(1)
+		}
 		defer rdb.Close()
 	} else {
 		log.Warn("FI_AUTH_REDIS_ADDR not set — quota enforcement, usage metering, key-revocation and project-delete cache invalidation are disabled; auth cache entries only expire via TTL")
@@ -150,6 +156,7 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -317,6 +324,8 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 		"http_addr", cfg.Server.HTTPAddr,
 		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
+		"trajectory_mode", cfg.Trajectory.Mode,
+		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -454,7 +463,19 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	return nil
+	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
+	if err != nil {
+		return err
+	}
+	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
+		// Pointer rows must be confirmed (and refused synchronously when a
+		// column is missing); async_insert without wait gives neither.
+		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
+	}
+	// The store ships dormant: every enable setting stops the collector. The
+	// gate and the rest of the enable path stay wired (trajectoryOptions) for
+	// the release that lifts this.
+	return c.Trajectory.RequireDormant()
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
