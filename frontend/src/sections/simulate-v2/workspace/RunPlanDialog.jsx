@@ -1709,7 +1709,26 @@ export default function RunPlanDialog({
                       ))}
                     </TextField>
                   ) : (
-                    agentChoices[0]?.name || envState?.agent?.name || "—"
+                    <Tooltip
+                      arrow
+                      title={
+                        baseline
+                          ? `Same agent as ${fromRun || baseline.label || "the run"}; only its version can change`
+                          : ""
+                      }
+                    >
+                      <Box
+                        component="span"
+                        sx={{
+                          display: "block",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {agentChoices[0]?.name || envState?.agent?.name || "—"}
+                      </Box>
+                    </Tooltip>
                   )}
                 </Box>
                 {otherAgent ? (

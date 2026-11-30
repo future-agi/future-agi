@@ -164,6 +164,17 @@ export default function RerunPlanDrawer({
     ];
   })();
 
+  /* A re-run repeats its run with the same agent: only the version can
+     change (30 Nov). Another agent on the same tests is a new run, started
+     from the environment's Run simulation. If the run's agent is no longer
+     connected here, the choices stay open. */
+  const isRerun = !!sourceRun && !request?.fresh;
+  const runAgentKey = isRerun ? sourceRun.agentKey || agentKey : null;
+  const runAgentChoice = runAgentKey
+    ? choices.find((c) => c.key === runAgentKey) || null
+    : null;
+  const agentChoicesShown = runAgentChoice ? [runAgentChoice] : choices;
+
   const ids = request?.scenarioIds || [];
   const gaps = open ? setupGaps(worldEnv, envState) : [];
   const plan = open
@@ -243,7 +254,10 @@ export default function RerunPlanDrawer({
       env={env}
       envState={envState}
       patch={patch}
-      agentChoices={fixedPair ? [] : choices}
+      agentChoices={fixedPair ? [] : agentChoicesShown}
+      initialAgentKey={
+        runAgentChoice && !runAgentChoice.current ? runAgentChoice.key : null
+      }
       suites={
         fixedPair ? [] : orgGroupsOf(envState).filter((g) => g.ids?.length)
       }
