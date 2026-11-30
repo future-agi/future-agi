@@ -72,19 +72,52 @@ export TH8613_LICENSE_ENV=/tmp/error-feed-license.env
 export E2E_STACK=error-feed
 ```
 
-Build images from this checkout before starting the profile. The entitled backend
-uses `futureagi/Dockerfile`, because the ordinary `bin/e2e build` uses the OSS
-Dockerfile. Registry access and the backend base image are required.
+Use a fresh isolated runner and a clean checkout containing the dialog and profile
+revisions under review. The standard backend includes `ee/usage`, not `ee/cloud/`. Keep its original
+entrypoint and command; do not use a slim image or install into a built container.
 
 ```sh
-docker build -f futureagi/Dockerfile -t futureagi/future-agi:th8613-local futureagi
-docker build --build-arg VITE_HOST_API=http://localhost:28113 \
-  -t futureagi/frontend:th8613-local frontend
-docker build -t futureagi/fi-collector:th8613-local fi-collector
-docker build -t futureagi/agentcc-gateway:error-feed-e2e agentcc-gateway
-export AGENTCC_GATEWAY_VERSION=error-feed-e2e
+set -eu
+test -z "$(git status --porcelain)"
+proof=$(mktemp -d)
+revision=$(git rev-parse HEAD)
+git rev-parse HEAD 'HEAD^{tree}' > "$proof/source.txt"
+export DOCKER_DEFAULT_PLATFORM=linux/amd64
+tag=th8613-local
+export FUTURE_AGI_VERSION=$tag FRONTEND_VERSION=$tag E2E_GOOGLE_IMAGE_TAG=$tag
+export AGENTCC_GATEWAY_VERSION=$tag CODE_EXECUTOR_VERSION=$tag
+export FI_COLLECTOR_VERSION=$tag E2E_FI_COLLECTOR_VERSION=$tag
+docker buildx build --load --provenance=false --metadata-file "$proof/backend.json" \
+  --build-arg IMAGE_VARIANT=standard --build-arg REVISION="$revision" \
+  -f futureagi/Dockerfile.oss -t "futureagi/future-agi:$tag" futureagi
+docker buildx build --load --provenance=false --metadata-file "$proof/frontend.json" \
+  --build-arg VITE_HOST_API=http://localhost:28113 --build-arg REVISION="$revision" \
+  -f frontend/Dockerfile -t "futureagi/frontend:$tag" frontend
+docker build -t "futureagi/fi-collector:$tag" fi-collector
+docker build -t "futureagi/agentcc-gateway:$tag" agentcc-gateway
+docker build -t "futureagi/code-executor:$tag" futureagi/code-executor
+bin/e2e image-plan "$tag" > "$proof/images.txt"
+docker image inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' "futureagi/future-agi:$tag" > "$proof/startup.txt"
 bin/e2e up
-bin/e2e test flows/error-feed --grep ESC-E2E --workers=1
+bin/e2e verify-images "$proof/images.txt" "$tag"
+bin/e2e compose exec -T backend python -c 'import sqlglot; print(sqlglot.__version__)'
+```
+
+Require completed Postgres migrations (including `usage_apicalllog` and its
+primary key), successful PeerDB and CDC bootstrap, and exactly one healthy managed
+backend. With an entitled fixture owner, check that the settings API returns 200
+for the expected workspace. Stop on failure; do not create tables by hand, skip
+a dependency, or substitute a private image if a required module is absent.
+
+For the dialog proof, run the selected flow twice. Stop on the first failure
+and collect the step report before teardown. For the whole Error Feed suite,
+select `flows/error-feed --grep ESC-E2E` instead.
+
+```sh
+for attempt in 1 2; do
+  PLAYWRIGHT_LIST_PRINT_STEPS=1 bin/e2e test flows/error-feed/escalation-settings.spec.ts \
+    --grep ESC-E2E-004 --workers=1 --retries=0 --reporter=list > "$proof/esc-004-$attempt.log" 2>&1 || exit 1
+done
 bin/e2e down
 ```
 
@@ -97,8 +130,13 @@ digests before publishing fixtures. Do not point this profile at a shared DB.
 
 ## Validation evidence
 
-Use the PR description and CI jobs for results tied to a particular commit.
-The entitled profile runs the eight `ESC-E2E-*` flows; the ordinary OSS profile
+Require two passing step reports including the clean close-button step; a skipped
+or fixture-only run does not count. Record PR heads, integration commit/tree,
+architecture, backend/frontend manifest and config digests, and the running-image
+check. Exclude licenses, tokens and environment dumps. This is not hosted release
+qualification: that requires its own paired CE/EE source pins and image digests.
+
+The entitled profile runs the eight `ESC-E2E-*` flows; the ordinary profile
 excludes them because it does not provide Error Feed entitlement. The source
 qualification harness separately checks collector publication, real Temporal
 evaluation and session trace breadth.
