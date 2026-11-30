@@ -344,13 +344,17 @@ def test_an_open_code_card_names_the_version_with_todays_values(world, state):
     assert (code, State.REPLACED) in world.cards()
 
 
-def test_the_old_card_is_closed_with_the_move_not_by_a_later_task(world):
+# A changed value moves the follower at once, an added name after its validation.
+@pytest.mark.parametrize("change", ["change", "add"])
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_the_old_card_is_closed_with_the_move_not_by_a_later_task(world, state, change):
     code = world.code()
     [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    HarnessNudge.no_workspace_objects.filter(id=card.id).update(state=state)
 
     # Nothing scheduled after the move runs.
     with patch.object(nudges, "_start"):
-        version_id = world.values(**CHANGES["change"])
+        version_id = world.values(**CHANGES[change])
 
     assert world.default == version_id
     card.refresh_from_db()
@@ -358,6 +362,37 @@ def test_the_old_card_is_closed_with_the_move_not_by_a_later_task(world):
     response = _answer(world.client, world.env, card, "yes")
     assert response.status_code == 409, response.content
     assert world.default == version_id
+
+
+def test_an_offer_to_a_follower_left_behind_is_closed_without_a_later_task(world):
+    code = world.code(document=_with_a_new_tool())
+    assert world.default == world.base
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    _store(version_id, _with_a_new_tool())
+    # Nothing scheduled after production moves runs.
+    with patch.object(nudges, "_start"):
+        world.check(version_id, read=False)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    card.refresh_from_db()
+    assert (str(card.trigger_agent_version_id), card.state) == (code, State.REPLACED)
+
+
+def test_a_code_card_is_kept_where_the_build_records_no_agent_version(world):
+    world.built_with(None)
+    code = world.code()
+    assert world.open_cards == [(code, State.PENDING)]
+
+    version_id = world.values(**CHANGES["change"])
+
+    # The code is still to rebuild, from the version the environment had before it.
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
 
 
 def test_a_rebuild_already_running_does_not_take_the_older_version_back(world):
@@ -426,7 +461,8 @@ def test_a_card_that_names_the_pinned_version_itself_stays(world):
     world.values(**CHANGES["change"])
 
     assert world.default == code
-    assert world.open_cards == [(code, State.PENDING)]
+    # Not closed and raised again either.
+    assert world.cards() == [(code, State.PENDING)]
 
 
 # --- made production or the default by hand: cards as before ---------------------------
@@ -530,6 +566,75 @@ def test_a_follower_pinned_while_its_move_waits_stays_and_gets_no_card(world):
     assert world.version(version_id).status == "active"
     assert world.default == world.base
     assert world.cards() == []
+
+
+@pytest.mark.parametrize("offer", [True, False])
+@pytest.mark.parametrize("wait", ["validation", "busy"])
+def test_pinned_while_its_move_waits_an_open_offer_names_todays_values(
+    world, wait, offer
+):
+    if offer:
+        # The code change was too big to apply, so it was only offered here.
+        code = world.code(document=_with_a_new_tool())
+        assert world.open_cards == [(code, State.PENDING)]
+    if wait == "busy":
+        HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["add"])
+    version_id = saved["version"]["id"]
+    _store_reading(world.version(version_id))
+    with world.committed(execute=True):
+        _preflight(world.version(version_id))
+    assert len(running_validations(world.env)) == (wait == "validation")
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    world.env.refresh_from_db()
+    _pinned(world.env)
+
+    with world.committed(execute=True):
+        rebuild.retry_deferred_activations(version_id)
+    with world.committed(execute=True):
+        settle_validations(world.env)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    assert world.open_cards == ([(version_id, State.PENDING)] if offer else [])
+
+
+@pytest.mark.parametrize("wait", ["failed", "busy"])
+def test_a_move_made_late_closes_the_old_card_with_it(world, wait):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    _store_reading(world.version(version_id))
+    if wait == "failed":
+        blip = patch.object(versions, "_activate_on", side_effect=RuntimeError("blip"))
+        with blip, pytest.raises(RuntimeError), world.committed(execute=True):
+            _preflight(world.version(version_id))
+    else:
+        rows = HostedHarnessJob.no_workspace_objects.filter(id=world.env.id)
+        rows.update(state=HostedHarnessJob.State.RUNNING)
+        with world.committed(execute=True):
+            _preflight(world.version(version_id))
+        rows.update(state=HostedHarnessJob.State.COMPLETED)
+    assert world.default == code
+    assert world.open_cards == [(code, State.PENDING)]
+
+    # Nothing scheduled after the move runs.
+    with patch.object(nudges, "_start"), world.committed(execute=True):
+        if wait == "failed":
+            versions.preflight_agent_version(world.version(version_id))
+        else:
+            rebuild.retry_deferred_activations(version_id)
+
+    assert world.default == version_id
+    card.refresh_from_db()
+    assert (str(card.trigger_agent_version_id), card.state) == (code, State.REPLACED)
 
 
 # --- production, once moved by hand, stays --------------------------------------------

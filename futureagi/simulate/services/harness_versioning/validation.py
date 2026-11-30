@@ -1261,6 +1261,7 @@ def complete_move(
         hand_move,
         lock_agent_production,
     )
+    from simulate.services.harness_versioning.nudges import replace_offer
     from simulate.services.harness_versioning.versions import (
         lock_environment,
         move_agent,
@@ -1287,6 +1288,8 @@ def complete_move(
             # As at the activation: still following, and the version still
             # production.
             if environment_policy(locked) != POLICY_FOLLOW:
+                if move.get("quiet"):
+                    replace_offer(locked.id, version)
                 return "pinned"
             lock_agent_production(version.agent_definition_id)
             if not AgentVersion._base_manager.filter(

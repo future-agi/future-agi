@@ -2334,7 +2334,10 @@ def _activate(
     by_production: Iterable[Any] = (),
     quiet: Iterable[Any] = (),
 ) -> list[Any]:
-    from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.nudges import (
+        replace_offer,
+        schedule_environment_nudge,
+    )
 
     production = {str(one) for one in by_production}
     quietly = {str(one) for one in quiet} & production
@@ -2377,9 +2380,11 @@ def _activate(
                 environment_id,
                 outcome,
             )
-        # Pinned meanwhile, it chose to stay: a values-only change offers it nothing.
-        pinned = outcome == "pinned" and str(environment_id) not in quietly
-        if outcome in _OFFERED or pinned:
+        if outcome == "pinned" and str(environment_id) in quietly:
+            # Pinned meanwhile, it chose to stay: a values-only change offers it
+            # nothing new.
+            replace_offer(environment_id, version)
+        elif outcome in _OFFERED or outcome == "pinned":
             schedule_environment_nudge(environment_id, version.id, default_moved=False)
     _record_activation(version.id, outcomes)
     if errors:
