@@ -16,7 +16,7 @@ import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
@@ -75,6 +75,8 @@ export default function ImprovePromptDrawer({
           settled = true;
         };
         const resetImprovementState = () => {
+          if (promptHistory.length) setCurrentPrompt(promptHistory.length - 1);
+          setStreamedText("");
           setIsImprovingPrompt(false);
           setLoadingStage("");
         };
@@ -101,8 +103,9 @@ export default function ImprovePromptDrawer({
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
-            const handled = handleWsErrorFrame({
+            const handled = handleDirectPromptTerminal({
               wsData,
+              expectedType: "improve_prompt",
               isSettled,
               markSettled,
               cleanup: resetImprovementState,
@@ -117,20 +120,6 @@ export default function ImprovePromptDrawer({
               setLoadingStage(current_activity);
             }
             const status = generatePromptData?.status;
-            if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to improve prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsImprovingPrompt(false);
-              setLoadingStage("");
-              if (promptHistory.length > 0) {
-                setCurrentPrompt(promptHistory.length - 1);
-              }
-              return;
-            }
             if (
               status === "running" &&
               current_activity === "generate_refined_prompt"
@@ -147,6 +136,9 @@ export default function ImprovePromptDrawer({
             }
           },
           onError: (err) => {
+            if (settled) return;
+            markSettled();
+            resetImprovementState();
             enqueueSnackbar(
               typeof err === "string"
                 ? err
@@ -162,13 +154,13 @@ export default function ImprovePromptDrawer({
               event,
               isSettled,
               markSettled,
-              cleanup: () => setIsImprovingPrompt(false),
+              cleanup: resetImprovementState,
               reject,
             });
             if (handled) return;
             if (settled) return;
             settled = true;
-            setIsImprovingPrompt(false);
+            resetImprovementState();
             reject(
               new Error("WebSocket closed before prompt improvement completed"),
             );
