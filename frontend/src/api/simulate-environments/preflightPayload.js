@@ -294,8 +294,31 @@ function uploadPayload(draft, name) {
   };
 }
 
+// The auto connector launches from the source, not a file. Only rely on
+// auto-detection when a complete scan of that immutable source agrees.
+export function soleScannedEntry(scan, picked, kind) {
+  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1) return null;
+  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
+  const [agent] = scan.agents;
+  return agent.entry && agent.entry === picked?.entry && agent.subfolder === picked.subfolder
+    ? agent.entry : null;
+}
+
+export function codeSelectionError({ entry, scannedEntry, standalone }) {
+  // The standalone connector already sends its selected entry to the connect API;
+  // preflight must not impose the build drawer's single-agent gate.
+  if (standalone || !entry) return null;
+  return entry === scannedEntry
+    ? null
+    : "Code builds need a single agent. Isolate its code and run Find agents again.";
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
+  if (draft.kind === "repo" || draft.kind === "upload") {
+    const skipped = codeSelectionError(draft);
+    if (skipped) return { skipped };
+  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);

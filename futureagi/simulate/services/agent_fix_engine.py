@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 
 import structlog
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -27,6 +27,7 @@ from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
     CallExecution,
+    HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
     TestExecution,
@@ -60,6 +61,7 @@ from simulate.services.hosted_harness import (
     fail_unscheduled,
     run_idempotency_key,
 )
+from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -238,34 +240,88 @@ def counted_files(fix_run: AgentFixRun, patch: bytes) -> list[ChangedFile] | Non
         return None
 
 
+def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    digest = hashlib.sha256(patch).hexdigest()
+    return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
+
+
+def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
+    return candidate.patch_object_key == _object_key(
+        candidate.fix_run, f"candidate-{candidate.attempt}.patch"
+    )
+
+
+def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
+    org = candidate.fix_run.organization_id
+    source = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=candidate.agent_version_id,
+            organization_id=org,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        )
+        .values_list("source", flat=True)
+        .first()
+    )
+    try:
+        return archive_files(
+            load_source_archive(org, (source or {}).get("archive_artifact_id"))
+        )
+    except HostedHarnessError as exc:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The candidate's checked source archive is missing or unreadable.",
+            status_code=409,
+        ) from exc
+
+
+def verified_candidate_patch(candidate: AgentFixCandidate) -> bytes:
+    """Read a digest-bound patch, or rebuild an old one from the two pinned trees."""
+    key = candidate.patch_object_key
+    if _has_legacy_key(candidate):
+        files = _checked_files(candidate)
+        # Do not reacquire a missing base from a repository that may have moved.
+        base = _load_if_stored(_object_key(candidate.fix_run, BASE_SOURCE))
+        if base is None:
+            raise HostedHarnessError(
+                "fix_patch_unverified",
+                "The fix's base source archive is missing.",
+                status_code=409,
+            )
+        return _patch(archive_files(base), files)
+    body = _load_if_stored(key)
+    if body is None or _patch_key(candidate.fix_run, candidate.attempt, body) != key:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The stored patch cannot be verified against this candidate. Start a new epoch.",
+            status_code=409,
+        )
+    return body
+
+
 def add_candidate(
     fix_run: AgentFixRun, *, attempt: int, summary: str, tree: bytes
 ) -> tuple[AgentFixCandidate, str]:
     """Store one candidate as a new agent version that is never made the default, check it,
-    and return it with its check status. The same attempt again returns the candidate made
-    the first time, checked again if its check never finished."""
+    and return it with its check status. Only a replay of the checked tree may reuse the
+    same attempt; check again if its check never finished."""
     kind = agent_kind(fix_run.environment)
     # Before the same attempt's candidate is returned: a relaunched verify run sends the
     # submitted tree again as attempt 1, and gets the candidate it made.
     _refuse_other_than_submitted(fix_run, attempt, tree)
+    files = archive_files(tree)
+    base = archive_files(source_archive(fix_run))
+    patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
+    patch_key = _patch_key(fix_run, attempt, patch)
     candidate = fix_run.candidates.filter(attempt=attempt).first()
     if candidate is None:
-        files = archive_files(tree)
-        base = archive_files(source_archive(fix_run))
-        # Made from the tree, not taken from the engine: the patch a user downloads or a
-        # pull request ships is the version that was checked.
-        patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
-        # Storage first, outside the fix's lock: an object no candidate points at is
-        # harmless, a candidate without its files is not.
+        # Prepare outside the lock. A losing upload cannot overwrite different bytes.
         prepared = kind.prepare_candidate(fix_run, files, attempt)
-        patch_key = _object_key(fix_run, f"candidate-{attempt}.patch")
         _put(patch_key, patch, "text/x-diff")
-        # Counted here, outside the fix's lock too, so reading the candidate never
-        # reads its patch.
         counted = counted_files(fix_run, patch)
-        try:
-            with transaction.atomic():
-                locked = _locked_running(fix_run.id)
+        with transaction.atomic():
+            locked = _locked_running(fix_run.id)
+            candidate = locked.candidates.filter(attempt=attempt).first()
+            if candidate is None:
                 version = kind.candidate_version(locked, prepared, attempt)
                 candidate = AgentFixCandidate.no_workspace_objects.create(
                     fix_run=locked,
@@ -277,16 +333,19 @@ def add_candidate(
                     else [list(one) for one in counted],
                     summary=summary[:4000],
                 )
-        except IntegrityError as exc:
-            if "uniq_agent_fix_candidate_attempt" not in str(exc):
-                raise
-            # The same attempt arrived twice at once; the first one made it.
-            candidate = fix_run.candidates.get(attempt=attempt)
-        logger.info(
-            "agent_fix_candidate_added",
-            fix_run=str(fix_run.id),
-            attempt=attempt,
-            agent_version=str(candidate.agent_version_id),
+                logger.info(
+                    "agent_fix_candidate_added",
+                    fix_run=str(fix_run.id),
+                    attempt=attempt,
+                    agent_version=str(candidate.agent_version_id),
+                )
+    if candidate.patch_object_key != patch_key and not (
+        _has_legacy_key(candidate) and _checked_files(candidate) == files
+    ):
+        raise HostedHarnessError(
+            "fix_candidate_conflict",
+            "This attempt already has a candidate with a different or unverified patch.",
+            status_code=409,
         )
     return candidate, kind.check(candidate.agent_version)
 
