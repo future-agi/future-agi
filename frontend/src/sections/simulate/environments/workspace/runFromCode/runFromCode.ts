@@ -60,6 +60,7 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
     "The same run as Run simulation, from your own code or your coding agent.",
   envId: "Environment ID",
   copyEnvId: "Copy environment ID",
+  copyPrompt: "Copy prompt",
   tabs: "Run from",
   needs: (what: string) => `Needs ${what}.`,
   runSection: "Preview, run and read the results",
@@ -92,15 +93,19 @@ export function pythonBlocks({
 }: RunFromCodeInput): RunFromCodeBlock[] {
   const run = `${PY_SETUP}
 
-plan = client.simulation.environments.run_plan("${envId}")
+env_id = "${envId}"
+
+plan = client.simulation.environments.run_plan(env_id)
 print(plan.runnable, plan.warnings)  # whether it can start; nothing runs
 
-started = client.simulation.environments.run("${envId}", trials=${trials})
+started = client.simulation.environments.run(env_id, trials=${trials})
 run_id = started.test_execution_id  # the run's ID, as on its page here
 
 run = client.simulation.wait_for_run(started.job_id, test_execution_id=run_id)
 print(run["execution_status"])  # completed, failed or cancelled
-print(client.simulation.executions.analytics(run_id).fail_rate_over_test_runs)`;
+
+analytics = client.simulation.executions.analytics(run_id)
+print(analytics.fail_rate_over_test_runs)`;
   const epoch = `options = client.simulation.epochs.launch_options(source_run_id=run_id)
 epoch = client.simulation.epochs.launch(
     source_run_id=run_id,
@@ -126,15 +131,19 @@ export function nodeBlocks({
 }: RunFromCodeInput): RunFromCodeBlock[] {
   const run = `${JS_SETUP}
 
-const plan = await client.simulation.environments.runPlan("${envId}");
+const envId = "${envId}";
+
+const plan = await client.simulation.environments.runPlan(envId);
 console.log(plan.runnable, plan.warnings); // whether it can start; nothing runs
 
-const started = await client.simulation.environments.run("${envId}", { trials: ${trials} });
+const started = await client.simulation.environments.run(envId, { trials: ${trials} });
 const runId = started.test_execution_id; // the run's ID, as on its page here
 
 const run = await client.simulation.waitForRun(started.job_id, { testExecutionId: runId });
 console.log(run.executionStatus); // completed, failed or cancelled
-console.log((await client.simulation.executions.analytics(runId)).fail_rate_over_test_runs);`;
+
+const analytics = await client.simulation.executions.analytics(runId);
+console.log(analytics.fail_rate_over_test_runs);`;
   const epoch = `const options = await client.simulation.epochs.launchOptions({ source_run_id: runId });
 const epoch = await client.simulation.epochs.launch({
   source_run_id: runId,

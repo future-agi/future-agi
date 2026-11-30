@@ -104,9 +104,11 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(/environments\.run\("6f1c2a90-env", trials=3\)/),
+      within(panel).getByText(
+        /env_id = "6f1c2a90-env"[\s\S]*environments\.run\(env_id, trials=3\)/,
+      ),
     ).toBeVisible();
-    expect(within(panel).getByText(/run_plan\("6f1c2a90-env"\)/)).toBeVisible();
+    expect(within(panel).getByText(/run_plan\(env_id\)/)).toBeVisible();
     expect(within(panel).getByText(/epochs\.launch\(/)).toBeVisible();
   });
 
@@ -116,7 +118,7 @@ describe("Run from code", () => {
     await user.click(within(panel).getByRole("button", { name: "Node" }));
     expect(
       within(panel).getByText(
-        /environments\.run\("6f1c2a90-env", \{ trials: 3 \}\)/,
+        /const envId = "6f1c2a90-env";[\s\S]*environments\.run\(envId, \{ trials: 3 \}\)/,
       ),
     ).toBeVisible();
     expect(

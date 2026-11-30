@@ -49,7 +49,7 @@ function Blocks({ blocks }: { blocks: RunFromCodeBlock[] }) {
     <Stack spacing={2}>
       {blocks.map((block) => (
         <Section key={block.title} title={block.title}>
-          <CodeBlock code={block.code} label={block.title} />
+          <CodeBlock code={block.code} ariaLabel={`Copy: ${block.title}`} />
         </Section>
       ))}
     </Stack>
@@ -88,7 +88,7 @@ function Steps({ steps }: { steps: RunFromCodeStep[] }) {
             >
               {step.body}
             </Typography>
-            <CodeBlock code={step.cmd} label={step.title} />
+            <CodeBlock code={step.cmd} ariaLabel={`Copy: ${step.title}`} />
             {step.hint && (
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
@@ -143,7 +143,11 @@ export default function RunFromCodeDrawer({
     body = (
       <Stack spacing={1.5}>
         <Section title={COPY.askAgent}>
-          <CodeBlock code={agentPrompt(input)} label={COPY.askAgent} wrap />
+          <CodeBlock
+            code={agentPrompt(input)}
+            ariaLabel={COPY.copyPrompt}
+            wrap
+          />
         </Section>
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {COPY.mcpNote}{" "}
@@ -192,11 +196,7 @@ export default function RunFromCodeDrawer({
               >
                 {COPY.envId}
               </Typography>
-              <CodeBlock
-                code={env.id}
-                label={COPY.envId}
-                ariaLabel={COPY.copyEnvId}
-              />
+              <CodeBlock code={env.id} ariaLabel={COPY.copyEnvId} />
             </Box>
             <ToggleButtonGroup
               exclusive
