@@ -131,6 +131,9 @@ class HarnessSourceSerializer(serializers.Serializer):
     commit_sha = serializers.RegexField(
         r"^[0-9a-fA-F]{40}$", required=False, allow_null=True
     )
+    # A scanned branch head is carried for reproducible checkout, but only an
+    # explicit pin opts the environment out of subsequent branch watching.
+    commit_sha_explicit = serializers.BooleanField(default=False)
     installation_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
@@ -667,6 +670,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     def validate_metadata(self, value):
         reserved = {
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",

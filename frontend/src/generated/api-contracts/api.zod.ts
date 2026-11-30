@@ -9348,6 +9348,11 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
+  run_limits: zod
+    .object({
+      max_executions_per_run: zod.number(),
+    })
+    .optional(),
   deployment_flavor: zod.enum([
     "oss_image",
     "self_hosted_ee_image",
@@ -9422,8 +9427,7 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Returns ``{"mode": "oss"|"ee"|"cloud"}``. No auth — public config.
- * @summary Public deployment-mode probe used by the frontend to gate UI.
+ * Public deployment mode and host update status capability for the frontend.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9431,6 +9435,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
   status: zod.boolean().default(apiDeploymentInfoListResponseStatusDefault),
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
+    host_update_status: zod.boolean(),
   }),
 });
 
@@ -54634,6 +54639,7 @@ export const SimulateAgentDefinitionsListResponseItem = zod.object({
   source: zod.string().min(1).optional(),
   version_count: zod.number().optional(),
   environment_count: zod.number().optional(),
+  tested_by_environment: zod.boolean().optional(),
   environments: zod
     .array(
       zod.object({
@@ -54883,6 +54889,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
   agent_kind: zod.string().min(1).optional(),
   source: zod.string().min(1).optional(),
   environment_count: zod.number().optional(),
+  tested_by_environment: zod.boolean().optional(),
   observability_enabled: zod.boolean().optional(),
   observe_project: zod
     .object({
@@ -54897,6 +54904,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
       name: zod.string().min(1),
     })
     .optional(),
+  managed_by_environment: zod.boolean().optional(),
   found_check: zod
     .object({
       required: zod.boolean(),
@@ -79155,6 +79163,8 @@ export const simulateApiHarnessJobsCreateBodySourceRefRegExp = new RegExp(
 export const simulateApiHarnessJobsCreateBodySourceCommitShaRegExp = new RegExp(
   "^[0-9a-fA-F]{40}$",
 );
+export const simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsCreateBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
@@ -79274,6 +79284,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsCreateBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
@@ -79519,6 +79534,8 @@ export const simulateApiHarnessJobsPreflightBodySourceRefRegExp = new RegExp(
 
 export const simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp =
   new RegExp("^[0-9a-fA-F]{40}$");
+export const simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsPreflightBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderMax = 512;
@@ -79639,6 +79656,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
