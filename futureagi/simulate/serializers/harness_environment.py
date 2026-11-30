@@ -68,6 +68,11 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
     agent_definition_id = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(
+        required=False,
+        help_text="Only environments of agents whose production traffic is this "
+        "Observe project: linked to it, or its observability project.",
+    )
     search = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=True, max_length=255
     )
@@ -1287,6 +1292,11 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )
     call_execution_id = serializers.UUIDField(allow_null=True)
+    suite = serializers.CharField(
+        allow_blank=True,
+        help_text="The named suite a person put it in when adding it; blank for none.",
+    )
+    tags = serializers.ListField(child=serializers.CharField())
     group = serializers.CharField(
         required=False, help_text="Its section on this page, when the page is grouped."
     )

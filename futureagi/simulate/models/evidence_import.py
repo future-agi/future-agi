@@ -24,6 +24,21 @@ class EvidenceImport(BaseModel):
         TRANSCRIPT = "transcript", "Transcript"
         DATASET = "dataset", "Dataset rows"
 
+    class Goal(models.TextChoices):
+        """What the person asks the drafted scenarios to be."""
+
+        REPRODUCE = "reproduce", "Reproduce the failure"
+        PRESERVE = "preserve", "Keep a success as a regression"
+        # Two generated variants of each source, never something that happened.
+        VARIANTS = "variants", "Make variations"
+
+    class StartingData(models.TextChoices):
+        """What drafting does for a case whose record holds no starting state."""
+
+        SYNTHETIC = "synthetic", "Make it up"
+        CONVERSATION = "conversation", "Conversation only"
+        BLOCKED = "blocked", "Keep blocked"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="+"
@@ -83,6 +98,20 @@ class EvidenceImport(BaseModel):
     # Transcripts only: what redaction replaced when the text was stored
     # (pydantic_schemas.evidence_import.StoredRedaction).
     redaction = models.JSONField(null=True, blank=True)
+    goal = models.CharField(max_length=16, choices=Goal.choices, default=Goal.REPRODUCE)
+    starting_data = models.CharField(
+        max_length=16, choices=StartingData.choices, default=StartingData.SYNTHETIC
+    )
+    # Where the added scenarios go (HarnessScenarioLabel); blank for no suite.
+    suite = models.CharField(max_length=120, blank=True, default="")
+    tags = models.JSONField(default=list, blank=True)
+    # An Observe select-all: the filter the person picked by (model_hub
+    # SelectionSerializer), kept as the record of what it resolved to.
+    selection = models.JSONField(null=True, blank=True)
+    # Stop: no further batch starts; the batch drafting now keeps its drafts.
+    drafting_stopped_at = models.DateTimeField(null=True, blank=True)
+    # Batches settled since drafting last started from idle.
+    drafting_batches_done = models.PositiveIntegerField(default=0)
     # The throwaway job whose builder chat is drafting cases now; it and its chat
     # are deleted once the turn settles.
     drafting_job = models.ForeignKey(
@@ -148,6 +177,14 @@ class EvidenceImportCase(BaseModel):
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending review"
+        # Waiting for its batch, or in the batch drafting now (the drafting
+        # command's case ids say which).
+        QUEUED = "queued", "Queued"
+        # A person removed the draft, with their reason.
+        REJECTED = "rejected", "Rejected"
+        # A person merged it into another draft (``merged_into``), which keeps
+        # its source as one more provenance.
+        MERGED = "merged", "Merged"
         UNAVAILABLE = "unavailable", "Unavailable"
         DRAFTED = "drafted", "Drafted"
         BLOCKED = "blocked", "Blocked"
@@ -163,9 +200,67 @@ class EvidenceImportCase(BaseModel):
     evidence_import = models.ForeignKey(
         EvidenceImport, on_delete=models.CASCADE, related_name="cases"
     )
+
+    class ReasonCode(models.TextChoices):
+        """Why a case is blocked, as a code the review maps to a fixed sentence."""
+
+        NONE = "", "None"
+        NO_STARTING_STATE = "no_starting_state", "No starting state"
+        NOT_DRAFTED = "not_drafted", "Not drafted"
+        BUILDER_CHANGED_ENVIRONMENT = (
+            "builder_changed_environment",
+            "Builder changed the environment",
+        )
+        DRAFTING_FAILED = "drafting_failed", "Drafting failed"
+        TIMED_OUT = "timed_out", "Timed out"
+        UNREADABLE_DRAFT = "unreadable_draft", "Unreadable draft"
+        NO_VERSION = "no_version", "No version"
+
+    class Shows(models.TextChoices):
+        NONE = "", "Not said"
+        FAILURE = "failure", "Failure"
+        SUCCESS = "success", "Success"
+        PARTIAL = "partial", "Partial evidence"
+
     # Where the person put it in the selection.
     position = models.PositiveSmallIntegerField()
     source_id = models.CharField(max_length=64)
+    # 0 for the source itself; 1 and 2 for the generated variants of a
+    # ``variants`` import, each with ``variant_of`` its source's case.
+    variant = models.PositiveSmallIntegerField(default=0)
+    variant_of = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="variants",
+    )
+    # The drafted case a person merged this one into: it keeps this source as
+    # one more provenance when it is added.
+    merged_into = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="merged",
+    )
+    # What a person knows the source by: a transcript's own id, else its name,
+    # redacted. Shown, never put in a builder prompt.
+    source_ref = models.CharField(max_length=255, blank=True, default="")
+    # What the record shows, as drafting was asked to treat it.
+    shows = models.CharField(
+        max_length=16, choices=Shows.choices, blank=True, default=""
+    )
+    reason_code = models.CharField(
+        max_length=32, choices=ReasonCode.choices, blank=True, default=""
+    )
+    # What each part of the source held when it was read, by part name
+    # ({"transcript": {"status", "reason"}, ...}); null until it is read. A large
+    # import reads its sources one batch at a time, when the batch drafts.
+    parts = models.JSONField(null=True, blank=True)
+    # The builder's notes on the draft, from its import_notes.json
+    # (pydantic_schemas.evidence_import.DraftNotes); never part of the suite.
+    draft_notes = models.JSONField(null=True, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
@@ -207,7 +302,42 @@ class EvidenceImportCase(BaseModel):
         ordering = ("position",)
         constraints = [
             models.UniqueConstraint(
-                fields=["evidence_import", "source_id"],
-                name="uniq_evidence_import_case_source",
+                fields=["evidence_import", "source_id", "variant"],
+                name="uniq_evidence_import_case_source_variant",
+            ),
+        ]
+
+
+class HarnessScenarioLabel(BaseModel):
+    """The named suite and tags a person gave a scenario of an environment when
+    it was added. Kept beside the suite, not in its scenario.json, so the
+    runtime never sees it, and not versioned with the suite."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="+"
+    )
+    workspace = models.ForeignKey(
+        "accounts.Workspace",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    environment = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.CASCADE,
+        related_name="scenario_labels",
+    )
+    scenario_key = models.CharField(max_length=255)
+    suite = models.CharField(max_length=120, blank=True, default="")
+    tags = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = "simulate_harness_scenario_label"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["environment", "scenario_key"],
+                name="uniq_harness_scenario_label",
             ),
         ]

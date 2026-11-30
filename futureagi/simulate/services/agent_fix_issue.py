@@ -21,6 +21,7 @@ from django.utils import timezone
 from simulate.models import (
     AgentFixIssueJob,
     AgentFixRun,
+    EvidenceImport,
     EvidenceImportCase,
     HarnessSuiteMember,
     HostedHarnessJob,
@@ -325,9 +326,11 @@ def _require_launchable(
     *,
     added: int,
     scenarios: int,
+    issue_added: int,
 ) -> None:
     """Every refusal of the launch that can be known before the baseline is paid for:
-    ``added`` new scenarios join the suite, and the baseline runs ``scenarios``."""
+    ``added`` new scenarios join the suite, ``issue_added`` of them an issue's, and
+    the baseline runs ``scenarios``."""
     # The epoch's targets are the baseline's scenarios that fail: never more than these.
     if scenarios < (fewest := fewest_failing_cases()):
         raise _refused(
@@ -355,7 +358,7 @@ def _require_launchable(
         raise blocked
     held = len(issue_scenarios(environment))
     limit = issue_scenarios_max()
-    if held + added > limit:
+    if held + issue_added > limit:
         raise _refused(
             "issue_scenarios_limit",
             f"This environment holds {held} scenarios from Error Feed issues, and it"
@@ -394,6 +397,62 @@ def run_issue_job(
         ):
             # Its drafts can go no further, so they hold back no later import.
             discard_open_cases(job.evidence_import)
+        raise
+
+
+DRAFTING_BUSY = "Wait for drafting to finish, or stop it, then Run Epoch."
+
+
+def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """Why Run Epoch cannot start from an import's review now; None when it can.
+    Read from the database only, as the review polls it."""
+    if (
+        evidence_import.drafting_job_id is not None
+        or evidence_import.cases.filter(
+            status=EvidenceImportCase.Status.QUEUED
+        ).exists()
+    ):
+        return _refused("evidence_drafting_busy", DRAFTING_BUSY)
+    environment = evidence_import.environment
+    return environment_blocker(environment) or _active_epoch_refusal(environment)
+
+
+def run_import_epoch(
+    evidence_import: EvidenceImport,
+    *,
+    case_ids: list[str],
+    launch: IssueLaunch,
+    user: Any,
+) -> AgentFixIssueJob:
+    """Run Epoch from any import's review, as from an Error Feed issue's: a job of
+    the import adds the kept drafts, discards every other case and runs the
+    current version on the kept scenarios, and the epoch starts from that run.
+    Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
+    can be asked again."""
+    try:
+        with transaction.atomic():
+            locked = EvidenceImport.no_workspace_objects.select_for_update(
+                of=("self",)
+            ).get(id=evidence_import.id)
+            if (
+                locked.drafting_job_id is not None
+                or locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists()
+            ):
+                raise _refused("evidence_drafting_busy", DRAFTING_BUSY)
+            job = AgentFixIssueJob.no_workspace_objects.create(
+                organization_id=locked.organization_id,
+                workspace_id=locked.workspace_id,
+                environment_id=locked.environment_id,
+                evidence_import=locked,
+                # No sample: the person picked the sources themselves.
+                sample=[],
+                created_by=user,
+            )
+            return _run(job, case_ids=case_ids, launch=launch, user=user)
+    except HostedHarnessError as exc:
+        if exc.code in _ENDS_THE_JOB:
+            # Its drafts can go no further, so they hold back no later import.
+            discard_open_cases(evidence_import)
         raise
 
 
@@ -442,7 +501,14 @@ def _run(
                 for case in cases
             )
         )
-        _require_launchable(environment, launch, added=len(added), scenarios=len(keys))
+        _require_launchable(
+            environment,
+            launch,
+            added=len(added),
+            scenarios=len(keys),
+            # Only an issue's scenarios count against the issue scenarios' limit.
+            issue_added=len(added) if locked.evidence_import.source_issue_id else 0,
+        )
         if added:
             add_to_suite(
                 locked.evidence_import,

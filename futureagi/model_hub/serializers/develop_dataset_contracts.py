@@ -52,6 +52,14 @@ class DatasetListItemSerializer(serializers.Serializer):
     derived_datasets = serializers.IntegerField()
     created_at = serializers.CharField()
     dataset_type = serializers.CharField()
+    source = serializers.CharField(
+        help_text="Where the dataset came from: build, sdk, observe, demo, "
+        "experiment_snapshot, scenario, knowledge_base or graph."
+    )
+    is_production = serializers.BooleanField(
+        help_text="A person tagged its rows as production traffic."
+    )
+    updated_at = serializers.DateTimeField()
 
 
 class DatasetListQuerySerializer(_StrictSerializer):
