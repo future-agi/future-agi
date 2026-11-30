@@ -9,12 +9,14 @@ import {
   Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
+import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
+import { StatusDot } from "../../components/primitives";
 import {
-  REST_KEY,
   SCOPE_LABEL,
   TEMPLATES,
   buildRunReport,
+  categoryColorOf,
   whenOf,
 } from "../../_mock/runInsightReports";
 import NewRunReport from "./NewRunReport";
@@ -40,9 +42,7 @@ export default function RunInsightsTab({
   const theme = useTheme();
   const reports = envState.insightReports?.[runId] || [];
   const [openId, setOpenId] = useState(() => reports[0]?.id || null);
-  const [building, setBuilding] = useState(() =>
-    reports.length ? null : { template: "failures" },
-  );
+  const [building, setBuilding] = useState(null);
   const [reading, setReading] = useState(null);
   const open = reports.find((r) => r.id === openId) || null;
 
@@ -158,9 +158,7 @@ export default function RunInsightsTab({
                         key={c.key}
                         sx={{
                           flex: c.ids.length / sum,
-                          bgcolor: (theme.palette.data || [])[
-                            c.key === REST_KEY ? 7 : i % 7
-                          ],
+                          bgcolor: categoryColorOf(theme, i, c.key),
                         }}
                       />
                     ))}
@@ -209,14 +207,32 @@ export default function RunInsightsTab({
 
       {/* ── a report, or the builder ── */}
       <Box sx={{ minWidth: 0 }}>
-        {building || !open ? (
+        {!building && !open ? (
+          /* First run: the shared empty state, one action. Templates stay in
+             the rail and the New report picker. */
+          <EmptyState
+            icon="solar:chart-square-linear"
+            title="No reports yet"
+            description="A report reads this run's trials, groups them into categories and cites the trials behind every number."
+            action={
+              <Button
+                variant="contained"
+                color="primary"
+                size="small"
+                onClick={() => setBuilding({ template: "failures" })}
+              >
+                New report
+              </Button>
+            }
+          />
+        ) : building || !open ? (
           <NewRunReport
             key={`${building?.template}-${building?.id || ""}`}
             tasks={tasks}
             insights={insights}
             runLabel={runLabel}
             initial={building}
-            onCancel={reports.length ? () => setBuilding(null) : undefined}
+            onCancel={() => setBuilding(null)}
             onRun={run}
           />
         ) : reading?.id === open.id ? (
@@ -224,18 +240,27 @@ export default function RunInsightsTab({
             <Typography sx={{ typography: "m1", fontWeight: 600 }}>
               {open.title}
             </Typography>
-            <Typography
-              sx={{
-                typography: "s1",
-                color: "text.secondary",
-                mt: 0.5,
-                mb: 1.5,
-              }}
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.5}
+              sx={{ mt: 0.5, mb: 1.5 }}
             >
-              Reading {reading.n} trials from {runLabel} and grouping what it
-              finds…
-            </Typography>
-            <LinearProgress />
+              <StatusDot status="running" />
+              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                Reading {reading.n} trials from {runLabel} and grouping what it
+                finds…
+              </Typography>
+            </Stack>
+            {/* Design system progress: accent on the bg.muted track, 4px. */}
+            <LinearProgress
+              color="secondary"
+              sx={{
+                height: 4,
+                borderRadius: "4px",
+                bgcolor: "background.muted",
+              }}
+            />
           </Box>
         ) : (
           <RunReportPage

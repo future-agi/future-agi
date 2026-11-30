@@ -9,6 +9,7 @@
 
   Saved on the environment: envState.trialEvals[runId] = [ask, …], newest first.
 */
+import { alpha } from "@mui/material/styles";
 import { scenarioTitle } from "./scenarios";
 import {
   FIELDS_OF_READS,
@@ -225,20 +226,26 @@ export const countsOf = (ask, q) => {
 };
 
 /*
-  Answer colours come from the design system's eight data colours, so an
-  answer never reads as a status. Yes and No judge neither way: purple and
-  orange, never green and red ("No" isn't always bad). A catch-all category
-  ("Other") is the neutral last colour.
+  Answer colours follow Observe's Instant eval. Yes and No take the two brand
+  data slots (No is not always bad); categories take data slots 1, 2, 4, 6 in
+  label order, never a status hue. Labels past the fourth and catch-all labels
+  ("Other") are neutral grey. Colours never cycle.
 */
-const CATCH_ALL = /^(other|others|something else|none|unknown|not sure)$/i;
-const CATEGORY_ORDER = [1, 4, 6, 2, 3];
+export const CATEGORY_SLOTS = [1, 2, 4, 6];
+const CATCH_ALL =
+  /^(something else|anything else|other|others|other reason|none|none of (these|the above)|n\/a|unknown|unclear|not sure|misc(ellaneous)?)$/i;
+export const isCatchAll = (label) => CATCH_ALL.test(String(label ?? "").trim());
 export function answerColorOf(q, label, theme) {
-  const data = theme.palette.data || [];
+  const { data = [], dataBrand = [], text, status } = theme.palette;
+  if (label === GRADING_ERROR) return alpha(status.danger.solid, 0.45);
+  if (label === "Not read") return alpha(status.neutral.solid, 0.45);
   if (q.type === ANSWER_TYPES.YES_NO)
-    return label === "Yes" ? data[0] : data[5];
-  if (CATCH_ALL.test(String(label).trim())) return data[7];
+    return label === "Yes" ? dataBrand[0] : dataBrand[3];
+  if (isCatchAll(label)) return text.disabled;
   const i = q.labels.indexOf(label);
-  return data[CATEGORY_ORDER[i]] ?? data[7];
+  return i >= 0 && i < CATEGORY_SLOTS.length
+    ? data[CATEGORY_SLOTS[i]]
+    : text.disabled;
 }
 
 /* Trials grouped by scenario, in the run's own order. */

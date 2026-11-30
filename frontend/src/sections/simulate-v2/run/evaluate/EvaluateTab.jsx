@@ -18,7 +18,8 @@ import UseEvaluationComposer from "./UseEvaluationComposer";
   and never rewrites the run's task checks.
 */
 const MODES = { ASK: "ask", EVALUATION: "evaluation" };
-const TICK_MS = 120;
+/* About ten seconds to fill, so Stop can be tried in the prototype. */
+const TICK_MS = 400;
 
 export default function EvaluateTab({
   env,
@@ -89,6 +90,20 @@ export default function EvaluateTab({
       id: record.id,
       n: 0,
       total: Object.keys(record.answers.q1 || {}).length,
+    });
+  };
+  /* Stop freezes the fill at the trials answered so far and saves the result as stopped. */
+  const stop = (answeredN) => {
+    const id = fresh?.id;
+    setFresh(null);
+    if (!id) return;
+    patch({
+      trialEvals: {
+        ...(envState.trialEvals || {}),
+        [runId]: asks.map((a) =>
+          a.id === id ? { ...a, status: "stopped", answeredN } : a,
+        ),
+      },
     });
   };
   const useEvaluation = (draft) => save(runEvaluation({ ...draft, ctx }));
@@ -251,6 +266,7 @@ export default function EvaluateTab({
             runId={runId}
             runLabel={runLabel}
             answering={fresh?.id === open.id ? fresh.n : undefined}
+            onStop={fresh?.id === open.id ? stop : undefined}
             onAskAgain={() => {
               setSeed(open);
               setMode(MODES.ASK);

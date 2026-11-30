@@ -73,7 +73,7 @@ export default function NewRunReport({
       <Stack spacing={2.5} sx={{ mt: 3 }}>
         <Box>
           <FieldLabel>What do you want to know?</FieldLabel>
-          <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+          <Stack spacing={1}>
             {TEMPLATES.map((t) => {
               const on = template === t.id;
               return (
@@ -85,13 +85,20 @@ export default function NewRunReport({
                     justifyContent: "flex-start",
                     textAlign: "left",
                     gap: 1.25,
-                    px: 1,
+                    px: 1.5,
                     minHeight: 48,
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                    bgcolor: on ? "action.selected" : "transparent",
+                    border: "1px solid",
+                    borderRadius: "8px",
+                    /* Selected: text.secondary at rest and on hover. */
+                    borderColor: on ? "text.secondary" : "divider",
+                    bgcolor: on ? "action.selected" : "background.paper",
                     "&:hover": {
-                      bgcolor: on ? "action.selected" : "action.hover",
+                      borderColor: on ? "text.secondary" : "border.hover",
+                    },
+                    "&.Mui-focusVisible": {
+                      outline: "2px solid",
+                      outlineColor: "border.focus",
+                      outlineOffset: 1,
                     },
                   }}
                 >
@@ -126,7 +133,7 @@ export default function NewRunReport({
                 </ButtonBase>
               );
             })}
-          </Box>
+          </Stack>
         </Box>
 
         {template === "custom" && (

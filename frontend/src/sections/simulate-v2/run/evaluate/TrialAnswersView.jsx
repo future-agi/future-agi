@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Box,
   Button,
+  LinearProgress,
   Stack,
   Tab,
   Table,
@@ -14,6 +15,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
+import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip/MetricStrip";
 import { CustomTabs } from "src/components/tabs/tabs";
@@ -40,6 +42,8 @@ import {
   trialLabelOf,
 } from "../../_mock/evalEvidence";
 import ResultIdentity from "./ResultIdentity";
+import StopAnswerDialog from "./StopAnswerDialog";
+import { RESULT_STATUS_LABEL, resultStatusOf } from "./resultStatus";
 
 /*
   One ask's answers — Observe's Instant eval results, for trials: the
@@ -88,13 +92,19 @@ export default function TrialAnswersView({
   runLabel,
   answering,
   onAskAgain,
+  onStop,
   onOpenTask,
 }) {
   const theme = useTheme();
   const [qi, setQi] = useState(0);
   const [focus, setFocus] = useState(null);
+  const [stopping, setStopping] = useState(false);
   const q = ask.questions[Math.min(qi, ask.questions.length - 1)];
   useEffect(() => setFocus(null), [qi, ask.id]);
+  /* A confirm left open when answering ends is dropped, not reopened later. */
+  useEffect(() => {
+    if (answering == null) setStopping(false);
+  }, [answering]);
 
   const chosen = useMemo(() => {
     const ids = new Set(ask.taskIds);
@@ -105,7 +115,13 @@ export default function TrialAnswersView({
   const readTotal = answeredIds.length;
   const skippedN = Object.keys(ask.skipped).length;
   /* While answering, trials land in run order, a few at a time. */
-  const shown = answering == null ? readTotal : Math.min(answering, readTotal);
+  const stopped = ask.status === "stopped";
+  const shown =
+    answering != null
+      ? Math.min(answering, readTotal)
+      : stopped || ask.status === "interrupted"
+        ? Math.min(ask.answeredN ?? readTotal, readTotal)
+        : readTotal;
   const shownIds = useMemo(
     () => new Set(answeredIds.slice(0, shown)),
     [answeredIds, shown],
@@ -128,12 +144,7 @@ export default function TrialAnswersView({
       n: by[c.label] || 0,
     }));
   }, [chosen, shownIds, ask.answers, q]);
-  const colorOf = (label) =>
-    label === NOT_READ
-      ? theme.palette.text.disabled
-      : label === GRADING_ERROR
-        ? theme.palette.text.secondary
-        : answerColorOf(q, label, theme);
+  const colorOf = (label) => answerColorOf(q, label, theme);
   const labelOfAnswer = (a) => (a.error ? GRADING_ERROR : a.answer);
 
   const groups = useMemo(() => byScenario(chosen), [chosen]);
@@ -164,6 +175,10 @@ export default function TrialAnswersView({
   };
 
   const evaluated = shown - errShown;
+  const statusNow =
+    answering != null
+      ? "running"
+      : resultStatusOf({ status: ask.status, read: shown, errors: errShown });
   const pct = (n) =>
     evaluated ? `${Math.round((n / evaluated) * 100)}%` : "—";
   const strip = [
@@ -236,11 +251,23 @@ export default function TrialAnswersView({
       />
 
       {ask.questions.length > 1 && (
-        <CustomTabs value={qi} onChange={(_, v) => setQi(v)} sx={{ mt: 1.5 }}>
+        <CustomTabs
+          value={qi}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          sx={{ mt: 1.5 }}
+        >
           {ask.questions.map((x, i) => (
             <Tab
               key={x.id}
               value={i}
+              /* On click, not Tabs' onChange: choosing the question already
+                 open still clears its answer filter. */
+              onClick={() => {
+                setQi(i);
+                setFocus(null);
+              }}
               label={
                 <Tooltip title={x.text}>
                   <Box
@@ -263,17 +290,54 @@ export default function TrialAnswersView({
       )}
 
       {/* ── status ── */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 2 }}>
-        <StatusDot status={answering != null ? "running" : "passed"} />
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {answering != null
-            ? `Answering… ${shown} of ${readTotal} trials`
-            : `${readTotal} trials read in ${ask.durationS} s`}
-        </Typography>
+      <Stack spacing={0.75} sx={{ mt: 2 }}>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <StatusDot status={statusNow} />
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+            {answering != null
+              ? `Answering… ${shown} of ${readTotal} trials`
+              : statusNow === "failed"
+                ? `Couldn't grade any of ${readTotal} trials`
+                : statusNow === "completed"
+                  ? `${RESULT_STATUS_LABEL.completed} · ${readTotal} trials read in ${ask.durationS} s`
+                  : `${RESULT_STATUS_LABEL[statusNow]} · ${shown} of ${readTotal} trials read`}
+          </Typography>
+          {answering != null && onStop && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setStopping(true)}
+              sx={{ color: "text.primary", ml: 1 }}
+            >
+              Stop
+            </Button>
+          )}
+        </Stack>
+        {answering != null && (
+          <LinearProgress
+            variant="determinate"
+            value={readTotal ? (shown / readTotal) * 100 : 0}
+            color="secondary"
+            aria-label="Answers so far"
+            sx={{
+              height: 4,
+              borderRadius: "4px",
+              bgcolor: "background.muted",
+            }}
+          />
+        )}
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           Started by {ask.by} · {whenOf(ask.at)} · {aboutCredits(ask.credits)}
         </Typography>
       </Stack>
+      <StopAnswerDialog
+        open={stopping && answering != null}
+        onCancel={() => setStopping(false)}
+        onConfirm={() => {
+          setStopping(false);
+          onStop?.(shown);
+        }}
+      />
 
       {/* ── counts ── */}
       <MetricStrip items={strip} sx={{ mt: 1.5 }} />
@@ -371,11 +435,20 @@ export default function TrialAnswersView({
               type="button"
               onClick={() => setFocus((f) => (f === c.label ? null : c.label))}
               sx={{
-                border: 0,
-                p: 0,
-                bgcolor: "transparent",
+                border: "1px solid",
+                borderColor:
+                  focus === c.label ? "text.secondary" : "transparent",
+                borderRadius: "6px",
+                px: 0.75,
+                py: 0.25,
+                bgcolor: focus === c.label ? "action.selected" : "transparent",
                 cursor: "pointer",
                 opacity: focus && focus !== c.label ? 0.45 : 1,
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                  outlineOffset: 1,
+                },
               }}
             >
               <Box
@@ -486,92 +559,107 @@ export default function TrialAnswersView({
             </Button>
           }
         />
-        <Table size="small" sx={{ tableLayout: "fixed" }}>
-          <TableHead>
-            <TableRow>
-              <TableCell sx={{ ...headSx, width: 96 }}>Trial</TableCell>
-              <TableCell sx={{ ...headSx, width: "24%" }}>Scenario</TableCell>
-              <TableCell sx={{ ...headSx, width: "16%" }}>Actor</TableCell>
-              <TableCell sx={{ ...headSx, width: 120 }}>Task checks</TableCell>
-              <TableCell sx={{ ...headSx, width: 150 }}>Answer</TableCell>
-              <TableCell sx={headSx}>Why</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((t) => {
-              const a = answerFor(t);
-              const label = a
-                ? labelOfAnswer(a)
-                : ask.skipped[t.id]
-                  ? NOT_READ
-                  : null;
-              const why = a ? a.reason : ask.skipped[t.id] || "";
-              return (
-                <TableRow
-                  key={t.id}
-                  hover
-                  onClick={() => onOpenTask?.(t)}
-                  sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
-                >
-                  <TableCell sx={cellSx}>
-                    <Typography noWrap sx={{ typography: "s1" }}>
-                      {trialLabelOf(t, runId)}
-                    </Typography>
-                  </TableCell>
-                  <TableCell
-                    sx={{ ...cellSx, color: "text.primary", fontWeight: 500 }}
+        {!rows.length ? (
+          <EmptyState
+            variant="no-results"
+            icon="solar:magnifer-linear"
+            title="No trials match."
+            onClearFilters={focus ? () => setFocus(null) : undefined}
+          />
+        ) : (
+          <Table size="small" sx={{ tableLayout: "fixed" }}>
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ ...headSx, width: 96 }}>Trial</TableCell>
+                <TableCell sx={{ ...headSx, width: "24%" }}>Scenario</TableCell>
+                <TableCell sx={{ ...headSx, width: "16%" }}>Actor</TableCell>
+                <TableCell sx={{ ...headSx, width: 120 }}>
+                  Task checks
+                </TableCell>
+                <TableCell sx={{ ...headSx, width: 150 }}>Answer</TableCell>
+                <TableCell sx={headSx}>Why</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((t) => {
+                const a = answerFor(t);
+                const label = a
+                  ? labelOfAnswer(a)
+                  : ask.skipped[t.id]
+                    ? NOT_READ
+                    : null;
+                const why = a ? a.reason : ask.skipped[t.id] || "";
+                return (
+                  <TableRow
+                    key={t.id}
+                    hover
+                    onClick={() => onOpenTask?.(t)}
+                    sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
                   >
-                    <Typography
-                      noWrap
-                      sx={{ typography: "s1", fontWeight: 500 }}
-                    >
-                      {scenarioTitle(t.title || t.name)}
-                    </Typography>
-                  </TableCell>
-                  <TableCell sx={cellSx}>
-                    <Typography noWrap sx={{ typography: "s1" }}>
-                      {t.persona?.name || "—"}
-                    </Typography>
-                  </TableCell>
-                  <TableCell sx={cellSx}>
-                    <StatusChip status={t.status} />
-                  </TableCell>
-                  <TableCell sx={cellSx}>
-                    {label ? (
-                      <Stack direction="row" alignItems="center" spacing={0.75}>
-                        <Box
-                          sx={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: "2px",
-                            flexShrink: 0,
-                            bgcolor: colorOf(label),
-                          }}
-                        />
-                        <Typography noWrap sx={{ typography: "s1" }}>
-                          {label}
-                        </Typography>
-                      </Stack>
-                    ) : (
-                      <Typography
-                        sx={{ typography: "s1", color: "text.disabled" }}
-                      >
-                        …
-                      </Typography>
-                    )}
-                  </TableCell>
-                  <TableCell sx={cellSx}>
-                    <Tooltip title={why} placement="top-start">
+                    <TableCell sx={cellSx}>
                       <Typography noWrap sx={{ typography: "s1" }}>
-                        {why}
+                        {trialLabelOf(t, runId)}
                       </Typography>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+                    </TableCell>
+                    <TableCell
+                      sx={{ ...cellSx, color: "text.primary", fontWeight: 500 }}
+                    >
+                      <Typography
+                        noWrap
+                        sx={{ typography: "s1", fontWeight: 500 }}
+                      >
+                        {scenarioTitle(t.title || t.name)}
+                      </Typography>
+                    </TableCell>
+                    <TableCell sx={cellSx}>
+                      <Typography noWrap sx={{ typography: "s1" }}>
+                        {t.persona?.name || "—"}
+                      </Typography>
+                    </TableCell>
+                    <TableCell sx={cellSx}>
+                      <StatusChip status={t.status} />
+                    </TableCell>
+                    <TableCell sx={cellSx}>
+                      {label ? (
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          spacing={0.75}
+                        >
+                          <Box
+                            sx={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: "2px",
+                              flexShrink: 0,
+                              bgcolor: colorOf(label),
+                            }}
+                          />
+                          <Typography noWrap sx={{ typography: "s1" }}>
+                            {label}
+                          </Typography>
+                        </Stack>
+                      ) : (
+                        <Typography
+                          sx={{ typography: "s1", color: "text.disabled" }}
+                        >
+                          …
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell sx={cellSx}>
+                      <Tooltip title={why} placement="top-start">
+                        <Typography noWrap sx={{ typography: "s1" }}>
+                          {why}
+                        </Typography>
+                      </Tooltip>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
       </Box>
     </Box>
   );
@@ -583,5 +671,6 @@ TrialAnswersView.propTypes = {
   runLabel: PropTypes.string.isRequired,
   answering: PropTypes.number,
   onAskAgain: PropTypes.func,
+  onStop: PropTypes.func,
   onOpenTask: PropTypes.func,
 };

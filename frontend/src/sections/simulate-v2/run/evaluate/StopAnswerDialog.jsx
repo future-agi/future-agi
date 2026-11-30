@@ -1,0 +1,44 @@
+import PropTypes from "prop-types";
+import {
+  Button,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+} from "@mui/material";
+import ClosableDialog from "../../components/ClosableDialog";
+
+/* Confirms stopping an ask part-way; the answers so far are kept. */
+export default function StopAnswerDialog({ open, onCancel, onConfirm }) {
+  return (
+    <ClosableDialog
+      open={open}
+      onClose={onCancel}
+      maxWidth={false}
+      fullWidth
+      PaperProps={{ sx: { maxWidth: 400 } }}
+    >
+      <DialogTitle sx={{ typography: "m2", fontWeight: 600 }}>
+        Stop answering?
+      </DialogTitle>
+      <DialogContent>
+        <DialogContentText sx={{ typography: "s2" }}>
+          Trials already answered are kept. The rest are left unread.
+        </DialogContentText>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onCancel} sx={{ color: "text.secondary" }}>
+          Keep going
+        </Button>
+        <Button variant="contained" color="error" onClick={onConfirm}>
+          Stop
+        </Button>
+      </DialogActions>
+    </ClosableDialog>
+  );
+}
+StopAnswerDialog.propTypes = {
+  open: PropTypes.bool,
+  onCancel: PropTypes.func.isRequired,
+  onConfirm: PropTypes.func.isRequired,
+};

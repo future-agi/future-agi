@@ -26,6 +26,7 @@ import {
 } from "../../_mock/evalEvidence";
 import { OUTCOME_LABEL, outcomeOf } from "../../_mock/trialQuestions";
 import ResultIdentity from "./ResultIdentity";
+import { RESULT_STATUS_LABEL, resultStatusOf } from "./resultStatus";
 
 /*
   One saved evaluation result: what the evaluation scored, apart from what it
@@ -83,6 +84,11 @@ export default function EvaluationResultView({
     return tasks.filter((t) => ids.has(t.id));
   }, [result.taskIds, tasks]);
 
+  const statusNow = resultStatusOf({
+    status: result.status,
+    read: counts.evaluated + counts.errors,
+    errors: counts.errors,
+  });
   const labelOf = (t) => {
     const r = result.results[t.id];
     if (!r) return result.skipped[t.id] ? NOT_READ : null;
@@ -171,9 +177,11 @@ export default function EvaluationResultView({
       />
 
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 2 }}>
-        <StatusDot status="passed" />
+        <StatusDot status={statusNow} />
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {counts.evaluated + counts.errors} trials read in {result.durationS} s
+          {statusNow === "failed"
+            ? `Couldn't grade any of ${counts.errors} trials`
+            : `${RESULT_STATUS_LABEL[statusNow]} · ${counts.evaluated + counts.errors} trials read in ${result.durationS} s`}
         </Typography>
       </Stack>
 

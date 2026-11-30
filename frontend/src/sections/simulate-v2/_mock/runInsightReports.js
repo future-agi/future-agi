@@ -269,6 +269,15 @@ function highlightsOf(categories, tasks) {
 */
 export const REST_KEY = "rest";
 const MAX_CATEGORIES = 7;
+/* Category colours as in Observe's Insights: data slots 1, 2, 4, 6 in order,
+   then neutral grey. Never cycled; "Other" is grey too. */
+const CATEGORY_DATA_SLOTS = [1, 2, 4, 6];
+export const categoryColorOf = (theme, index, key) => {
+  const slot = CATEGORY_DATA_SLOTS[index];
+  return key === REST_KEY || slot === undefined
+    ? theme.palette.text.disabled
+    : (theme.palette.data || [])[slot];
+};
 function capped(categories) {
   if (categories.length <= MAX_CATEGORIES) return categories;
   const sorted = [...categories].sort((a, b) => b.ids.length - a.ids.length);

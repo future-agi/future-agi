@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import {
   Box,
   Button,
+  Link,
   Chip,
   IconButton,
   MenuItem,
@@ -23,6 +24,7 @@ import {
   estimateOf,
 } from "../../_mock/trialQuestions";
 import { FIELDS_OF_READS } from "../../_mock/evalEvidence";
+import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { ScopeReview } from "./ScopePicker";
 import { useEvalScope } from "./useEvalScope";
 
@@ -98,9 +100,24 @@ export default function AskTrialsComposer({
   };
 
   return (
-    <Box sx={{ maxWidth: 760 }}>
+    <Box
+      sx={{
+        maxWidth: 760,
+        display: "flex",
+        flexDirection: "column",
+        minHeight: "calc(100vh - 200px)",
+      }}
+    >
       <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-        Answers from saved trials. Your agent isn&apos;t run again.
+        Answers from saved trials. Your agent isn&apos;t run again.{" "}
+        <Link
+          href={DOCS_HREF}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ color: "text.primary" }}
+        >
+          Learn more
+        </Link>
       </Typography>
 
       <Stack spacing={2.5} sx={{ mt: 3 }}>
@@ -237,46 +254,60 @@ export default function AskTrialsComposer({
           </Typography>
         </Box>
 
-        <Box sx={{ pt: 1 }}>
+        <Box>
           <ScopeReview ctx={ctx} state={state} />
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", mt: 2, mb: 1.5 }}
-          >
-            Extra to the run&apos;s task checks ·{" "}
-            {aboutCredits(estimateOf(readable, Math.max(1, ready.length)))}.
-          </Typography>
-          <Stack direction="row" alignItems="center" spacing={1.5}>
-            <Button
-              variant="contained"
-              color="primary"
-              disabled={!ready.length || invalid || !readable}
-              onClick={() =>
-                onAsk({
-                  questions: ready.map((q) => ({
-                    text: q.text,
-                    type: q.type,
-                    labels: labelsFrom(q.labelsText),
-                  })),
-                  scope,
-                  scopeLabel,
-                  trials,
-                  reads,
-                })
-              }
-            >
-              Evaluate {readable} {readable === 1 ? "trial" : "trials"}
-            </Button>
-            {onCancel && (
-              <Button onClick={onCancel} sx={{ color: "text.secondary" }}>
-                Cancel
-              </Button>
-            )}
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {Math.max(1, ready.length)}{" "}
-              {ready.length > 1 ? "questions" : "question"}
-            </Typography>
-          </Stack>
         </Box>
+      </Stack>
+      {/* Pinned to the bottom of the page while it is short, and sticky once
+          it scrolls, so adding a question or an example never moves it. */}
+      <Stack
+        spacing={0.75}
+        sx={{
+          mt: "auto",
+          position: "sticky",
+          bottom: 0,
+          zIndex: 1,
+          bgcolor: "background.paper",
+          borderTop: 1,
+          borderColor: "divider",
+          py: 1.5,
+        }}
+      >
+        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0 }}>
+          Extra to the run&apos;s task checks ·{" "}
+          {aboutCredits(estimateOf(readable, Math.max(1, ready.length)))}.
+        </Typography>
+        <Stack direction="row" alignItems="center" spacing={1.5}>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={!ready.length || invalid || !readable}
+            onClick={() =>
+              onAsk({
+                questions: ready.map((q) => ({
+                  text: q.text,
+                  type: q.type,
+                  labels: labelsFrom(q.labelsText),
+                })),
+                scope,
+                scopeLabel,
+                trials,
+                reads,
+              })
+            }
+          >
+            Evaluate {readable} {readable === 1 ? "trial" : "trials"}
+          </Button>
+          {onCancel && (
+            <Button onClick={onCancel} sx={{ color: "text.secondary" }}>
+              Cancel
+            </Button>
+          )}
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+            {Math.max(1, ready.length)}{" "}
+            {ready.length > 1 ? "questions" : "question"}
+          </Typography>
+        </Stack>
       </Stack>
     </Box>
   );

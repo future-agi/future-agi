@@ -179,6 +179,12 @@ const palettes = {
       "#65A30D",
       "#71717A"
     ],
+    "dataBrand": [
+      "#7857FC",
+      "#22C55E",
+      "#EF4444",
+      "#F59E0B"
+    ],
     "control": {
       "checked": "#7857FC",
       "onChecked": "#FFFFFF",
@@ -352,6 +358,12 @@ const palettes = {
       "#FB923C",
       "#A3E635",
       "#A1A1AA"
+    ],
+    "dataBrand": [
+      "#A792FD",
+      "#22C55E",
+      "#EF4444",
+      "#F59E0B"
     ],
     "control": {
       "checked": "#EFEFF1",

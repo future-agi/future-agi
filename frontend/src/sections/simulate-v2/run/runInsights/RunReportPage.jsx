@@ -17,13 +17,13 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { statusColors } from "src/utils/runStatus";
 import {
   ASK_SUGGESTIONS,
-  REST_KEY,
   SCOPE_LABEL,
   answerAsk,
+  categoryColorOf,
   templateOf,
   trialNoOf,
   whenOf,
@@ -36,21 +36,9 @@ import { aboutCredits, estimateOf } from "../../_mock/trialQuestions";
   highlighted examples, every category, then questions about the report.
 */
 const cellSx = { typography: "s1", color: "text.secondary", py: 0, px: 1.5 };
-const headSx = {
-  typography: "s2",
-  fontWeight: 500,
-  color: "text.tertiary",
-  bgcolor: "transparent",
-  height: TABLE_HEADER_HEIGHT.default,
-  py: 0,
-  px: 1.5,
-};
 
-/* Category colours: the design system's data colours, in order. */
-const colorAt = (theme, i, key) => {
-  const data = theme.palette.data || [];
-  return key === REST_KEY ? data[7] : data[i % 7];
-};
+/* Category colours: data slots 1, 2, 4, 6 in order, then grey (never cycled). */
+const colorAt = categoryColorOf;
 
 function Cite({ tasks, id, onOpen }) {
   const n = trialNoOf(tasks, id);
@@ -574,174 +562,182 @@ export default function RunReportPage({
                 </Button>
               }
             />
-            <Table size="small" sx={{ tableLayout: "fixed" }}>
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ ...headSx, width: 32, px: 0 }} />
-                  <TableCell sx={headSx}>Category</TableCell>
-                  <TableCell align="right" sx={{ ...headSx, width: 120 }}>
-                    Share
-                  </TableCell>
-                  <TableCell align="right" sx={{ ...headSx, width: 90 }}>
-                    Trials
-                  </TableCell>
-                  <TableCell sx={{ ...headSx, width: "30%" }}>
-                    Stands out
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {report.categories.map((c) => {
-                  const isOpen = open.has(c.key);
-                  const rows = c.subs.length
-                    ? c.subs.map((s) => ({
-                        key: s.label,
-                        label: s.label,
-                        ids: s.ids,
-                      }))
-                    : c.ids.map((id) => ({
-                        key: id,
-                        trial: byId.get(id),
-                        ids: [id],
-                      }));
-                  return (
-                    <Fragment key={c.key}>
-                      <TableRow
-                        id={`cat-${c.key}`}
-                        hover
-                        onClick={() => toggle(c.key)}
-                        sx={{ height: ROW_HEIGHT.twoLine, cursor: "pointer" }}
-                      >
-                        <TableCell
-                          sx={{ ...cellSx, px: 0, textAlign: "center" }}
+            {/* No outer frame; scrolls sideways when narrow. Headers take the
+                shared table theme. */}
+            <Box sx={{ overflowX: "auto" }}>
+              <Table size="small" sx={{ tableLayout: "fixed", minWidth: 640 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ width: 32, px: 0 }} />
+                    <TableCell>Category</TableCell>
+                    <TableCell align="right" sx={{ width: 120 }}>
+                      Share
+                    </TableCell>
+                    <TableCell align="right" sx={{ width: 90 }}>
+                      Trials
+                    </TableCell>
+                    <TableCell sx={{ width: "30%" }}>Stands out</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {report.categories.map((c) => {
+                    const isOpen = open.has(c.key);
+                    const rows = c.subs.length
+                      ? c.subs.map((s) => ({
+                          key: s.label,
+                          label: s.label,
+                          ids: s.ids,
+                        }))
+                      : c.ids.map((id) => ({
+                          key: id,
+                          trial: byId.get(id),
+                          ids: [id],
+                        }));
+                    return (
+                      <Fragment key={c.key}>
+                        <TableRow
+                          id={`cat-${c.key}`}
+                          hover
+                          onClick={() => toggle(c.key)}
+                          sx={{ height: ROW_HEIGHT.twoLine, cursor: "pointer" }}
                         >
-                          <Iconify
-                            icon={
-                              isOpen
-                                ? "solar:alt-arrow-down-linear"
-                                : "solar:alt-arrow-right-linear"
-                            }
-                            width={14}
-                          />
-                        </TableCell>
-                        <TableCell sx={cellSx}>
-                          <Stack
-                            direction="row"
-                            alignItems="center"
-                            spacing={1}
+                          <TableCell
+                            sx={{ ...cellSx, px: 0, textAlign: "center" }}
                           >
-                            <Box
-                              sx={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: "2px",
-                                flexShrink: 0,
-                                bgcolor: colorOf(c.key),
-                              }}
+                            <Iconify
+                              icon={
+                                isOpen
+                                  ? "solar:alt-arrow-down-linear"
+                                  : "solar:alt-arrow-right-linear"
+                              }
+                              width={14}
                             />
-                            <Box sx={{ minWidth: 0 }}>
-                              <Typography
-                                noWrap
+                          </TableCell>
+                          <TableCell sx={cellSx}>
+                            <Stack
+                              direction="row"
+                              alignItems="center"
+                              spacing={1}
+                            >
+                              <Box
                                 sx={{
-                                  typography: "s1",
-                                  fontWeight: 500,
-                                  color: "text.primary",
+                                  width: 8,
+                                  height: 8,
+                                  borderRadius: "2px",
+                                  flexShrink: 0,
+                                  bgcolor: colorOf(c.key),
                                 }}
-                              >
-                                {c.label}
-                              </Typography>
-                              <Typography
-                                noWrap
-                                title={c.about}
-                                sx={{
-                                  typography: "s3",
-                                  color: "text.tertiary",
-                                }}
-                              >
-                                {c.about}
-                              </Typography>
-                            </Box>
-                          </Stack>
-                        </TableCell>
-                        <TableCell
-                          align="right"
-                          sx={{ ...cellSx, fontVariantNumeric: "tabular-nums" }}
-                        >
-                          {share(c)}%
-                        </TableCell>
-                        <TableCell
-                          align="right"
-                          sx={{ ...cellSx, fontVariantNumeric: "tabular-nums" }}
-                        >
-                          {c.ids.length}
-                        </TableCell>
-                        <TableCell sx={cellSx}>
-                          <Typography
-                            noWrap
-                            title={c.stands.join(" · ")}
-                            sx={{ typography: "s3", color: "text.tertiary" }}
-                          >
-                            {c.stands.join(" · ") || "—"}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
-                      {isOpen &&
-                        rows.map((r) => (
-                          <TableRow
-                            key={r.key}
-                            hover
-                            onClick={() => openId(r.ids[0])}
+                              />
+                              <Box sx={{ minWidth: 0 }}>
+                                <Typography
+                                  noWrap
+                                  sx={{
+                                    typography: "s1",
+                                    fontWeight: 500,
+                                    color: "text.primary",
+                                  }}
+                                >
+                                  {c.label}
+                                </Typography>
+                                <Typography
+                                  noWrap
+                                  title={c.about}
+                                  sx={{
+                                    typography: "s3",
+                                    color: "text.tertiary",
+                                  }}
+                                >
+                                  {c.about}
+                                </Typography>
+                              </Box>
+                            </Stack>
+                          </TableCell>
+                          <TableCell
+                            align="right"
                             sx={{
-                              height: ROW_HEIGHT.default,
-                              cursor: "pointer",
+                              ...cellSx,
+                              fontVariantNumeric: "tabular-nums",
                             }}
                           >
-                            <TableCell sx={{ ...cellSx, px: 0 }} />
-                            <TableCell sx={{ ...cellSx, pl: 4 }}>
-                              <Typography noWrap sx={{ typography: "s1" }}>
-                                {r.trial
-                                  ? `#${trialNoOf(tasks, r.trial.id)} · ${r.trial.persona?.name || r.trial.id}`
-                                  : r.label}
-                              </Typography>
-                            </TableCell>
-                            <TableCell
-                              align="right"
+                            {share(c)}%
+                          </TableCell>
+                          <TableCell
+                            align="right"
+                            sx={{
+                              ...cellSx,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            {c.ids.length}
+                          </TableCell>
+                          <TableCell sx={cellSx}>
+                            <Typography
+                              noWrap
+                              title={c.stands.join(" · ")}
+                              sx={{ typography: "s3", color: "text.tertiary" }}
+                            >
+                              {c.stands.join(" · ") || "—"}
+                            </Typography>
+                          </TableCell>
+                        </TableRow>
+                        {isOpen &&
+                          rows.map((r) => (
+                            <TableRow
+                              key={r.key}
+                              hover
+                              onClick={() => openId(r.ids[0])}
                               sx={{
-                                ...cellSx,
-                                fontVariantNumeric: "tabular-nums",
+                                height: ROW_HEIGHT.default,
+                                cursor: "pointer",
                               }}
                             >
-                              {r.trial
-                                ? ""
-                                : `${Math.round((r.ids.length / report.analysed) * 100)}%`}
-                            </TableCell>
-                            <TableCell
-                              align="right"
-                              sx={{
-                                ...cellSx,
-                                fontVariantNumeric: "tabular-nums",
-                              }}
-                            >
-                              {r.trial ? "" : r.ids.length}
-                            </TableCell>
-                            <TableCell sx={cellSx}>
-                              <Typography
-                                noWrap
+                              <TableCell sx={{ ...cellSx, px: 0 }} />
+                              <TableCell sx={{ ...cellSx, pl: 4 }}>
+                                <Typography noWrap sx={{ typography: "s1" }}>
+                                  {r.trial
+                                    ? `#${trialNoOf(tasks, r.trial.id)} · ${r.trial.persona?.name || r.trial.id}`
+                                    : r.label}
+                                </Typography>
+                              </TableCell>
+                              <TableCell
+                                align="right"
                                 sx={{
-                                  typography: "s3",
-                                  color: "text.tertiary",
+                                  ...cellSx,
+                                  fontVariantNumeric: "tabular-nums",
                                 }}
                               >
-                                {r.trial ? r.trial.title : ""}
-                              </Typography>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                    </Fragment>
-                  );
-                })}
-              </TableBody>
-            </Table>
+                                {r.trial
+                                  ? ""
+                                  : `${Math.round((r.ids.length / report.analysed) * 100)}%`}
+                              </TableCell>
+                              <TableCell
+                                align="right"
+                                sx={{
+                                  ...cellSx,
+                                  fontVariantNumeric: "tabular-nums",
+                                }}
+                              >
+                                {r.trial ? "" : r.ids.length}
+                              </TableCell>
+                              <TableCell sx={cellSx}>
+                                <Typography
+                                  noWrap
+                                  sx={{
+                                    typography: "s3",
+                                    color: "text.tertiary",
+                                  }}
+                                >
+                                  {r.trial ? r.trial.title : ""}
+                                </Typography>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                      </Fragment>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Box>
           </Box>
         </>
       )}
