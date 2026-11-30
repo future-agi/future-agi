@@ -3,8 +3,9 @@
 The SDK's Redis integration is enabled automatically by ``init_sentry``. It
 names each span after the command and its first argument, and tags the span
 with that key, so in process a span reads ``GET 'budget:<id>:tokens'``. Keys
-here embed organization ids, so the send hooks must rebuild those spans from
-structural fields before the transaction or any error event leaves the process.
+here embed organization ids, so the application's event processor and send
+hooks must rebuild those spans from structural fields before the transaction or
+any error event leaves the process.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ import pytest
 import redis
 import redis.asyncio as aioredis
 import sentry_sdk
+import sentry_sdk.scope
 from django.core.cache import caches
 from django.test import override_settings
 
@@ -85,33 +87,21 @@ def _exercise_redis(org: uuid.UUID) -> list[str]:
 def test_redis_keys_never_reach_the_wire(monkeypatch, component):
     org = uuid.uuid4()
     wire = MemoryWire()
-    before_transaction: list[dict] = []
-    before_error: list[dict] = []
+    recorded: list[dict] = []
     global_scope = sentry_sdk.get_global_scope()
     previous = global_scope.client
     original_init = sentry_sdk.init
-    original_transaction_hook = sentry._before_send_transaction
-    original_error_hook = sentry._get_before_send
 
     def use_memory(**options):
         return original_init(transport=wire, **options)
 
-    def record_transaction(event, hint):
-        before_transaction.append(copy.deepcopy(event))
-        return original_transaction_hook(event, hint)
-
-    def record_error_hook():
-        hook = original_error_hook()
-
-        def record_error(event, hint):
-            before_error.append(copy.deepcopy(event))
-            return hook(event, hint)
-
-        return record_error
+    def record(event, hint):
+        # Global processors run before every application processor and hook,
+        # so this copy is what the SDK itself built.
+        recorded.append(copy.deepcopy(event))
+        return event
 
     monkeypatch.setattr(sentry_sdk, "init", use_memory)
-    monkeypatch.setattr(sentry, "_before_send_transaction", record_transaction)
-    monkeypatch.setattr(sentry, "_get_before_send", record_error_hook)
     monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
     monkeypatch.setattr(
         sentry,
@@ -123,6 +113,7 @@ def test_redis_keys_never_reach_the_wire(monkeypatch, component):
     monkeypatch.setattr(sentry, "PROFILES_SAMPLE_RATE", 0.0)
     monkeypatch.setattr(sentry, "_initialized_components", set())
     keys: list[str] = []
+    sentry_sdk.scope.add_global_event_processor(record)
     try:
         with sentry_sdk.isolation_scope() as scope:
             scope.clear_breadcrumbs()
@@ -149,26 +140,22 @@ def test_redis_keys_never_reach_the_wire(monkeypatch, component):
                 global_scope.client.close()
         finally:
             global_scope.set_client(previous)
+            sentry_sdk.scope.global_event_processors.remove(record)
             if keys:
                 redis.Redis.from_url(REDIS_URL).delete(*keys)
 
     # The SDK really recorded the raw keys, so a clean wire is not vacuous.
-    [pre_txn] = before_transaction
+    [pre_txn] = [e for e in recorded if e.get("type") == "transaction"]
+    [pre_error] = [e for e in recorded if "type" not in e]
     pre_redis = [s for s in pre_txn["spans"] if s.get("op") == "db.redis"]
     assert len(pre_redis) >= 12
     assert any(str(org) in (s.get("description") or "") for s in pre_redis)
-    assert any(
-        str(org) in json.dumps(s.get("tags"), default=str) for s in pre_redis
-    ), "the SDK tags single-key commands with the key"
-    assert any(
-        str(org) in json.dumps(s.get("data"), default=str) for s in pre_redis
-    ), "the SDK records pipeline commands with their keys"
-    if component == "django":
-        assert any(
-            s.get("op") == "cache.get" and str(org) in (s.get("description") or "")
-            for s in pre_txn["spans"]
-        ), "Django cache spans are named after the key"
-    [pre_error] = before_error
+    # Single-key commands are tagged with the key; pipelines list their commands.
+    assert any(str(org) in json.dumps(s.get("tags"), default=str) for s in pre_redis)
+    assert any(str(org) in json.dumps(s.get("data"), default=str) for s in pre_redis)
+    cache_spans = [s for s in pre_txn["spans"] if s.get("op") == "cache.get"]
+    if component == "django":  # Django cache spans are named after the key.
+        assert any(str(org) in (s.get("description") or "") for s in cache_spans)
     assert str(org) in json.dumps(pre_error["contexts"]["trace"], default=str)
 
     # Nothing of the id leaves the process, in any envelope item.
