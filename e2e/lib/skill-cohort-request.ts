@@ -46,3 +46,11 @@ export function cohortObservationLine(status: number | null, code: unknown, elap
   const ms = typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) && elapsedMs >= 0 ? Math.min(Math.round(elapsedMs), 9_999_999) : 0;
   return `cohort status=${safeStatus} code=${safeCode} elapsed_ms=${ms}`;
 }
+
+// One non-secret timing line per named step of a Skills flow, so a slow step is visible in CI
+// summaries even when the test then times out. skills-coverage.py prints only this exact shape.
+export function stepObservationLine(step: string, elapsedMs: number): string {
+  const safeStep = /^[a-z0-9_.-]{1,64}$/.test(step) ? step : 'other';
+  const ms = Number.isFinite(elapsedMs) && elapsedMs >= 0 ? Math.min(Math.round(elapsedMs), 9_999_999) : 0;
+  return `step ${safeStep} elapsed_ms=${ms}`;
+}
