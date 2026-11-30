@@ -3912,6 +3912,10 @@ export type CapabilitiesResponseApiFeatures = {
   [key: string]: CapabilityFeatureApi;
 };
 
+export interface HostedRunLimitsApi {
+  max_executions_per_run: number;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -3946,6 +3950,7 @@ export interface LicenseDetailsApi {
 }
 
 export interface CapabilitiesResponseApi {
+  run_limits?: HostedRunLimitsApi;
   deployment_flavor: CapabilitiesResponseApiDeploymentFlavor;
   display_mode: CapabilitiesResponseApiDisplayMode;
   license_state: CapabilitiesResponseApiLicenseState;
@@ -3967,6 +3972,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -24502,6 +24508,7 @@ export interface AgentDefinitionListResponseApi {
   readonly source?: string;
   readonly version_count?: number;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi;
 }
@@ -24994,10 +25001,12 @@ export interface AgentDefinitionDetailResponseApi {
   /** @minLength 1 */
   readonly source?: string;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
   observe_project?: ObserveProjectRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
+  readonly managed_by_environment?: boolean;
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
@@ -25616,9 +25625,17 @@ export interface StoredSourceEchoApi {
   subfolder?: string;
 }
 
+export type StoredModelSourceApi = {
+  /** @minLength 1 */
+  setting: string;
+  path: string | null;
+  line: number | null;
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
+  model_source: StoredModelSourceApi | null;
 }
 
 export interface StoredAgentApi {
@@ -31779,15 +31796,53 @@ export interface HarnessCompareSummaryApi {
   excluded_not_comparable: number;
 }
 
+/**
+ * The split the run runs; null for the scenarios selected.
+ */
+export type HarnessRunPinnedVersionsApiSplit =
+  (typeof HarnessRunPinnedVersionsApiSplit)[keyof typeof HarnessRunPinnedVersionsApiSplit];
+
+export const HarnessRunPinnedVersionsApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+/**
+ * The locked version the run of a split runs under; null without a split.
+ */
+export interface RunLockedVersionLabelApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly label?: string;
+  readonly locked?: boolean;
+}
+
 export interface HarnessRunPinnedVersionsApi {
   agent: RunVersionLabelApi | null;
   environment: RunVersionLabelApi | null;
   suite: RunVersionLabelApi | null;
+  /** The split the run runs; null for the scenarios selected. */
+  split: HarnessRunPinnedVersionsApiSplit | null;
+  locked_version: RunLockedVersionLabelApi | null;
 }
 
 export interface HarnessCompareVersionsApi {
   current: HarnessRunPinnedVersionsApi;
   against: HarnessRunPinnedVersionsApi | null;
+}
+
+export type HarnessComparabilityApiReasonsItem =
+  (typeof HarnessComparabilityApiReasonsItem)[keyof typeof HarnessComparabilityApiReasonsItem];
+
+export const HarnessComparabilityApiReasonsItem = {
+  different_versions: "different_versions",
+  different_split: "different_split",
+} as const;
+
+export interface HarnessComparabilityApi {
+  /** False when either run ran a split and the two differ in environment version, suite version or split; every verdict is then null. */
+  comparable: boolean;
+  reasons: HarnessComparabilityApiReasonsItem[];
 }
 
 export interface HarnessCompareApi {
@@ -31796,6 +31851,7 @@ export interface HarnessCompareApi {
   pairs: HarnessComparePairApi[];
   summary: HarnessCompareSummaryApi;
   versions: HarnessCompareVersionsApi;
+  comparability: HarnessComparabilityApi;
 }
 
 export type HarnessDraftItemApiStatus =
@@ -32906,14 +32962,29 @@ export interface HarnessRunPlanApi {
    * @minimum 0
    */
   held_back: number;
+  /** The scenarios a run of the split would run, in suite order; absent without a split. */
+  scenario_keys?: string[];
 }
+
+/**
+ * Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.
+ */
+export type HarnessRunCreateApiSplit =
+  (typeof HarnessRunCreateApiSplit)[keyof typeof HarnessRunCreateApiSplit];
+
+export const HarnessRunCreateApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
 
 export interface HarnessRunCreateApi {
   /**
-   * The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.
+   * The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.
    * @maxItems 1000
    */
   scenario_ids?: string[];
+  /** Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out. */
+  split?: HarnessRunCreateApiSplit;
   /**
    * @minimum 1
    * @maximum 20
@@ -33888,6 +33959,7 @@ export interface HarnessSourceApi {
    * @pattern ^[0-9a-fA-F]{40}$
    */
   commit_sha?: string;
+  commit_sha_explicit?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -37728,6 +37800,17 @@ export interface RunStopApi {
   cleanup_grace_minutes: number;
 }
 
+/**
+ * The split the run ran; null for the scenarios selected.
+ */
+export type TestExecutionItemResponseApiSplit =
+  (typeof TestExecutionItemResponseApiSplit)[keyof typeof TestExecutionItemResponseApiSplit];
+
+export const TestExecutionItemResponseApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
 export interface TestExecutionItemResponseApi {
   /** Comparable trials that passed. */
   trials_passed: number;
@@ -37797,6 +37880,9 @@ export interface TestExecutionItemResponseApi {
   pinned_agent_version?: RunVersionLabelApi | null;
   readonly agent_differs?: boolean;
   stop?: RunStopApi;
+  /** The split the run ran; null for the scenarios selected. */
+  readonly split?: TestExecutionItemResponseApiSplit | null;
+  locked_version?: RunLockedVersionLabelApi | null;
 }
 
 export interface RunTestExecutionsResponseApi {
@@ -40934,6 +41020,17 @@ export interface HarnessCapabilityReportApi {
   computed_at: string;
 }
 
+/**
+ * The split the run ran; null for the scenarios selected.
+ */
+export type RunExecutionApiSplit =
+  (typeof RunExecutionApiSplit)[keyof typeof RunExecutionApiSplit];
+
+export const RunExecutionApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
 export interface RunResumeEntryApi {
   at: string;
   by: string;
@@ -40981,6 +41078,9 @@ export interface RunExecutionApi {
   agent_differs?: boolean;
   capability_snapshot?: HarnessCapabilityReportApi;
   readiness_selection?: HarnessRunReadinessSelectionApi;
+  /** The split the run ran; null for the scenarios selected. */
+  split?: RunExecutionApiSplit | null;
+  locked_version?: RunLockedVersionLabelApi | null;
   /**
    * Said when the run replayed a build without its environment's actors.
    * @minLength 1
@@ -53523,6 +53623,7 @@ export type UserAlertMonitorListItemApiStatus =
 export const UserAlertMonitorListItemApiStatus = {
   triggered: "triggered",
   healthy: "healthy",
+  needs_project: "needs_project",
 } as const;
 
 export interface UserAlertMonitorTrendApi {
@@ -58919,7 +59020,19 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    * The scenarios the run would select, comma-separated; absent or blank selects every scenario.
    */
   scenario_keys?: string;
+  /**
+   * The split of the locked version the run would run; absent previews the scenarios selected.
+   */
+  split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
 };
+
+export type SimulateApiHarnessEnvironmentsRunPlanSplit =
+  (typeof SimulateApiHarnessEnvironmentsRunPlanSplit)[keyof typeof SimulateApiHarnessEnvironmentsRunPlanSplit];
+
+export const SimulateApiHarnessEnvironmentsRunPlanSplit = {
+  train: "train",
+  test: "test",
+} as const;
 
 export type SimulateApiHarnessEnvironmentsRunsRunReportParams = {
   baseline?: string;

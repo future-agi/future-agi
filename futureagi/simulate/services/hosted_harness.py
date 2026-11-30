@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, Q
+from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
@@ -405,6 +405,7 @@ def create_selected_harness_run(
     verify: bool = False,
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
+    split: str | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -413,7 +414,9 @@ def create_selected_harness_run(
     ``verify`` as a verify of the environment's held-back cases. A Run a coding agent
     asks for (``coding_agent_key_id``) is stamped with its key, and a held-back case
     in it is refused as an unknown one. ``seed`` and ``parallelism`` replace the
-    environment's; each defaults to what it has.
+    environment's; each defaults to what it has. A ``split`` runs that split of the
+    locked version of the pinned versions, the given scenarios or else all of it, and
+    the Run records that locked version.
     """
 
     if environment.environment_id is not None:
@@ -438,6 +441,39 @@ def create_selected_harness_run(
             "environment_snapshot_missing",
             "environment has no durable validated snapshot",
             status_code=409,
+        )
+    # The run an earlier request with this key made; it is answered, or refused, under
+    # the lock below.
+    repeat = HostedHarnessJob.no_workspace_objects.filter(
+        organization_id=environment.organization_id,
+        idempotency_key=run_idempotency_key(
+            environment,
+            f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
+            if coding_agent_key_id is not None
+            else idempotency_key,
+        ),
+    ).first()
+    # A repeat of a split run selects from the locked version that run recorded, so it
+    # still replays once the pair is unlocked or relocked.
+    repeat_lock = repeat.locked_version if repeat is not None else None
+    requested_keys = scenario_keys
+    chosen_lock_id = None
+    if split is not None:
+        from simulate.services.harness_versioning.locked_versions import select_split
+
+        # Before the checks and the readiness plan: a split's scenarios are its lock's.
+        selection = select_split(
+            environment,
+            resolve_run_pins(
+                environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            ),
+            split,
+            requested_keys,
+            locked_version=repeat_lock,
+        )
+        chosen_lock_id, scenario_keys = (
+            selection.locked_version.id,
+            selection.scenario_keys,
         )
     if not scenario_keys:
         raise HostedHarnessError(
@@ -484,17 +520,7 @@ def create_selected_harness_run(
     # Before the lock as well: the validation job it starts, and its dispatch, must commit
     # although the 409 it raises would roll the run's transaction back.
     released: set[str] = set()
-    # A request whose key already made a run is answered, or refused, under the lock below.
-    repeated = HostedHarnessJob.no_workspace_objects.filter(
-        organization_id=environment.organization_id,
-        idempotency_key=run_idempotency_key(
-            environment,
-            f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
-            if coding_agent_key_id is not None
-            else idempotency_key,
-        ),
-    ).exists()
-    if planned is not None and not repeated:
+    if planned is not None and repeat is None:
         early = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
@@ -542,6 +568,25 @@ def create_selected_harness_run(
         resolved = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
+        locked_version = None
+        if split is not None:
+            # Again under the lock, which locking or unlocking the pair takes too: the
+            # pair may have been unlocked or relocked since the scenarios were chosen,
+            # and the checks above were made for those.
+            current = select_split(
+                environment, resolved, split, requested_keys, locked_version=repeat_lock
+            )
+            if (
+                current.locked_version.id != chosen_lock_id
+                or current.scenario_keys != scenario_keys
+            ):
+                raise HostedHarnessError(
+                    "split_changed",
+                    "These versions were unlocked or locked again while the run"
+                    " started. Start it again.",
+                    status_code=409,
+                )
+            locked_version = current.locked_version
         if resolved is not None:
             # A repeated request is answered before anything is written.
             replayed = _replayed_run(
@@ -551,6 +596,7 @@ def create_selected_harness_run(
                 scenario_keys,
                 trials,
                 seed=seed,
+                split=split,
             )
             if replayed is not None:
                 return replayed, False
@@ -819,6 +865,8 @@ def create_selected_harness_run(
             child.environment_version = pins.environment_version
             child.suite_version = pins.suite_version
             child.assembled_bundle = pins.assembled_bundle
+            child.split = split
+            child.locked_version = locked_version
             if planned is not None and planned.plan is not None:
                 # The report the selection was decided from, not one read after this
                 # run changed its inputs.
@@ -846,6 +894,8 @@ def create_selected_harness_run(
                 "environment_version",
                 "suite_version",
                 "assembled_bundle",
+                "split",
+                "locked_version",
             ]
         child.save(
             update_fields=[
@@ -1657,9 +1707,10 @@ def _replayed_run(
     scenario_keys: list[str],
     trials: int,
     seed: int | None = None,
+    split: str | None = None,
 ) -> HostedHarnessJob | None:
     """The run an earlier request with this key created, when this one repeats it; a key reused for other versions,
-    scenarios, trials or another seed is refused."""
+    scenarios, trials, another seed or another split is refused."""
     existing = HostedHarnessJob.no_workspace_objects.filter(
         organization_id=environment.organization_id, idempotency_key=idempotency_key
     ).first()
@@ -1687,6 +1738,7 @@ def _replayed_run(
         or metadata.get("selected_scenario_keys") != scenario_keys
         or metadata.get("trials") != trials
         or (seed is not None and existing.seed != seed)
+        or existing.split != split
     ):
         raise HostedHarnessError(
             "idempotency_conflict",
@@ -2166,6 +2218,7 @@ def rerun_calls_in_run(
         execution.save(
             update_fields=["status", "completed_at", "error_reason", "updated_at"]
         )
+        update_execution_counts(job)
 
     retry_cfg = job.payload["retry"]
     try:
@@ -4216,6 +4269,25 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     )
 
 
+def current_run_receipts(job: HostedHarnessJob) -> QuerySet[HostedHarnessReceipt]:
+    """Receipts that still represent results, not history retained for replacement."""
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=job)
+    metadata = job.payload.get("metadata") or {}
+    rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
+    if not rerun_keys:
+        return receipts.filter(attempt_number=job.current_attempt_number)
+
+    # While the rerun is queued its attempt number has not advanced yet. Its
+    # selection is already pending; unselected calls keep their earlier result.
+    cycle_start = metadata.get("attempt_cycle_start")
+    number = max(
+        job.current_attempt_number, cycle_start if type(cycle_start) is int else 0
+    )
+    return receipts.exclude(
+        execution__execution_key__in=rerun_keys, attempt_number__lt=number
+    )
+
+
 def update_execution_counts(job: HostedHarnessJob) -> None:
     # Receipt deliveries for parallel scenarios arrive independently. Lock the job projection
     # while taking the snapshot so a slower request cannot overwrite counters with an older view
@@ -4226,22 +4298,7 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         )
         if not locked_job.test_execution_id:
             return
-        current_attempt_number = locked_job.current_attempt_number
-        # Reruns retain old receipts until their replacements arrive. Counters must describe
-        # only the current attempt while its parallel receipts are delivered independently.
-        receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=locked_job)
-        rerun_keys = (locked_job.payload.get("metadata") or {}).get(
-            RERUN_EXECUTION_KEYS
-        )
-        if rerun_keys:
-            # An in-run re-run replaces only its chosen calls: every other call's
-            # receipt is still that call's result in the Run.
-            receipts = receipts.exclude(
-                execution__execution_key__in=rerun_keys,
-                attempt_number__lt=current_attempt_number,
-            )
-        else:
-            receipts = receipts.filter(attempt_number=current_attempt_number)
+        receipts = current_run_receipts(locked_job)
         # Harness receipt outcomes answer "did the scenario satisfy its checks?"; TestExecution
         # counters answer "did the call transport complete?". Keep those dimensions separate so a
         # completed, playable call with a failed behavioural/evidence verdict is not reported as a
