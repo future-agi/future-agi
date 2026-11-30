@@ -1,0 +1,115 @@
+"""The scenarios list carries the suite and tags a person gave each scenario when
+an import added it (HarnessScenarioLabel), and groups by them."""
+
+from __future__ import annotations
+
+from importlib import import_module
+
+import pytest
+from django.apps import apps
+
+from model_hub.models.ai_model import AIModel
+from simulate.models import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from simulate.tests.test_harness_environment_detail_fields import _environment
+from tracer.models.project import Project
+
+pytestmark = pytest.mark.django_db
+
+
+def _label(job, key, suite="", tags=()):
+    HarnessScenarioLabel.objects.create(
+        organization_id=job.organization_id,
+        workspace_id=job.workspace_id,
+        environment=job,
+        scenario_key=key,
+        suite=suite,
+        tags=list(tags),
+    )
+
+
+def _page(auth_client, job, group_by):
+    response = auth_client.get(
+        f"/simulate/api/harness-jobs/{job.id}/scenarios/", {"group_by": group_by}
+    )
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+def test_rows_carry_their_suite_and_tags(auth_client, organization, workspace):
+    job = _environment(organization, workspace, "labels-rows")
+    _label(job, "held", suite="Refunds", tags=["billing", "p1"])
+
+    rows = {row["scenario_key"]: row for row in _page(auth_client, job, "")["results"]}
+
+    assert (rows["held"]["suite"], rows["held"]["tags"]) == (
+        "Refunds",
+        ["billing", "p1"],
+    )
+    assert (rows["plain"]["suite"], rows["plain"]["tags"]) == ("", [])
+
+
+def test_the_list_groups_by_suite(auth_client, organization, workspace):
+    job = _environment(organization, workspace, "labels-suite")
+    _label(job, "held", suite="Refunds")
+
+    body = _page(auth_client, job, "suite")
+
+    assert {(one["name"], one["count"], one["total"]) for one in body["groups"]} == {
+        ("Refunds", 1, 1),
+        ("Ungrouped", 1, 1),
+    }
+    assert {"value": "suite", "label": "Suite"} in body["groupings"]
+
+
+def test_a_scenario_sits_under_each_of_its_tags(auth_client, organization, workspace):
+    job = _environment(organization, workspace, "labels-tags")
+    _label(job, "held", tags=["billing", "p1"])
+
+    body = _page(auth_client, job, "tag")
+
+    assert sorted((row["scenario_key"], row["group"]) for row in body["results"]) == [
+        ("held", "billing"),
+        ("held", "p1"),
+        ("plain", "Ungrouped"),
+    ]
+    assert {one["name"]: one["total"] for one in body["groups"]} == {
+        "billing": 1,
+        "p1": 1,
+        "Ungrouped": 1,
+    }
+
+
+def test_the_parts_backfill_marks_only_cases_never_read(environment_case):
+    migration = import_module(
+        "simulate.migrations.0131_evidence_import_batches_and_review"
+    )
+    unread, read = environment_case
+
+    migration.mark_existing_cases_read(apps, None)
+
+    assert EvidenceImportCase.objects.get(id=unread.id).parts == {}
+    assert EvidenceImportCase.objects.get(id=read.id).parts == {"transcript": {}}
+
+
+@pytest.fixture
+def environment_case(organization, workspace):
+    job = _environment(organization, workspace, "labels-backfill")
+    made = EvidenceImport.objects.create(
+        organization=organization,
+        workspace=workspace,
+        environment=job,
+        project=Project.objects.create(
+            name="Support agent",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        ),
+        source_kind="session",
+    )
+    return [
+        EvidenceImportCase.objects.create(
+            evidence_import=made, position=i, source_id=str(i), parts=parts
+        )
+        for i, parts in enumerate([None, {"transcript": {}}])
+    ]
