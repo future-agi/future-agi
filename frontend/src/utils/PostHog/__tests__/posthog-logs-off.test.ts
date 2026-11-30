@@ -88,6 +88,20 @@ type LogsExtension = Record<string, unknown>;
 const logsOf = (): LogsExtension | undefined =>
   (posthog as unknown as { logs?: LogsExtension }).logs;
 
+// The logs extension batches console calls before it sends them. Its
+// OpenTelemetry logger provider is registered where @opentelemetry/api-logs
+// keeps the global one (a getter that takes the API's compatibility version,
+// 1); flushing it sends the batch now. Before the extension loads there is
+// none, and nothing is flushed.
+const flushLogs = async () => {
+  const registry = (globalThis as unknown as Record<symbol, unknown>)[
+    Symbol.for("io.opentelemetry.js.api.logs")
+  ];
+  if (typeof registry !== "function") return;
+  const provider = registry(1) as { forceFlush?: () => Promise<void> };
+  await provider?.forceFlush?.();
+};
+
 const logsScript = () =>
   Array.from(document.querySelectorAll("script")).find((script) =>
     script.src.includes("/static/logs.js"),
@@ -142,9 +156,8 @@ describe("PostHog console log capture", () => {
 
     // eslint-disable-next-line no-console
     console.warn(CONSOLE_MARKER, { page: window.location.href });
-    // The extension sends its batch after a second, or when the page is
-    // hidden.
-    await wait(1500);
+    await wait(200);
+    await flushLogs();
     window.dispatchEvent(
       new Event("onpagehide" in self ? "pagehide" : "unload"),
     );
