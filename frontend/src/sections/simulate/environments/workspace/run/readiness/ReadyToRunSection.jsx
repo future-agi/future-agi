@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
-import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
 import { useRecheck } from "src/api/simulate-environments/readiness";
@@ -459,55 +458,19 @@ export default function ReadyToRunSection({
   }
 }
 
-/** The stated limits, folded under one line: they never hold a run. */
+/** The stated limits, always listed under their count: they never hold a run. */
 function KnownLimits({ count, children }) {
-  const [open, setOpen] = useState(false);
   return (
     <Box sx={{ pb: 1 }}>
-      <Stack
-        direction="row"
-        spacing={0.5}
-        alignItems="center"
-        sx={{ py: 0.25 }}
+      <Typography sx={{ typography: "s3", color: "text.tertiary", py: 0.5 }}>
+        {COPY.knownLimits(count)}
+      </Typography>
+      <Box
+        data-testid="known-limits"
+        sx={{ ...boxSx, "& > :first-of-type": { borderTop: 0 } }}
       >
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {COPY.knownLimits(count)}
-        </Typography>
-        <Button
-          size="small"
-          color="inherit"
-          aria-expanded={open}
-          onClick={() => setOpen((was) => !was)}
-          endIcon={
-            <Iconify
-              icon="solar:alt-arrow-down-linear"
-              width={12}
-              sx={{
-                transform: open ? "rotate(180deg)" : "none",
-                transition: (theme) => theme.transitions.create("transform"),
-              }}
-            />
-          }
-          sx={{
-            typography: "s3",
-            color: "text.secondary",
-            py: 0,
-            px: 0.5,
-            minWidth: 0,
-            "& .MuiButton-endIcon": { ml: 0.25 },
-          }}
-        >
-          {open ? COPY.hideLimits : COPY.showLimits}
-        </Button>
-      </Stack>
-      <Collapse in={open} unmountOnExit>
-        <Box
-          data-testid="known-limits"
-          sx={{ ...boxSx, "& > :first-of-type": { borderTop: 0 } }}
-        >
-          {children}
-        </Box>
-      </Collapse>
+        {children}
+      </Box>
     </Box>
   );
 }

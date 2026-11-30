@@ -85,8 +85,6 @@ export const READY_TO_RUN_COPY = {
   },
   tryAgain: "Try again",
   knownLimits: (n) => plural(n, "known limit", "known limits"),
-  showLimits: "Show limits",
-  hideLimits: "Hide limits",
   loadError: "Couldn't check whether these versions are ready to run.",
   noVersions: "Ready to run starts once this environment has versions.",
   groups: {
