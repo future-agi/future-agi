@@ -3186,8 +3186,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 task_serializer = self.get_serializer(
                     eval_task, data=update_fields, partial=True
                 )
-                task_serializer.is_valid(raise_exception=True)
-                update_fields = task_serializer.validated_data
+                resolving_population = (
+                    eval_task.sampling_policy is not None
+                    or update_fields.get("sampling_policy") is not None
+                )
+                if resolving_population:
+                    task_serializer.is_valid(raise_exception=True)
+                    update_fields = task_serializer.validated_data
                 rows_changed = any(
                     field in update_fields
                     and update_fields[field] != getattr(eval_task, field)
@@ -3237,6 +3242,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Switching to a historical task requires a row limit."
                     )
 
+                if not resolving_population:
+                    # Keep the legacy action/row-limit errors ahead of model
+                    # validation on percentage-only tasks, as before.
+                    task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
