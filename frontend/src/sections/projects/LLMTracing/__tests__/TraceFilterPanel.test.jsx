@@ -9314,4 +9314,114 @@ describe("legacy attribute search fallback", () => {
       }
     },
   );
+
+  describe("when the search matches only other categories", () => {
+    const latencySystemMetric = {
+      property_id: "system_attribute:traces:latency",
+      name: "latency",
+      display_name: "Latency",
+      category: "system_metric",
+      source: "traces",
+      sources: ["traces"],
+      type: "number",
+    };
+    const latencySearchCounts = {
+      all: 1,
+      system_metric: 1,
+      eval_metric: 0,
+      annotation_metric: 0,
+      custom_attribute: 0,
+      custom_column: 0,
+    };
+    const isLatencyAttributeRead = ([url, config]) =>
+      isLegacyAttributeRead(url, config, "latency");
+    // "Latency" is a System match, while app.latency_bucket is missing from
+    // the unified catalog and only the legacy read returns it.
+    const renderLatencySearch = (categoryName) => {
+      const get = vi
+        .spyOn(axios, "get")
+        .mockImplementation((url, config) =>
+          Promise.resolve(
+            legacyPage(
+              isLegacyAttributeRead(url, config, "latency")
+                ? [recoveredAttribute("app.latency_bucket")]
+                : [],
+            ),
+          ),
+        );
+      propertyCatalogMock.mockClear();
+      propertyCatalogMock.mockImplementation(({ category = "", search = "" }) =>
+        search === "latency"
+          ? settledPropertyCatalog({
+              metrics:
+                !category || category === "system_metric"
+                  ? [latencySystemMetric]
+                  : [],
+              categoryCounts: latencySearchCounts,
+            })
+          : settledPropertyCatalog(),
+      );
+      const { anchorEl } = renderPanel({
+        projectId: `project-latency-${categoryName}`,
+        source: "traces",
+        tab: "trace",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      if (categoryName !== "All")
+        fireEvent.click(screen.getByText(categoryName));
+      searchProperties("latency");
+      return { anchorEl, get };
+    };
+
+    it.each(["Attributes", "All"])(
+      "starts the fallback read with %s selected and shows the recovered attribute",
+      async (categoryName) => {
+        const { anchorEl, get } = renderLatencySearch(categoryName);
+        try {
+          await waitFor(() =>
+            expect(
+              get.mock.calls.filter(isLatencyAttributeRead).length,
+            ).toBeGreaterThan(0),
+          );
+          expect(
+            await screen.findByText("app.latency_bucket"),
+          ).toBeInTheDocument();
+        } finally {
+          document.body.removeChild(anchorEl);
+          get.mockRestore();
+        }
+      },
+    );
+
+    it.each([
+      ["System", "system_metric"],
+      ["Evals", "eval_metric"],
+    ])(
+      "does not start an attribute read with %s selected",
+      async (categoryName, catalogCategory) => {
+        const { anchorEl, get } = renderLatencySearch(categoryName);
+        try {
+          await waitFor(() =>
+            expect(propertyCatalogMock).toHaveBeenCalledWith(
+              expect.objectContaining({
+                category: catalogCategory,
+                search: "latency",
+                enabled: true,
+              }),
+            ),
+          );
+          await flushRequests();
+          await flushRequests();
+
+          expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+          expect(
+            screen.queryByText("app.latency_bucket"),
+          ).not.toBeInTheDocument();
+        } finally {
+          document.body.removeChild(anchorEl);
+          get.mockRestore();
+        }
+      },
+    );
+  });
 });

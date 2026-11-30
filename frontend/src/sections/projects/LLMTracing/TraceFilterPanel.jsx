@@ -1864,6 +1864,15 @@ export function mergeRetainedAttributeProperties(
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
+const NON_ATTRIBUTE_CATALOG_CATEGORIES = new Set([
+  "system_metric",
+  "systemMetric",
+  "eval_metric",
+  "evalMetric",
+  "annotation_metric",
+  "annotationMetric",
+]);
+
 export function shouldUseLegacyAttributeSearchFallback({
   unifiedCatalogActive,
   open,
@@ -1872,19 +1881,23 @@ export function shouldUseLegacyAttributeSearchFallback({
   search,
   searchSettled,
   catalog,
+  category = "all",
 }) {
   // The current property catalog is authoritative when it returns a matching
   // definition. During rollout, however, the observed-key projection can be
   // healthy enough to return HTTP 200 while still missing a key that the
   // bounded legacy reader can discover from the live trace data. Restrict the
-  // compatibility read to a settled, terminal, empty search so ordinary
-  // browsing remains on the catalog and a genuine catalog error keeps its
-  // existing retry behavior.
+  // compatibility read to a settled, terminal search-wide result with no
+  // attribute definitions, so ordinary browsing remains on the catalog and a
+  // genuine catalog error keeps its existing retry behavior. Matches in other
+  // categories do not suppress the read, and only All and Attributes, which
+  // list attributes, can start it.
   return Boolean(
     unifiedCatalogActive &&
       open &&
       hasScope &&
       (source === "traces" || source === "spans") &&
+      (category === "all" || category === "attribute") &&
       String(search || "").trim() &&
       searchSettled &&
       catalog?.isSuccess &&
@@ -1892,7 +1905,9 @@ export function shouldUseLegacyAttributeSearchFallback({
       !catalog?.isError &&
       !catalog?.cursorChainStopped &&
       !catalog?.hasNextPage &&
-      (catalog?.metrics || []).length === 0,
+      (catalog?.metrics || []).every((metric) =>
+        NON_ATTRIBUTE_CATALOG_CATEGORIES.has(metric?.category),
+      ),
   );
 }
 
@@ -2160,8 +2175,9 @@ function PropertyPicker({
   }, [isSimulator, propertyFilter, searchedCatalog.metrics, source]);
   // Users and Sessions also read the trace catalog, but an empty result on
   // those pickers must not trigger a legacy trace-attribute request. The
-  // search-wide request decides, so an empty System or Eval page does not
-  // start an attribute read while the catalog has other matches.
+  // search-wide request decides: the read starts when it has no attribute
+  // definitions, even if other categories match, and only while All or
+  // Attributes is selected.
   const legacyAttributeSearchFallbackRequested =
     (pickerSource === "traces" || pickerSource === "spans") &&
     shouldUseLegacyAttributeSearchFallback({
@@ -2172,6 +2188,7 @@ function PropertyPicker({
       search: debouncedCatalogSearch,
       searchSettled: catalogSearchSettled,
       catalog: allSearchCatalog,
+      category,
     });
   const allSearchCatalogHasExactCounts = Boolean(
     allSearchCatalog.categoryCountsExact &&
@@ -4950,8 +4967,8 @@ const TraceFilterPanel = ({
       (exactAttributeSource === "traces" || exactAttributeSource === "spans") &&
       ((queryPropertyCatalog.legacyFallbackRequired &&
         queryCatalogSearchSettled) ||
-        // Same settled empty-search compatibility read as the property
-        // picker; Users and Sessions keep their trace attributes on the
+        // Same settled compatibility read as the property picker with All
+        // selected; Users and Sessions keep their trace attributes on the
         // catalog.
         ((source === "traces" || source === "spans") &&
           shouldUseLegacyAttributeSearchFallback({
