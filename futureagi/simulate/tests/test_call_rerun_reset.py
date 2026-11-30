@@ -99,7 +99,9 @@ def test_single_rerun_snapshots_customer_costs_before_reset(call_execution):
     breakdown = customer_cost_breakdown()
     call_execution.customer_cost_cents = 9
     call_execution.customer_cost_breakdown = breakdown
-    call_execution.save(update_fields=["customer_cost_cents", "customer_cost_breakdown"])
+    call_execution.save(
+        update_fields=["customer_cost_cents", "customer_cost_breakdown"]
+    )
 
     clear_call_for_rerun(call_execution)
 
