@@ -154,6 +154,7 @@ class Migration(migrations.Migration):
                 "constraints": [
                     models.UniqueConstraint(
                         condition=models.Q(
+                            ("deleted", False),
                             (
                                 "state__in",
                                 [

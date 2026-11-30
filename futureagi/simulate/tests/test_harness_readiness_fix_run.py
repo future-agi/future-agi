@@ -736,6 +736,15 @@ class TestModel:
         with pytest.raises(IntegrityError), transaction.atomic():
             _closed_run(environment, "saving", lines={})
 
+    def test_a_soft_deleted_active_run_does_not_block_a_new_one(
+        self, user, workspace, storage
+    ):
+        environment = _broken(user, workspace, storage, "fr-uniq-deleted")
+        gone = _closed_run(environment, "fixing", lines={})
+        ReadinessFixRun.all_objects.filter(id=gone.id).update(deleted=True)
+
+        _closed_run(environment, "queued", lines={})
+
     def test_ended_runs_do_not_count(self, user, workspace, storage):
         environment = _broken(user, workspace, storage, "fr-uniq-ended")
         _closed_run(environment, "done", lines={})

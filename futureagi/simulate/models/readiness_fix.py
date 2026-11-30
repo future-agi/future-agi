@@ -110,7 +110,7 @@ class ReadinessFixRun(BaseModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["job"],
-                condition=Q(state__in=list(ACTIVE)),
+                condition=Q(deleted=False, state__in=list(ACTIVE)),
                 name="uniq_readiness_fix_active",
             ),
         ]
