@@ -79,6 +79,14 @@ export const WORKSPACE_COPY = {
     "A simulation is running. Results land under Runs when it finishes.",
   failedTooltip: "This environment failed to build.",
   run: "Run simulation",
+  // Run simulation ▾ (the design): run it here, or open Run from code.
+  runHere: "Run here",
+  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runFromCode: "Run from code",
+  runFromCodeHint:
+    "The same run from Python, Node or your coding agent — copy the code with this environment and its repeats.",
+  runFromCodeUnsaved:
+    "Available once the environment is saved in your workspace.",
   moreActions: "More actions",
   fork: "Fork environment",
   forkHint:
