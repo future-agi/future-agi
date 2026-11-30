@@ -37,7 +37,7 @@ const RUN = (env: string) => `${ENVIRONMENTS}/${env}/run/`;
 // lockedVersionSplitInline). The run button reads Run, Run anyway or "Run <n> scenarios"
 // (RUN_DIALOG_COPY.run, runAnyway, runCount), as readiness has it.
 const RUN_BUTTON = 'Run simulation';
-const DIALOG_TITLE = 'Run simulation';
+const DIALOG_TITLE = 'Run plan';
 const SPLIT_FIELD = /^Split/;
 const RUN_ACTION = /^Run( anyway| \d+ scenarios?)?$/;
 const testOption = (n: number) => `Test split · ${n} scenario${n === 1 ? '' : 's'}`;
@@ -121,7 +121,7 @@ test(
     await testInfo.attach('locked-version', { contentType: 'application/json',
       body: JSON.stringify({ lockedVersionId: lockedVersion.id, label: lockedVersion.label }) });
 
-    const dialog = page.getByRole('dialog', { name: DIALOG_TITLE });
+    const dialog = page.getByRole('complementary', { name: DIALOG_TITLE });
     await test.step('open the Run dialog and pick the test split', async () => {
       await page.goto(`/dashboard/simulate/environments/${env}`);
       await page.getByRole('button', { name: RUN_BUTTON }).click({ timeout: UI_READY });
