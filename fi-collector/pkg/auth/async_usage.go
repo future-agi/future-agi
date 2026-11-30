@@ -214,8 +214,9 @@ func (u *UsageEmitter) dropUsage() {
 	}
 }
 
-// Close drains the bounded queue, allowing at most two seconds of additional
-// Redis work. Late emissions are counted instead of racing a closed channel.
+// Close rejects new waiters, closes the bounded queue, and allows the worker's
+// current pipeline (up to two seconds) plus a further two-second drain budget
+// to finish. Late emissions are counted instead of racing a closed channel.
 func (u *UsageEmitter) Close() {
 	if u == nil || u.worker == nil {
 		return
