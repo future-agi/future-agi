@@ -73,8 +73,8 @@ def coding_agent_key(request: Any) -> OrgApiKey | None:
     return request.org_api_key if is_coding_agent_key(request) else None
 
 
-# The MCP tool groups a coding agent signs in with. Each tool in them reads no held-back
-# case for such a sign-in (the epoch group's debug-failures tools hide them); a group
+# The MCP tool groups a coding agent signs in with. Each tool in them reads no case the
+# environment holds back from such a sign-in (agent_fix_outside.cases_readable); a group
 # joins only once every tool in it has been checked.
 CODING_AGENT_TOOL_GROUPS = frozenset({"epoch", "context"})
 

@@ -43,12 +43,20 @@ class OutsideChanges(NamedTuple):
     each new or changed text file in full, and the paths it deletes."""
 
     files: dict[str, str]
-    deleted: list[str]
+    deleted: frozenset[str]
 
 
 def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> dict[str, bytes]:
     """The run's tree with ``changes`` made, read back through archive_files, so a path,
-    a size or a file count it refuses in a submitted tree is refused here too."""
+    a size or a file count it refuses in a submitted tree is refused here too. A deleted
+    path must be a file of the run's tree, so there are never more than it has files."""
+    if unknown := sorted(changes.deleted - base.keys()):
+        raise HostedHarnessError(
+            "fix_deleted_path_unknown",
+            f"{len(unknown)} deleted path(s) are not files of the agent, for example"
+            f" `{unknown[0][:200]}`. Name only files the brief lists in `files`.",
+            status_code=422,
+        )
     merged = {path: data for path, data in base.items() if path not in changes.deleted}
     merged.update({path: text.encode() for path, text in changes.files.items()})
     return archive_files(pack_tree(merged))

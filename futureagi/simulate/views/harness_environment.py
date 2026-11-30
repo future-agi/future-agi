@@ -20,6 +20,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
 from simulate.selectors.agent_environments import listed_environment_jobs, owned_by
 from simulate.selectors.agent_fix_issue import issue_scenarios
+from simulate.selectors.agent_fix_outside import cases_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -310,6 +311,14 @@ def _uuid_or_none(value):
         return UUID(str(value))
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+def _bundle(request, job, evidence_import, evidence=None):
+    """An import as its caller reads it: a coding agent's read leaves out the cases its
+    environment holds back from it (cases_readable)."""
+    return import_bundle(
+        evidence_import, evidence, readable=cases_readable(request, job)
+    )
 
 
 def _editable_import(job, identifier):
@@ -1343,7 +1352,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import)).data,
+                EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
                 status=status.HTTP_201_CREATED,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
@@ -1363,7 +1372,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+                EvidenceImportSerializer(
+                    _bundle(request, job, evidence_import, evidence)
+                ).data,
                 status=status.HTTP_201_CREATED,
             )
         project = evidence_project(
@@ -1379,7 +1390,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
         )
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+            EvidenceImportSerializer(
+                _bundle(request, job, evidence_import, evidence)
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -1396,7 +1409,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(
-            EvidenceImportListItemSerializer(open_evidence_imports(job), many=True).data
+            EvidenceImportListItemSerializer(
+                open_evidence_imports(job, readable=cases_readable(request, job)),
+                many=True,
+            ).data
         )
 
     @validated_request(
@@ -1418,7 +1434,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(EvidenceImportSerializer(import_bundle(evidence_import)).data)
+        return Response(
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data
+        )
 
     @swagger_auto_schema(
         responses={204: "Discarded"},
@@ -1470,7 +1488,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # must say drafting has started, or the review never asks again.
         evidence_import.refresh_from_db()
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import)).data,
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -1511,7 +1529,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Evidence import not found")
         return Response(
             EvidenceImportAddResponseSerializer(
-                {"saved": saved, "evidence_import": import_bundle(evidence_import)}
+                {
+                    "saved": saved,
+                    "evidence_import": _bundle(request, job, evidence_import),
+                }
             ).data
         )
 

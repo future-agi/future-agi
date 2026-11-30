@@ -686,7 +686,18 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
         serializer_or_field=serializers.ListField(child=serializers.CharField())
     )
     def get_flaky_protected_text(self, fix_run: AgentFixRun) -> list[str]:
-        return flaky_protected(fix_run.report or {}, self.context["fix_names"])
+        report = fix_run.report or {}
+        if not self.context.get("held_back_visible", False):
+            hidden = _hidden(self.context, fix_run)
+            report = {
+                **report,
+                "flaky_protected": [
+                    row
+                    for row in report.get("flaky_protected") or []
+                    if str(row.get("key")) not in hidden
+                ],
+            }
+        return flaky_protected(report, self.context["fix_names"])
 
     @swagger_serializer_method(
         serializer_or_field=serializers.DictField(child=serializers.CharField())

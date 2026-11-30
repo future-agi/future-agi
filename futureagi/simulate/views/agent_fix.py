@@ -36,7 +36,9 @@ from simulate.selectors.agent_fix import (
 from simulate.selectors.agent_fix_issue import jobs_of_epochs
 from simulate.selectors.agent_fix_outside import (
     attempt_verdict,
+    cases_readable,
     coding_agent_brief,
+    epoch_cases,
     hidden_launch_options,
     run_held_back,
 )
@@ -216,19 +218,25 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def _hiding(self, request) -> dict:
         """How an Epoch read hides held-back cases for this caller. A person's session
         sees them. Any other caller reads each Epoch without its own held-back cases, and
-        an MCP sign-in granted only a coding agent's tools also without every case its
-        run holds back (run_held_back), which every read it has hides."""
+        a coding agent also without every case its environment holds back from it
+        (cases_readable), which every read it has hides."""
         context: dict[str, Any] = {"held_back_visible": is_browser_session(request)}
-        if coding_agent_reader(request) == "coding_agent_mcp":
-            held: dict = {}
+        if coding_agent_reader(request) is not None:
+            readable: dict = {}
+            ran: dict = {}
 
             def also_hidden(fix_run):
+                if fix_run.environment_id not in readable:
+                    readable[fix_run.environment_id] = (
+                        cases_readable(request, fix_run.environment) or frozenset()
+                    )
                 run = fix_run.source_run
-                if run is None:
-                    return set()
-                if run.id not in held:
-                    held[run.id] = run_held_back(run, scenario_results(run))
-                return held[run.id]
+                if run is not None and run.id not in ran:
+                    ran[run.id] = [one.key for one in scenario_results(run)]
+                named = epoch_cases(
+                    fix_run.request or {}, ran[run.id] if run is not None else []
+                )
+                return named - readable[fix_run.environment_id]
 
             context["also_hidden"] = also_hidden
         return context
@@ -304,9 +312,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             return _not_found()
         options = launch_options(source_run)
         if not is_browser_session(request):
-            options = hidden_launch_options(
-                options, run_held_back(source_run, options.scenarios)
-            )
+            hidden = run_held_back(source_run, options.scenarios)
+            # A coding agent reads none of the cases its environment holds back.
+            readable = cases_readable(request, source_run.environment)
+            if readable is not None:
+                hidden |= {one.key for one in options.scenarios} - readable
+            options = hidden_launch_options(options, hidden)
         return Response(AgentFixLaunchOptionsSerializer(options).data)
 
     @validated_request(
@@ -377,7 +388,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             source_run,
             change=OutsideChanges(
                 files={one["path"]: one["content"] for one in data["files"]},
-                deleted=list(data["deleted_paths"]),
+                deleted=frozenset(data["deleted_paths"]),
             ),
         )
 

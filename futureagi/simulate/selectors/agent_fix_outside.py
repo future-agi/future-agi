@@ -2,13 +2,14 @@
 verifies. The brief the coding agent fixes from, the request an attempt runs on, the
 attempt's verdict, and an Epoch read with no held-back case named in it.
 
-An attempt holds back only the cases its caller cannot read (readable_cases): with a
-coding agent's key, every case its environment does not show it; with any other credential,
-none, and the brief and the verdict say so. Nothing these reads give a coding agent names a
-held-back case, and Future AGI runs every candidate and computes its verdict."""
+An attempt holds back only the cases its caller cannot read (readable_cases): for a coding
+agent, its key or an MCP sign-in granted only its tools, every case its environment holds
+back from it; with any other credential, none, and the brief and the verdict say so. Nothing
+these reads give a coding agent names a held-back case, and Future AGI runs every candidate
+and computes its verdict."""
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
@@ -58,6 +59,7 @@ from simulate.selectors.agent_fix import (
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.held_back import coding_agent_reader
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     MAX_PATCH_BYTES,
@@ -65,7 +67,7 @@ from simulate.services.agent_fix_engine import (
     run_source_archive,
 )
 from simulate.services.agent_fix_runs import split_held_back
-from simulate.services.harness_verify import require_held_back
+from simulate.services.harness_verify import ensure_held_back, require_held_back
 from simulate.services.hosted_harness import HostedHarnessError
 
 HELD_BACK_RULE = (
@@ -128,38 +130,54 @@ def attempts_used(attempts: int) -> HostedHarnessError | None:
     )
 
 
-Readable = Callable[[str], bool]
+# The cases a coding agent may read, by key: every other case is held back from it.
+Readable = frozenset[str]
 
 
 def readable_cases(
     source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
 ) -> Readable | None:
-    """Whether the caller of an outside attempt's routes can read a case of the run, or
-    ``None`` when it reads every case. An attempt holds back only the others, or its
-    verdict would claim a check on cases its coding agent read.
+    """The cases of the run the caller of an outside attempt's routes can read, or ``None``
+    when it reads every case. An attempt holds back only the others, or its verdict would
+    claim a check on cases its coding agent read.
 
-    - A coding agent's key reads only the cases of its environment's default suite that
-      are not held back from it (selectors/held_back.py): the set's ``seen_keys``.
-    - An MCP sign-in granted only a coding agent's tools reads every case but the run's
-      held-back ones (run_held_back), which its reads hide. It holds back only the split
-      of the run's failing cases: it could read another Epoch's held-back cases before
-      that Epoch held them back.
+    - A coding agent, its key or an MCP sign-in granted only its tools, reads only the
+      cases its environment shows it (selectors/held_back.py): the set's ``seen_keys``.
+      The set is the environment's, so every run of it and every read hold back the same
+      cases, and a case is shown or held back before any read names it.
     - Any other caller can read every call of the run."""
-    if reader == "coding_agent_key":
-        environment = source_run.environment
-        if environment is None:
-            raise HostedHarnessError(
-                "fix_source_not_a_run", "Epoch starts from a run", status_code=422
-            )
-        seen = frozenset(require_held_back(environment).seen_keys)
-        return seen.__contains__
-    if reader == "coding_agent_mcp":
-        seed = str(source_run.id)
-        split = frozenset(
-            split_held_back(seed, _failing_cases(scenario_results(source_run), seed))
+    if reader is None:
+        return None
+    environment = source_run.environment
+    if environment is None:
+        raise HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
-        return lambda key: key not in split
-    return None
+    return frozenset(require_held_back(environment).seen_keys)
+
+
+def cases_readable(request: Any, environment: HostedHarnessJob) -> Readable | None:
+    """The cases of ``environment`` a read by a coding agent may name (readable_cases), or
+    ``None`` for a caller that reads every case. An environment with no suite version
+    holds nothing back, so a coding agent reads none of its cases."""
+    if coding_agent_reader(request) is None:
+        return None
+    chosen = ensure_held_back(environment)
+    return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
+
+
+def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
+    """Every case an Epoch's read can name: those its source run ``ran``, which its check
+    runs' must-pass check guards, and each its ``request`` names."""
+    parents = request.get("variation_parents") or {}
+    return {
+        *ran,
+        *(request.get("target_scenario_keys") or []),
+        *(request.get("protected_scenario_keys") or []),
+        *(request.get("held_back_scenario_keys") or []),
+        *parents,
+        *parents.values(),
+    }
 
 
 def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
@@ -168,7 +186,7 @@ def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
     held back, as the coding agent would have nothing to fix."""
     if readable is None:
         return scope.model_copy(update={"held_back_scenario_keys": []})
-    held = [key for key in scope.target_scenario_keys if not readable(key)]
+    held = [key for key in scope.target_scenario_keys if key not in readable]
     if len(held) == len(scope.target_scenario_keys):
         raise HostedHarnessError(
             "fix_targets_held_back",
@@ -180,7 +198,7 @@ def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
         update={
             "held_back_scenario_keys": held,
             "protected_scenario_keys": [
-                key for key in scope.protected_scenario_keys if readable(key)
+                key for key in scope.protected_scenario_keys if key in readable
             ],
         }
     )
@@ -224,7 +242,7 @@ def _attempt_scope(
                 [
                     one.key
                     for one in ran
-                    if one.passed and (readable is None or readable(one.key))
+                    if one.passed and (readable is None or one.key in readable)
                 ],
                 seed,
             ),
@@ -269,14 +287,20 @@ def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> se
     return held
 
 
-def held_back_calls(execution: TestExecution) -> frozenset[UUID]:
-    """The calls of a run's test execution on its held-back cases (run_held_back), and
-    any call of the run that names no case: a read that hides held-back cases leaves
-    them all out. None for an execution that is not a run of an environment."""
-    run = HostedHarnessJob.no_workspace_objects.filter(test_execution=execution).first()
-    if run is None or run.environment_id is None:
+def held_back_calls(execution: TestExecution, request: Any) -> frozenset[UUID]:
+    """The calls of a run's test execution on cases the caller cannot read (cases_readable),
+    and any call of the run that names no case: a coding agent's read leaves them all out.
+    None for any other caller, or for an execution that is not a run of an environment."""
+    if coding_agent_reader(request) is None:
         return frozenset()
-    held = run_held_back(run, scenario_results(run))
+    run = (
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=execution)
+        .select_related("environment")
+        .first()
+    )
+    if run is None or run.environment is None:
+        return frozenset()
+    readable = cases_readable(request, run.environment) or frozenset()
     cases = dict(
         HostedHarnessExecution.no_workspace_objects.filter(
             job=run, call_execution__isnull=False
@@ -287,28 +311,35 @@ def held_back_calls(execution: TestExecution) -> frozenset[UUID]:
         for call in CallExecution.no_workspace_objects.filter(
             test_execution=execution
         ).values_list("id", flat=True)
-        if cases.get(call) is None or cases[call] in held
+        if cases.get(call) is None or cases[call] not in readable
     )
 
 
 def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> LaunchOptions:
-    """A run's launch options with no held-back case (run_held_back) in them: the read every
-    caller but a person's signed-in session gets. A held-back case is a failing one, so
-    with it go its failed sub-goals, its place in the suggested targets, and the list of
-    the cases an Epoch would hold back (empty, as on a hidden Epoch read)."""
+    """A run's launch options with no held-back case (run_held_back, and for a coding agent
+    every case it cannot read) in them: the read every caller but a person's signed-in
+    session gets. With a case go its failed sub-goals, its place in the suggested targets
+    and protected cases, and the list of the cases an Epoch would hold back (empty, as on
+    a hidden Epoch read)."""
+    suggested = options.suggested
     return options.model_copy(
         update={
             "held_back_scenario_keys": (
                 None if options.held_back_scenario_keys is None else []
             ),
             "scenarios": [one for one in options.scenarios if one.key not in held_back],
-            "suggested": options.suggested.model_copy(
+            "suggested": suggested.model_copy(
                 update={
                     "target_scenario_keys": [
                         key
-                        for key in options.suggested.target_scenario_keys
+                        for key in suggested.target_scenario_keys
                         if key not in held_back
-                    ]
+                    ],
+                    "protected_scenario_keys": [
+                        key
+                        for key in suggested.protected_scenario_keys
+                        if key not in held_back
+                    ],
                 }
             ),
         }
@@ -608,11 +639,21 @@ def _instructions(
 
 def attempt_verdict(fix_run: AgentFixRun) -> AttemptVerdict:
     """An outside attempt's verdict as its coding agent reads it: the held-back, must-pass
-    and repeats tiers by status only, and no must-pass check on a held-back case."""
+    and repeats tiers by status only, and nothing on a case it cannot read. The engine's
+    must-pass check guards every case of the run, so for a coding agent it keeps only the
+    checks on a case it reads (readable_cases), and a tier's detail that names another
+    case reads as blank."""
     request = FixRequest.model_validate(fix_run.request)
     if request.outside_candidate is None:
         raise HostedHarnessError("not_found", "Not found", status_code=404)
-    held_back = set(request.held_back_scenario_keys)
+    hidden = set(request.held_back_scenario_keys)
+    readable: Readable | None = None
+    if (reader := request.outside_candidate.reader) is not None:
+        run = fix_run.source_run
+        # Without its run, nothing it names can be told readable.
+        readable = (readable_cases(run, reader=reader) if run else None) or frozenset()
+        ran = [one.key for one in scenario_results(run)] if run else []
+        hidden |= epoch_cases(fix_run.request, ran) - readable
     candidate = next(iter(fix_run.candidates.all()), None)
     verdict = (candidate.verdict if candidate else None) or {}
     report = fix_run.report or {}
@@ -624,9 +665,10 @@ def attempt_verdict(fix_run: AgentFixRun) -> AttemptVerdict:
         failure=fix_run.failure,
     )
     tiers = [
-        AttemptTier.model_validate(hidden_tier(tier.model_dump()))
+        AttemptTier.model_validate(hidden_tier(tier.model_dump(), hidden))
         for tier in (verdict_tiers(candidate) if candidate else [])
     ]
+    regressions = verdict.get("must_pass_regressions") or []
     if static_refused(report, outside=True, candidates=int(candidate is not None)):
         tiers = [AttemptTier(name="static", status="failed", detail=summary)]
     return AttemptVerdict(
@@ -641,9 +683,9 @@ def attempt_verdict(fix_run: AgentFixRun) -> AttemptVerdict:
         summary=summary,
         tiers=tiers,
         counted=counts_as_attempt(fix_run),
-        must_pass_regressions=hidden_checks(
-            verdict.get("must_pass_regressions") or [], held_back
-        ),
+        must_pass_regressions=hidden_checks(regressions, hidden)
+        if readable is None
+        else readable_checks(regressions, readable),
         patch_available=candidate is not None,
         pull_request_url=candidate.pull_request_url if candidate else "",
         changed_files=request.outside_candidate.changed_files,
@@ -686,9 +728,25 @@ def hidden_checks(checks: Iterable[str], held_back: set[str]) -> list[str]:
     ]
 
 
-def hidden_tier(tier: Mapping[str, Any]) -> dict[str, Any]:
-    """A verdict tier, its detail and its parts' details kept only for FEEDBACK_TIERS."""
-    if tier["name"] in FEEDBACK_TIERS:
+def readable_checks(checks: Iterable[str], readable: Readable) -> list[str]:
+    """Must-pass checks ("scenario key: check") on a case ``readable`` names: one on any
+    other case, or on none, is left out."""
+    return [
+        check
+        for check in checks
+        if any(check.startswith(f"{key}: ") for key in readable)
+    ]
+
+
+def hidden_tier(tier: Mapping[str, Any], held_back: set[str]) -> dict[str, Any]:
+    """A verdict tier, its detail and its parts' details kept only for FEEDBACK_TIERS, and
+    only while none of them names a ``held_back`` case."""
+    details = [tier.get("detail") or ""] + [
+        part.get("detail") or "" for part in tier.get("parts") or []
+    ]
+    if tier["name"] in FEEDBACK_TIERS and not any(
+        key in detail for key in held_back for detail in details
+    ):
         return dict(tier)
     hidden = {**tier, "detail": ""}
     if "parts" in tier:
@@ -700,10 +758,10 @@ def hidden_verdict(verdict: Mapping[str, Any], held_back: set[str]) -> dict[str,
     """A candidate's verdict with no held-back case named in it. The reason joins tier
     details, so it is rebuilt from the tiers left; the held-back pass rate is a result
     on held-back cases, and they come back as a tier status only."""
-    tiers = [hidden_tier(tier) for tier in verdict.get("tiers") or []]
+    tiers = [hidden_tier(tier, held_back) for tier in verdict.get("tiers") or []]
     failed = [
         f"{tier['name']}: {tier['detail']}"
-        if tier["name"] in FEEDBACK_TIERS
+        if tier["name"] in FEEDBACK_TIERS and tier.get("detail")
         else f"{tier['name']}: failed"
         for tier in tiers
         if tier["status"] == "failed"
@@ -756,6 +814,12 @@ def hidden_epoch(data: Mapping[str, Any], held_back: set[str]) -> dict[str, Any]
             "target_scenario_keys": [
                 key for key in request["target_scenario_keys"] if key not in held_back
             ],
+            # A coding agent's unreadable cases (cases_readable) pass as often as not.
+            "protected_scenario_keys": [
+                key
+                for key in request.get("protected_scenario_keys") or []
+                if key not in held_back
+            ],
             "held_back_scenario_keys": [],
             # The sub-goals that failed on every target, held-back ones included: one
             # only a held-back case failed would show what it tests.
@@ -769,6 +833,18 @@ def hidden_epoch(data: Mapping[str, Any], held_back: set[str]) -> dict[str, Any]
         },
         "report": {
             **report,
+            # A protected case can be one a coding agent cannot read (cases_readable).
+            **(
+                {
+                    "flaky_protected": [
+                        row
+                        for row in report["flaky_protected"] or []
+                        if str(row.get("key")) not in held_back
+                    ]
+                }
+                if "flaky_protected" in report
+                else {}
+            ),
             "summary": shown_summary(
                 report,
                 outside=request.get("outside_candidate") is not None,

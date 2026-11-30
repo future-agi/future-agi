@@ -6,7 +6,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.selectors.agent_fix_outside import held_back_calls
-from simulate.selectors.held_back import coding_agent_reader
 from simulate.selectors.runs import user_executions
 from simulate.serializers.test_execution import (
     TestExecutionDebugAnalysisErrorSerializer,
@@ -41,14 +40,11 @@ class TestExecutionDebugAnalysisView(APIView):
 
     def _state(self, request, execution):
         """The run's analysis as this caller may read it: an MCP sign-in granted only a
-        coding agent's tools reads none of the run's held-back calls, as no other read
-        it has names them."""
-        hidden = (
-            held_back_calls(execution)
-            if coding_agent_reader(request) == "coding_agent_mcp"
-            else frozenset()
+        coding agent's tools reads none of the calls on cases its environment holds back,
+        as no other read it has names them."""
+        return debug_analysis_state(
+            execution, hidden_calls=held_back_calls(execution, request)
         )
-        return debug_analysis_state(execution, hidden_calls=hidden)
 
     @swagger_auto_schema(
         operation_id="simulate_test_execution_debug_analysis_retrieve",

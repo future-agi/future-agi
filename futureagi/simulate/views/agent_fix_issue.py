@@ -26,6 +26,7 @@ from simulate.selectors.agent_fix_issue import (
     requested_issue,
     unpicked_blocker,
 )
+from simulate.selectors.agent_fix_outside import cases_readable
 from simulate.selectors.evidence_import import evidence_project
 from simulate.serializers.agent_fix_issue import (
     AgentFixIssueCreateSerializer,
@@ -119,10 +120,10 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if job is None:
             missing: Response = _not_found()
             return missing
-        return Response(
-            AgentFixIssueJobDetailSerializer(issue_job_view(job, detail=True)).data,
-            status=status_code,
+        view = issue_job_view(
+            job, detail=True, readable=cases_readable(request, job.environment)
         )
+        return Response(AgentFixIssueJobDetailSerializer(view).data, status=status_code)
 
     @validated_request(
         query_serializer=AgentFixIssuePlanQuerySerializer,

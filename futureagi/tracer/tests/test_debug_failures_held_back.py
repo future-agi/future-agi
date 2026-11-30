@@ -2,13 +2,14 @@
 the run's held-back calls, by any tool it holds."""
 
 import json
+import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
 from mcp_server.api_executor import DjangoAPIExecutor, MCPRequestContext
 from mcp_server.generated_registry import registry
+from mcp_server.mcp_app import _parse_oauth_scopes
 from simulate.models import Scenarios
 from simulate.models.hosted_harness import (
     HostedHarnessExecution,
@@ -16,7 +17,10 @@ from simulate.models.hosted_harness import (
     HostedHarnessScenario,
 )
 from simulate.models.test_execution import CallExecution
-from simulate.selectors.held_back import CODING_AGENT_TOOL_GROUPS
+from simulate.selectors.held_back import (
+    CODING_AGENT_TOOL_GROUPS,
+    HELD_BACK_METADATA_KEY,
+)
 from tracer.services.simulation_investigation import simulation_evidence_page
 from tracer.services.trace_investigation import (
     canonical_wire_result_digest,
@@ -36,11 +40,12 @@ pytestmark = [
 
 executor = DjangoAPIExecutor()
 EPOCH_ONLY = frozenset({"epoch"})
-# Every tool a coding agent's sign-in holds, each checked to read no held-back case:
-# Epoch reads hide them (hidden_epoch, hidden_launch_options), the brief and verdict
-# never name them, debug failures leaves their calls out (below), and the evidence-import
-# and issue-Epoch tools read Observe sources, never a run's calls. A new tool in these
-# groups fails here until it is checked too.
+# Every tool a coding agent's sign-in holds, each checked to read no case its environment
+# holds back: Epoch reads hide them (hidden_epoch, hidden_launch_options), the brief and
+# verdict never name them, debug failures leaves their calls out (below), and the
+# evidence-import and issue-Epoch reads leave out the cases added as them
+# (simulate/tests/test_agent_fix_outside.py CHECKED_READS). A new tool in these groups
+# fails here until it is checked too.
 CHECKED_TOOLS = {
     "whoami",
     "list_workspaces",
@@ -163,17 +168,31 @@ def _context(user, workspace, scopes):
     return MCPRequestContext(user, user.organization, workspace, oauth_scopes=scopes)
 
 
+def _holds_back(run, held, seen):
+    """The run's environment holds ``held`` back from a coding agent and shows it
+    ``seen``, as its held-back set records them."""
+    environment = HostedHarnessJob.no_workspace_objects.get(
+        test_execution=run.execution
+    ).environment
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={
+            **environment.payload,
+            "metadata": {
+                **(environment.payload.get("metadata") or {}),
+                HELD_BACK_METADATA_KEY: {
+                    "suite_version_id": str(uuid.uuid4()),
+                    "scenario_keys": list(held),
+                    "seen_keys": list(seen),
+                },
+            },
+        }
+    )
+
+
 @pytest.fixture
 def held_back(run):
-    """The run holds back the first call's case, as an Epoch on it would."""
-    with (
-        patch(
-            "simulate.selectors.agent_fix_outside.run_held_back",
-            return_value={run.held_key},
-        ),
-        patch("simulate.selectors.agent_fix_outside.scenario_results", return_value=[]),
-    ):
-        yield
+    """The run's environment holds back the first call's case."""
+    _holds_back(run, [run.held_key], ["seen-case"])
 
 
 @pytest.mark.parametrize("tool", ["get_debug_failures", "run_debug_failures"])
@@ -192,6 +211,23 @@ def test_a_coding_agent_sign_in_reads_no_held_back_call(
     assert str(run.held_call.id) not in shown
     assert "HELD-CALL-WORDS" not in shown
     assert str(run.seen_call.id) in shown and "seen words" in shown
+
+
+def test_the_real_grant_reads_no_call_of_an_environment_that_holds_none_back(
+    user, workspace, run
+):
+    """With no held-back set nothing can be held back, so a coding agent's sign-in, with
+    the groups its access token grants, reads no call of the run at all."""
+    _published(run, _context(user, workspace, None))
+    grant = _parse_oauth_scopes(["epoch", "context"])
+
+    shown = json.dumps(
+        _call(run, "get_debug_failures", _context(user, workspace, grant)),
+        default=str,
+    )
+
+    assert str(run.seen_call.id) not in shown and "seen words" not in shown
+    assert str(run.held_call.id) not in shown
 
 
 def test_a_full_sign_in_and_a_session_read_every_call(

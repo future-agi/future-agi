@@ -37,9 +37,11 @@ from simulate.authentication import CODING_AGENT_ROUTES
 from simulate.models import (
     AgentDefinition,
     AgentFixCandidate,
+    AgentFixIssueJob,
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    EvidenceImportCase,
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.agent_fix import (
@@ -61,7 +63,11 @@ from simulate.selectors.agent_fix_outside import (
     outside_attempt_request,
 )
 from simulate.selectors.agent_fix_wording import FixNames
-from simulate.selectors.held_back import HELD_BACK_METADATA_KEY, held_back
+from simulate.selectors.held_back import (
+    CODING_AGENT_TOOL_GROUPS,
+    HELD_BACK_METADATA_KEY,
+    held_back,
+)
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
 from simulate.services.agent_fix_engine import store_outside_trees
@@ -73,6 +79,7 @@ from simulate.services.agent_fix_runs import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
+from simulate.services.evidence_import import TranscriptInput, create_transcript_import
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.harness_validation import settle_validations
@@ -1462,6 +1469,33 @@ class TestLineage:
         ]
         assert read_again == [False, False, True]
 
+    def test_a_baseline_asked_in_another_order_is_read_again_as_the_hold_counted(
+        self, source_run, temporal
+    ):
+        """The next attempt can ask for the same baseline in another order, as when its
+        held-back cases change places with the others. The scenarios are the same, so
+        the run is read again, as the hold counted it, and not run and billed again."""
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        request = FixRequest.model_validate(second.request)
+        saved = fix_selectors.inventory_size(source_run) * Decimal("0.05")
+        assert (
+            outside_attempt_hold_usd(source_run, request, first)
+            == outside_attempt_hold_usd(source_run, request, None) - saved
+        )
+
+        again = _check(second, label="baseline-r1", keys=KEYS[::-1], repeat=1)
+
+        assert again.id == baseline.id
+
     def test_a_claimed_repeat_is_graded_as_the_attempt_read_it_again(
         self, source_run, settings, temporal
     ):
@@ -2667,6 +2701,49 @@ class TestCodingAgentKey:
         for read in (brief, submitted, verdict):
             assert hidden not in json.dumps(read.json())
 
+    def test_a_verdict_never_names_a_passing_case_the_key_cannot_read(
+        self, user, environment, source_run, storage
+    ):
+        """The engine's must-pass check guards every case of the run, so a candidate that
+        breaks a passing case the key cannot read is named for it, though the attempt
+        holds none back: the verdict keeps only checks on cases the key reads."""
+        hidden, failing = KEYS[1], KEYS[0]
+        _key_holds_back(environment, [hidden])
+        client = _key_client(_coding_key(user, environment))
+        submitted = _submit(client, source_run)
+        assert submitted.status_code == 201, submitted.content
+        attempt = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        assert attempt.request["held_back_scenario_keys"] == []
+        candidate = _add(_running(attempt))
+        AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+            outcome="rejected",
+            verdict={
+                "accepted": False,
+                "must_pass_regressions": [f"{hidden}: refunded", f"{failing}: greeted"],
+                "tiers": [
+                    {"name": "static", "status": "passed", "detail": "3 checks"},
+                    {
+                        "name": "target",
+                        "status": "passed",
+                        "detail": f"held on {hidden} too",
+                    },
+                    {"name": "must-pass", "status": "failed", "detail": hidden},
+                ],
+            },
+        )
+
+        verdict = client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        assert verdict.status_code == 200, verdict.content
+        body = verdict.json()
+        assert hidden not in json.dumps(body)
+        assert body["must_pass_regressions"] == [f"{failing}: greeted"]
+        assert {tier["name"]: tier["detail"] for tier in body["tiers"]} == {
+            "static": "3 checks",
+            "target": "",
+            "must-pass": "",
+        }
+
     def test_the_case_the_environment_holds_back_is_the_one_the_attempt_does(
         self, user, environment, both_failing, storage
     ):
@@ -2773,18 +2850,16 @@ def _tool(user, workspace, name, scopes, **arguments):
 
 
 class TestAnEpochOnlySignIn:
-    """An MCP sign-in granted only a coding agent's tools reads every case of a run but
-    its held-back ones, which every read it has hides: an outside attempt from it holds
-    back the split of the run's failing cases. A full-scope sign-in holds none back."""
+    """An MCP sign-in granted only a coding agent's tools reads the cases of its
+    environment a coding agent's key reads, and every read it has hides the others: an
+    outside attempt from it holds back the environment's set. A full-scope sign-in holds
+    none back."""
 
     @pytest.fixture(autouse=True)
-    def split(self):
-        with patch(
-            "simulate.selectors.agent_fix_outside.split_held_back", return_value=[HELD]
-        ):
-            yield
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
 
-    def test_its_brief_holds_back_the_split_and_a_full_sign_in_none(
+    def test_its_brief_holds_back_the_environment_s_set_and_a_full_sign_in_none(
         self, user, workspace, both_failing
     ):
         source = str(both_failing.test_execution_id)
@@ -2806,9 +2881,9 @@ class TestAnEpochOnlySignIn:
         assert {one["key"] for one in full["targets"]} == set(KEYS)
         assert "This run holds no case back." in full["instructions"]
 
-    def test_its_attempt_holds_back_only_the_split(self, both_failing):
-        """A key's earlier attempt held SEEN back; the sign-in could read SEEN before
-        that, so its own attempt holds back the split alone."""
+    def test_its_attempt_holds_back_only_the_environment_s_set(self, both_failing):
+        """An earlier attempt held SEEN back; the environment shows SEEN to a coding
+        agent, so this attempt holds back the environment's set alone."""
         previous = _attempt(both_failing, 1, held=[SEEN])
 
         request = outside_attempt_request(
@@ -2862,11 +2937,11 @@ class TestAnEpochOnlySignIn:
         assert refused.value.status_code == 404
         assert HELD not in json.dumps(own, default=str)
 
-    def test_its_epoch_reads_hide_the_split_even_on_another_callers_attempt(
+    def test_its_epoch_reads_hide_the_set_even_on_another_callers_attempt(
         self, user, workspace, both_failing
     ):
         """Another caller's attempt holds nothing back, so its own read would name
-        HELD; this sign-in's reads hide every case the run holds back."""
+        HELD; this sign-in's reads hide every case its environment holds back."""
         attempt = _attempt(both_failing, 1, held=[])
         AgentFixCandidate.no_workspace_objects.create(
             fix_run=attempt,
@@ -2961,6 +3036,20 @@ class TestSubmitChanges:
         ), response.content
         assert not AgentFixRun.no_workspace_objects.exists()
 
+    def test_a_deleted_path_that_is_no_file_of_the_agent_is_refused(
+        self, key_client, both_failing, storage
+    ):
+        """A typo would delete nothing, so the coding agent would read a verdict on a
+        change it did not make."""
+        response = _send(
+            key_client, both_failing, REFUND_FIRST, deleted=["prompts/sytem.md"]
+        )
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "fix_deleted_path_unknown"
+        assert "prompts/sytem.md" in response.json()["message"]
+        assert not AgentFixRun.no_workspace_objects.exists()
+
     def test_an_unchanged_file_changes_nothing(self, key_client, both_failing, storage):
         response = _send(
             key_client, both_failing, {"agent.py": BASE["agent.py"].decode()}
@@ -3003,15 +3092,12 @@ class TestSubmitChanges:
 
 class TestAnEpochOnlySignInSubmits:
     """Through the generated MCP tool, an epoch-only sign-in submits its changed files;
-    the attempt holds back the split it can't read, and its verdict counts what it
-    changed. A full sign-in's attempt holds nothing back."""
+    the attempt holds back the environment's cases it can't read, and its verdict counts
+    what it changed. A full sign-in's attempt holds nothing back."""
 
     @pytest.fixture(autouse=True)
-    def split(self):
-        with patch(
-            "simulate.selectors.agent_fix_outside.split_held_back", return_value=[HELD]
-        ):
-            yield
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
 
     def _submit(self, user, workspace, source_run, scopes):
         return _tool(
@@ -3027,7 +3113,7 @@ class TestAnEpochOnlySignInSubmits:
             ],
         )
 
-    def test_its_attempt_holds_back_the_split_and_its_verdict_counts_the_change(
+    def test_its_attempt_holds_back_the_set_and_its_verdict_counts_the_change(
         self, user, workspace, both_failing, storage
     ):
         submitted = self._submit(user, workspace, both_failing, EPOCH_ONLY)
@@ -3074,6 +3160,221 @@ class TestAnEpochOnlySignInSubmits:
         assert "fagi epoch brief --run" not in mcp
         assert "fagi epoch verdict" not in mcp
         assert "fagi epoch submit --run" in cli
+
+
+def _grant():
+    """The tool groups a coding agent's access token grants, read as MCP reads its claim."""
+    from mcp_server.mcp_app import _parse_oauth_scopes
+
+    return _parse_oauth_scopes(["epoch", "context"])
+
+
+def _added_transcripts(user, environment, label):
+    """A transcript import whose first two conversations were added to the suite as
+    HELD and SEEN, and whose last waits: each one's name and text name its case."""
+    made = create_transcript_import(
+        environment=environment,
+        transcripts=[
+            TranscriptInput(
+                f"{label} about {key}", "text", f"User: {label} {key}\nAgent: on it."
+            )
+            for key in [*KEYS, "waiting"]
+        ],
+        production=True,
+        user=user,
+    )
+    for case, key in zip(made.cases.order_by("position"), KEYS, strict=False):
+        EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=key,
+            scenario_name=f"named {key}",
+        )
+    return made
+
+
+@pytest.fixture
+def coding_agent_world(user, environment, both_failing, storage):
+    """Every place a read of a coding agent's sign-in can name a case, each naming HELD,
+    which the environment holds back: a failing case of the run, another caller's
+    attempt that held none back with a verdict naming it, an evidence import and an
+    Error Feed issue's job with it added."""
+    _key_holds_back(environment, [HELD])
+    attempt = _attempt(both_failing, 1, held=[])
+    AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+        request={
+            **attempt.request,
+            "outside_candidate": {
+                **attempt.request["outside_candidate"],
+                "reader": "coding_agent_mcp",
+            },
+        }
+    )
+    AgentFixCandidate.no_workspace_objects.create(
+        fix_run=attempt,
+        attempt=1,
+        agent_version_id=attempt.base_agent_version_id,
+        patch_object_key="k",
+        outcome="rejected",
+        verdict=_verdict(HELD),
+    )
+    made = _added_transcripts(user, environment, "chat")
+    job = AgentFixIssueJob.no_workspace_objects.create(
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        environment=environment,
+        evidence_import=_added_transcripts(user, environment, "issue chat"),
+    )
+    with patch("simulate.views.agent_fix_issue.check_ee_feature"):
+        yield SimpleNamespace(
+            source=str(both_failing.test_execution_id),
+            environment=str(environment.id),
+            attempt=str(attempt.id),
+            evidence_import=str(made.id),
+            job=str(job.id),
+        )
+
+
+# Each read tool of a coding agent's sign-in, with its arguments on coding_agent_world.
+CHECKED_READS = {
+    "get_epoch_launch_options": lambda world: {"source_run_id": world.source},
+    "list_epochs": lambda world: {"environment_id": world.environment},
+    "get_epoch": lambda world: {"id": world.attempt},
+    "get_epoch_coding_agent_brief": lambda world: {"source_run_id": world.source},
+    "get_epoch_attempt_verdict": lambda world: {"id": world.attempt},
+    "list_evidence_imports": lambda world: {"id": world.environment},
+    "get_evidence_import": lambda world: {
+        "id": world.environment,
+        "import_id": world.evidence_import,
+    },
+    "get_issue_epoch": lambda world: {"id": world.job},
+}
+# The other read tools, and why none reads a case.
+READS_OF_NO_CASE = {
+    "whoami": "the caller's own profile",
+    "list_workspaces": "workspaces",
+    "get_workspace": "one workspace",
+    "get_epoch_candidate_patch": "a candidate's change to the agent's own files",
+    "get_issue_epoch_plan": "the issue's traces and a count of its cases",
+    "list_issue_epochs": "each job's phase and counts",
+    "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
+}
+
+
+class TestACodingAgentSignInHoldsBackItsEnvironmentsSet:
+    """An MCP sign-in granted only a coding agent's tools holds back what its key would:
+    one set per environment, so every run of it and every read the sign-in has hide the
+    same cases."""
+
+    def test_the_real_grant_reads_as_a_coding_agent(
+        self, user, workspace, environment, both_failing
+    ):
+        _key_holds_back(environment, [HELD])
+
+        brief = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            _grant(),
+            source_run_id=str(both_failing.test_execution_id),
+        )
+
+        assert [one["key"] for one in brief["targets"]] == [SEEN]
+        assert HELD not in json.dumps(brief, default=str)
+        assert HELD_BACK_RULE in brief["instructions"]
+
+    def test_two_runs_of_one_environment_hold_back_the_same_case(
+        self, user, workspace, environment, both_failing
+    ):
+        """Nothing planted: the first read chooses the environment's set, and the next
+        run's reads and attempt hold back the same case."""
+        first = outside_attempt_request(
+            both_failing,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+        second_run = _run(environment, key="second")
+        _receipts(second_run, {HELD: {"refunded": False}, SEEN: {"greeted": False}})
+        source = str(second_run.test_execution_id)
+
+        chosen = held_back(HostedHarnessJob.no_workspace_objects.get(id=environment.id))
+        assert chosen is not None and len(chosen.scenario_keys) == 1
+        assert first.held_back_scenario_keys == list(chosen.scenario_keys)
+        [held] = chosen.scenario_keys
+        for tool in ("get_epoch_coding_agent_brief", "get_epoch_launch_options"):
+            body = _tool(user, workspace, tool, _grant(), source_run_id=source)
+            assert held not in json.dumps(body, default=str), tool
+        second = outside_attempt_request(
+            second_run,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+        assert second.held_back_scenario_keys == [held]
+
+    @pytest.mark.parametrize("tool", sorted(CHECKED_READS))
+    def test_no_read_tool_names_a_case_held_back(
+        self, user, workspace, coding_agent_world, tool
+    ):
+        body = _tool(
+            user, workspace, tool, _grant(), **CHECKED_READS[tool](coding_agent_world)
+        )
+
+        assert HELD not in json.dumps(body, default=str)
+
+    def test_every_read_tool_is_checked(self):
+        reads = {
+            tool.name
+            for tool in registry.list_by_groups(CODING_AGENT_TOOL_GROUPS)
+            if tool.annotations.get("readOnlyHint")
+        }
+
+        assert reads == set(CHECKED_READS) | set(READS_OF_NO_CASE)
+        assert not set(CHECKED_READS) & set(READS_OF_NO_CASE)
+
+    @pytest.mark.parametrize(
+        "tool", ["get_evidence_import", "list_evidence_imports", "get_issue_epoch"]
+    )
+    def test_an_import_read_leaves_out_only_the_case_held_back(
+        self, user, workspace, coding_agent_world, tool
+    ):
+        arguments = CHECKED_READS[tool](coding_agent_world)
+
+        full = json.dumps(_tool(user, workspace, tool, None, **arguments), default=str)
+        shown = json.dumps(
+            _tool(user, workspace, tool, _grant(), **arguments), default=str
+        )
+
+        # The full read names it: the case is really there to leave out.
+        assert HELD in full
+        assert HELD not in shown
+        assert SEEN in shown
+
+    def test_a_case_added_and_held_back_leaves_its_counts(
+        self, user, workspace, coding_agent_world
+    ):
+        def listed(scopes):
+            [chat] = [
+                one
+                for one in _tool(
+                    user,
+                    workspace,
+                    "list_evidence_imports",
+                    scopes,
+                    id=coding_agent_world.environment,
+                )
+                if one["id"] == coding_agent_world.evidence_import
+            ]
+            return (chat["case_count"], chat["added_count"], chat["source_name"])
+
+        assert listed(None) == (3, 2, f"chat about {HELD}")
+        assert listed(_grant()) == (2, 1, f"chat about {SEEN}")
 
 
 class TestACallerThatReadsEveryCase:
