@@ -9183,7 +9183,9 @@ describe("legacy attribute search fallback", () => {
           }),
         ),
       );
-      expect(await screen.findByText("No properties found")).toBeInTheDocument();
+      expect(
+        await screen.findByText("No properties found"),
+      ).toBeInTheDocument();
       await flushRequests();
 
       expect(legacyAttributeReadCalls(get)).toHaveLength(0);

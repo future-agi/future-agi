@@ -2362,10 +2362,11 @@ function PropertyPicker({
       ),
     [exactAttributeProperties, legacyAttributeFallback.data],
   );
-  // While the fallback read is in flight the retained hook is idle, so the
-  // pending read itself must keep the attribute lists in a loading state.
+  // With the unified catalog on, the retained hook is idle, so a pending
+  // fallback read must itself keep the attribute lists in a loading state.
   const legacyAttributeFallbackPending = Boolean(
-    legacyAttributeFallbackActive &&
+    unifiedCatalogActive &&
+      legacyAttributeFallbackActive &&
       !legacyAttributeFallbackOwnsInventory &&
       (legacyAttributeFallback.isLoading || legacyAttributeFallback.isFetching),
   );
