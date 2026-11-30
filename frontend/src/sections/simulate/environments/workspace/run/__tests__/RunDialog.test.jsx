@@ -1270,7 +1270,7 @@ describe("RunDialog split of a locked version", () => {
   it("offers no split when the picked versions are unlocked", async () => {
     const user = userEvent.setup();
     renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Environment version", "v1");
+    await pickOption(user, "Environment", "v1");
     // e1 with s3 was unlocked: its split is no longer offered.
     expect(splitPicker()).toBeNull();
   });
@@ -1386,7 +1386,7 @@ describe("RunDialog split of a locked version", () => {
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
     await pickOption(user, "Split", "Train split · 3 scenarios");
 
-    await pickOption(user, "Environment version", "v1");
+    await pickOption(user, "Environment", "v1");
     expect(splitPicker()).toBeNull();
     expect(planCalls.at(-1).split).toBeNull();
     await user.click(runButton());
