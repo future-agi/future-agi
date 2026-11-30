@@ -193,12 +193,43 @@ def _probe_client(admin, database, user=None, *, server_readonly=False):
     )
 
 
+class _Recorded(list):
+    """Driver statements, plus each checker read timed against its deadline."""
+
+    def __init__(self):
+        super().__init__()
+        self.reads = []
+        self.roles = {}
+
+
+def _read_tables(params):
+    params = params if isinstance(params, dict) else {}
+    tables = list(params.get("tables", ()))
+    return tables + [v for k, v in params.items() if re.fullmatch(r"table\d+", k)]
+
+
+def _read_outcome(exc):
+    from tracer.services.clickhouse import consistency
+
+    if isinstance(exc, getattr(consistency, "_BudgetSpent", ())):
+        return "not sent: deadline spent"
+    code = getattr(exc, "code", None)
+    code = f" code {code}" if code is not None else ""
+    first_line = (str(exc).splitlines() or [""])[0][:120]
+    return f"failed: {type(exc).__name__}{code}: {first_line}"
+
+
 @pytest.fixture
 def statements(monkeypatch):
-    """Record every health statement and the rows ClickHouse says it read."""
+    """Record every health statement and the rows ClickHouse says it read.
+
+    Each checker read is also timed against the check's shared deadline, so a
+    failure can say which statement spent it.
+    """
+    from tracer.services.clickhouse import consistency
     from tracer.services.clickhouse.health_client import HealthCheckClient
 
-    recorded = []
+    recorded = _Recorded()
     original_create = HealthCheckClient._create_client
 
     def create_client(self, **kwargs):
@@ -208,12 +239,14 @@ def statements(monkeypatch):
         def recording_execute(sql, *args, **kwargs):
             entry = {"sql": sql, "rows": None, "error": None}
             recorded.append(entry)
+            started = time.monotonic()
             try:
                 result = execute(sql, *args, **kwargs)
             except Exception as exc:
                 entry["error"] = getattr(exc, "code", type(exc).__name__)
                 raise
             finally:
+                entry["elapsed_ms"] = round((time.monotonic() - started) * 1000)
                 progress = getattr(
                     getattr(driver, "last_query", None), "progress", None
                 )
@@ -223,7 +256,37 @@ def statements(monkeypatch):
         monkeypatch.setattr(driver, "execute", recording_execute)
         return driver
 
+    checker = consistency.ConsistencyChecker
+    original_open, original_read = checker._open, checker._read
+
+    def recording_open(self, role, *args, **kwargs):
+        probe = original_open(self, role, *args, **kwargs)
+        recorded.roles[id(probe)] = role
+        return probe
+
+    def timed_read(self, probe, query, *args, **kwargs):
+        read = {
+            "role": recorded.roles.get(id(probe), "?"),
+            "sql": query,
+            "tables": _read_tables(args[0] if args else kwargs.get("params")),
+            "deadline": kwargs.get("deadline"),
+            "outcome": "ok",
+            "first_driver": len(recorded),
+            "started": time.monotonic(),
+        }
+        recorded.reads.append(read)
+        try:
+            return original_read(self, probe, query, *args, **kwargs)
+        except Exception as exc:
+            read["outcome"] = _read_outcome(exc)
+            raise
+        finally:
+            read["ended"] = time.monotonic()
+            read["driver"] = recorded[read["first_driver"] :]
+
     monkeypatch.setattr(HealthCheckClient, "_create_client", create_client)
+    monkeypatch.setattr(checker, "_open", recording_open)
+    monkeypatch.setattr(checker, "_read", timed_read)
     return recorded
 
 
@@ -250,9 +313,79 @@ def _trace_lag_reads(recorded):
     ]
 
 
+_PHASES = (
+    ("FROM system.columns", "schema"),
+    ("max(_peerdb_synced_at)", "lag sample"),
+    ("FROM system.parts", "part inventory"),
+    ("FROM system.tables", "table sizes"),
+)
+
+
+def _read_line(read, start, deadline):
+    phase = next((name for marker, name in _PHASES if marker in read["sql"]), None)
+    driver_ms = sum(entry.get("elapsed_ms") or 0 for entry in read["driver"])
+    return (
+        f"    {phase or read['sql'][:15]:<15} {read['outcome']}: "
+        f"at +{(read['started'] - start) * 1000:.0f} ms, "
+        f"elapsed {(read['ended'] - read['started']) * 1000:.0f} ms "
+        f"(driver {driver_ms} ms), "
+        f"deadline left {(deadline - read['ended']) * 1000:.0f} ms"
+    )
+
+
+def _render_timeline(health, reads, checker_type):
+    # One check's reads share one deadline; a later endpoint check has its own.
+    deadline = reads[-1]["deadline"] if reads else None
+    reads = [r for r in reads if r["deadline"] == deadline and "ended" in r]
+    if not reads:
+        return "ClickHouse health check: no statements were attempted"
+    budget = checker_type.CHECK_TIMEOUT_SECONDS
+    start = deadline - budget
+    end = max(read["ended"] for read in reads)
+    lines = [
+        f"ClickHouse health check: {health.status}, budget {budget * 1000:.0f} ms, "
+        f"statement cap {checker_type.QUERY_TIMEOUT_MS} ms, {len(reads)} "
+        f"statements, used {(end - start) * 1000:.0f} ms, "
+        f"deadline left {(deadline - end) * 1000:.0f} ms"
+    ]
+    shown = set()
+    for key, state in health.details.get("checks", {}).items():
+        role, _, name = key.partition(".")
+        lines.append(f"  {key}: {state}")
+        mine = [
+            index
+            for index, read in enumerate(reads)
+            if read["role"] == role
+            and (
+                name in read["tables"] or (name == "connection" and not read["tables"])
+            )
+        ]
+        shown.update(mine)
+        mine_lines = [_read_line(reads[index], start, deadline) for index in mine]
+        lines += mine_lines or ["    no statement ran for this sub-check"]
+    if rest := [read for index, read in enumerate(reads) if index not in shown]:
+        lines.append("  other statements:")
+        lines += [_read_line(read, start, deadline) for read in rest]
+    return "\n".join(lines)
+
+
+def _timeline(health, recorded):
+    """Each sub-check's status, then its statements' timing against the deadline."""
+    from tracer.services.clickhouse import consistency
+
+    try:
+        return _render_timeline(
+            health, getattr(recorded, "reads", []), consistency.ConsistencyChecker
+        )
+    except Exception as exc:
+        # Diagnostics never turn a passing check into a failure.
+        return f"ClickHouse health check timeline unavailable: {exc!r}"
+
+
 def _assert_large_unverified_and_healthy(checker, recorded, events):
     health = checker.get_health_status()
-    detail = {"health": health, "statements": recorded}
+    timeline = _timeline(health, recorded)
+    detail = f"{timeline}\nhealth={health!r}\nstatements={list(recorded)!r}"
     assert health.clickhouse_connected is True, detail
     assert health.details["checks"] == {
         "legacy.tracer_trace": "unverified",
