@@ -490,12 +490,19 @@ def test_spent_deadline_failure_reports_each_sub_check_timing(
     message = str(failed.value)
     print(message)
     assert stalled, "precondition: the part inventory never ran"
+    # pytest indents the message's continuation lines; compare them stripped.
+    lines = [line.strip() for line in message.splitlines()]
     for key in ("legacy.trace_session", "legacy.tracer_eval_logger"):
-        block = re.search(
-            rf"^  {re.escape(key)}: timeout\n((?:    .+\n?)+)", message, re.M
-        )
-        assert block, message
-        assert re.search(r"elapsed \d+ ms.*deadline left -?\d+ ms", block[1]), message
+        assert f"{key}: timeout" in lines, message
+        timed = []
+        for line in lines[lines.index(f"{key}: timeout") + 1 :]:
+            if line.startswith(("legacy.", "health=")):
+                break
+            timed.append(line)
+        assert timed, message
+        assert all(
+            re.search(r"elapsed \d+ ms.*deadline left -?\d+ ms", line) for line in timed
+        ), message
 
 
 @pytest.mark.integration
