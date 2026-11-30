@@ -351,7 +351,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         limit = settings.AGENT_FIX_MAX_UPLOAD_BYTES
         if data["tree"].size > limit:
             raise _tree_too_large(limit)
-        return self._submitted(request, source_run, tree=data["tree"].read())
+        return self._submitted(request, source_run, change=data["tree"].read())
 
     @validated_request(
         request_serializer=AgentFixCodingAgentChangesSerializer,
@@ -375,18 +375,18 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         return self._submitted(
             request,
             source_run,
-            changes=OutsideChanges(
+            change=OutsideChanges(
                 files={one["path"]: one["content"] for one in data["files"]},
                 deleted=list(data["deleted_paths"]),
             ),
         )
 
-    def _submitted(self, request, source_run, **change):
+    def _submitted(self, request, source_run, *, change):
         """An outside attempt submitted, read as its caller reads an Epoch."""
         data = request.validated_data
         fix_run = submit_outside_attempt(
             source_run,
-            **change,
+            change=change,
             summary=data["summary"],
             sent_base_commit=data["base_commit"],
             locked_paths=data.get("locked_paths"),

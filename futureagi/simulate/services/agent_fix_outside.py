@@ -57,8 +57,7 @@ def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> dict[str, 
 def submit_outside_attempt(
     source_run: HostedHarnessJob,
     *,
-    tree: bytes | None = None,
-    changes: OutsideChanges | None = None,
+    change: bytes | OutsideChanges,
     summary: str,
     sent_base_commit: str,
     locked_paths: list[str] | None,
@@ -71,9 +70,10 @@ def submit_outside_attempt(
     what would refuse a launch, the run's attempts used up, a GitHub agent's commit that
     moved, and a tree that cannot be read, changes nothing, changes or deletes a locked
     file, or makes too large a patch. A file left out of the tree is deleted, and new
-    files are allowed. ``changes`` stands in for ``tree``: the run's tree with them made.
-    ``reader``: the kind of coding agent that sent it, the only callers an attempt holds
-    cases back from (readable_cases); None for any other."""
+    files are allowed. ``change`` is the submitted tree, a `source/`-rooted tar.gz, or
+    OutsideChanges made on the run's tree. ``reader``: the kind of coding agent that sent
+    it, the only callers an attempt holds cases back from (readable_cases); None for any
+    other."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -91,9 +91,15 @@ def submit_outside_attempt(
             " it again.",
             status_code=409,
         )
-    base_body = run_source_archive(source_run)
-    base = archive_files(base_body)
-    files = archive_files(tree) if changes is None else _changed_tree(base, changes)
+    if isinstance(change, OutsideChanges):
+        base_body = run_source_archive(source_run)
+        base = archive_files(base_body)
+        files = _changed_tree(base, change)
+    else:
+        # Read first, so a tree over the limit is refused before the base is fetched.
+        files = archive_files(change)
+        base_body = run_source_archive(source_run)
+        base = archive_files(base_body)
     if files == base:
         raise HostedHarnessError(
             "fix_outside_tree_unchanged",
@@ -133,10 +139,11 @@ def submit_outside_attempt(
         )
         # Here, with the locks the previous attempt leaves this one.
         patch = candidate_patch(base, files, request.locked_paths)
-        request.outside_candidate.changed_files = [
-            OutsideChangedFile(path=one.path, added=one.added, removed=one.removed)
-            for one in patch_files(patch)
-        ]
+        if request.outside_candidate is not None:
+            request.outside_candidate.changed_files = [
+                OutsideChangedFile(path=one.path, added=one.added, removed=one.removed)
+                for one in patch_files(patch)
+            ]
         fix_run = create_fix_run(
             source_run,
             base_version_id=previous.base_agent_version_id

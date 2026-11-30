@@ -338,6 +338,7 @@ class TestSubmit:
             "summary": "refund before closing",
             "number": 1,
             "reader": None,
+            "changed_files": [{"path": "agent.py", "added": 1, "removed": 1}],
         }
         assert (request.target_scenario_keys, request.protected_scenario_keys) == (
             [HELD],
@@ -427,6 +428,7 @@ class TestSubmit:
         assert response.json()["request"]["outside_candidate"] == {
             "summary": "",
             "number": 1,
+            "changed_files": [{"path": "agent.py", "added": 1, "removed": 1}],
         }
 
     def test_a_change_already_checked_is_refused_without_using_an_attempt(
