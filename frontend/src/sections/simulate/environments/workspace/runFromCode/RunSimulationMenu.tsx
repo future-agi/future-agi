@@ -1,8 +1,14 @@
 import { useState } from "react";
-import { Box, Button, Menu, MenuItem, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Menu,
+  MenuItem,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 
 import { WORKSPACE_COPY } from "../workspace.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
@@ -67,7 +73,8 @@ export default function RunSimulationMenu({
 
   return (
     <>
-      <CustomTooltip show={!canRun} title={runBlockedReason} size="small" arrow>
+      {/* The theme's tooltip; an empty title shows none while it can run. */}
+      <Tooltip title={canRun ? "" : runBlockedReason ?? ""} arrow>
         <span>
           <Button
             variant="contained"
@@ -84,7 +91,7 @@ export default function RunSimulationMenu({
             {WORKSPACE_COPY.run}
           </Button>
         </span>
-      </CustomTooltip>
+      </Tooltip>
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
