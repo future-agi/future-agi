@@ -1,5 +1,7 @@
 """Email syntax checks for API inputs; identity and persistence use the original value."""
 
+from typing import Any
+
 from django import forms
 from django.core.validators import EmailValidator
 from django.db import models
@@ -43,11 +45,21 @@ class IDNAFormEmailField(forms.EmailField):
     default_validators = [InternationalizedEmailValidator()]
 
 
-class AccountEmailField(models.EmailField):
+class AccountEmailField(models.EmailField[str, str]):
     """Apply the same syntax check during User model and admin form validation."""
 
     default_validators = [InternationalizedEmailValidator()]
 
-    def formfield(self, **kwargs):
-        kwargs.setdefault("form_class", IDNAFormEmailField)
-        return super().formfield(**kwargs)
+    def formfield(
+        self,
+        form_class: type[forms.Field] | None = None,
+        choices_form_class: type[forms.ChoiceField] | None = None,
+        **kwargs: Any,
+    ) -> forms.Field | None:
+        if form_class is None:
+            form_class = IDNAFormEmailField
+        return super().formfield(
+            form_class=form_class,
+            choices_form_class=choices_form_class,
+            **kwargs,
+        )
