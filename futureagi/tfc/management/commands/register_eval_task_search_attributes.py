@@ -45,9 +45,7 @@ class Command(BaseCommand):
             try:
                 async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
                     client = await get_client()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
+            except (TimeoutError, RuntimeError) as exc:
                 if attempt == MAX_ATTEMPTS:
                     raise CommandError(
                         f"Temporal search attribute registration did not complete after "
