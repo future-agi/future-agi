@@ -761,6 +761,8 @@ class CallExecutionSnapshot(BaseModel):
 
     # Cost data
     cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_breakdown = models.JSONField(null=True, blank=True)
     stt_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     llm_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     tts_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
