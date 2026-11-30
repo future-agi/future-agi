@@ -23,6 +23,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, OrgApiKey
 from conftest import WorkspaceAwareAPIClient
@@ -54,6 +55,7 @@ from simulate.selectors.agent_fix_outside import (
     outside_attempt_request,
 )
 from simulate.selectors.agent_fix_wording import FixNames
+from simulate.selectors.held_back import HELD_BACK_METADATA_KEY
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
 from simulate.services.agent_fix_engine import store_outside_trees
@@ -95,6 +97,8 @@ from simulate.tests.test_agent_fix_services import versioning_on as versioning_o
 from simulate.tests.test_agent_overview_api import _environment as _agent_environment
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_agent_versions_api import AGENTS, NUDGE
+from simulate.tests.test_coding_agent_key import _job as _key_job
+from simulate.tests.test_coding_agent_key import _versioned
 from simulate.tests.test_harness_agent_source_api import _archive
 from simulate.tests.test_harness_agent_versions import (
     _environment,
@@ -327,6 +331,7 @@ class TestSubmit:
         assert request.outside_candidate.model_dump() == {
             "summary": "refund before closing",
             "number": 1,
+            "coding_agent_key": False,
         }
         assert (request.target_scenario_keys, request.protected_scenario_keys) == (
             [HELD],
@@ -1600,11 +1605,11 @@ class TestBrief:
         assert "Held-back cases" not in body["instructions"]
 
     def test_never_names_a_held_back_case_and_says_how_to_submit(
-        self, auth_client, both_failing
+        self, coding_client, both_failing
     ):
         _attempt(both_failing, 1, held=[HELD])
 
-        response = auth_client.get(
+        response = coding_client.get(
             f"{EPOCHS}/coding-agent-brief/",
             {"source_run_id": str(both_failing.test_execution_id)},
         )
@@ -2172,6 +2177,7 @@ class TestScope:
                 summary="",
                 locked_paths=None,
                 budget_credits=100,
+                coding_agent=False,
             ).target_scenario_keys
 
         with patch("simulate.selectors.agent_fix_outside.SCENARIOS_MAX", 1):
@@ -2314,9 +2320,8 @@ class TestNoHeldBackCaseInAnyRead:
                 f"{EPOCHS}/", {"environment_id": attempt.environment_id}
             ),
             "verdict": client.get(f"{EPOCHS}/{attempt.id}/verdict/"),
-            "brief": client.get(
-                f"{EPOCHS}/coding-agent-brief/", {"source_run_id": source}
-            ),
+            # The brief holds back only what its caller cannot read: nothing from these
+            # (TestACallerThatReadsEveryCase); a coding agent's key reads it below.
             "launch-options": client.get(
                 f"{EPOCHS}/launch-options/", {"source_run_id": source}
             ),
@@ -2327,7 +2332,6 @@ class TestNoHeldBackCaseInAnyRead:
         [
             ("get_epoch_launch_options", {"source_run_id": "source"}),
             ("get_epoch", {"id": "attempt"}),
-            ("get_epoch_coding_agent_brief", {"source_run_id": "source"}),
             ("get_epoch_attempt_verdict", {"id": "attempt"}),
         ],
     )
@@ -2388,6 +2392,25 @@ class TestNoHeldBackCaseInAnyRead:
         assert [one["key"] for one in options["scenarios"]] == [SEEN]
         assert options["suggested"]["target_scenario_keys"] == [SEEN]
 
+    def test_a_coding_agent_key_reads_its_loop_without_a_held_back_case(
+        self, coding_client, held_everywhere
+    ):
+        reads = {
+            "brief": _brief(coding_client, held_everywhere.source_run),
+            "verdict": coding_client.get(f"{EPOCHS}/{held_everywhere.id}/verdict/"),
+        }
+
+        name = _read_name(held_everywhere, HELD)
+        assert name
+        held_run = _held_back_check_run(held_everywhere)
+        for read, response in reads.items():
+            assert response.status_code == 200, (read, response.content)
+            text = json.dumps(response.json())
+            assert HELD not in text, read
+            assert HELD_ONLY_SUB_GOAL not in text, read
+            assert name not in text, read
+            assert str(held_run.test_execution_id) not in text, read
+
     def test_a_coding_agent_key_is_refused_the_epoch_read(
         self, api_client, user, held_everywhere
     ):
@@ -2433,6 +2456,261 @@ class TestNoHeldBackCaseInAnyRead:
         assert wording["headline"].startswith("Held-back pass rate")
         assert {one["key"] for one in options["scenarios"]} == set(KEYS)
         assert set(options["suggested"]["target_scenario_keys"]) == set(KEYS)
+
+
+def _key_holds_back(environment, keys):
+    """The environment's held-back cases, as a coding agent key's first read chooses them:
+    ``keys`` of its default suite."""
+    environment.refresh_from_db()
+    assert environment.suite_version_id
+    metadata = dict(environment.payload.get("metadata") or {})
+    metadata[HELD_BACK_METADATA_KEY] = {
+        "suite_version_id": str(environment.suite_version_id),
+        "scenario_keys": list(keys),
+        "seen_keys": [key for key in KEYS if key not in keys],
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={**environment.payload, "metadata": metadata}
+    )
+
+
+def _coding_key(user, environment):
+    return OrgApiKey.no_workspace_objects.create(
+        name=f"coding agent {uuid4().hex[:6]}",
+        organization=environment.organization,
+        workspace=environment.workspace,
+        type="coding_agent",
+        minted_by=user,
+        simulation_environment_id=environment.id,
+    )
+
+
+def _key_client(key):
+    """The key as `fagi` sends it beside the agent being fixed."""
+    client = APIClient()
+    client.defaults.update(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+@pytest.fixture
+def coding_key(user, environment):
+    """A coding agent's key on the environment, which holds back HELD from it."""
+    _key_holds_back(environment, [HELD])
+    return _coding_key(user, environment)
+
+
+@pytest.fixture
+def coding_client(coding_key):
+    return _key_client(coding_key)
+
+
+def _brief(client, source_run):
+    return client.get(
+        f"{EPOCHS}/coding-agent-brief/",
+        {"source_run_id": str(source_run.test_execution_id)},
+    )
+
+
+class TestCodingAgentKey:
+    """The fix loop on a coding agent's key: the only caller an attempt holds cases back
+    from, since it alone cannot read them."""
+
+    def test_the_loop_routes_take_the_key_and_no_other_epoch_read(self):
+        attempt = uuid4()
+        loop = {
+            (resolve(f"{EPOCHS}/coding-agent-brief/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/coding-agent-attempts/").view_name, "POST"),
+            (resolve(f"{EPOCHS}/{attempt}/verdict/").view_name, "GET"),
+        }
+        reads = {
+            (resolve(f"{EPOCHS}/{attempt}/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/launch-options/").view_name, "GET"),
+        }
+
+        assert loop <= set(CODING_AGENT_ROUTES)
+        assert not reads & set(CODING_AGENT_ROUTES)
+
+    def test_brief_submit_and_verdict_hold_back_what_the_key_cannot_read(
+        self, coding_client, both_failing, storage
+    ):
+        brief = _brief(coding_client, both_failing)
+
+        assert brief.status_code == 200, brief.content
+        body = brief.json()
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert HELD_BACK_RULE in body["instructions"]
+
+        submitted = _submit(coding_client, both_failing)
+
+        assert submitted.status_code == 201, submitted.content
+        assert HELD not in json.dumps(submitted.json())
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.coding_agent_key is True
+        assert HELD not in request.protected_scenario_keys
+
+        verdict = coding_client.get(f"{EPOCHS}/{fix_run.id}/verdict/")
+
+        assert verdict.status_code == 200, verdict.content
+        assert HELD not in json.dumps(verdict.json())
+
+    def test_an_attempt_holds_back_only_cases_the_key_cannot_read(
+        self, user, environment, both_failing, storage
+    ):
+        """Both cases failed, and the key reads both: holding one back would check the
+        fix on a case its coding agent was given."""
+        _key_holds_back(environment, [])
+        client = _key_client(_coding_key(user, environment))
+
+        body = _brief(client, both_failing).json()
+        submitted = _submit(client, both_failing)
+
+        assert {one["key"] for one in body["targets"]} == set(KEYS)
+        assert HELD_BACK_RULE not in body["instructions"]
+        assert "This run holds no case back." in body["instructions"]
+        assert submitted.status_code == 201, submitted.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        assert fix_run.request["held_back_scenario_keys"] == []
+
+    def test_a_run_whose_every_failing_case_the_key_cannot_read_is_refused(
+        self, user, environment, both_failing, storage
+    ):
+        _key_holds_back(environment, KEYS)
+        client = _key_client(_coding_key(user, environment))
+
+        body = _brief(client, both_failing).json()
+        submitted = _submit(client, both_failing)
+
+        assert body["blocked"]["code"] == "fix_targets_held_back"
+        assert body["targets"] == body["failures"] == []
+        assert not any(key in json.dumps(body) for key in KEYS)
+        assert submitted.status_code == 422, submitted.content
+        assert submitted.json()["error"] == "fix_targets_held_back"
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_an_attempt_another_caller_started_still_hides_the_case_from_the_key(
+        self, coding_client, both_failing
+    ):
+        """A first attempt from a caller that reads every case holds none back; the
+        key's next attempt on the same targets still holds back what it cannot read."""
+        _attempt(both_failing, 1, held=[])
+
+        body = _brief(coding_client, both_failing).json()
+
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert HELD_BACK_RULE in body["instructions"]
+
+    def test_a_held_back_case_call_or_transcript_never_reads(
+        self, coding_client, held_everywhere
+    ):
+        """The source run is a person's, and the run that checked the held-back case is
+        the Epoch's: neither is a run the key started, so their calls read as not found,
+        and the transcript routes are not the key's at all."""
+        source = held_everywhere.source_run
+        [held_call] = [
+            one.call_execution_id
+            for one in _executions(source)
+            if one.source_scenario.scenario_key == HELD
+        ]
+        checked = _held_back_check_run(held_everywhere).test_execution_id
+        missing = [
+            f"/simulate/v3/test-executions/{source.test_execution_id}/calls/",
+            f"/simulate/v3/call-executions/{held_call}/",
+            f"/simulate/v3/test-executions/{checked}/calls/",
+            f"/simulate/test-executions/{source.test_execution_id}/",
+        ]
+        refused = [
+            f"/simulate/call-executions/{held_call}/transcripts/",
+            f"/simulate/test-executions/{source.test_execution_id}/transcripts/",
+        ]
+
+        for path in missing:
+            response = coding_client.get(path)
+            assert response.status_code == 404, (path, response.content)
+            assert HELD not in response.content.decode(), path
+        for path in refused:
+            response = coding_client.get(path)
+            assert response.status_code == 403, (path, response.content)
+            assert response.json()["code"] == "coding_agent_route_refused", path
+
+    def test_a_run_the_key_started_is_no_source(
+        self, coding_client, coding_key, both_failing, storage
+    ):
+        """The key read every call of a run it started: none of its cases is held back."""
+        HostedHarnessJob.no_workspace_objects.filter(id=both_failing.id).update(
+            payload={
+                **both_failing.payload,
+                "metadata": {
+                    **(both_failing.payload.get("metadata") or {}),
+                    "coding_agent_key_id": str(coding_key.id),
+                },
+            }
+        )
+
+        assert _brief(coding_client, both_failing).status_code == 404
+        assert _submit(coding_client, both_failing).status_code == 404
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_another_environment_reads_as_not_found(
+        self, user, workspace, both_failing, storage
+    ):
+        attempt = _attempt(both_failing, 1, held=[HELD])
+        client = _key_client(_coding_key(user, _versioned(_key_job(workspace))))
+
+        assert _brief(client, both_failing).status_code == 404
+        assert _submit(client, both_failing).status_code == 404
+        assert client.get(f"{EPOCHS}/{attempt.id}/verdict/").status_code == 404
+        assert AgentFixRun.no_workspace_objects.count() == 1
+
+
+class TestACallerThatReadsEveryCase:
+    """An API key that is not a coding agent's, or MCP, can read every call of the run:
+    an attempt holds none back from it, and the brief says so plainly."""
+
+    FAILING = [f"case-{n:02d}" for n in range(15)]
+
+    @pytest.mark.parametrize(
+        "client", ["key_client", "auth_client"], ids=["api-key", "mcp"]
+    )
+    def test_is_told_no_case_is_held_back(self, request, source_run, client):
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in self.FAILING
+        ]
+        # Enough failing cases that an Epoch's split would hold some back.
+        assert split_held_back(
+            str(source_run.id), {key: ["refunded"] for key in self.FAILING}
+        )
+        with (
+            patch("simulate.selectors.agent_fix.scenario_results", return_value=ran),
+            patch(
+                "simulate.selectors.agent_fix_outside.scenario_results",
+                return_value=ran,
+            ),
+        ):
+            body = _brief(request.getfixturevalue(client), source_run).json()
+
+        assert {one["key"] for one in body["targets"]} == set(self.FAILING)
+        assert HELD_BACK_RULE not in body["instructions"]
+        assert "This run holds no case back." in body["instructions"]
+
+    def test_its_attempt_holds_none_back(self, key_client, both_failing, storage):
+        submitted = _submit(key_client, both_failing)
+
+        assert submitted.status_code == 201, submitted.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == []
+        assert request.outside_candidate.coding_agent_key is False
 
 
 class TestLaunchOptionsHoldBack:

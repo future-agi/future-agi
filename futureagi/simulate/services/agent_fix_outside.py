@@ -44,13 +44,15 @@ def submit_outside_attempt(
     locked_paths: list[str] | None,
     budget_credits: int | None,
     user: Any,
+    coding_agent: bool,
 ) -> AgentFixRun:
     """Start the next outside attempt on a finished run, linked to the one before it so
     the check runs that one finished are reused. Every refusal comes before any sandbox:
     what would refuse a launch, the run's attempts used up, a GitHub agent's commit that
     moved, and a tree that cannot be read, changes nothing, changes or deletes a locked
     file, or makes too large a patch. A file left out of the tree is deleted, and new
-    files are allowed."""
+    files are allowed. ``coding_agent``: sent with a coding agent's key, the only caller
+    an attempt holds cases back from (unreadable_cases)."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -106,6 +108,7 @@ def submit_outside_attempt(
             summary=summary,
             locked_paths=locked_paths,
             budget_credits=budget_credits,
+            coding_agent=coding_agent,
         )
         # Here, with the locks the previous attempt leaves this one.
         candidate_patch(base, files, request.locked_paths)

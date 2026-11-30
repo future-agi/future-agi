@@ -84,6 +84,9 @@ class OutsideCandidate(BaseModel):
     summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
     # This attempt's number among the outside attempts on the source run.
     number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+    # Sent with a coding agent's key, which alone cannot read the cases an attempt holds
+    # back; any other caller's attempt holds none back.
+    coding_agent_key: bool = False
 
 
 class FixRequest(BaseModel):

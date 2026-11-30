@@ -1,6 +1,7 @@
 """HTTP surface of "Fix my agent": the user's runs, and the engine's calls from its sandbox."""
 
 from django.conf import settings
+from django.db.models import Q
 from django.http import HttpResponse
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -36,6 +37,7 @@ from simulate.selectors.agent_fix_outside import (
     hidden_launch_options,
     run_held_back,
 )
+from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
@@ -161,12 +163,22 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         return _error_response(exc) or super().handle_exception(exc)
 
     def _jobs(self, request):
-        return scope_jobs(
+        jobs = scope_jobs(
             HostedHarnessJob.no_workspace_objects.filter(
                 organization=request_organization(request), deleted=False
             ),
             request,
         )
+        key = coding_agent_key(request)
+        if key is None:
+            return jobs
+        # A coding agent's key reads its own environment and that environment's runs,
+        # never a run it started: it read every call of those, so none of their cases
+        # is held back from it.
+        environment_id = key.simulation_environment_id
+        return jobs.filter(
+            Q(id=environment_id) | Q(environment_id=environment_id)
+        ).exclude(payload__metadata__has_key="coding_agent_key_id")
 
     def _fix_run(self, request, pk):
         return (
@@ -270,7 +282,11 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if source_run is None:
             return _not_found()
         return Response(
-            AgentFixCodingAgentBriefSerializer(coding_agent_brief(source_run)).data
+            AgentFixCodingAgentBriefSerializer(
+                coding_agent_brief(
+                    source_run, coding_agent=coding_agent_key(request) is not None
+                )
+            ).data
         )
 
     @validated_request(
@@ -304,6 +320,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             locked_paths=data.get("locked_paths"),
             budget_credits=data.get("budget_credits"),
             user=request.user,
+            coding_agent=coding_agent_key(request) is not None,
         )
         return Response(
             self._epoch(

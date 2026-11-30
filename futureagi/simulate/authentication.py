@@ -284,8 +284,11 @@ _CALL = _Target("call_execution_id", "test_execution__calls__id")
 # Every call a coding agent's key may make, by resolved view name and method, and
 # what in its path ties it to an environment. Anything not listed is refused, so a
 # new route stays closed to the key until it is added here. A ``None`` target
-# names no environment: the source upload only stores an archive, and the agent
-# version made from it names the environment.
+# names no environment in its path: the source upload only stores an archive, and
+# the agent version made from it names the environment. An outside attempt's brief,
+# submit and verdict name a run in the query or the multipart body, which is not
+# parsed here, before the view's upload limit: AgentFixRunViewSet reads only the
+# key's environment.
 CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:harness-job-source-upload", "POST"): None,
     ("simulate:harness-environment-detail", "GET"): _ENVIRONMENT,
@@ -300,6 +303,9 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:test-execution-detail", "GET"): _EXECUTION,
     ("simulate:v3-test-execution-calls", "GET"): _EXECUTION,
     ("simulate:v3-call-execution-detail", "GET"): _CALL,
+    ("simulate:agent-fix-run-brief", "GET"): None,
+    ("simulate:agent-fix-run-submit-attempt", "POST"): None,
+    ("simulate:agent-fix-run-verdict", "GET"): None,
 }
 
 
