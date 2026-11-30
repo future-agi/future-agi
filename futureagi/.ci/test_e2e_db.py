@@ -24,6 +24,25 @@ RESTORE = ROOT / "futureagi/.ci/e2e-db-restore.sh"
 BOUNDARY = ROOT / "futureagi/.ci/e2e_db_migrate.py"
 KEY = "e2e-migrated-db-v1-distributed-" + "1" * 40
 
+# Stands in for python3 in the plan's fetch step: the key, named, fetch, verify
+# and plan commands. A fetch that is cut off takes the step's shell with it.
+FAKE_FETCH_TOOLS = r"""#!/bin/sh
+shift
+tool=$(basename "$1") folder=$(basename "$2")
+case "$tool $2" in
+  "e2e_db.py key") echo "key-$3" ;;
+  "e2e_db.py named") echo "$3" ;;
+  "e2e_db.py plan")
+    [ "$3" = --help ] || echo "$5" | jq -c 'map_values(. + {planned: true})' > "$6" ;;
+  "e2e_db.py verify") case " $FAKE_REFUSED " in *" $(basename "$3") "*) exit 1 ;; esac ;;
+  fetch_migrated_db.py*)
+    if [ "$FAKE_CUT_OFF" = "$folder" ]; then kill -9 "$PPID"; exit 1; fi
+    case " $FAKE_NONE " in *" $folder "*) exit 1 ;; esac
+    mkdir "$2" ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"""
+
 # Stands in for `bin/e2e`: each database is one file that holds its dump.
 # `migrate` fills an empty database with the next prepared dump.
 FAKE_E2E = r"""#!/usr/bin/env python3
@@ -162,6 +181,9 @@ class KeyTest(Workspace):
             "e2e/stack/docker-compose.standalone-e2e.yml": "standalone overlay",
             "e2e/stack/standalone-e2e.env": "standalone env",
             "deploy/standalone/bin/bootstrap.py": "bootstrap",
+            "e2e/stack/backend/Dockerfile": "fixture layer",
+            "e2e/stack/backend/settings_e2e.py": "e2e settings",
+            "e2e/stack/docker-bake.hcl": "image variant",
             "frontend/package.json": "{}",
         }.items():
             target = root / path
@@ -199,6 +221,11 @@ class KeyTest(Workspace):
         "futureagi/.ci/e2e-db-control.sh",
         "futureagi/.ci/e2e_db_migrate.py",
         "futureagi/.ci/db_dump.py",
+        # What builds both stacks' images: the backend variant and the E2E
+        # layer, with the settings Standalone's migrate runs under.
+        "e2e/stack/docker-bake.hcl",
+        "e2e/stack/backend/Dockerfile",
+        "e2e/stack/backend/settings_e2e.py",
     )
     # The files that name a stack's Postgres image, build its image and hold
     # its settings.
@@ -276,6 +303,20 @@ class KeyTest(Workspace):
                 self.assertTrue(e2e_db.key_input("futureagi/" + name, stack), name)
             for folder in e2e_db.db_dump.KEY_DIRS:
                 self.assertTrue(e2e_db.key_input(f"futureagi/{folder}x", stack), folder)
+
+    def test_every_file_a_stacks_settings_module_comes_from_is_in_its_key(self):
+        # Read from the committed files, so a move or a new module is seen.
+        compose = ROOT / "e2e/stack/docker-compose.standalone-e2e.yml"
+        text = compose.read_text()
+        self.assertIn("DJANGO_SETTINGS_MODULE: tfc.settings.e2e\n", text)
+        mounts = re.findall(r"- \./(\S+):/app/backend/\S+\.py:ro", text)
+        self.assertIn("e2e/stack/backend/settings_e2e.py", mounts)
+        layer = (ROOT / "e2e/stack/backend/Dockerfile").read_text()
+        copied = re.findall(r"^COPY (\S+) /app/backend/", layer, re.M)
+        self.assertIn("e2e/stack/backend/settings_e2e.py", copied)
+        for path in {*mounts, *copied}:
+            for stack in e2e_db.STACKS:
+                self.assertTrue(e2e_db.key_input(path, stack), f"{stack}: {path}")
 
     def test_the_recipe_adds_the_server_that_made_the_dump(self):
         self.assertEqual(e2e_db.recipe(KEY, "160004"), KEY + "-pg160004")
@@ -1511,13 +1552,119 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}\n", step)
         self.assertIn("TOTALS: ${{ steps.shards.outputs.totals }}\n", step)
         self.assertIn("STACKS: ${{ steps.stacks.outputs.stacks }}\n", step)
-        self.assertIn("for stack in $(jq -r '.[]' <<< \"$STACKS\"); do\n", step)
+        self.assertEqual(
+            step.count("for stack in $(jq -r '.[]' <<< \"$STACKS\"); do\n"), 2
+        )
         # The plan's answer is the last `db` written: the one the legs read.
         self.assertTrue(
             step.rstrip().endswith(
                 'echo "db=$(cat "$RUNNER_TEMP/e2e-db-plan.json")" >> "$GITHUB_OUTPUT"'
             )
         )
+
+    def fetch_step(self, **fake):
+        """What the fetch step writes to its outputs when it is run for real."""
+        step = self.step(
+            self.job("changes"),
+            "Find each stack's saved database dump for this commit",
+        )
+        block = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as folder:
+            home = pathlib.Path(folder)
+            for name, script in {
+                "git": "#!/bin/sh\necho tool\n",
+                "python3": FAKE_FETCH_TOOLS,
+            }.items():
+                (home / "bin").mkdir(exist_ok=True)
+                (home / "bin" / name).write_text(script)
+                (home / "bin" / name).chmod(0o755)
+            output = home / "output"
+            output.touch()
+            env = {
+                "PATH": f"{home / 'bin'}:{os.environ['PATH']}",
+                "RUNNER_TEMP": str(home),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_WORKSPACE": str(ROOT),
+                "GITHUB_SHA": "sha",
+                "GITHUB_RUN_ID": "7",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_EVENT_NAME": "push",
+                "BASE_SHA": "",
+                "DEV_PUSH": "true",
+                "E2E_DB_REUSE": "",
+                "TOTALS": "{}",
+                "STACKS": '["distributed", "standalone"]',
+                **fake,
+            }
+            ran = subprocess.run(
+                ["bash", "-e", "-c", block], env=env, capture_output=True, timeout=60
+            )
+            pairs = [line.split("=", 1) for line in output.read_text().splitlines()]
+        # GitHub keeps the last value an output was given.
+        written = dict(pairs)
+        return ran, json.loads(written.get("db", "{}")), written.get("artifact")
+
+    def test_a_fetch_that_is_cut_off_leaves_every_stack_its_key(self):
+        # The timeout kills the step in the middle of a fetch. A leg without a
+        # key cannot run its control and goes red; one with a key and nothing
+        # found saves a fresh dump. The plan has not answered, so none restores.
+        cases = {
+            "distributed": ({"distributed": False, "standalone": False}, None),
+            "standalone": ({"distributed": True, "standalone": False}, "e2e-db-7-1"),
+        }
+        for stack, (found, artifact) in cases.items():
+            with self.subTest(cut_off=stack):
+                ran, db, handed = self.fetch_step(FAKE_CUT_OFF=stack)
+                self.assertEqual(ran.returncode, -9, ran.stderr)
+                self.assertEqual(
+                    db,
+                    {s: {"key": f"key-{s}", "found": f} for s, f in found.items()},
+                )
+                self.assertEqual(handed, artifact)
+
+    def test_the_fetch_says_which_stacks_dumps_it_found(self):
+        stacks = ("distributed", "standalone")
+        cases = (
+            ({}, set(stacks)),
+            ({"FAKE_NONE": "distributed"}, {"standalone"}),
+            ({"FAKE_NONE": "standalone"}, {"distributed"}),
+            ({"FAKE_NONE": "distributed standalone"}, set()),
+            # Fetched and refused by the check is not found.
+            ({"FAKE_REFUSED": "distributed"}, {"standalone"}),
+        )
+        for fake, found in cases:
+            with self.subTest(fake):
+                ran, db, handed = self.fetch_step(**fake)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertEqual(
+                    db,
+                    {
+                        s: {"key": f"key-{s}", "found": s in found, "planned": True}
+                        for s in stacks
+                    },
+                )
+                self.assertEqual(handed, "e2e-db-7-1" if found else None)
+
+    def test_a_run_that_is_no_dev_push_fetches_for_the_named_stacks_alone(self):
+        pull = {"DEV_PUSH": "false"}
+        for named, found in (("", set()), ("standalone", {"standalone"})):
+            with self.subTest(named=named):
+                ran, db, _ = self.fetch_step(E2E_DB_REUSE=named, **pull)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertEqual({s for s in db if db[s]["found"]}, found)
+        # Cut off on the named stack: a key for both, no answer for either.
+        ran, db, handed = self.fetch_step(
+            E2E_DB_REUSE="standalone", FAKE_CUT_OFF="standalone", **pull
+        )
+        self.assertEqual(ran.returncode, -9, ran.stderr)
+        self.assertEqual(
+            db,
+            {
+                s: {"key": f"key-{s}", "found": False}
+                for s in ("distributed", "standalone")
+            },
+        )
+        self.assertIsNone(handed)
 
     def test_a_leg_restores_before_its_boot_and_shard_2_never_does(self):
         e2e = self.job("e2e")

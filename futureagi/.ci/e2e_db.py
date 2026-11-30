@@ -51,16 +51,22 @@ IMAGE_FILES = frozenset(
         ".ci/e2e_db_migrate.py",
     }
 )
+# What builds the backend image of both stacks: the bake file picks its variant
+# and the folder is the E2E layer on top. Standalone's migrate also runs under
+# that folder's settings (tfc.settings.e2e); Distributed's does not.
+E2E_IMAGE = ("e2e/stack/docker-bake.hcl", "e2e/stack/backend/")
 # Per stack: what names its Postgres image, builds its image on top of the
 # backend's and holds the settings its migrate runs under. Whole files and
 # folders: any edit misses, which costs one slow run.
 STACKS = {
     "distributed": (
+        *E2E_IMAGE,
         "docker-compose.distributed.yml",
         "e2e/stack/docker-compose.e2e.yml",
         "e2e/stack/e2e.env",
     ),
     "standalone": (
+        *E2E_IMAGE,
         "docker-compose.yml",
         "e2e/stack/docker-compose.standalone-e2e.yml",
         "e2e/stack/standalone-e2e.env",

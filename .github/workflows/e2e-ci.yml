@@ -322,23 +322,27 @@ jobs:
             exit 0
           fi
           named=" $(python3 -I "$tools/e2e_db.py" named "$E2E_DB_REUSE") "
+          # Every stack's key is written before any fetch. The timeout can cut
+          # a fetch off: on a dev push a leg with a key and nothing found saves
+          # a fresh dump, a leg with no key cannot run its control and fails.
+          # Without the plan's answer below, no stack restores.
           db='{}'
           for stack in $(jq -r '.[]' <<< "$STACKS"); do
             key=$(python3 -I "$tools/e2e_db.py" key "$stack" --root "$GITHUB_WORKSPACE")
-            found=false
+            db=$(jq -c --arg stack "$stack" --arg key "$key" '.[$stack] = {key: $key, found: false}' <<< "$db")
+            echo "db=$db" >> "$GITHUB_OUTPUT"
+          done
+          for stack in $(jq -r '.[]' <<< "$STACKS"); do
+            key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
             if [[ $DEV_PUSH == true || $named == *" $stack "* ]] &&
               python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
               python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
-              found=true
               echo "artifact=e2e-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+              db=$(jq -c --arg stack "$stack" '.[$stack].found = true' <<< "$db")
+              echo "db=$db" >> "$GITHUB_OUTPUT"
             else
               rm -rf "${records:?}/$stack"
             fi
-            db=$(jq -c --arg stack "$stack" --arg key "$key" --argjson found "$found" \
-              '.[$stack] = {key: $key, found: $found}' <<< "$db")
-            # Written after each stack: a failure on the next keeps this one.
-            # Without the plan's answer below, no stack restores.
-            echo "db=$db" >> "$GITHUB_OUTPUT"
           done
           # Prints the switch as read and each stack's decision.
           # A stack whose restore needs a bridge restores only when this
