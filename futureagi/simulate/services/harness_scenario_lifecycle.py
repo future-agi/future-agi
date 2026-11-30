@@ -642,7 +642,9 @@ def scenario_lifecycle(
     changed = changed_refs(environment_version, contents, unread=unread)
     current_rules = rules_of(environment_version.documents or {})
     parent_documents = parent_version_documents(environment_version)
-    proofs_lost = _proofs_unread(environment, suite_version, environment_version)
+    proofs_lost = _proofs_unread(
+        environment, suite_version, environment_version, agent, contents
+    )
     from simulate.services.hosted_harness_conversation import failed_changes
 
     failed = failed_changes(environment) if default else {}
@@ -811,9 +813,9 @@ def scenario_lifecycle(
                     ),
                 ),
             )
-        if view["state"] != "archived" and (proofs_lost or key in unread):
+        if view["state"] != "archived" and (key in proofs_lost or key in unread):
             # Unknown just now, never "not validated": the case is held until the read works.
-            reason = "proofs_unread" if proofs_lost else "storage_unreadable"
+            reason = "proofs_unread" if key in proofs_lost else "storage_unreadable"
             _demote(view, reason, reason_text(reason))
         if agent_tools is not None and view["state"] in RUNNABLE_STATES | {"validated"}:
             names, label = agent_tools
@@ -1013,25 +1015,37 @@ def _proofs_unread(
     environment: HostedHarnessJob,
     suite_version: HarnessSuiteVersion,
     environment_version: HarnessEnvironmentVersion,
-) -> bool:
-    """Whether the newest validation of this pair finished but its proofs could not be read: what it proved is
-    unknown, so no earlier proof of the pair speaks for its cases."""
-    last = (
+    agent_version_id: Any,
+    keys: Iterable[str],
+) -> set[str]:
+    """Cases whose most recent proof collection for this agent and version pair was unreadable."""
+    remaining = set(keys)
+    unread: set[str] = set()
+    results = (
         HostedHarnessJob.no_workspace_objects.filter(
             environment_id=environment.id,
             suite_version=suite_version,
             environment_version=environment_version,
+            agent_version_id=agent_version_id,
+            state=HostedHarnessJob.State.COMPLETED,
             payload__metadata__certify_only=True,
+            payload__metadata__scenario_proofs_recorded__in=[False, True],
         )
-        .order_by("-created_at")
-        .first()
+        .order_by("-created_at", "-id")
+        .values_list(
+            "payload__metadata__scenario_keys",
+            "payload__metadata__scenario_proofs_recorded",
+        )
     )
-    return (
-        last is not None
-        and last.state == HostedHarnessJob.State.COMPLETED
-        and ((last.payload or {}).get("metadata") or {}).get("scenario_proofs_recorded")
-        is False
-    )
+    for scope, recorded in results.iterator(chunk_size=64):
+        # No explicit scope means the entire suite. A later check of other cases says nothing about these.
+        attempted = remaining.intersection(scope) if scope else remaining.copy()
+        if not recorded:
+            unread.update(attempted)
+        remaining.difference_update(attempted)
+        if not remaining:
+            break
+    return unread
 
 
 def _uncaptured_check(
