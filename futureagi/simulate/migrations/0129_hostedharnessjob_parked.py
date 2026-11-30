@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0124_agent_fix_outside_attempts"),
+        ("simulate", "0128_legacy_insert_db_defaults"),
     ]
 
     operations = [
