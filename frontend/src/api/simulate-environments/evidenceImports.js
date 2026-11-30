@@ -169,11 +169,29 @@ export function useCreateEvidenceImport() {
   });
 }
 
+const staleReviewCodes = new Set([
+  "evidence_case_not_pending",
+  "evidence_drafting_busy",
+  "draft_changed",
+]);
+
+const isStaleReview = (error, status) =>
+  status === 409 && staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+
+const refreshReview = (client, envId, importId) =>
+  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId), exact: true });
+
 export function useDraftEvidenceCases(envId, importId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (body) => draftEvidenceCases(envId, importId, body),
+    onError: (error) => {
+      const status = error?.statusCode ?? error?.response?.status;
+      if (status >= 400 && status < 500 && !isStaleReview(error, status)) return;
+      // The server may already be drafting. Read the review, not another POST.
+      return refreshReview(queryClient, envId, importId);
+    },
     onSuccess: (data) => {
       queryClient.setQueryData(evidenceImportKey(envId, importId), data);
       refreshImports(queryClient, envId);
@@ -214,6 +232,7 @@ export function useAddEvidenceCases(envId, importId) {
       const status = error?.statusCode ?? error?.response?.status;
       if (status >= 400 && status < 500) pending.current = null;
       if (error?.error === "draft_changed") refreshDrafts(queryClient, envId);
+      if (isStaleReview(error, status)) return refreshReview(queryClient, envId, importId);
     },
   });
 }

@@ -318,21 +318,29 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it("Vapi in phone mode keeps the toggle's direction (only Others is locked)", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({
-        contact: {
-          mode: "phone",
-          countryCode: "+1",
-          number: "4155550100",
-          inboundCalls: false,
-          agentSpeaksFirst: false,
-        },
-        callDirection: "outbound",
-      }),
-    );
-    expect(payload.agent.config.inbound).toBe(false);
-    expect(payload.agent.call_direction).toBe("outbound");
+  describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
+
+    it.each([
+      ["call direction", { callDirection: "outbound", contact }],
+      ["contact setting", { contact: { ...contact, inboundCalls: false } }],
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
+
+    it("builds an inbound payload for a new phone draft", () => {
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
+      expect(payload.agent).toMatchObject({
+        connector: provider,
+        call_direction: "inbound",
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+      });
+    });
   });
 
   it("skips a provider outside the connector enum", () => {
@@ -357,12 +365,35 @@ describe("draftToPreflightPayload — platform", () => {
   });
 });
 
+describe("code build entry selection", () => {
+  it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
+    "refuses an unverified manual entry on a $kind source",
+    (source) => {
+      const result = draftToPreflightPayload({ ...source, entry: "billing.py" });
+      expect(result.payload).toBeUndefined();
+      expect(result.skipped).toMatch(/single agent/i);
+    },
+  );
+});
+
 describe("draftToPreflightPayload — upload", () => {
+  it("allows a whole-source upload without an entry selection", () => {
+    const { payload, skipped } = draftToPreflightPayload({
+      kind: "upload",
+      archive_artifact_id: "art_1",
+      entry: "",
+      scannedEntry: null,
+    });
+    expect(skipped).toBeUndefined();
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+  });
+
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
+      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
     });
     expect(skipped).toBeUndefined();
@@ -385,6 +416,7 @@ describe("draftToPreflightPayload — upload", () => {
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
+      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
       secret_refs: secretRefs,
     });

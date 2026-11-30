@@ -7,6 +7,7 @@ from django.contrib.auth.models import (
     PermissionsMixin,
 )
 from django.db import models, transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -120,6 +121,28 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args, **kwargs):
         return super().save(*args, **kwargs)
 
+    def update_config(self, **changes) -> None:
+        """Set these top-level ``config`` keys, merged into the stored row in
+        one UPDATE, and on this object.
+
+        A request's user object can be older than its row (the auth cache
+        hands out the one loaded at sign-in), so saving its whole ``config``
+        would put back keys other requests have changed since, such as the
+        email opt-outs.
+        """
+        stored = Coalesce(
+            models.F("config"), models.Value({}, output_field=models.JSONField())
+        )
+        merged = models.Func(
+            stored,
+            models.Value(changes, output_field=models.JSONField()),
+            arg_joiner=" || ",
+            template="(%(expressions)s)",
+            output_field=models.JSONField(),
+        )
+        type(self).objects.filter(pk=self.pk).update(config=merged)
+        self.config = {**(self.config or {}), **changes}
+
     # --- Multi-org helpers ---
 
     def get_membership(self, organization):
@@ -199,13 +222,13 @@ class User(AbstractBaseUser, PermissionsMixin):
             return False
 
         membership = self.get_membership(target_org)
-        if membership:
+        if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level_or_legacy >= Level.ADMIN
+            return membership.level >= Level.ADMIN
 
-        # Legacy fallback: no membership record exists for this org
-        role = self.get_organization_role(target_org)
+        # Without a numeric level, only an organization-wide role grants access.
+        role = membership.role if membership else self.get_organization_role(target_org)
         if not role:
             return False
 
