@@ -32,7 +32,6 @@ def test_direct_terminal_matches_committed_log(
     token = issue_tokens(user)["access"]
     # Local doubles at the external boundaries. Token auth, membership, the
     # socket, runner, log lock/commit and terminal publication are all real.
-    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
     emit = Mock()
     monkeypatch.setattr("ee.usage.services.emitter.emit", emit)
     monkeypatch.setattr(

@@ -112,7 +112,6 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             return_value=(SimpleNamespace(id="original"), "org")
         )
         consumer._renew_workspace = AsyncMock(return_value=True)
-        consumer._require_improve_entitlement = AsyncMock()
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.manager: Any = None
@@ -268,13 +267,19 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await asyncio.gather(*tasks)
 
-    async def test_improve_checks_entitlement_before_processing_prompt(self):
+    async def test_improve_starts_without_an_entitlement_check(self):
+        # Socket Improve keeps dev's access: only the REST endpoint checks the
+        # OPTIMIZATION entitlement, so a refusing check must never be consulted.
         c = self.consumer
-        c._require_improve_entitlement.side_effect = PermissionError("unavailable")
         with (
+            patch(
+                "tfc.ee_gating.check_ee_feature",
+                side_effect=PermissionError("unavailable"),
+            ) as entitlement,
             patch(
                 "sockets.prompt_stream_consumer.replace_ids_with_column_name_async",
                 new_callable=AsyncMock,
+                return_value="example",
             ) as resolve,
             patch(
                 "sockets.prompt_stream_consumer.improve_prompt_async",
@@ -285,10 +290,10 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 {"existing_prompt": "example", "improvement_requirements": "clarify"}
             )
             await asyncio.gather(*(job.task for job in c._direct_jobs.values()))
-        c._require_improve_entitlement.assert_awaited_once_with("org")
-        resolve.assert_not_awaited()
-        run.assert_not_awaited()
-        self.assertEqual(c.send_json.await_args.args[0]["type"], "error")
+        entitlement.assert_not_called()
+        resolve.assert_awaited_once()
+        run.assert_awaited_once()
+        self.assertEqual(run.await_args.kwargs["organization_id"], "org")
 
     async def test_empty_connection_map_stop_requires_no_lookup(self):
         # An arbitrary local correlation on an idle socket does nothing.

@@ -421,12 +421,6 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         )
         return bool(user and workspace and user.can_access_workspace(workspace))
 
-    @database_sync_to_async
-    def _require_improve_entitlement(self, org):
-        from tfc.ee_gating import EEFeature, check_ee_feature
-
-        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org))
-
     async def _start_direct(self, kind, payload, runner):
         key = "generation_id" if kind == "generate" else "improve_id"
         job_id = f"{kind}_{uuid4()}"
@@ -479,7 +473,6 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 if not await job.ensure_live(force=True):
                     return
                 if kind == "improve":
-                    await self._require_improve_entitlement(org)
                     payload[
                         "original_prompt"
                     ] = await replace_ids_with_column_name_async(
