@@ -332,6 +332,8 @@ services:
     cpus: 0.5
     environment:
       FUTURE_AGI_E2E_FIXTURE: attachments-storage
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       <<: *e2e-attachments-env
     depends_on:
       attachments-s3:
