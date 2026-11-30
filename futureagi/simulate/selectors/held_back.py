@@ -24,6 +24,7 @@ from simulate.pydantic_schemas.agent_fix import (
     CodingAgentReader,
 )
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
     RUNTIME_VALIDATION_FAILED,
@@ -88,6 +89,17 @@ def coding_agent_reader(request: Any) -> CodingAgentReader | None:
     if scopes is not None and scopes <= CODING_AGENT_TOOL_GROUPS:
         return "coding_agent_mcp"
     return None
+
+
+def refuse_coding_agent_split(request: Any, split: str | None) -> None:
+    """A coding agent runs every scenario: a split, planned or run, would tell it which
+    cases are held back in the test split."""
+    if split is not None and coding_agent_key(request) is not None:
+        raise HostedHarnessError(
+            "split_not_for_coding_agent",
+            "A coding agent runs every scenario. Leave out the split.",
+            status_code=422,
+        )
 
 
 def refusal_body(exc: Any, request: Any) -> dict[str, Any]:
