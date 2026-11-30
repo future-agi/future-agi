@@ -5897,6 +5897,7 @@ class HostedHarnessGateway:
             DESIGN_OUTPUT,
             complete_customization,
             design_waiting,
+            fail_customization,
             park_customization,
         )
 
@@ -5934,17 +5935,35 @@ class HostedHarnessGateway:
                     f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
                     timeout=180,
                 )
-                if checkpoint.exit_code:
+                if checkpoint.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
+                    # Packing again would find it as large, and starting over loses the
+                    # pause: the copy ends with the reason.
+                    job = fail_customization(
+                        attempt.job,
+                        "design_checkpoint_too_large",
+                        "the paused design is over "
+                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                    )
+                elif checkpoint.exit_code:
                     raise HostedHarnessError(
                         "design_checkpoint_failed",
                         str(checkpoint.result or "")[-500:],
                         status_code=502,
                         retryable=True,
                     )
-                job = park_customization(
-                    attempt.job,
-                    sandbox.fs.download_file("/tmp/design-checkpoint.tar.gz", 300),
-                )
+                else:
+                    try:
+                        job = park_customization(
+                            attempt.job,
+                            sandbox.fs.download_file(
+                                "/tmp/design-checkpoint.tar.gz", 300
+                            ),
+                        )
+                    except HostedHarnessError as exc:
+                        if exc.retryable:
+                            raise
+                        # A checkpoint that can't be kept never will be.
+                        job = fail_customization(attempt.job, exc.code, exc.message)
             else:
                 job = complete_customization(attempt.job, output)
         return self._end_adaptation(attempt, job)

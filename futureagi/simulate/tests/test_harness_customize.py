@@ -499,6 +499,7 @@ def store(monkeypatch):
     monkeypatch.setattr(
         harness_releases, "_download", lambda key: stored.get(key, b"archive")
     )
+    monkeypatch.setattr(harness_releases, "_remove", lambda key: stored.pop(key))
     return stored
 
 
@@ -670,6 +671,165 @@ class TestParkedCopy:
         )
         assert status_for(parked) == STATUS_AWAITING_APPROVAL
         assert parked.state in _TERMINAL_JOB_STATES
+
+
+@pytest.mark.django_db
+class TestPausedSandbox:
+    """A copy paused in a sandbox: Continue waits for that sandbox to be gone."""
+
+    @pytest.fixture
+    def paused(self, submit, store):
+        from simulate.tests.test_harness_compositions import _attempted
+
+        submit()
+        job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+        attempt = _attempted(job)
+        return harness_releases.park_customization(job, _checkpoint()), attempt
+
+    def test_continue_waits_until_the_paused_sandbox_is_gone(
+        self, paused, auth_client, submit
+    ):
+        from django.utils import timezone
+
+        job, attempt = paused
+
+        early = auth_client.post(f"{CUSTOMIZE}{job.id}/continue/", {}, format="json")
+
+        assert early.status_code == 409, early.content
+        assert early.json()["error"] == "customization_still_stopping"
+        assert early.json()["message"] == (
+            "This copy is still stopping. Try again in a moment."
+        )
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert harness_releases.parked_checkpoint(job) is not None
+        assert len(submit.started) == 1
+
+        attempt.cleanup_verified_at = timezone.now()
+        attempt.save(update_fields=["cleanup_verified_at"])
+        later = auth_client.post(f"{CUSTOMIZE}{job.id}/continue/", {}, format="json")
+
+        assert later.status_code == 202, later.content
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert len(submit.started) == 2
+
+    def test_a_resumed_copy_has_its_own_retry_budget(self, paused, auth_client):
+        from django.utils import timezone
+
+        from simulate.tests.test_harness_compositions import _attempted, _gateway
+
+        job, attempt = paused
+        attempt.cleanup_verified_at = timezone.now()
+        attempt.save(update_fields=["cleanup_verified_at"])
+
+        response = auth_client.post(f"{CUSTOMIZE}{job.id}/continue/", {}, format="json")
+
+        assert response.status_code == 202, response.content
+        job.refresh_from_db()
+        assert job.payload["metadata"]["attempt_cycle_start"] == 2
+        resumed = _attempted(job)
+        assert resumed.attempt_number == 2
+        # Its first infrastructure failure is retried, as a new copy's would be.
+        assert _gateway()._should_retry(resumed, "infrastructure")
+
+
+@pytest.mark.django_db
+def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
+    from types import SimpleNamespace
+
+    from simulate.services.hosted_harness_gateway import _ADAPTATION_TOO_LARGE_EXIT
+    from simulate.tests.test_harness_compositions import (
+        _attempted,
+        _gateway,
+        _Gone,
+        _targz,
+    )
+
+    submit()
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    attempt = _attempted(job)
+
+    def run(command, **kwargs):
+        too_large = "design-checkpoint" in command
+        return SimpleNamespace(
+            exit_code=_ADAPTATION_TOO_LARGE_EXIT if too_large else 0, result=""
+        )
+
+    class Files:
+        def download_file(self, path, timeout):
+            return _targz({"result.json": WAITING})
+
+    sandbox = SimpleNamespace(fs=Files(), process=SimpleNamespace(exec=run))
+    client = _Gone()
+    found = iter([sandbox])
+    client.get = lambda *args, **kwargs: next(found, None) or _Gone().get()
+
+    settled = _gateway(client)._finish_customization(attempt)
+
+    # Ended for good: packing it again would find it as large.
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "design_checkpoint_too_large"
+    assert harness_releases.parked_checkpoint(settled) is None
+    assert store == {}
+    attempt.refresh_from_db()
+    assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+
+
+@pytest.mark.django_db
+class TestParkingRace:
+    @pytest.fixture
+    def job(self, submit, store):
+        submit()
+        return HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+
+    def test_a_copy_cancelled_while_its_pause_uploads_keeps_nothing(
+        self, job, store, monkeypatch
+    ):
+        from django.utils import timezone
+
+        def upload(key, body):
+            store[key] = body
+            # Cancelled while the workspace was uploading.
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                cancel_requested_at=timezone.now()
+            )
+
+        monkeypatch.setattr(harness_releases, "_upload", upload)
+
+        ended = harness_releases.park_customization(job, _checkpoint())
+
+        assert ended.state == HostedHarnessJob.State.CANCELED
+        assert store == {}
+
+    def test_a_copy_cancelled_before_parking_uploads_nothing(self, job, store):
+        from django.utils import timezone
+
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            cancel_requested_at=timezone.now()
+        )
+
+        ended = harness_releases.park_customization(job, _checkpoint())
+
+        assert ended.state == HostedHarnessJob.State.CANCELED
+        assert store == {}
+
+    def test_parking_twice_keeps_the_stored_checkpoint(self, job, store):
+        parked = harness_releases.park_customization(job, _checkpoint())
+        again = harness_releases.park_customization(job, _checkpoint())
+
+        kept = harness_releases.parked_checkpoint(again)
+        assert again.state == HostedHarnessJob.State.PARKED
+        assert kept == harness_releases.parked_checkpoint(parked)
+        assert kept["object_key"] in store
+
+
+def test_the_designer_agent_names_a_model_the_hosted_agent_admits():
+    from simulate.serializers.harness_job import HOSTED_AGENT_MODELS
+
+    agent = harness_releases.designer_agent()
+
+    assert agent["config"]["model"] in HOSTED_AGENT_MODELS
 
 
 def _checkpoint() -> bytes:

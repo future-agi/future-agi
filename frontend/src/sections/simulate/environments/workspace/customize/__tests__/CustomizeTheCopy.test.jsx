@@ -13,6 +13,10 @@ vi.mock("react-router-dom", async () => {
   return { ...actual, useNavigate: () => navigate };
 });
 
+vi.mock("notistack", async () => {
+  const actual = await vi.importActual("notistack");
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
 vi.mock("src/api/harness/harness", () => ({ cancelHarnessJob: vi.fn() }));
 vi.mock("src/api/harness/releases", () => ({
   continueHarnessCustomization: vi.fn(),
@@ -23,6 +27,7 @@ vi.mock("../../../buildEnvironment/console/BuilderConsole", () => ({
   default: () => <div>Builder chat</div>,
 }));
 
+const { enqueueSnackbar } = await import("notistack");
 const { cancelHarnessJob } = await import("src/api/harness/harness");
 const { continueHarnessCustomization } = await import(
   "src/api/harness/releases"
@@ -60,6 +65,7 @@ const render = (job, chat = CHAT) => {
 
 beforeEach(() => {
   navigate.mockReset();
+  enqueueSnackbar.mockReset();
   cancelHarnessJob.mockReset();
   cancelHarnessJob.mockResolvedValue({});
   continueHarnessCustomization.mockReset();
@@ -157,6 +163,25 @@ describe("The copy's design", () => {
 
     await waitFor(() =>
       expect(continueHarnessCustomization).toHaveBeenCalledWith("copy-job"),
+    );
+  });
+
+  it("says why a paused copy can't continue yet", async () => {
+    // The axios client rejects with the API's error body.
+    continueHarnessCustomization.mockRejectedValue({
+      error: "customization_still_stopping",
+      message: "This copy is still stopping. Try again in a moment.",
+      statusCode: 409,
+    });
+    render(jobOf("parked"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This copy is still stopping. Try again in a moment.",
+        { variant: "error" },
+      ),
     );
   });
 

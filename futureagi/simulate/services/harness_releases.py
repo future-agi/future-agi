@@ -213,6 +213,16 @@ def _upload(object_key: str, body: bytes) -> None:
     )
 
 
+def _remove(object_key: str) -> None:
+    """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
+    try:
+        get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "harness_object_orphan_left", object_key=object_key, exc_info=True
+        )
+
+
 def _download(object_key: str) -> bytes:
     response = None
     try:
@@ -1972,16 +1982,21 @@ def design_name(name: str, source: str, key: str) -> str:
     return f"{slug[:60]}_{tag}"
 
 
-# A design runs no agent, but every hosted job names one: this one is never called, and it brings
-# no provider, credentials, egress or agent version with it.
-DESIGNER_AGENT = {
-    "connector": HOSTED_AGENT,
-    "config": {
-        "name": "Environment designer",
-        "instructions": "Designs a copy of a ready environment; never run as an agent.",
-        "model": "vertex_ai/gemini-3.8-flash",
-    },
-}
+def designer_agent() -> dict[str, Any]:
+    """A design runs no agent, but every hosted job names one: this one is never called, and it
+    brings no provider, credentials, egress or agent version with it. Its model is only there to
+    pass admission, so it is the first one the hosted agent admits rather than a name of its own
+    that could fall out of that list."""
+    from simulate.serializers.harness_job import HOSTED_AGENT_MODELS
+
+    return {
+        "connector": HOSTED_AGENT,
+        "config": {
+            "name": "Environment designer",
+            "instructions": "Designs a copy of a ready environment; never run as an agent.",
+            "model": HOSTED_AGENT_MODELS[0],
+        },
+    }
 
 
 def copy_modality(environment: HarnessEnvironmentRelease) -> str:
@@ -2020,7 +2035,7 @@ def customization_payload(
         )
     serializer = HarnessJobCreateSerializer(
         data={
-            "agent": DESIGNER_AGENT,
+            "agent": designer_agent(),
             "artifacts": {"level": "full"},
             # A copy is designed, not run: the field only needs a count the job admits.
             "scenario_count": max(len(suite.personas), 1),
@@ -2135,22 +2150,28 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     from simulate.models import HostedHarnessConversation
     from simulate.services.hosted_harness_conversation import (
         WORKSPACE_MAX_BYTES,
-        _validate_workspace_archive,
+        validate_workspace_archive,
     )
 
     if len(checkpoint) > WORKSPACE_MAX_BYTES:
         raise _error("design_checkpoint_too_large", "the paused design is over 256 MiB")
-    _validate_workspace_archive(checkpoint)
+    validate_workspace_archive(checkpoint)
+    # A copy already settled or cancelled stores nothing.
+    with transaction.atomic():
+        locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if _settled_before_parking(locked):
+            return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
     owner = job.organization_id
     object_key = f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
     _upload(object_key, checkpoint)
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if customization_settled(locked):
-            return locked
-        if locked.cancel_requested_at or locked.deleted:
-            _settle_customization(locked, None)
+        if _settled_before_parking(locked):
+            # Settled or cancelled while the workspace was uploading: remove it, unless it is
+            # the very checkpoint the copy already keeps.
+            if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
+                _remove(object_key)
             return locked
         now = timezone.now()
         payload = dict(locked.payload)
@@ -2186,6 +2207,30 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
     return locked
 
 
+def _settled_before_parking(job: HostedHarnessJob) -> bool:
+    """Whether a copy about to park has an outcome already, ending a cancelled one as cancelled;
+    the caller holds its row lock."""
+    if customization_settled(job):
+        return True
+    if job.cancel_requested_at or job.deleted:
+        _settle_customization(job, None)
+        return True
+    return False
+
+
+def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
+    """Whether the sandbox a copy paused in is not yet verified gone. Continuing before then
+    would let that cleanup settle the queued copy instead of starting it again."""
+    from simulate.models import HostedHarnessAttempt
+
+    parked = parked_checkpoint(job) or {}
+    return HostedHarnessAttempt._base_manager.filter(
+        job_id=job.id,
+        attempt_number=parked.get("attempt_number", job.current_attempt_number),
+        cleanup_verified_at__isnull=True,
+    ).exists()
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Queue a parked copy to start again from its stored workspace, and say whether it was
     queued now. A copy already continuing is left as it is; an ended one can't continue."""
@@ -2201,9 +2246,17 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                     409,
                 )
             return locked, False
+        if _parked_attempt_stopping(locked):
+            raise _error(
+                "customization_still_stopping",
+                "This copy is still stopping. Try again in a moment.",
+                409,
+            )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
+        # The resumed design gets the infrastructure retry budget of a new copy.
+        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
         payload["metadata"] = metadata
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
@@ -2219,6 +2272,20 @@ def _customization_failure(code: str, message: str) -> dict[str, Any]:
         "code": code,
         "message": message[:1000],
     }
+
+
+def fail_customization(
+    job: HostedHarnessJob, code: str, message: str
+) -> HostedHarnessJob:
+    """End a copy as failed for a reason found outside its design output, such as a paused
+    design too large to keep; a copy already settled keeps its outcome."""
+    with transaction.atomic():
+        locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if not customization_settled(locked):
+            _settle_customization(
+                locked, None, failure=_customization_failure(code, message)
+            )
+    return locked
 
 
 def complete_customization(
@@ -2278,14 +2345,21 @@ def _customized(
     }, None
 
 
-def _settle_customization(job: HostedHarnessJob, output: Path | None) -> None:
-    """Record the outcome of a copy; the caller holds its row lock."""
+def _settle_customization(
+    job: HostedHarnessJob,
+    output: Path | None,
+    *,
+    failure: dict[str, Any] | None = None,
+) -> None:
+    """Record the outcome of a copy, or the `failure` it already has; the caller holds its row
+    lock."""
     from simulate.models import HostedHarnessConversation
 
     result: dict[str, Any] = {}
-    failure: dict[str, Any] | None = None
     canceled = bool(job.cancel_requested_at or job.deleted)
-    if not canceled:
+    if canceled:
+        failure = None
+    elif failure is None:
         if output is None or not (Path(output) / "result.json").is_file():
             failure = _customization_failure(
                 "design_result_missing", "the design left no readable result.json"

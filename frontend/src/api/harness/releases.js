@@ -14,7 +14,7 @@ export const createHarnessAdaptation = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-adaptations/"), payload))
     .data;
 
-// Takes `{suite_id, agent_version_id, name, change, idempotency_key}` and answers 202 with the
+// Takes `{suite_id, name, change, idempotency_key}` (no agent) and answers 202 with the
 // job that builds a private copy of the ready world with the change; the builder starts from it.
 export const createHarnessCustomization = async (payload) =>
   (
