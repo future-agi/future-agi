@@ -241,6 +241,7 @@ export const DATASET_COPY = {
   noMatch: "No datasets match.",
   noRows: "This dataset has no rows yet.",
   noRowsMatch: "No rows match.",
+  moreRows: (n: number) => `Show ${count(n)} more`,
   loadError: "Couldn't load the datasets.",
   rowsError: "Couldn't load this dataset's rows.",
   retry: "Retry",
