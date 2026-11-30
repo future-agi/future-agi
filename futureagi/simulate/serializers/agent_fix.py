@@ -309,8 +309,11 @@ class AgentFixCheckRunSerializer(serializers.Serializer):
     the environment's run list; its results open by ``run_id`` and ``test_execution_id``,
     the environment's run and this execution of it."""
 
-    run_id = serializers.UUIDField(source="run_test_id", allow_null=True)
-    test_execution_id = serializers.UUIDField(allow_null=True)
+    # Null once that run or execution is deleted (with_result_links).
+    run_id = serializers.UUIDField(source="linked_run_test_id", allow_null=True)
+    test_execution_id = serializers.UUIDField(
+        source="linked_test_execution_id", allow_null=True
+    )
     # The engine's name for the run ("baseline", "c2-target"), for display.
     label = serializers.CharField(source="fix_label")
     state = serializers.CharField()
