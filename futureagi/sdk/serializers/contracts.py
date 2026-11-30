@@ -1,3 +1,6 @@
+import math
+from typing import Any
+
 from rest_framework import serializers
 
 from sdk.serializers.analytics import (
@@ -185,6 +188,138 @@ class SDKCICDEvaluationRunsResponseSerializer(serializers.Serializer):
     result = SDKCICDEvaluationRunsResultSerializer()
 
 
+MAX_VERDICT_GATES = 50
+
+
+class StrictPercentField(serializers.FloatField):
+    """A JSON number in [0, 100] on the evaluate-pipeline summaries' scale.
+
+    Unlike a plain ``FloatField`` it refuses booleans, numeric strings, NaN
+    and infinities, so a typo in a CI config cannot become a silent
+    threshold.
+    """
+
+    default_error_messages = {
+        "invalid": "Must be a number.",
+        "out_of_range": "Must be between 0 and 100.",
+    }
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("min_value", 0)
+        kwargs.setdefault("max_value", 100)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool) or not isinstance(data, int | float):
+            self.fail("invalid")
+        # Compare an integer before converting it: float() of a huge JSON
+        # integer raises OverflowError instead of failing validation.
+        if isinstance(data, int) and not 0 <= data <= 100:
+            self.fail("out_of_range")
+        value = float(data)
+        if math.isnan(value) or math.isinf(value):
+            self.fail("invalid")
+        if not 0 <= value <= 100:
+            self.fail("out_of_range")
+        return value
+
+
+class SDKCICDVerdictGateSerializer(serializers.Serializer):
+    eval_template = serializers.CharField(max_length=255)
+    min = StrictPercentField(
+        help_text=(
+            "Lowest passing candidate score, 0-100: a score template's average x "
+            "100, or a Pass/Fail template's pass rate x 100."
+        ),
+    )
+    max_drop = StrictPercentField(
+        help_text=(
+            "Most the candidate may fall below the baseline, in points (0-100). "
+            "Needs baseline_version; without one the gate is inconclusive."
+        ),
+    )
+
+    class Meta:
+        ref_name = "SDKCICDVerdictGate"
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            unknown = sorted(set(data) - set(self.fields))
+            if unknown:
+                raise serializers.ValidationError(
+                    {key: ["Unknown field."] for key in unknown}
+                )
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        if attrs.get("min") is None and attrs.get("max_drop") is None:
+            raise serializers.ValidationError(
+                "A gate needs at least one of min or max_drop."
+            )
+        return attrs
+
+
+class SDKCICDVerdictRequestSerializer(serializers.Serializer):
+    project_name = serializers.CharField(max_length=255)
+    candidate_version = serializers.CharField(max_length=255)
+    baseline_version = serializers.CharField(
+        max_length=255, required=False, allow_null=True
+    )
+    gates: serializers.ListSerializer[Any] = serializers.ListSerializer(
+        child=SDKCICDVerdictGateSerializer(),
+        allow_empty=False,
+        max_length=MAX_VERDICT_GATES,
+    )
+
+    class Meta:
+        ref_name = "SDKCICDVerdictRequest"
+
+
+class SDKCICDVerdictVersionSerializer(serializers.Serializer):
+    version = serializers.CharField()
+    id = serializers.UUIDField()
+
+
+class SDKCICDVerdictGateResultSerializer(serializers.Serializer):
+    eval_template = serializers.CharField()
+    candidate = serializers.FloatField(allow_null=True)
+    baseline = serializers.FloatField(allow_null=True)
+    delta = serializers.FloatField(allow_null=True)
+    min = serializers.FloatField(allow_null=True)
+    max_drop = serializers.FloatField(allow_null=True)
+    passed = serializers.BooleanField(allow_null=True)
+    reason = serializers.ChoiceField(
+        choices=(
+            "met",
+            "below_min",
+            "drop_exceeds_max",
+            "below_min_and_drop_exceeds_max",
+            "candidate_missing_result",
+            "candidate_zero_samples",
+            "baseline_required",
+            "baseline_missing_result",
+            "baseline_zero_samples",
+        )
+    )
+
+
+class SDKCICDVerdictResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    status = serializers.ChoiceField(choices=("processing", "completed"))
+    verdict = serializers.ChoiceField(
+        choices=("pass", "fail", "inconclusive"), required=False
+    )
+    candidate = SDKCICDVerdictVersionSerializer(required=False)
+    baseline = SDKCICDVerdictVersionSerializer(required=False, allow_null=True)
+    gates = SDKCICDVerdictGateResultSerializer(many=True, required=False)
+
+
+class SDKCICDVerdictResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = SDKCICDVerdictResultSerializer()
+
+
 class SDKPaginatedExecutionMetricsResultSerializer(serializers.Serializer):
     total_pages = serializers.IntegerField()
     current_page = serializers.IntegerField()
@@ -305,6 +440,8 @@ __all__ = [
     "ConfigureEvaluationsRequestSerializer",
     "SDKCICDEvaluationRunAcceptedResponseSerializer",
     "SDKCICDEvaluationRunsResponseSerializer",
+    "SDKCICDVerdictRequestSerializer",
+    "SDKCICDVerdictResponseSerializer",
     "SDKConfigureEvaluationsResponseSerializer",
     "SDKEvalTemplateResponseSerializer",
     "SDKErrorResponseSerializer",

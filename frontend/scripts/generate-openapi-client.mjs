@@ -213,9 +213,18 @@ const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
   HarnessLockPreview: ["refusal"],
   HarnessLockRefusal: [],
 };
+// The evaluate-pipeline verdict: a request may send baseline_version as null, a
+// verdict with no baseline version sends baseline as null, and a gate sends null
+// for each value it lacks (no result, no baseline, no threshold, or no decision).
+const SDK_CICD_VERDICT_NULLABLE_REFS = {
+  SDKCICDVerdictRequest: [],
+  SDKCICDVerdictResult: ["baseline"],
+  SDKCICDVerdictGateResult: [],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
+  ...SDK_CICD_VERDICT_NULLABLE_REFS,
 };
 
 function hasNullableFields(name) {

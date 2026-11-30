@@ -63,6 +63,7 @@ def test_sdk_mutations_have_body_contracts():
         ),
         ("POST", "/sdk/api/v1/eval/"): "SDKStandaloneEvalRequest",
         ("POST", "/sdk/api/v1/evaluate-pipeline/"): "CICDJob",
+        ("POST", "/sdk/api/v1/evaluate-pipeline/verdict/"): "SDKCICDVerdictRequest",
         ("POST", "/sdk/api/v1/new-eval/"): "SDKStandaloneEvalV2Request",
     }
 
@@ -81,6 +82,7 @@ def test_sdk_endpoints_have_response_contracts():
         ("POST", "/sdk/api/v1/evaluate-pipeline/"): (
             "SDKCICDEvaluationRunAcceptedResponse"
         ),
+        ("POST", "/sdk/api/v1/evaluate-pipeline/verdict/"): ("SDKCICDVerdictResponse"),
         ("GET", "/sdk/api/v1/get-evals/"): "SDKGetEvalsResponse",
         ("GET", "/sdk/api/v1/new-eval/"): "SDKStandaloneEvalV2Response",
         ("POST", "/sdk/api/v1/new-eval/"): "SDKStandaloneEvalResponse",

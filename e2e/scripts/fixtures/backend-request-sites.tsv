@@ -64,6 +64,7 @@ flows/evals/choice-catalog.spec.ts	factory req=request	1	collector
 flows/evals/cohort-sampling.spec.ts	factory req=request	1	collector
 flows/evals/eval-log-source-navigation.spec.ts	factory req=request	1	collector
 flows/evals/eval-task.spec.ts	factory req=request	1	collector
+flows/evals/evaluate-pipeline-verdict.spec.ts	binding actor,probe,request	1	backendRequestContext via ApiClient
 flows/evals/link-destinations.spec.ts	factory req=request	1	link canaries :28082/:28083
 flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed first-hop expression
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector

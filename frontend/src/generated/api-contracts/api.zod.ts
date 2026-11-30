@@ -54219,6 +54219,176 @@ export const SdkApiV1EvaluatePipelineCreateResponse = zod.object({
   }),
 });
 
+/**
+ * ``POST /sdk/api/v1/evaluate-pipeline/verdict/`` compares a candidate
+version's results with optional thresholds and an optional baseline
+version. It only reads: polling it never creates, updates or starts any
+evaluation, so a CI job may call it until the runs finish.
+
+The request body rejects unknown fields, also inside a gate. It carries
+``project_name``, ``candidate_version``, optional ``baseline_version`` and
+``gates`` (1-50 of ``{eval_template, min?, max_drop?}``). ``min`` and
+``max_drop`` are JSON numbers in [0, 100] on the summaries' scale (a score
+template's average x 100, a Pass/Fail template's pass rate x 100); a gate
+needs at least one of them. ``max_drop`` is how far, in points, the
+candidate may fall below the baseline.
+
+Tenancy. The project and both versions resolve only inside the API key's
+organization and workspace. An unknown project, an unknown version and
+another tenant's project all return the same 404 body.
+
+Rules. Per gate,
+- it passes when candidate >= ``min`` (if set) and
+  candidate >= baseline - ``max_drop`` (if set);
+- it is inconclusive (``passed: null``) when the candidate has no
+  completed result for the template, or zero samples; when ``max_drop``
+  is set and the baseline has no completed result or zero samples; and
+  when ``max_drop`` is set without a ``baseline_version``. Missing data
+  never passes a gate.
+- a candidate below ``min`` fails the gate even if its ``max_drop`` side
+  is inconclusive.
+Overall, ``fail`` if any gate fails, otherwise ``inconclusive`` if any
+gate is inconclusive, otherwise ``pass``.
+
+Responses.
+- 200 ``{status: true, result: {status: "processing", message}}`` while
+  any evaluation of the candidate or baseline run is still pending.
+- 200 ``{status: true, result: {status: "completed", message, verdict,
+  candidate: {version, id}, baseline: {version, id} | null, gates: [
+  {eval_template, candidate, baseline, delta, min, max_drop, passed,
+  reason}]}}``. ``reason`` is one of ``met``, ``below_min``,
+  ``drop_exceeds_max``, ``below_min_and_drop_exceeds_max``,
+  ``candidate_missing_result``, ``candidate_zero_samples``,
+  ``baseline_required``, ``baseline_missing_result``,
+  ``baseline_zero_samples``.
+
+Error codes, in the ``code`` field of the SDK error envelope.
+- 400 ``invalid``: the body failed validation. ``errors`` maps each field
+  path (``gates.non_field_errors``, ``gates.0.min``, ``gates.0.non_field_errors``, ...) to
+  its messages: a missing or unknown field, a ``min``/``max_drop`` that is
+  not a number in [0, 100] (booleans and strings are refused), a gate
+  with neither, or no gates or more than 50.
+- 400 ``parse_error``: the body is not strict JSON, for example a
+  literal ``NaN``; it comes from the JSON parser, before validation.
+- 400 ``eval_template_no_results``: a gate's ``eval_template`` has no
+  results recorded in the project. ``errors`` is keyed ``gates.<i>.eval_template``.
+- 400 ``eval_template_not_numeric``: a gate's ``eval_template`` is a
+  choices template, whose summary has no single score to gate on.
+- 401 / 403: missing or invalid API key, or no access to the workspace.
+- 404 ``not_found``: unknown project or version, or another tenant's.
+- 429: the organization's API rate limit (``RateLimitMiddleware``), the
+  same one every SDK route carries. Its body is ``{status: false,
+  result: {code: "RATE_LIMITED", message, retry_after}}`` with a
+  ``Retry-After`` header.
+- 500 ``server_error``: unexpected failure.
+ * @summary Gate verdict for evaluate-pipeline runs. Read-only.
+ */
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyProjectNameMax = 255;
+
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyCandidateVersionMax = 255;
+
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionOneMax = 255;
+
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemEvalTemplateMax = 255;
+
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMinMin = 0;
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMinMax = 100;
+
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMaxDropMin = 0;
+export const sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMaxDropMax = 100;
+
+export const SdkApiV1EvaluatePipelineVerdictCreateBody = zod.object({
+  project_name: zod
+    .string()
+    .min(1)
+    .max(sdkApiV1EvaluatePipelineVerdictCreateBodyProjectNameMax),
+  candidate_version: zod
+    .string()
+    .min(1)
+    .max(sdkApiV1EvaluatePipelineVerdictCreateBodyCandidateVersionMax),
+  baseline_version: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(sdkApiV1EvaluatePipelineVerdictCreateBodyBaselineVersionOneMax),
+      zod.null(),
+    ])
+    .optional(),
+  gates: zod.array(
+    zod.object({
+      eval_template: zod
+        .string()
+        .min(1)
+        .max(sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemEvalTemplateMax),
+      min: zod
+        .number()
+        .min(sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMinMin)
+        .max(sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMinMax)
+        .optional()
+        .describe(
+          "Lowest passing candidate score, 0-100: a score template's average x 100, or a Pass/Fail template's pass rate x 100.",
+        ),
+      max_drop: zod
+        .number()
+        .min(sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMaxDropMin)
+        .max(sdkApiV1EvaluatePipelineVerdictCreateBodyGatesItemMaxDropMax)
+        .optional()
+        .describe(
+          "Most the candidate may fall below the baseline, in points (0-100). Needs baseline_version; without one the gate is inconclusive.",
+        ),
+    }),
+  ),
+});
+
+export const SdkApiV1EvaluatePipelineVerdictCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    status: zod.enum(["processing", "completed"]),
+    verdict: zod.enum(["pass", "fail", "inconclusive"]).optional(),
+    candidate: zod
+      .object({
+        version: zod.string().min(1),
+        id: zod.string().uuid(),
+      })
+      .optional(),
+    baseline: zod
+      .union([
+        zod.object({
+          version: zod.string().min(1),
+          id: zod.string().uuid(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
+    gates: zod
+      .array(
+        zod.object({
+          eval_template: zod.string().min(1),
+          candidate: zod.union([zod.number(), zod.null()]),
+          baseline: zod.union([zod.number(), zod.null()]),
+          delta: zod.union([zod.number(), zod.null()]),
+          min: zod.union([zod.number(), zod.null()]),
+          max_drop: zod.union([zod.number(), zod.null()]),
+          passed: zod.union([zod.boolean(), zod.null()]),
+          reason: zod.enum([
+            "met",
+            "below_min",
+            "drop_exceeds_max",
+            "below_min_and_drop_exceeds_max",
+            "candidate_missing_result",
+            "candidate_zero_samples",
+            "baseline_required",
+            "baseline_missing_result",
+            "baseline_zero_samples",
+          ]),
+        }),
+      )
+      .optional(),
+  }),
+});
+
 export const SdkApiV1GetEvalsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
