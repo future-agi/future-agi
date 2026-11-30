@@ -35,7 +35,8 @@ vi.mock(
     },
   }),
 );
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
 }));
 vi.mock("src/api/simulate-environments/scenarios", async () => {
@@ -62,6 +63,15 @@ const { queryScenarioFixture, resetScenarioFixture } = await import(
   "src/api/simulate-environments/_fixtures/scenariosFixtures"
 );
 const { default: axios } = await import("src/utils/axios");
+const router = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => router.navigate,
+}));
+vi.mock("src/auth/hooks", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAuthContext: () => ({ role: "Owner" }),
+}));
 
 const IMPORT = "22222222-2222-2222-2222-222222222222";
 const SUBTITLE = /Add the ones it couldn't work out from your agent/;
@@ -124,6 +134,110 @@ describe("ScenariosStep evidence import", () => {
       screen.queryByRole("button", { name: "Import evidence" }),
     ).toBeNull();
     expect(drawer.props).toBeNull();
+  });
+});
+
+// The hard rule for "From production": every pick, the peek, Draft settings,
+// drafting and the hand-over to the review happen in the drawer. The page
+// never moves, and the only link out opens a new tab.
+vi.mock("src/api/contracts/api-surface", async (importOriginal) =>
+  (
+    await import(
+      "src/sections/simulate/environments/evidence/__tests__/evidenceTestKit"
+    )
+  ).withNewRoutes(await importOriginal()),
+);
+const kit = await import(
+  "src/sections/simulate/environments/evidence/__tests__/evidenceTestKit"
+);
+
+describe("ScenariosStep — From production stays in the drawer", () => {
+  const env = {
+    ...TEST_ENV,
+    testSubject: { id: "agent-1", name: "Support agent" },
+  };
+  const ENV_PATH = `/environments/${env.id}`;
+  const ENVS = `/simulate/api/harness-environments/${env.id}/`;
+  const IMPORTS = `${ENVS}evidence-imports/`;
+  const ROWS = [
+    { id: "s1aaaaaa-0000", message: "Where is my refund?" },
+    { id: "s2bbbbbb-0000", message: "Change my address" },
+  ];
+  const drafted = ROWS.map((row, i) =>
+    kit.reviewCase({ id: `c${i}`, source_id: row.id }),
+  );
+
+  // Nothing moved the page, and every link the drawer shows opens a new tab.
+  const stayed = () => {
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(ENV_PATH);
+    const drawerLinks = [
+      ...screen
+        .getByText(SUBTITLE)
+        .closest(".MuiDrawer-paper")
+        .querySelectorAll("a[href]"),
+    ];
+    drawerLinks.forEach((link) =>
+      expect(link).toHaveAttribute("target", "_blank"),
+    );
+    return drawerLinks.length;
+  };
+
+  beforeEach(() => router.navigate.mockReset());
+
+  it("picks, peeks, drafts and hands over to the review without leaving the environment", async () => {
+    const spies = kit.serve(axios, {
+      "GET /simulate/agent-definitions/agent-1/": {
+        result: {
+          id: "agent-1",
+          agent_name: "Support agent",
+          agent_kind: "source",
+          observe_project: { id: kit.PROJECT, name: "Support prod" },
+        },
+      },
+      "POST /tracer/trace-session/list_sessions/": kit.sessionPage(ROWS),
+      [`GET ${ENVS}evidence-sources/peek/`]: kit.peek(),
+      [`POST ${IMPORTS}`]: { id: IMPORT, cases: [] },
+      [`POST ${IMPORTS}${IMPORT}/draft/`]: kit.review(drafted),
+      [`GET ${IMPORTS}${IMPORT}/review/`]: kit.review(drafted),
+    });
+    window.history.pushState({}, "", `${ENV_PATH}?tab=scenarios`);
+    renderWithClient(<ScenariosStep env={env} envState={envStateFor()} />);
+    await openPanel();
+
+    fireEvent.click(card("From production"));
+    expect(await screen.findByText("Where is my refund?")).toBeInTheDocument();
+    stayed();
+
+    fireEvent.click(screen.getByRole("button", { name: "Peek s1aaaaaa" }));
+    await screen.findByTestId("observe-peek-s1aaaaaa-0000");
+    // The peek's "Open in Observe ↗" is the drawer's one way out.
+    expect(stayed()).toBeGreaterThan(0);
+
+    ROWS.forEach((row) =>
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: `Pick session ${row.id.slice(0, 8)}`,
+        }),
+      ),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 2 sessions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Create 2 drafts/ }),
+    );
+    expect(await screen.findByText("2 drafts ready")).toBeInTheDocument();
+    stayed();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review 2 drafts" }));
+
+    await waitFor(() =>
+      expect(drawer.props).toMatchObject({ importId: IMPORT, open: true }),
+    );
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(ENV_PATH);
+    Object.values(spies).forEach((spy) => spy.mockRestore());
   });
 });
 

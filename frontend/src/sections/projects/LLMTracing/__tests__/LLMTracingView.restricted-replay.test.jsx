@@ -3,11 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
-import {
-  EVIDENCE_ACTION_ID,
-  EVIDENCE_COPY,
-} from "src/sections/simulate/environments/evidence/evidence.constants";
-import { MAX_EVIDENCE_SOURCES } from "src/api/simulate-environments/evidenceImports";
+import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
 
 // Replaying calls creates scenarios and a Run Simulation run, which an org
 // restricted to Environments cannot open, so the Voice screen drops its replay
@@ -209,15 +205,12 @@ vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
   useSessionsGridStore: { getState: () => ({ setToggledNodes: vi.fn() }) },
 }));
 
-vi.mock(
-  "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog",
-  () => ({
-    default: (props) => {
-      harness.evidenceDialogProps = props;
-      return null;
-    },
-  }),
-);
+vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
+  default: (props) => {
+    harness.handoffProps = props;
+    return null;
+  },
+}));
 
 vi.mock("src/api/project/replay-sessions", () => ({
   useCreateReplaySessions: () => ({ mutate: vi.fn(), isPending: false }),
@@ -324,7 +317,7 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
     expect(screen.queryByText(/Replay Call/)).toBeNull();
   });
 
-  it("creates an environment test from picked calls, up to one import's limit", async () => {
+  it("creates an environment test from any number of picked calls", async () => {
     harness.user = { restrict_simulate_to_environments: true };
     harness.callLogsGridProps = [];
     renderView();
@@ -341,28 +334,60 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
           .findLast((props) => props.onSelectionChanged)
           .onSelectionChanged(ids),
       );
-    pick(["t1"]);
-    await waitFor(() => expect(evidence().disabled).toBe(false));
-
-    pick(Array.from({ length: MAX_EVIDENCE_SOURCES + 1 }, (_, i) => `t${i}`));
+    // Drafting runs 20 at a time, so more than 20 goes too.
+    pick(Array.from({ length: 21 }, (_, i) => `t${i}`));
     await waitFor(() =>
       expect(evidence()).toMatchObject({
-        disabled: true,
-        disabledReason: EVIDENCE_COPY.actionTooMany,
+        disabled: false,
+        disabledReason: null,
       }),
     );
 
-    // Picked calls are their trace ids; the dialog takes them as calls.
+    // Picked calls are their trace ids; the hand-off takes them as calls.
     pick(["t1", "t2"]);
-    await waitFor(() => expect(evidence().disabled).toBe(false));
-    harness.evidenceDialogProps = null;
-    act(() => harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID));
+    harness.handoffProps = null;
+    const anchor = document.createElement("button");
+    act(() =>
+      harness.toolbarProps
+        .at(-1)
+        .onBulkAction(EVIDENCE_ACTION_ID, { currentTarget: anchor }),
+    );
     await waitFor(() =>
-      expect(harness.evidenceDialogProps).toMatchObject({
-        open: true,
+      expect(harness.handoffProps).toMatchObject({
+        anchorEl: anchor,
         projectId: "project-1",
-        sourceKind: "call",
+        kind: "call",
         ids: ["t1", "t2"],
+      }),
+    );
+  });
+
+  it("offers the traces tab of an Observe project the environment test, as traces", async () => {
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "trace";
+    renderView();
+    const evidence = () =>
+      harness.toolbarProps
+        .at(-1)
+        ?.bulkActions.find((action) => action.id === EVIDENCE_ACTION_ID);
+    await waitFor(() =>
+      expect(evidence()).toMatchObject({
+        disabled: false,
+        disabledReason: null,
+      }),
+    );
+
+    harness.handoffProps = null;
+    act(() =>
+      harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID, {
+        currentTarget: document.createElement("button"),
+      }),
+    );
+    await waitFor(() =>
+      expect(harness.handoffProps).toMatchObject({
+        projectId: "project-1",
+        kind: "trace",
       }),
     );
   });
