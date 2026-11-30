@@ -13,6 +13,8 @@ import {
 } from "../posthog-page-address";
 
 const ORIGIN = window.location.origin;
+// Written in two parts: a script URL as one text trips the no-script-url rule.
+const SCRIPT_SCHEME = "java" + "script:";
 const STATE = `?primaryTraceFilter=${encodeURIComponent(
   '[{"column_id":"CUSTNAME7Q"}]',
 )}#frag-HASHMARK5`;
@@ -139,14 +141,417 @@ describe("projectPageAddress", () => {
     },
   );
 
+  it.each(["$direct", ""])("leaves the text %j unchanged", (text) => {
+    expect(projectPageAddress(text)).toBe(text);
+  });
+
   it.each([
-    "$direct",
     "shared/platform",
-    "",
     "not a url ?x=1",
     "mailto:a@example.test?subject=x",
-  ])("leaves the text %j unchanged", (text) => {
-    expect(projectPageAddress(text)).toBe(text);
+    `${SCRIPT_SCHEME}alert(1)`,
+    "ftp://h.example.test/x?t=Q",
+    "$directly",
+    " $direct",
+  ])(
+    "sends the text %j, which is not an address, as an empty string",
+    (text) => {
+      expect(projectPageAddress(text)).toBe("");
+    },
+  );
+});
+
+// http(s) and protocol-relative addresses that new URL() rejects: a port
+// that is not a number, an unclosed or invalid IPv6 host, and no host. The
+// query of each holds a marker that must never be sent.
+const UNPARSEABLE = [
+  "https://host:port/reset?token=TOKMARK1",
+  "http://[bad/x?q=TOKMARK2",
+  "//[bad]/p?q=TOKMARK3",
+  "https:///?x=TOKMARK4",
+];
+
+describe("addresses that cannot be parsed", () => {
+  it.each(UNPARSEABLE)("new URL() rejects %s", (address) => {
+    const absolute = address.startsWith("//")
+      ? `${window.location.protocol}${address}`
+      : address;
+    expect(() => new URL(absolute)).toThrow();
+  });
+
+  it.each(UNPARSEABLE)("sends nothing of %s", (address) => {
+    expect(projectPageAddress(address)).toBe("");
+  });
+
+  it("sends nothing of them anywhere the hook finds a page address", () => {
+    const [port, ipv6, protocolRelative, noHost] = UNPARSEABLE;
+    const sent = projectEventPageAddresses(
+      event({
+        event: "$autocapture",
+        properties: {
+          $current_url: port,
+          $referrer: ipv6,
+          $session_entry_url: protocolRelative,
+          $external_click_url: noHost,
+          href: port,
+          $elements: [
+            { tag_name: "a", attr__href: port },
+            { tag_name: "a", attr__href: ipv6 },
+            { tag_name: "a", href: protocolRelative },
+            { tag_name: "a", href: noHost },
+          ],
+          $elements_chain: `a:href="${port}"attr__href="${ipv6}"nth-child="1";a:attr__href="${protocolRelative}"href="${noHost}"`,
+          $heatmap_data: {
+            [port]: [{ x: 1 }],
+            [protocolRelative]: [{ x: 2 }],
+          },
+          $snapshot_data: [
+            { type: 4, data: { href: ipv6, width: 1 }, timestamp: 1 },
+            {
+              type: 5,
+              data: { tag: "$url_changed", payload: { href: noHost } },
+              timestamp: 2,
+            },
+            {
+              type: 6,
+              data: {
+                plugin: "rrweb/network@1",
+                payload: {
+                  requests: [
+                    { name: port, entryType: "navigation", startTime: 0 },
+                  ],
+                },
+              },
+              timestamp: 3,
+            },
+          ],
+        },
+        $set_once: { $initial_current_url: protocolRelative },
+      }),
+    );
+
+    expect(sent?.properties).toEqual({
+      $current_url: "",
+      $referrer: "",
+      $session_entry_url: "",
+      $external_click_url: "",
+      href: "",
+      $elements: [
+        { tag_name: "a", attr__href: "" },
+        { tag_name: "a", attr__href: "" },
+        { tag_name: "a", href: "" },
+        { tag_name: "a", href: "" },
+      ],
+      $elements_chain:
+        'a:href=""attr__href=""nth-child="1";a:attr__href=""href=""',
+      $heatmap_data: { "": [{ x: 1 }, { x: 2 }] },
+      $snapshot_data: [
+        { type: 4, data: { href: "", width: 1 }, timestamp: 1 },
+        {
+          type: 5,
+          data: { tag: "$url_changed", payload: { href: "" } },
+          timestamp: 2,
+        },
+        {
+          type: 6,
+          data: {
+            plugin: "rrweb/network@1",
+            payload: {
+              requests: [{ name: "", entryType: "navigation", startTime: 0 }],
+            },
+          },
+          timestamp: 3,
+        },
+      ],
+    });
+    expect(sent?.$set_once).toEqual({ $initial_current_url: "" });
+    expect(JSON.stringify(sent)).not.toMatch(/TOKMARK/);
+  });
+
+  it("keeps the no-referrer text and other properties, and empties text that is not an address", () => {
+    const sent = projectEventPageAddresses(
+      event({
+        properties: {
+          $referrer: "$direct",
+          $current_url: "not a url ?x=1",
+          $initial_referrer: "shared/platform",
+          plan: "team",
+        },
+      }),
+    );
+    expect(sent?.properties).toEqual({
+      $referrer: "$direct",
+      $current_url: "",
+      $initial_referrer: "",
+      plan: "team",
+    });
+  });
+});
+
+describe("pathname values", () => {
+  // A pathname value is a path, never an address: "//hostmark5/..." is the
+  // path "//hostmark5/...", not the host "hostmark5". The markers are lower
+  // case because a host would be sent in lower case.
+  const PATHNAME_KEYS = [
+    "$pathname",
+    "$prev_pageview_pathname",
+    "$session_entry_pathname",
+  ];
+
+  it.each([
+    ["//hostmark5/dashboard/users/x", ""],
+    ["//hostmark6", ""],
+    ["//hostmark5/dashboard/users/x?q=TOKMARK1#frag-HASHMARK5", ""],
+    [`/dashboard/users/${encodeURIComponent("a@b")}`, "/dashboard/users/:id"],
+    ["/dashboard/users/a%40b?x=TOKMARK1", "/dashboard/users/:id"],
+    ["shared/platform", ""],
+  ])("sends the pathname %s as %j", (pathname, expected) => {
+    const properties = Object.fromEntries(
+      PATHNAME_KEYS.map((key) => [key, pathname]),
+    );
+    const sent = projectEventPageAddresses(
+      event({ properties, $set_once: { $initial_pathname: pathname } }),
+    );
+    expect(sent?.properties).toEqual(
+      Object.fromEntries(PATHNAME_KEYS.map((key) => [key, expected])),
+    );
+    expect(sent?.$set_once).toEqual({ $initial_pathname: expected });
+  });
+
+  it("reports a // pathname by the catch-all route's template, never by its first segment", () => {
+    const unregisterCatchAll = setAnalyticsRoutes([...ROUTES, { path: "*" }]);
+    try {
+      const sent = projectEventPageAddresses(
+        event({
+          properties: {
+            $pathname: "//hostmark5/dashboard/users/x",
+            $prev_pageview_pathname: "//hostmark6",
+            $current_url: `${ORIGIN}//hostmark5/dashboard/users/x?q=TOKMARK1`,
+          },
+          $set_once: { $initial_pathname: "//hostmark6" },
+        }),
+      );
+      expect(sent?.properties).toEqual({
+        $pathname: "/:id",
+        $prev_pageview_pathname: "/:id",
+        $current_url: `${ORIGIN}/:id`,
+      });
+      expect(sent?.$set_once).toEqual({ $initial_pathname: "/:id" });
+      expect(JSON.stringify(sent)).not.toMatch(/hostmark|TOKMARK/i);
+    } finally {
+      unregisterCatchAll();
+    }
+  });
+});
+
+// Addresses a URL parser reads differently from a plain "scheme://host/path":
+// the query of each holds a marker ending in Q<number>, and none may be sent.
+describe("addresses written in unusual ways", () => {
+  const HOST = "h.example.test";
+  const IDN_HOST = "xn--bcher-kva.example.test";
+
+  it.each([
+    // Leading and trailing controls and spaces are ignored by the parser.
+    [` ${ORIGIN}/a?t=SPQ1 `, `${ORIGIN}/a`],
+    [" https://h:99999/?t=SPQ2", ""],
+    ["\u0000https://[::1/?t=NULQ3", ""],
+    ["\u0001 http://h.example.test/a?t=CTLQ4", "http://h.example.test"],
+    // Tabs and line breaks are removed wherever they are.
+    ["ht\ttp://h.example.test/a\n?t=TABQ5", "http://h.example.test"],
+    ["/\t/h.example.test/a?t=TABQ6", `//${HOST}`],
+    ["/\n/h.example.test/a?t=TABQ6", `//${HOST}`],
+    // Protocol-relative addresses, with backslashes for slashes.
+    [" //h.example.test/a?t=SPQ7", `//${HOST}`],
+    ["\\\\h.example.test/a?t=BSQ8", `//${HOST}`],
+    ["\\/h.example.test/a?t=BSQ9", `//${HOST}`],
+    ["/\\h.example.test/a?t=BSQ10", `//${HOST}`],
+    ["https:\\\\h.example.test/a?t=BSQ11", "https://h.example.test"],
+    // User info is never sent, on this origin or on another.
+    ["//USERQ12:PASSQ12@h.example.test/x", `//${HOST}`],
+    ["https://USERQ12:PASSQ12@h.example.test/x?t=Q", "https://h.example.test"],
+    [`http://USERQ12:PASSQ12@${window.location.host}/a?t=Q`, `${ORIGIN}/a`],
+    // A host that is not ASCII is sent the way the browser writes it.
+    ["//bücher.example.test/x?t=IDNQ13", `//${IDN_HOST}`],
+    ["https://BÜCHER.example.test/x", `https://${IDN_HOST}`],
+    // "scheme:path" without slashes is not an address.
+    ["https:user-123/profile?t=Q14", ""],
+    ["https:/user-123/x?t=Q14", ""],
+  ])("sends the address %j as %j", (address, expected) => {
+    expect(projectPageAddress(address)).toBe(expected);
+  });
+
+  it.each([
+    [" /dashboard/users/a?t=SPQ15", "/dashboard/users/:id"],
+    ["/dashboard/develop?t=Q15", "/dashboard/develop"],
+    ["/dashboard/users/a%40b?t=Q15#frag", "/dashboard/users/:id"],
+  ])("sends the path %j as %j", (address, expected) => {
+    expect(projectPageAddress(address)).toBe(expected);
+  });
+});
+
+describe("link targets", () => {
+  const link = (href: string, key = "attr__href") =>
+    projectEventPageAddresses(
+      event({
+        event: "$autocapture",
+        properties: { $elements: [{ tag_name: "a", [key]: href }] },
+      }),
+    )?.properties.$elements as Record<string, unknown>[];
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it.each([
+    // Resolved against this page as the browser resolves them.
+    ["/graphs?linkState=Q1#top", "/graphs"],
+    ["?tab=Q2", "/dashboard/users/:id"],
+    ["", ""],
+    [" /graphs?t=Q3", "/graphs"],
+    [`${ORIGIN}/graphs?t=Q4`, `${ORIGIN}/graphs`],
+    ["//h.example.test/p?t=Q5", "//h.example.test"],
+    [" \\\\h.example.test/p?t=Q6", "//h.example.test"],
+    ["/\\h.example.test/p?t=Q7", "//h.example.test"],
+    ["//USERQ8:PASSQ8@h.example.test/x?t=Q", "//h.example.test"],
+    ["https://USERQ8:PASSQ8@h.example.test/x?t=Q", "https://h.example.test"],
+    [
+      "https://bücher.example.test/x?t=Q9",
+      "https://xn--bcher-kva.example.test",
+    ],
+    // "scheme:path" on this page's scheme is a path on this page; on the
+    // other scheme it is a host.
+    ["http:user-123/profile?t=Q10", "/:id"],
+    ["http:/user-123/x?t=Q10", "/:id"],
+    ["https:user-123/profile?t=Q10", "https://user-123"],
+    // Other schemes keep only the scheme.
+    ["mailto:cust@example.test?subject=Q11", "mailto:"],
+    ["tel:+15555550100", "tel:"],
+    [`${SCRIPT_SCHEME}alert(1)`, SCRIPT_SCHEME],
+    ["data:text/html,Q12", "data:"],
+    // Not an address the browser can resolve.
+    [" https://h:99999/?t=Q13", ""],
+    ["\u0000https://[::1/?t=Q14", ""],
+    ["https://host:port/reset?token=Q15", ""],
+    ["//[bad]/p?q=Q16", ""],
+  ])("sends the link %j as %j", (href, expected) => {
+    window.history.replaceState(null, "", `/dashboard/users/${USER_ID}?t=1`);
+    unregister();
+    unregister = setAnalyticsRoutes([...ROUTES, { path: "*" }]);
+    expect(link(href)).toEqual([{ tag_name: "a", attr__href: expected }]);
+    expect(link(href, "href")).toEqual([{ tag_name: "a", href: expected }]);
+  });
+
+  it("projects xlink:href like href", () => {
+    expect(link("https://h.example.test/p?t=XQ", "attr__xlink:href")).toEqual([
+      { tag_name: "a", "attr__xlink:href": "https://h.example.test" },
+    ]);
+    expect(link("/graphs?t=XQ", "xlink:href")).toEqual([
+      { tag_name: "a", "xlink:href": "/graphs" },
+    ]);
+  });
+});
+
+// $elements_chain as the SDK writes it: only a quote is escaped (as \"), a
+// backslash is not.
+describe("$elements_chain", () => {
+  const project = (chain: string) =>
+    projectEventPageAddresses(
+      event({
+        event: "$autocapture",
+        properties: { $elements_chain: chain },
+      }),
+    )?.properties.$elements_chain;
+  const H = "https://h.example.test";
+
+  it.each([
+    [
+      'a:attr__href="/graphs?q=Q1"href="/graphs?q=Q1"nth-child="1"nth-of-type="1"text="Go";div.row:nth-child="2"',
+      'a:attr__href="/graphs"href="/graphs"nth-child="1"nth-of-type="1"text="Go";div.row:nth-child="2"',
+    ],
+    // A quote inside the address.
+    [
+      `a:attr__href="${H}/p?a=\\"&t=Q2"nth-child="1"`,
+      `a:attr__href="${H}"nth-child="1"`,
+    ],
+    // A backslash and a quote inside the address.
+    [
+      `a:attr__href="${H}/p?a=\\\\"b&t=Q3"nth-child="1"`,
+      `a:attr__href="${H}"nth-child="1"`,
+    ],
+    // A quote inside text is read as part of the text.
+    [
+      `a:attr__href="/graphs?t=Q4"nth-child="1"text="Say \\"hi\\" now";div:href="/graphs?t=Q4"`,
+      `a:attr__href="/graphs"nth-child="1"text="Say \\"hi\\" now";div:href="/graphs"`,
+    ],
+    [
+      `svg:attr__xlink:href="${H}/p?t=Q5"nth-child="1"`,
+      `svg:attr__xlink:href="${H}"nth-child="1"`,
+    ],
+    // Text that is not an address is kept as it is.
+    [
+      `a:nth-child="1"text="a b";body:nth-child="2"`,
+      `a:nth-child="1"text="a b";body:nth-child="2"`,
+    ],
+    ["", ""],
+  ])("projects %s", (chain, expected) => {
+    expect(project(chain)).toBe(expected);
+  });
+
+  it.each([
+    // The address ends with a backslash: it cannot be told from a quote
+    // inside it, and the next attribute (the second copy of the address)
+    // follows. Nothing from there on is sent.
+    [
+      `a:attr__href="${H}/p?t=Q6\\"href="${H}/p?t=Q6\\"nth-child="1"nth-of-type="1";body:nth-child="1"`,
+      'a:attr__href=""',
+    ],
+    [
+      `a:nth-child="1"attr__href="${H}/p?t=Q7\\";body:nth-child="1"`,
+      'a:nth-child="1"attr__href=""',
+    ],
+    [`a:attr__href="/graphs?t=Q7\\"`, 'a:attr__href=""'],
+    // A value that ends with a backslash hides the link that follows it.
+    [
+      `a:attr__href="/graphs?t=Q8"nth-child="1"text="C:\\"attr__href="${H}/p?t=Q8"`,
+      'a:attr__href="/graphs"nth-child="1"text="C:\\"attr__href=""',
+    ],
+    // A key that holds a quote.
+    [`a:x\\"href="${H}/p?t=Q9"nth-child="1"`, 'a:x\\"href=""'],
+  ])(
+    "sends nothing from the link on when %s cannot be read",
+    (chain, expected) => {
+      expect(project(chain)).toBe(expected);
+    },
+  );
+
+  it.each([
+    [`a:attr__href="${H}/p?t=Q10`, 'a:attr__href=""'],
+    [
+      `a:attr__href="/graphs?t=Q10"href="${H}/p?t=Q10`,
+      'a:attr__href="/graphs"href=""',
+    ],
+    [`a:attr__href="/graphs?t=Q10"hr`, 'a:attr__href="/graphs"hr'],
+    [
+      `a:attr__href="/graphs?t=Q10"nth-child="1"text="Go`,
+      'a:attr__href="/graphs"nth-child="1"text="Go',
+    ],
+  ])(
+    "sends nothing of an address in the chain cut short %s",
+    (chain, expected) => {
+      expect(project(chain)).toBe(expected);
+    },
+  );
+
+  it("sends no query for any length the chain is cut at", () => {
+    const chain =
+      `a:attr__href="${H}/p?a=\\"&t=CUTQ11\\"href="${H}/p?a=\\"&t=CUTQ11\\"nth-child="1"text="Go";` +
+      `a:attr__href="/dashboard/users/CUTQ11?x=CUTQ11"nth-child="2";` +
+      `a:attr__xlink:href="${H}/p?t=CUTQ11"nth-child="3";body:nth-child="1"`;
+    for (let length = 0; length <= chain.length; length += 1) {
+      expect(project(chain.slice(0, length)), `cut at ${length}`).not.toContain(
+        "CUTQ11",
+      );
+    }
   });
 });
 

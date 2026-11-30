@@ -60,6 +60,34 @@ export const FORBIDDEN = [
   "linkState",
   "frag-",
   "REFPATHK6",
+  // The query of a link whose address cannot be parsed, and the first
+  // segment of a "//" path (a host would be sent in lower case).
+  "TOKMARK7",
+  "hostmark8",
+  // The queries, user info and path values of links written in unusual ways
+  // (trailing backslash, backslashes for slashes, "scheme:path", a leading
+  // space, a chain cut short).
+  "BSTRAILQ1",
+  "ESCQUOTEQ2",
+  "PLAINQUOTEQ3",
+  "LEADSPACEQ4",
+  "NULLEADQ5",
+  "SPSLASHQ6",
+  "BSBSQ7",
+  "BSSLASHQ8",
+  "SLASHBSQ9",
+  "SAMEORIGINQ10",
+  "SAMEORIGINQ11",
+  "userdash123",
+  "userslash123",
+  "XLINKQ12",
+  "USERINFOQ13",
+  "PASSWORDQ13",
+  "QUERYQ13",
+  "IDNQ14",
+  "MAILQ15",
+  "CUTQ16",
+  "bücher",
 ];
 
 // An external referrer: only its origin may be sent.

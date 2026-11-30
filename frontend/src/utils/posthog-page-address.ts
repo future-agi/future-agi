@@ -15,6 +15,11 @@ import { analyticsRouteTemplate } from "src/utils/analyticsRouteSegments";
 // (analyticsRouteRegistry): the router's committed tree, or before that the
 // startup tree PostHog was initialised with. Without one, and for addresses
 // on another origin, only the origin is sent.
+//
+// The projection fails closed: an address is sent only when it can be rebuilt
+// from its origin and route template (or from its origin alone, or its scheme
+// alone for a link such as "mailto:"); text that cannot be read that way is
+// sent as "".
 
 const PARSE_BASE = "https://page-address.invalid";
 
@@ -72,30 +77,52 @@ export const projectPathname = (pathname: string): string => {
   return projected;
 };
 
+// The URL parser ignores leading and trailing C0 controls and spaces, and
+// removes tabs and line breaks anywhere in the text. Addresses are read the
+// same way, so that what is projected is what the browser would resolve.
+const normaliseAddress = (address: string): string => {
+  let start = 0;
+  let end = address.length;
+  while (start < end && address.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && address.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return address.slice(start, end).replace(/[\t\n\r]/g, "");
+};
+
+// "//host/..." (http(s) URLs read a backslash as a slash).
+const SCHEME_RELATIVE = /^[\\/]{2}/;
+// "https://host/..." and "http://host/...".
+const HTTP_ABSOLUTE = /^https?:[\\/]{2}/i;
+// A path on this origin: one "/" that is not followed by a slash.
+const ORIGIN_PATH = /^\/(?![\\/])/;
+// The referrer the SDK sends when there is none.
+const NO_REFERRER = "$direct";
+
+const isHttp = (url: URL): boolean =>
+  url.protocol === "http:" || url.protocol === "https:";
+
+// An http(s) address written with its host ("https://host/...") or
+// protocol-relative ("//host/..."); anything else, or an address that does
+// not parse, gives undefined.
 const parseHttpUrl = (address: string): URL | undefined => {
-  let url: URL;
+  const text = normaliseAddress(address);
+  let absolute: string;
+  if (SCHEME_RELATIVE.test(text)) {
+    absolute = `${window.location.protocol}${text}`;
+  } else if (HTTP_ABSOLUTE.test(text)) {
+    absolute = text;
+  } else {
+    return undefined;
+  }
   try {
-    url = address.startsWith("//")
-      ? new URL(`${window.location.protocol}${address}`)
-      : new URL(address);
+    const url = new URL(absolute);
+    return isHttp(url) ? url : undefined;
   } catch {
     return undefined;
   }
-  return url.protocol === "http:" || url.protocol === "https:"
-    ? url
-    : undefined;
 };
 
-const pathOf = (path: string): string => {
-  try {
-    return new URL(path, PARSE_BASE).pathname;
-  } catch {
-    return "";
-  }
-};
-
-// A pathname value taken literally, so that "//a/b" stays the path "//a/b"
-// instead of being read as the host "a".
+// The pathname of a path on this origin, taken literally, so that "//a/b"
+// stays the path "//a/b" instead of being read as the host "a".
 const literalPathOf = (path: string): string => {
   try {
     return new URL(`${PARSE_BASE}${path}`).pathname;
@@ -109,10 +136,6 @@ const literalPathOf = (path: string): string => {
 const reportedPath = (url: URL): string =>
   url.origin === currentOrigin() ? projectPathname(url.pathname) : "";
 
-// Text that claims to be an http(s) or protocol-relative address. When it
-// cannot be parsed, nothing of it is sent.
-const HTTP_ADDRESS = /^(?:https?:|\/\/)/i;
-
 /**
  * Returns a pathname value (such as $pathname or $prev_pageview_pathname) as
  * PostHog may receive it: its route template, or "" when it is not a path or
@@ -122,43 +145,49 @@ export const projectPathnameValue = (pathname: string): string =>
   pathname.startsWith("/") ? projectPathname(literalPathOf(pathname)) : "";
 
 /**
- * Returns a page address as PostHog may receive it:
+ * Returns a page address as PostHog may receive it, rebuilt from its origin
+ * and route template (never from user info, query or fragment):
  * "<this origin>/dashboard/users/a%40b.c?x=1#y" -> "<this origin>/dashboard/users/:id",
  * "/dashboard/users/a%40b.c?x=1" -> "/dashboard/users/:id",
- * "https://other.example/a?b" -> "https://other.example".
+ * "https://other.example/a?b" -> "https://other.example",
+ * "//other.example/a?b" -> "//other.example".
  * Without a matching registered route the path is dropped ("<this origin>",
- * or "" for a path). An http(s) or "//" address that cannot be parsed is
- * dropped (""). Other text that is not an address (such as "$direct") is
- * returned unchanged.
+ * or "" for a path). "" and "$direct" are kept; any other text, and any
+ * address that cannot be parsed, is sent as "".
  */
 export const projectPageAddress = (address: string): string => {
-  if (address.startsWith("/") && !address.startsWith("//")) {
-    return projectPathname(pathOf(address));
-  }
-  const url = parseHttpUrl(address);
-  if (!url) return HTTP_ADDRESS.test(address) ? "" : address;
+  if (address === "" || address === NO_REFERRER) return address;
+  const text = normaliseAddress(address);
+  if (ORIGIN_PATH.test(text)) return projectPathname(literalPathOf(text));
+  const url = parseHttpUrl(text);
+  if (!url) return "";
   const path = reportedPath(url);
-  return address.startsWith("//")
+  return SCHEME_RELATIVE.test(text)
     ? `//${url.host}${path}`
     : `${url.origin}${path}`;
 };
 
-const LINK_SCHEME = /^([a-z][a-z\d+.-]*):/i;
-
-// A link target. Paths and http(s) URLs are projected as page addresses;
-// other schemes ("mailto:a@b?subject=") keep only the scheme; a relative
-// reference ("?tab=2", "#top", "child") is reported as the path it points to.
+// A link target, resolved against this page as the browser resolves it.
+// "https://..." and "//..." targets keep that form (this origin: its
+// template; another origin: its origin). A path or relative reference
+// ("/a", "?tab=2", "child", "http:child" on an http page) is reported as the
+// path it points to, or as the origin it points to when that is another
+// site. Other schemes ("mailto:a@b?subject=") keep only the scheme. A target
+// that does not resolve is sent as "".
 const projectLinkAddress = (href: string): string => {
-  const scheme = LINK_SCHEME.exec(href)?.[1];
-  if (scheme && !/^https?$/i.test(scheme)) return `${scheme}:`;
-  if (scheme || href.startsWith("/")) return projectPageAddress(href);
-  if (!href) return href;
+  const text = normaliseAddress(href);
+  if (!text) return "";
+  let url: URL;
   try {
-    const url = new URL(href, window.location.href);
-    return url.origin === currentOrigin() ? projectPathname(url.pathname) : "";
+    url = new URL(text, window.location.href);
   } catch {
     return "";
   }
+  if (!isHttp(url)) return url.protocol;
+  const path = reportedPath(url);
+  if (SCHEME_RELATIVE.test(text)) return `//${url.host}${path}`;
+  if (HTTP_ABSOLUTE.test(text)) return `${url.origin}${path}`;
+  return url.origin === currentOrigin() ? path : url.origin;
 };
 
 // Properties holding a page address: $current_url, $referrer, $pathname,
@@ -167,12 +196,9 @@ const projectLinkAddress = (href: string): string => {
 const ADDRESS_KEY = /(?:^|[$_])(?:url|referrer|pathname)$/i;
 // The pathname-only keys among them, always projected as a path.
 const PATHNAME_KEY = /(?:^|[$_])pathname$/i;
-// Link targets in autocapture element data: href and attr__href.
-const LINK_KEY = /(?:^|_)href$/i;
-// href="..." and attr__href="..." in $elements_chain, where quotes inside a
-// value are written as \". An attribute follows the ":" after the element's
-// tag and classes, or the closing quote of the attribute before it.
-const CHAIN_HREF = /(?<=^|[:"])((?:attr__)?href=")((?:\\.|[^"\\])*)"/g;
+// Link targets in autocapture element data: href, attr__href,
+// attr__xlink:href.
+const LINK_KEY = /href$/i;
 const MAX_DEPTH = 12;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
@@ -181,11 +207,79 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-const projectElementsChain = (chain: string): string =>
-  chain.replace(CHAIN_HREF, (_match, name: string, value: string) => {
-    const href = projectLinkAddress(value.replace(/\\"/g, '"'));
-    return `${name}${href.replace(/"/g, '\\"')}"`;
-  });
+// $elements_chain is written by the SDK as
+//   tag.class:key="value"key="value";tag:key="value"
+// A quote inside a value is written as \" and a backslash is written as it
+// is, so every quote inside a value has a backslash before it. The quote that
+// ends a value has one only when the value itself ends with a backslash, and
+// then the text after it is the next key (key="), a ";" or the end. A quote
+// with a backslash before it that is followed by such text could be either
+// one, and the chain cannot be read from there. The chain is read one value
+// at a time and, where it cannot be read, a link target is never guessed at:
+// from the first link target on, nothing is kept.
+const HREF_OPENING = /href="/i;
+const KEY_THEN_QUOTE = /^[^"=]+="/;
+const UNCLOSED = -1;
+const AMBIGUOUS = -2;
+
+// The index of the quote that ends the value starting at start, UNCLOSED when
+// the chain ends first (it was cut short), or AMBIGUOUS.
+const valueEnd = (chain: string, start: number): number => {
+  let from = start;
+  for (;;) {
+    const quote = chain.indexOf('"', from);
+    if (quote < 0) return UNCLOSED;
+    if (chain[quote - 1] !== "\\") return quote;
+    const next = chain.slice(quote + 1);
+    if (next === "" || next.startsWith(";") || KEY_THEN_QUOTE.test(next)) {
+      return AMBIGUOUS;
+    }
+    from = quote + 1;
+  }
+};
+
+// Text that cannot be read as attributes: kept only up to the first link
+// target (with the target emptied); the rest of the chain is dropped.
+const chainUpToLinks = (text: string): string => {
+  const link = HREF_OPENING.exec(text);
+  return link ? `${text.slice(0, link.index + link[0].length)}"` : text;
+};
+
+const projectElementsChain = (chain: string): string => {
+  let projected = "";
+  let from = 0;
+  while (from < chain.length) {
+    const open = chain.indexOf('"', from);
+    if (open < 0) return projected + chain.slice(from);
+    if (chain[open - 1] !== "=") {
+      return projected + chainUpToLinks(chain.slice(from));
+    }
+    const isLink = LINK_KEY.test(chain.slice(from, open - 1));
+    const end = valueEnd(chain, open + 1);
+    if (end === AMBIGUOUS) {
+      return (
+        projected +
+        (isLink
+          ? `${chain.slice(from, open + 1)}"`
+          : chainUpToLinks(chain.slice(from)))
+      );
+    }
+    if (end === UNCLOSED) {
+      return (
+        projected +
+        (isLink ? `${chain.slice(from, open + 1)}"` : chain.slice(from))
+      );
+    }
+    const value = chain.slice(open + 1, end);
+    projected += chain.slice(from, open + 1);
+    projected += isLink
+      ? projectLinkAddress(value.replace(/\\"/g, '"')).replace(/"/g, '\\"')
+      : value;
+    projected += '"';
+    from = end + 1;
+  }
+  return projected;
+};
 
 // $$heatmap events group clicks by the page address they happened on.
 const projectHeatmapData = (
