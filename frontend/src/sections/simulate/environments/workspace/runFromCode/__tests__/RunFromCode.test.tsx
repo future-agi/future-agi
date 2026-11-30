@@ -118,7 +118,7 @@ describe("Run from code", () => {
     await user.click(within(panel).getByRole("button", { name: "Node" }));
     expect(
       within(panel).getByText(
-        /const envId = "6f1c2a90-env";[\s\S]*environments\.run\(envId, \{ trials: 3 \}\)/,
+        /const envId = "6f1c2a90-env";[\s\S]*environments\.run\(envId, \{\s*trials: 3,\s*\}\)/,
       ),
     ).toBeVisible();
     expect(

@@ -133,18 +133,25 @@ export function nodeBlocks({
 
 const envId = "${envId}";
 
+// Whether it can start; nothing runs.
 const plan = await client.simulation.environments.runPlan(envId);
-console.log(plan.runnable, plan.warnings); // whether it can start; nothing runs
+console.log(plan.runnable, plan.warnings);
 
-const started = await client.simulation.environments.run(envId, { trials: ${trials} });
+const started = await client.simulation.environments.run(envId, {
+  trials: ${trials},
+});
 const runId = started.test_execution_id; // the run's ID, as on its page here
 
-const run = await client.simulation.waitForRun(started.job_id, { testExecutionId: runId });
+const run = await client.simulation.waitForRun(started.job_id, {
+  testExecutionId: runId,
+});
 console.log(run.executionStatus); // completed, failed or cancelled
 
 const analytics = await client.simulation.executions.analytics(runId);
 console.log(analytics.fail_rate_over_test_runs);`;
-  const epoch = `const options = await client.simulation.epochs.launchOptions({ source_run_id: runId });
+  const epoch = `const options = await client.simulation.epochs.launchOptions({
+  source_run_id: runId,
+});
 const epoch = await client.simulation.epochs.launch({
   source_run_id: runId,
   target_scenario_keys: options.suggested.target_scenario_keys,
@@ -153,7 +160,8 @@ const epoch = await client.simulation.epochs.launch({
   budget_credits: options.defaults.budget_credits,
   max_minutes: options.defaults.max_minutes,
 });
-console.log((await client.simulation.epochs.get(epoch.id)).state); // follow it until it ends`;
+// Follow it until it ends.
+console.log((await client.simulation.epochs.get(epoch.id)).state);`;
   return [
     { title: RUN_FROM_CODE_COPY.runSection, code: run },
     ...(epochs
@@ -166,7 +174,7 @@ export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
   return [
     {
       title: "Install and sign in",
-      body: "Once per machine. Sign-in opens the browser; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
+      body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
       cmd: "npm install -g @future-agi/cli && fagi auth login",
     },
     {
