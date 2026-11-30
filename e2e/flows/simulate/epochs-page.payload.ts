@@ -114,14 +114,24 @@ export function epoch(ids: Ids, number: number, env: Env, createdAt: string): Js
 }
 
 // GET /simulate/api/agent-fix-runs/: AgentFixRunListSerializer, one page. The
-// environment_counts are, for each environment on the page, its epochs across every page.
-export function epochList(results: Json[]): Json {
+// environment_counts are, for each environment on the page, its epochs across every page;
+// the environments are every one that has an epoch, whatever the page or filter.
+export function epochList(results: Json[], environments: Env[]): Json {
   const environment_counts: Record<string, number> = {};
   results.forEach((r) => {
     const id = r.environment_id as string;
     environment_counts[id] = (environment_counts[id] ?? 0) + 1;
   });
-  return { count: results.length, next: null, previous: null, total_pages: 1, current_page: 1, results, environment_counts };
+  return {
+    count: results.length,
+    next: null,
+    previous: null,
+    total_pages: 1,
+    current_page: 1,
+    results,
+    environment_counts,
+    environments: environments.map((e) => ({ id: e.id, name: e.name, agent_type: e.agentType })),
+  };
 }
 
 // GET /simulate/api/agent-fix-runs/launch-options/: AgentFixLaunchOptionsSerializer,

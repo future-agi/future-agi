@@ -48,8 +48,12 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
   });
 
   it("the list's envelope counts each environment's epochs", () => {
-    const page = epochList([a1, b1, b2]);
+    const page = epochList([a1, b1, b2], [ENV_A, ENV_B]);
     expect(page.environment_counts).toEqual({ [ENV_A.id]: 1, [ENV_B.id]: 2 });
+    expect(page.environments).toEqual([
+      { id: ENV_A.id, name: ENV_A.name, agent_type: "voice" },
+      { id: ENV_B.id, name: ENV_B.name, agent_type: "chat" },
+    ]);
     // The generated list schema types next and previous as non-null strings, though the
     // server sends null: parse the page with them filled.
     expect(() =>

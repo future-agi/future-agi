@@ -21,7 +21,7 @@ import {
 // The isolated E2E stack has no builder and no simulation runner, so it cannot hold
 // an epoch, a second environment or a finished run. Stub only those reads here, as
 // SIM-E2E-008, 040 and 041 do: the epoch list, the environments and agents lists the
-// page's menus read, the epoch's own read and the run's launch options. The stubs live
+// page's menus read (the epoch list's own `environments` fills the Environment menu), the epoch's own read and the run's launch options. The stubs live
 // in epochs-page.payload.ts, which the frontend suite parses with the generated
 // contract (epochsPageStubs.test.ts), so they cannot drift from the API. The
 // capabilities answer is the stack's own, and the flow asserts it grants Epoch: a
@@ -62,7 +62,7 @@ async function stubApi(page: Page, epochs: Json[]) {
     const params = new URL(route.request().url()).searchParams;
     const environmentId = params.get('environment_id');
     asked.push({ environmentId, state: params.get('state'), search: params.get('search') });
-    return route.fulfill({ json: epochList(epochs.filter((e) => !environmentId || e.environment_id === environmentId)) });
+    return route.fulfill({ json: epochList(epochs.filter((e) => !environmentId || e.environment_id === environmentId), [ENV_A, ENV_B]) });
   });
   for (const e of epochs) {
     await page.route(endsWith(`/simulate/api/agent-fix-runs/${e.id}/`), (route) => route.fulfill({ json: e }));
@@ -71,8 +71,8 @@ async function stubApi(page: Page, epochs: Json[]) {
     optionsFor.push(new URL(route.request().url()).searchParams.get('source_run_id') ?? '');
     return route.fulfill({ json: launchOptions() });
   });
-  // Both environments for the filter's menu; with the agent's id, its one environment
-  // and that environment's newest run, which New epoch starts from.
+  // With the agent's id, its one environment and that environment's newest run, which
+  // New epoch starts from; without, both.
   await page.route(endsWith('/simulate/api/harness-environments/'), (route) => {
     const forAgent = new URL(route.request().url()).searchParams.get('agent_definition_id');
     const run = { id: SOURCE_RUN_ID, number: SOURCE_RUN_NUMBER };
@@ -102,6 +102,7 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
       'choosing All environments asks for none and shows the five rows again',
       'choosing Customer Support Line shows exactly its two rows under one header',
       'the newest epoch\'s row opens its page in its own environment, where the environment crumb names Customer Support Line',
+      'the epoch page\'s Epochs crumb returns to the Epochs page with the Customer Support Line filter still applied: its two rows only',
       'the Epochs menu item returns to the page with the five rows',
       'New epoch opens a drawer whose Run Epoch is disabled until an agent is chosen',
       'choosing the agent reads the launch options of its environment\'s newest run and enables Run Epoch',
@@ -109,9 +110,9 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 11 browser waits, each its own UI_READY: 11 × 60s = 660s, plus 60s headroom
+  // 12 browser waits, each its own UI_READY: 12 × 60s = 720s, plus 60s headroom (780s)
   // so a slow run fails on the wait that ran out.
-  test.setTimeout(720_000);
+  test.setTimeout(780_000);
   // Epoch numbers the page names its rows by, minted so no other row matches. The list
   // sends them newest first, with the two environments interleaved.
   const base = 100_000 + (Date.now() % 800_000);
@@ -200,6 +201,20 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     await table.getByRole('link', { name: name(a1), exact: true }).click();
     await expect(page).toHaveURL(exactPath(detailPath(ENV_A, ids.a1.epoch)), { timeout: UI_READY });
     await expect(page.getByTestId('epoch-environment-crumb')).toHaveText(ENV_A.name, { timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('ui: check 7b, the Epochs crumb returns to the page with the environment filter still applied', async () => {
+    const crumb = page.getByTestId('epoch-epochs-crumb');
+    await expect(crumb).toHaveText('Epochs', { timeout: UI_READY });
+    await expect(crumb).toHaveAttribute('href', `${EPOCHS_PATH}?environment=${ENV_A.id}`, { timeout: UI_READY });
+    await crumb.click();
+    await expect(page).toHaveURL(exactPath(`${EPOCHS_PATH}?environment=${ENV_A.id}`), { timeout: UI_READY });
+    await expect(environment).toHaveText(ENV_A.name, { timeout: UI_READY });
+    await expect(headers).toHaveText([header(ENV_A, 2)], { timeout: UI_READY });
+    await expect(rows).toHaveText([name(a1), name(a2)], { timeout: UI_READY });
+    // Open the epoch again: the next check returns through the menu from its page.
+    await table.getByRole('link', { name: name(a1), exact: true }).click();
+    await expect(page).toHaveURL(exactPath(detailPath(ENV_A, ids.a1.epoch)), { timeout: UI_READY });
   }, { timeout: UI_READY });
 
   await test.step('ui: check 8, the menu item returns to the page with every epoch', async () => {

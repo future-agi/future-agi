@@ -28,6 +28,7 @@ export const OUR_FAILURES = new Set([
 ]);
 
 export const FIX_RUNS_PAGE_SIZE = 25;
+const NO_ENVIRONMENTS = [];
 
 // The page, size and states sit after the env id, so invalidating
 // fixRunsKey(envId) refreshes every page and filter of that environment.
@@ -199,6 +200,8 @@ function useFixRunsList({
     fixes,
     count: data?.count ?? 0,
     environmentCounts: data?.environment_counts ?? {},
+    // Every environment with an epoch, whatever the page or filter.
+    environments: data?.environments ?? NO_ENVIRONMENTS,
     isLoading: capabilityLoading || isLoading,
     // A page past the end answers 404: the list's page can step back.
     error,

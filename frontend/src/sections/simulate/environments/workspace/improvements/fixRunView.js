@@ -32,6 +32,16 @@ export const STATE_LABEL = {
 // The status filter the design's Epochs list has (ImprovementSourcesList), on an
 // environment's Epochs tab and the Epochs page: queued, running and stopping
 // read as one Running. Each option names the states the list asks the server for.
+// Where an epoch's page was opened from, as the opener's link states it
+// (`state={{ back: { path, search } }}`): the workspace Epochs page, with the
+// filters its URL holds. An epoch opened from an environment's tab, or from a
+// typed URL, carries none, and goes back to the environment's tab.
+export function epochsBackHref(state) {
+  const back = state?.back;
+  if (typeof back?.path !== "string" || !back.path.startsWith("/")) return null;
+  return `${back.path}${typeof back.search === "string" ? back.search : ""}`;
+}
+
 export const ALL_STATUSES = "all";
 const LIVE_STATES = [...FIX_LIVE_STATES];
 export const STATUS_OPTIONS = [

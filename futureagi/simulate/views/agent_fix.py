@@ -25,6 +25,7 @@ from simulate.selectors.agent_fix import (
     check_run_status,
     engine_brief,
     epoch_counts,
+    epoch_environments,
     fix_lineage,
     fix_runs_for_list,
     fix_runs_for_read,
@@ -73,6 +74,7 @@ from simulate.services.agent_fix_runs import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     declared_length_over,
+    listed_environments,
     request_organization,
     scope_jobs,
 )
@@ -210,7 +212,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         """A user's epochs: an environment's, or without ``environment_id``, those
         of every environment in the workspace; newest first."""
         query = request.validated_query_data
-        environments = self._jobs(request).filter(environment__isnull=True)
+        workspace_environments = listed_environments(request)
+        environments = workspace_environments
         if "environment_id" in query:
             environments = environments.filter(id=query["environment_id"])
             if not environments.exists():
@@ -234,6 +237,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
         }
+        response.data["environments"] = epoch_environments(workspace_environments)
         return response
 
     @validated_request(

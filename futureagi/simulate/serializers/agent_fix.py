@@ -703,6 +703,12 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
         ]
 
 
+class AgentFixListEnvironmentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    agent_type = serializers.CharField(help_text="``voice`` or ``chat``.")
+
+
 class AgentFixRunListSerializer(serializers.Serializer):
     count = serializers.IntegerField()
     next = serializers.CharField(allow_null=True)
@@ -714,6 +720,11 @@ class AgentFixRunListSerializer(serializers.Serializer):
         child=serializers.IntegerField(),
         help_text="For each environment on this page, by id, how many of the listed"
         " epochs it has across every page.",
+    )
+    environments = AgentFixListEnvironmentSerializer(
+        many=True,
+        help_text="Every environment in the workspace that has an epoch, newest first,"
+        " whatever the page, state or search: what a filter by environment offers.",
     )
 
 

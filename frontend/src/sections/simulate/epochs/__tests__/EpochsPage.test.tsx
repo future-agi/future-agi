@@ -13,6 +13,8 @@ const BOOKING = {
   agent_type: "voice",
 };
 const RETURNS = { id: "env-returns", name: "Returns line", agent_type: "chat" };
+// An environment with epochs, none of them on the page: older than every one.
+const ARCHIVE = { id: "env-archive", name: "Archive line", agent_type: "chat" };
 
 const inEnv = (fix: AgentFixRunApi, env: typeof BOOKING, id: string) => ({
   ...fix,
@@ -31,6 +33,10 @@ const ALL = [
 
 // The server, as the page reads it: `asked` records each read's parameters.
 let served: AgentFixRunApi[];
+// The environments with epochs the list names, whatever page or filter it is on.
+let menu: (typeof BOOKING)[];
+// A list that has just changed its filter has no data yet, so names no environment.
+let menuLostOnFilter: boolean;
 const asked: { envId: string; search: string }[] = [];
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -51,15 +57,11 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
       fixes,
       count: fixes.length,
       environmentCounts,
+      environments: menuLostOnFilter && envId ? [] : menu,
       isLoading: false,
       error: null,
     };
   },
-}));
-
-vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
-  listHarnessEnvironments: () =>
-    Promise.resolve({ results: [BOOKING, RETURNS] }),
 }));
 
 // The drawer has its own reads; the page only opens it.
@@ -69,6 +71,8 @@ vi.mock("../NewEpochDrawer", () => ({
 }));
 
 const { default: EpochsPage } = await import("../EpochsPage");
+
+const PAGE = "/dashboard/simulate/improvements";
 
 // test-utils adds the router and theme; the page reads environments through
 // React Query.
@@ -94,6 +98,9 @@ const rowIds = () =>
 describe("EpochsPage", () => {
   beforeEach(() => {
     served = ALL;
+    menu = [BOOKING, RETURNS];
+    menuLostOnFilter = false;
+    window.history.replaceState(null, "", PAGE);
     asked.length = 0;
   });
 
@@ -140,6 +147,91 @@ describe("EpochsPage", () => {
     expect(asked.at(-1)?.envId).toBe(RETURNS.id);
     expect(screen.queryByTestId(`epoch-group-${BOOKING.id}`)).toBeNull();
     expect(rowIds()).toEqual(["fix-r1"]);
+  });
+
+  it("offers every environment the list names, past the ones on the page", async () => {
+    const user = userEvent.setup();
+    menu = [BOOKING, RETURNS, ARCHIVE];
+    show();
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    expect(
+      (await screen.findAllByRole("option")).map((o) => o.textContent),
+    ).toEqual([
+      "All environments",
+      "Booking line",
+      "Returns line",
+      "Archive line",
+    ]);
+  });
+
+  it("keeps naming the chosen environment while the list loads its epochs", async () => {
+    const user = userEvent.setup();
+    menuLostOnFilter = true;
+    show();
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Returns line" }),
+    );
+
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Returns line");
+  });
+
+  it("keeps the environment and grouping it shows in the URL", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Returns line" }),
+    );
+    await user.click(screen.getByRole("combobox", { name: "Group by" }));
+    await user.click(screen.getByRole("option", { name: "No grouping" }));
+
+    expect(window.location.search).toBe(
+      `?environment=${RETURNS.id}&group=none`,
+    );
+  });
+
+  it("opens as the URL left it", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `${PAGE}?environment=${RETURNS.id}&group=none`,
+    );
+    show();
+
+    expect(asked.at(-1)?.envId).toBe(RETURNS.id);
+    expect(rowIds()).toEqual(["fix-r1"]);
+    expect(screen.queryByTestId(/^epoch-group-/)).toBeNull();
+  });
+
+  it("hands the epoch it opens the page to come back to, as it is", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", `${PAGE}?environment=${BOOKING.id}`);
+    show();
+
+    await user.click(
+      within(screen.getByTestId("epoch-fix-b2")).getByRole("link", {
+        name: `Epoch ${ready.number}`,
+      }),
+    );
+
+    expect(window.history.state.usr.back).toEqual({
+      path: PAGE,
+      search: `?environment=${BOOKING.id}`,
+    });
+  });
+
+  it("hands the page back when the row, not its link, is clicked", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByTestId("epoch-fix-r1"));
+    expect(window.history.state.usr.back).toEqual({ path: PAGE, search: "" });
   });
 
   it("searches on the server by what is typed", async () => {

@@ -31,7 +31,12 @@ import {
   originOf,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
-import { type EpochGroup, epochsLabel, versionLabel } from "./epochGroups";
+import {
+  type EpochGroup,
+  type EpochsBack,
+  epochsLabel,
+  versionLabel,
+} from "./epochGroups";
 
 const COLUMNS = [
   "Name",
@@ -123,9 +128,11 @@ function GroupHeaderRow({
 function EpochRow({
   fix,
   agentType,
+  back,
 }: {
   fix: AgentFixRunApi;
   agentType: string | undefined;
+  back: EpochsBack;
 }) {
   const navigate = useNavigate();
   const icon = agentType ? modalityIcon({ modality: agentType }) : null;
@@ -134,13 +141,14 @@ function EpochRow({
     <TableRow
       hover
       data-testid={`epoch-${fix.id}`}
-      onClick={() => navigate(detailPath(fix))}
+      onClick={() => navigate(detailPath(fix), { state: { back } })}
       sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
     >
       <TableCell sx={{ maxWidth: 320 }}>
         <Link
           component={RouterLink}
           href={detailPath(fix)}
+          state={{ back }}
           onClick={(e: React.MouseEvent) => e.stopPropagation()}
           underline="hover"
           color="text.primary"
@@ -206,12 +214,14 @@ export default function EpochsTable({
   groups,
   grouped,
   agentTypes,
+  back,
   isLoading,
   emptyMessage,
 }: {
   groups: EpochGroup[];
   grouped: boolean;
   agentTypes: Record<string, string>;
+  back: EpochsBack;
   isLoading: boolean;
   emptyMessage: string;
 }) {
@@ -270,6 +280,7 @@ export default function EpochsTable({
                     key={fix.id}
                     fix={fix}
                     agentType={agentTypes[fix.environment_id]}
+                    back={back}
                   />
                 ))}
             </Fragment>

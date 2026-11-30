@@ -64124,6 +64124,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "current_page",
         "results",
         "environment_counts",
+        "environments",
       ],
       type: "object",
       properties: {
@@ -64164,6 +64165,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+        environments: {
+          description:
+            "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixListEnvironment",
           },
         },
       },
@@ -116648,6 +116657,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         base_trials: {
           title: "Base trials",
           type: "integer",
+        },
+      },
+    },
+    AgentFixListEnvironment: {
+      required: ["id", "name", "agent_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        agent_type: {
+          title: "Agent type",
+          description: "``voice`` or ``chat``.",
+          type: "string",
+          minLength: 1,
         },
       },
     },

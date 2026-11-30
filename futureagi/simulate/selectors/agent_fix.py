@@ -99,7 +99,12 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
-from simulate.services.harness_environment import environment_name, filter_for_list
+from simulate.services.harness_environment import (
+    environment_name,
+    environment_ref,
+    filter_for_list,
+    with_version_contract,
+)
 from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     runnable_eval_configs,
@@ -1694,6 +1699,22 @@ def listed_epochs(
             | Q(base_agent_version__agent_definition__agent_name__icontains=term)
         )
     return fixes
+
+
+def epoch_environments(
+    environments: QuerySet[HostedHarnessJob],
+) -> list[dict[str, Any]]:
+    """The ``environments`` that have an epoch, newest first, as a list's Environment filter
+    offers them: all of them, whichever page, state or search the list is on."""
+    with_epochs = Exists(
+        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    )
+    return [
+        environment_ref(job)
+        for job in with_version_contract(environments.filter(with_epochs)).order_by(
+            "-created_at", "-id"
+        )
+    ]
 
 
 def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:

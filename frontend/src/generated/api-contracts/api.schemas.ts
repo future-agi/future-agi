@@ -27511,6 +27511,17 @@ export interface AgentFixRunApi {
   readonly created_at?: string;
 }
 
+export interface AgentFixListEnvironmentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /**
+   * ``voice`` or ``chat``.
+   * @minLength 1
+   */
+  agent_type: string;
+}
+
 export interface AgentFixRunListApi {
   count: number;
   /** @minLength 1 */
@@ -27522,6 +27533,8 @@ export interface AgentFixRunListApi {
   results: AgentFixRunApi[];
   /** For each environment on this page, by id, how many of the listed epochs it has across every page. */
   environment_counts: AgentFixRunListApiEnvironmentCounts;
+  /** Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers. */
+  environments: AgentFixListEnvironmentApi[];
 }
 
 export type AgentFixLaunchApiSurfacesItem =

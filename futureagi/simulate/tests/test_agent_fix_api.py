@@ -1726,6 +1726,71 @@ class TestUserApi:
         )
         assert listed(search="Other workspace")[0] == 0
 
+    def test_the_list_offers_every_environment_with_epochs_and_only_listed_ones(
+        self, auth_client, user, workspace, storage, environment, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def built(key, name):
+            job = _environment(user, workspace, key, storage)
+            _proved_on(job, job.environment_version)
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(name=name)
+            job.refresh_from_db()
+            return job
+
+        second = built("fix-env-2", "Billing line")
+        hidden = built("fix-env-3", "Adapting line")
+        # An environment without an epoch is no one's filter.
+        built("fix-env-4", "Quiet line")
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        _fix_run(_run(second, key="second"), state=AgentFixRun.State.READY)
+        _fix_run(_run(hidden, key="hidden"), state=AgentFixRun.State.READY)
+        # An adaptation that is not in review is no listed environment: its page 404s.
+        HostedHarnessJob.no_workspace_objects.filter(id=hidden.id).update(
+            payload={**hidden.payload, "metadata": {"adaptation": {"mode": "run"}}}
+        )
+
+        def offered(**query):
+            response = auth_client.get(f"{BASE}/", query)
+            assert response.status_code == 200, response.content
+            return response.json()
+
+        everything = offered()
+        menu = [
+            (one["id"], one["name"], one["agent_type"])
+            for one in everything["environments"]
+        ]
+        # Newest environment first, whatever the page, filter or environment asked for.
+        assert menu == [
+            (str(second.id), "Billing line", "chat"),
+            (str(environment.id), environment.name, "chat"),
+        ]
+        assert offered(limit=1)["environments"] == everything["environments"]
+        assert offered(state="stopped")["environments"] == everything["environments"]
+        assert (
+            offered(environment_id=str(second.id))["environments"]
+            == everything["environments"]
+        )
+        # What the Environments list shows is what the menu offers, and the epochs listed
+        # are those of it: no row of an environment whose page does not open.
+        shown = {
+            row["id"]
+            for row in auth_client.get(
+                "/simulate/api/harness-environments/", {"limit": 100}
+            ).json()["results"]
+        }
+        assert {one["id"] for one in everything["environments"]} <= shown
+        assert str(hidden.id) not in shown
+        assert everything["count"] == 2
+        assert {one["environment_id"] for one in everything["results"]} == {
+            str(second.id),
+            str(environment.id),
+        }
+        assert (
+            auth_client.get(f"{BASE}/", {"environment_id": str(hidden.id)}).status_code
+            == 404
+        )
+
     def test_listing_more_environments_costs_no_more_queries(
         self, auth_client, user, workspace, storage, source_run
     ):

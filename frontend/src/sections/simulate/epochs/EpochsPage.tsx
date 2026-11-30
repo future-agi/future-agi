@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useLocation, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
@@ -18,7 +18,6 @@ import {
   isNotFound,
   useWorkspaceFixRuns,
 } from "src/api/simulate-environments/fixRuns";
-import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import {
   ALL_STATUSES,
   STATUS_OPTIONS,
@@ -26,7 +25,11 @@ import {
 
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
-import { type EpochGroup, groupByEnvironment } from "./epochGroups";
+import {
+  type EpochGroup,
+  type EpochsBack,
+  groupByEnvironment,
+} from "./epochGroups";
 
 const EPOCHS_COPY = {
   title: "Epochs",
@@ -40,8 +43,6 @@ const EPOCHS_COPY = {
 };
 
 const SEARCH_DEBOUNCE_MS = 300;
-// The Environment menu lists the first page of the workspace's environments.
-const ENVIRONMENT_OPTIONS_LIMIT = 100;
 const GROUP_OPTIONS = [
   { value: "environment", label: "Group by environment" },
   { value: "none", label: "No grouping" },
@@ -59,48 +60,85 @@ interface EnvironmentRow {
   agent_type?: string;
 }
 
-// The workspace's environments, for the Environment menu and each row's agent
-// type (voice or chat).
-function useEnvironmentOptions() {
-  const { data } = useQuery({
-    queryKey: ["epochs-page", "environments"],
-    queryFn: () =>
-      listHarnessEnvironments({ page: 1, limit: ENVIRONMENT_OPTIONS_LIMIT }),
-  });
-  return (data?.results ?? []) as EnvironmentRow[];
+// The environments the list says have epochs, for the Environment menu and each
+// row's agent type (voice or chat). The list drops its data when a filter
+// changes: the menu keeps the last environments meanwhile.
+function useLastEnvironments(environments: EnvironmentRow[]) {
+  const [kept, setKept] = useState<EnvironmentRow[]>([]);
+  useEffect(() => {
+    if (environments.length) setKept(environments);
+  }, [environments]);
+  return environments.length ? environments : kept;
 }
 
 // The navbar's Epochs page: every epoch of the workspace's environments, newest
 // first, grouped by environment. A row opens the epoch's page in its environment.
 export default function EpochsPage() {
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(FIX_RUNS_PAGE_SIZE);
-  const [status, setStatus] = useState(ALL_STATUSES);
-  const [envId, setEnvId] = useState("");
-  const [groupBy, setGroupBy] = useState("environment");
-  const [typed, setTyped] = useState("");
+  // The filters, the grouping and the page live in the URL, so an epoch opened
+  // from here can come back to the page as it was left.
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const change = (changes: Record<string, string | null>) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        Object.entries(changes).forEach(([key, value]) =>
+          value ? next.set(key, value) : next.delete(key),
+        );
+        return next;
+      },
+      { replace: true },
+    );
+  const page = Math.max(0, (Number(params.get("page")) || 1) - 1);
+  const pageSize = Math.min(
+    100,
+    Number(params.get("size")) || FIX_RUNS_PAGE_SIZE,
+  );
+  const status =
+    STATUS_OPTIONS.find((o) => o.value === params.get("status"))?.value ??
+    ALL_STATUSES;
+  const envId = params.get("environment") ?? "";
+  const groupBy = params.get("group") === "none" ? "none" : "environment";
+  const urlSearch = params.get("search") ?? "";
+  const [typed, setTyped] = useState(urlSearch);
   const [creating, setCreating] = useState(false);
   const search = useDebounce(typed, SEARCH_DEBOUNCE_MS).trim();
   const option =
     STATUS_OPTIONS.find((o) => o.value === status) ?? STATUS_OPTIONS[0];
+  const setPage = (next: number) =>
+    change({ page: next > 0 ? String(next + 1) : null });
+  // What an epoch opened from here returns to.
+  const back: EpochsBack = {
+    path: location.pathname,
+    search: location.search,
+  };
 
-  const environments = useEnvironmentOptions();
-  const { fixes, count, environmentCounts, isLoading, error } =
-    useWorkspaceFixRuns({
-      envId,
-      page,
-      pageSize,
-      states: option.states,
-      search,
-    });
+  const {
+    fixes,
+    count,
+    environmentCounts,
+    environments: listed,
+    isLoading,
+    error,
+  } = useWorkspaceFixRuns({
+    envId,
+    page,
+    pageSize,
+    states: option.states,
+    search,
+  });
+  const environments = useLastEnvironments(listed);
 
-  // Every filter starts the list again from its first page.
-  useEffect(() => setPage(0), [envId, status, search]);
+  // A search, once typed and settled, joins the URL and starts the list again from
+  // its first page; the other filters do the same when chosen.
+  useEffect(() => {
+    if (search !== urlSearch) change({ search: search || null, page: null });
+  }, [search, urlSearch]); // eslint-disable-line react-hooks/exhaustive-deps
   // Epochs leave a status as they run, so a page can end up past the end: the
   // server refuses it, and the list steps back.
   useEffect(() => {
     if (page > 0 && isNotFound(error)) setPage(page - 1);
-  }, [error, page]);
+  }, [error, page]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtering = !!(envId || search || status !== ALL_STATUSES);
   const grouped = groupBy === "environment";
@@ -165,7 +203,9 @@ export default function EpochsPage() {
             select
             size="small"
             value={envId}
-            onChange={(e) => setEnvId(e.target.value)}
+            onChange={(e) =>
+              change({ environment: e.target.value || null, page: null })
+            }
             SelectProps={{
               displayEmpty: true,
               SelectDisplayProps: { "aria-label": "Environment" },
@@ -186,7 +226,12 @@ export default function EpochsPage() {
             select
             size="small"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) =>
+              change({
+                status: e.target.value === ALL_STATUSES ? null : e.target.value,
+                page: null,
+              })
+            }
             SelectProps={{ SelectDisplayProps: { "aria-label": "Status" } }}
             sx={{ minWidth: 170, ...compactSx }}
           >
@@ -200,7 +245,9 @@ export default function EpochsPage() {
             select
             size="small"
             value={groupBy}
-            onChange={(e) => setGroupBy(e.target.value)}
+            onChange={(e) =>
+              change({ group: e.target.value === "none" ? "none" : null })
+            }
             SelectProps={{ SelectDisplayProps: { "aria-label": "Group by" } }}
             sx={{ minWidth: 190, ...compactSx }}
           >
@@ -225,6 +272,7 @@ export default function EpochsPage() {
           groups={groups}
           grouped={grouped}
           agentTypes={agentTypes}
+          back={back}
           isLoading={isLoading}
           emptyMessage={
             error && !isNotFound(error)
@@ -241,8 +289,10 @@ export default function EpochsPage() {
             total={count}
             onPageChange={setPage}
             onPageSizeChange={(size: number) => {
-              setPageSize(size);
-              setPage(0);
+              change({
+                size: size === FIX_RUNS_PAGE_SIZE ? null : String(size),
+                page: null,
+              });
             }}
           />
         )}
