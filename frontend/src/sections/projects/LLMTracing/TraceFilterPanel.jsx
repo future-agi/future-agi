@@ -1896,6 +1896,26 @@ export function shouldUseLegacyAttributeSearchFallback({
   );
 }
 
+// Count the attributes recovered by the bounded legacy read. A terminal read
+// is counted from its loaded rows; a partial read can only use the server
+// total when that total covers the loaded rows and no local predicate has
+// removed some of them.
+export function getLegacyAttributeFallbackCount({
+  attributes,
+  totalCount,
+  hasNextPage,
+  locallyFiltered = false,
+}) {
+  const loadedCount = new Set(
+    (attributes || [])
+      .filter((property) => property.category === "attribute")
+      .map((property) => property.id),
+  ).size;
+  if (!hasNextPage) return loadedCount;
+  if (locallyFiltered || !Number.isSafeInteger(totalCount)) return null;
+  return totalCount >= loadedCount ? totalCount : null;
+}
+
 export function shouldUseRetainedAttributePages({
   enabled,
   source,
@@ -2139,7 +2159,9 @@ function PropertyPicker({
       : catalogProperties;
   }, [isSimulator, propertyFilter, searchedCatalog.metrics, source]);
   // Users and Sessions also read the trace catalog, but an empty result on
-  // those pickers must not trigger a legacy trace-attribute request.
+  // those pickers must not trigger a legacy trace-attribute request. The
+  // search-wide request decides, so an empty System or Eval page does not
+  // start an attribute read while the catalog has other matches.
   const legacyAttributeSearchFallbackRequested =
     (pickerSource === "traces" || pickerSource === "spans") &&
     shouldUseLegacyAttributeSearchFallback({
@@ -2149,7 +2171,7 @@ function PropertyPicker({
       source,
       search: debouncedCatalogSearch,
       searchSettled: catalogSearchSettled,
-      catalog: searchedCatalog,
+      catalog: allSearchCatalog,
     });
   const allSearchCatalogHasExactCounts = Boolean(
     allSearchCatalog.categoryCountsExact &&
@@ -2340,9 +2362,18 @@ function PropertyPicker({
       ),
     [exactAttributeProperties, legacyAttributeFallback.data],
   );
+  // While the fallback read is in flight the retained hook is idle, so the
+  // pending read itself must keep the attribute lists in a loading state.
+  const legacyAttributeFallbackPending = Boolean(
+    legacyAttributeFallbackActive &&
+      !legacyAttributeFallbackOwnsInventory &&
+      (legacyAttributeFallback.isLoading || legacyAttributeFallback.isFetching),
+  );
   const effectiveAttributeLoading = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.isLoading
-    : exactAttributeLoading;
+    : exactAttributeLoading ||
+      (legacyAttributeFallbackPending &&
+        ["all", "attribute"].includes(category));
   const effectiveAttributeReadState = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.queryReadState
     : exactAttributeReadState;
@@ -2455,7 +2486,33 @@ function PropertyPicker({
     ],
   );
 
+  const legacyAttributeFallbackCount =
+    unifiedCatalogActive &&
+    legacyAttributeFallbackOwnsInventory &&
+    legacyAttributeFallback.isSuccess
+      ? getLegacyAttributeFallbackCount({
+          attributes: legacyAttributeFallback.data,
+          totalCount: legacyAttributeFallback.totalCount,
+          hasNextPage: legacyAttributeFallback.hasNextPage,
+          locallyFiltered: Boolean(propertyFilter),
+        })
+      : undefined;
   const counts = useMemo(() => {
+    // Catalog counts cannot include attributes that only the legacy read
+    // found, so count those rows in Attributes and in All.
+    const withLegacyAttributes = (c) => {
+      if (legacyAttributeFallbackCount === undefined) return c;
+      const catalogAttributeCount = c.attribute;
+      c.attribute = legacyAttributeFallbackCount;
+      c.all = [
+        c.all,
+        catalogAttributeCount,
+        legacyAttributeFallbackCount,
+      ].every(Number.isSafeInteger)
+        ? c.all - catalogAttributeCount + legacyAttributeFallbackCount
+        : null;
+      return c;
+    };
     // Dataset columns are a complete local inventory. Catalog totals (when
     // supplied) do not describe this picker's client-side text search.
     if (source === "dataset" && !unifiedCatalogActive && search.trim()) {
@@ -2513,18 +2570,18 @@ function PropertyPicker({
           ? c.system + c.eval + c.annotation + c.attribute
           : null;
       }
-      return c;
+      return withLegacyAttributes(c);
     }
     if (unifiedCatalogActive) {
       // A current-catalog page is only a window into the inventory, even
       // when its cursor is exhausted. Missing optional counts stay unknown.
-      return {
+      return withLegacyAttributes({
         all: null,
         system: null,
         eval: null,
         annotation: null,
         attribute: null,
-      };
+      });
     }
     const exactLookupOwnsAttributeInventory =
       (legacyAttributeFallbackOwnsInventory || enableExactAttributeLookup) &&
@@ -2552,6 +2609,7 @@ function PropertyPicker({
     effectiveCatalogCategoryCountsExact,
     enableExactAttributeLookup,
     effectiveAttributeTotalCount,
+    legacyAttributeFallbackCount,
     legacyAttributeFallbackOwnsInventory,
     propertiesWithExactAttribute,
     source,
@@ -4891,6 +4949,19 @@ const TraceFilterPanel = ({
       (exactAttributeSource === "traces" || exactAttributeSource === "spans") &&
       ((queryPropertyCatalog.legacyFallbackRequired &&
         queryCatalogSearchSettled) ||
+        // Same settled empty-search compatibility read as the property
+        // picker; Users and Sessions keep their trace attributes on the
+        // catalog.
+        ((source === "traces" || source === "spans") &&
+          shouldUseLegacyAttributeSearchFallback({
+            unifiedCatalogActive: unifiedPropertyCatalogActive,
+            open,
+            hasScope: Boolean(observeId || allowWorkspaceScope),
+            source: exactAttributeSource,
+            search: debouncedQueryCatalogSearch,
+            searchSettled: queryCatalogSearchSettled,
+            catalog: queryPropertyCatalog,
+          })) ||
         (!unifiedPropertyCatalogActive &&
           (allowWorkspaceScope || Boolean(debouncedQueryCatalogSearch)))),
   );

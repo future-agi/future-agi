@@ -9060,3 +9060,256 @@ describe("annotator annotation filter (TH-4710)", () => {
     ).toBe("");
   });
 });
+
+describe("legacy attribute search fallback", () => {
+  const recoveredAttribute = (name) => ({
+    name,
+    display_name: name,
+    category: "custom_attribute",
+    source: "traces",
+    type: "string",
+  });
+  const legacyPage = (metrics = []) => ({
+    data: { result: { metrics, has_more: false, page: 1 } },
+  });
+  const isLegacyAttributeRead = (url, config, search) =>
+    url === endpoints.dashboard.metrics &&
+    config?.params?.category === "custom_attribute" &&
+    (search === undefined || config?.params?.search === search);
+  const legacyAttributeReadCalls = (get) =>
+    get.mock.calls.filter(([url, config]) =>
+      isLegacyAttributeRead(url, config),
+    );
+  const flushRequests = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const searchProperties = (value) => {
+    fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+      target: { value },
+    });
+  };
+  const searchQueryFields = (value) => {
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+  };
+
+  it("shows a loading state while the fallback read is pending", async () => {
+    let resolveLegacyRead;
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) =>
+      isLegacyAttributeRead(url, config, "missing.attribute")
+        ? new Promise((resolve) => {
+            resolveLegacyRead = resolve;
+          })
+        : Promise.resolve(legacyPage()),
+    );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-pending",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      searchProperties("missing.attribute");
+      await waitFor(() =>
+        expect(legacyAttributeReadCalls(get)).toHaveLength(1),
+      );
+
+      expect(
+        screen.getByText("Searching property catalog…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No properties found")).not.toBeInTheDocument();
+
+      await act(async () => {
+        resolveLegacyRead(
+          legacyPage([recoveredAttribute("missing.attribute")]),
+        );
+      });
+      expect(await screen.findByText("missing.attribute")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Searching property catalog…"),
+      ).not.toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("does not start the fallback read from an empty System page while the search has other matches", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue(legacyPage());
+    propertyCatalogMock.mockClear();
+    const catalogAttribute = {
+      property_id: "custom_attribute:checkout.plan",
+      name: "checkout.plan",
+      display_name: "checkout.plan",
+      category: "custom_attribute",
+      source: "traces",
+      sources: ["traces"],
+      type: "string",
+    };
+    propertyCatalogMock.mockImplementation(({ category = "", search = "" }) =>
+      search && !category
+        ? settledPropertyCatalog({
+            metrics: [catalogAttribute],
+            categoryCounts: {
+              all: 1,
+              system_metric: 0,
+              eval_metric: 0,
+              annotation_metric: 0,
+              custom_attribute: 1,
+              custom_column: 0,
+            },
+          })
+        : settledPropertyCatalog(),
+    );
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-system",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.click(screen.getByText("System"));
+      searchProperties("checkout.plan");
+      await waitFor(() =>
+        expect(propertyCatalogMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            category: "system_metric",
+            search: "checkout.plan",
+            enabled: true,
+          }),
+        ),
+      );
+      expect(await screen.findByText("No properties found")).toBeInTheDocument();
+      await flushRequests();
+
+      expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("counts recovered attributes in the Attributes and All totals", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockImplementation((url, config) =>
+        Promise.resolve(
+          legacyPage(
+            isLegacyAttributeRead(url, config, "missing")
+              ? [
+                  recoveredAttribute("missing.alpha"),
+                  recoveredAttribute("missing.beta"),
+                ]
+              : [],
+          ),
+        ),
+      );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-counts",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      searchProperties("missing");
+      expect(await screen.findByText("missing.alpha")).toBeInTheDocument();
+      expect(screen.getByText("missing.beta")).toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText("Attributes property count"),
+        ).toHaveTextContent(/^2$/),
+      );
+      expect(screen.getByLabelText("All property count")).toHaveTextContent(
+        /^2$/,
+      );
+      expect(
+        screen.getByLabelText("Property search result count"),
+      ).toHaveTextContent(/^2$/);
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("starts the fallback read from a settled empty Query-tab search", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockImplementation((url, config) =>
+        Promise.resolve(
+          legacyPage(
+            isLegacyAttributeRead(url, config, "missing.attribute")
+              ? [recoveredAttribute("missing.attribute")]
+              : [],
+          ),
+        ),
+      );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-query-fallback",
+      source: "traces",
+      tab: "trace",
+      showQueryTab: true,
+    });
+    try {
+      searchQueryFields("missing.attribute");
+      await waitFor(() =>
+        expect(get).toHaveBeenCalledWith(
+          endpoints.dashboard.metrics,
+          expect.objectContaining({
+            params: expect.objectContaining({
+              category: "custom_attribute",
+              source: "traces",
+              search: "missing.attribute",
+              project_ids: "project-query-fallback",
+            }),
+          }),
+        ),
+      );
+      expect(
+        await screen.findByRole("option", { name: /missing\.attribute/ }),
+      ).toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it.each(["users", "sessions"])(
+    "keeps %s Query-tab searches off the fallback read",
+    async (namespace) => {
+      const get = vi.spyOn(axios, "get").mockResolvedValue(legacyPage());
+      propertyCatalogMock.mockClear();
+      propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+      const { anchorEl } = renderPanel({
+        projectId: `query-fallback-${namespace}`,
+        source: "sessions",
+        propertyNamespace: namespace,
+        attributeSource: "traces",
+        showQueryTab: true,
+      });
+      try {
+        searchQueryFields("missing.attribute");
+        await waitFor(() =>
+          expect(propertyCatalogMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              search: "missing.attribute",
+              enabled: true,
+            }),
+          ),
+        );
+        await flushRequests();
+
+        expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    },
+  );
+});
