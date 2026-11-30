@@ -4,6 +4,7 @@ import io
 import json
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -149,29 +150,103 @@ class NativeMeasurementTest(unittest.TestCase):
         )
         self.assertEqual(listed.splitlines(), sorted(expected))
 
-    def test_missing_retired_files_are_optional_but_live_files_are_required(self):
-        select = runpy.run_path(str(RUNNER))["selected_files"]
+    def test_cli_missing_live_files_block_run_but_report_the_whole_inventory(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ci = Path(tmp) / ".ci"
+            backend = Path(tmp)
+            ci = backend / ".ci"
             (ci / "fixtures").mkdir(parents=True)
-            path = "tests/test_new_native.py"
-            (ci.parent / "tests").mkdir()
-            (ci.parent / path).touch()
-            retired = ci / "fixtures/runtime-skips-retired.json"
-            retired.write_text(json.dumps({"files": ["tests/test_removed.py"]}))
+            runner = shutil.copyfile(RUNNER, ci / RUNNER.name)
+
+            def cli(*args):
+                return subprocess.run(
+                    [sys.executable, "-IS", runner, *args],
+                    capture_output=True,
+                    text=True,
+                )
+
+            live = "tests/test_a_live.py"
+            missing = ["tests/test_b_missing.py", "tests/test_d_missing.py"]
+            survivor = "tests/test_c_retired.py"
+            removed = "tests/test_removed.py"
+            (backend / "tests").mkdir()
+            for path in [live, survivor, *missing]:
+                (backend / path).touch()
+            (ci / "fixtures/runtime-skips-retired.json").write_text(
+                json.dumps({"files": [survivor, removed, missing[0]]})
+            )
             rule = {
                 "reason": "Skipped: live ClickHouse tests are opt-in: set FI_LIVE_CH_TESTS=1",
-                "files": {path: 1},
+                "files": dict.fromkeys([live, *missing], 1),
             }
             (ci / "runtime-skips.json").write_text(json.dumps([rule]))
-            self.assertEqual(select(ci), [path])
-            # A retired copy never makes a path optional while a live rule names it.
-            retired.write_text(json.dumps({"files": [path]}))
-            (ci.parent / path).unlink()
-            with self.assertRaisesRegex(ValueError, "Missing live native test file"):
-                select(ci)
+            expected = sorted([live, *missing, survivor])
+            listed = cli("list")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertEqual(listed.stdout.splitlines(), expected)
+
+            # One missing path is also retired, but its live rule still requires it.
+            for path in missing:
+                (backend / path).unlink()
+            errors = [f"Missing live native test file: {path!r}" for path in missing]
+            out = backend / "out"
+            stale = (out / "results" / live).with_suffix(".json")
+            stale.parent.mkdir(parents=True)
+            stale.write_text(json.dumps({"status": "measured", "passed": 1}))
+            prep = {"path": "restored dump", "status": "ready", "seconds": 9}
+            (out / "db-preparation.json").write_text(json.dumps(prep))
+            (backend / "pytest.py").write_text(
+                "from pathlib import Path\nPath('pytest-started').touch()\n"
+            )
+            for result in (cli("list"), cli("run", out)):
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+                for error in errors:
+                    self.assertIn(error, result.stderr)
+            self.assertFalse((backend / "pytest-started").exists())
+            self.assertFalse((out / "junit").exists())
+
+            # Restoring the inventory cannot turn the blocked run into a pass.
+            for path in missing:
+                (backend / path).touch()
+            result = cli("summary", out)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            summary = json.loads((out / "summary.json").read_text())
+            self.assertEqual(summary["selection_errors"], errors)
+            for error in errors:
+                self.assertIn(error, result.stdout)
+            self.assertEqual([row["file"] for row in summary["files"]], expected)
+            for row in summary["files"]:
+                self.assertIn(f"| `{row['file']}` | not run |", result.stdout)
+                self.assertEqual(row["status"], "not run")
+                self.assertIsNone(row["passed"])
+                self.assertIsNone(row["seconds"])
+
+    def test_invalid_paths_are_diagnostics_not_result_lookup_paths(self):
+        inventory = runpy.run_path(str(RUNNER))["selection_inventory"]
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Path(tmp) / "backend"
+            ci = backend / ".ci"
+            (ci / "fixtures").mkdir(parents=True)
+            (backend / "tests").mkdir()
+            outside = Path(tmp) / "test_outside.py"
+            outside.touch()
+            escape = "../test_outside.py"
+            link = "tests/test_link.py"
+            valid = "tests/test_valid.py"
+            loop = "tests/test_loop.py"
+            (backend / loop).symlink_to("test_loop.py")
+            (backend / link).symlink_to(outside)
+            (backend / valid).touch()
             (ci / "runtime-skips.json").write_text("[]")
-            self.assertEqual(select(ci), [])
+            (ci / "fixtures/runtime-skips-retired.json").write_text(
+                json.dumps({"files": [escape, link, loop, valid]})
+            )
+            files, errors = inventory(ci)
+            self.assertEqual(files, [valid])
+            self.assertEqual(
+                errors,
+                [f"Not a backend test file: {p!r}" for p in (escape, link, loop)],
+            )
 
     def test_passing_junit_without_setup_durations_is_not_measured(self):
         runner = runpy.run_path(str(RUNNER))
@@ -184,7 +259,7 @@ class NativeMeasurementTest(unittest.TestCase):
                 '<testsuites><testsuite failures="0" errors="0" skipped="0">'
                 '<testcase time="99"/></testsuite></testsuites>'
             )
-            plain = subprocess.CompletedProcess([], 0, stdout="1 passed in 99.00s\n")
+            plain = subprocess.CompletedProcess([], 0, stdout=b"1 passed in 99.00s\n")
             with patch.object(subprocess, "run", return_value=plain):
                 with redirect_stdout(io.StringIO()):
                     self.assertFalse(runner["measure"]([path], out))
@@ -193,7 +268,7 @@ class NativeMeasurementTest(unittest.TestCase):
             self.assertEqual(row["passed"], 1)
             self.assertIsNone(row["setup_seconds"])
 
-    def test_timeout_is_reported_as_a_failure_and_the_next_file_runs(self):
+    def test_timeout_and_next_completed_file_exclude_slow_log_from_wall_time(self):
         runner = runpy.run_path(str(RUNNER))
         files = ["tests/test_slow.py", "tests/test_next.py"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,14 +290,38 @@ class NativeMeasurementTest(unittest.TestCase):
                 0.01s teardown tests/test_next.py::test_b
                 2 passed in 25.10s
                 """)
-            outcomes = [
-                subprocess.TimeoutExpired(
-                    "pytest", runner["FILE_TIMEOUT_SECONDS"], output="partial\n"
-                ),
-                subprocess.CompletedProcess([], 0, stdout=durations),
-            ]
-            with patch.object(subprocess, "run", side_effect=outcomes) as run:
+
+            class SlowLog(io.StringIO):
+                elapsed = 0
+
+                def write(self, text):
+                    self.elapsed += 7
+                    return super().write(text)
+
+                def flush(self):
+                    self.elapsed += 5
+                    super().flush()
+
+            log = SlowLog()
+
+            def fake_child(argv, **kwargs):
+                if argv[-1] == files[0]:
+                    log.elapsed += kwargs["timeout"] + 1  # includes child cleanup
+                    raise subprocess.TimeoutExpired(
+                        argv, kwargs["timeout"], output=b"partial\xff"
+                    )
+                log.elapsed += 25
+                output = durations.replace("\n", "\r").encode()
+                return subprocess.CompletedProcess(argv, 0, stdout=output)
+
+            with (
+                patch.object(runner["time"], "monotonic", lambda: log.elapsed),
+                patch.object(subprocess, "run", side_effect=fake_child) as run,
+                redirect_stdout(log),
+            ):
                 self.assertFalse(runner["measure"](files, out))
+            self.assertIn("partial�", log.getvalue())
+            self.assertIn(durations, log.getvalue())
             self.assertEqual([call.args[0][-1] for call in run.call_args_list], files)
             for call in run.call_args_list:
                 argv = call.args[0]
@@ -230,11 +329,12 @@ class NativeMeasurementTest(unittest.TestCase):
                 self.assertIn("--durations=0", argv)
                 self.assertIn("--durations-min=0", argv)
                 self.assertEqual(call.kwargs["stdout"], subprocess.PIPE)
+                self.assertFalse(call.kwargs.get("text"))
                 self.assertNotIn("--create-db", argv)
                 self.assertNotIn("env", call.kwargs)  # inherit the one prepared DB
                 self.assertEqual(call.kwargs["timeout"], runner["FILE_TIMEOUT_SECONDS"])
             with redirect_stdout(io.StringIO()) as markdown:
-                self.assertFalse(runner["summarize"](files, out))
+                self.assertFalse(runner["summarize"](files, out, []))
             self.assertIn("| Setup s |", markdown.getvalue())
             self.assertIn("restored dump (ready), 9 s", markdown.getvalue())
             summary = json.loads((out / "summary.json").read_text())
@@ -242,8 +342,9 @@ class NativeMeasurementTest(unittest.TestCase):
             timeout, completed = summary["files"]
             self.assertEqual(timeout["status"], "timeout")
             self.assertIsNone(timeout["exit_code"])
-            self.assertIsNotNone(timeout["seconds"])
+            self.assertEqual(timeout["seconds"], runner["FILE_TIMEOUT_SECONDS"] + 1)
             self.assertIsNone(timeout["setup_seconds"])
+            self.assertEqual(completed["seconds"], 25)
             self.assertEqual(completed["setup_seconds"], 1.33)
             self.assertEqual(completed["status"], "measured")
             self.assertEqual(completed["passed"], 2)

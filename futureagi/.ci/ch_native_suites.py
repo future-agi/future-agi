@@ -1,6 +1,7 @@
 """List, measure once, or summarize the native backend test files."""
 
 import argparse
+import io
 import json
 import re
 import subprocess
@@ -27,7 +28,8 @@ def say(text, file=None, flush=False):
         stream.flush()
 
 
-def selected_files(ci=CI):
+def selection_inventory(ci=CI):
+    """Return validated paths (including missing live files) and selection errors."""
     backend = ci.resolve().parent
     rules = json.loads((ci / "runtime-skips.json").read_text())
     live = {
@@ -40,22 +42,30 @@ def selected_files(ci=CI):
     # exist. Keep measuring surviving files without restoring skip allowances.
     retired = json.loads((ci / "fixtures/runtime-skips-retired.json").read_text())
     files = []
+    errors = []
     for path in sorted(live | set(retired["files"])):
         candidate = backend / path
-        if not (
-            re.fullmatch(r"(?:\w+/)+test_\w+\.py", path)
-            and candidate.resolve().is_relative_to(backend)
-        ):
-            raise ValueError(f"Not a backend test file: {path!r}")
-        if candidate.is_file():
-            files.append(path)
-        elif path in live:
-            raise ValueError(f"Missing live native test file: {path!r}")
-        else:
-            say(f"Retired native test file no longer present: {path}", file=sys.stderr)
+        try:
+            valid = re.fullmatch(r"(?:\w+/)+test_\w+\.py", path) and (
+                candidate.resolve().is_relative_to(backend)
+            )
+        except (OSError, RuntimeError):  # Includes symlink loops on Python 3.12.
+            valid = False
+        if not valid:
+            errors.append(f"Not a backend test file: {path!r}")
+            continue
+        if not candidate.is_file():
+            if path not in live:
+                say(
+                    f"Retired native test file no longer present: {path}",
+                    file=sys.stderr,
+                )
+                continue
+            errors.append(f"Missing live native test file: {path!r}")
+        files.append(path)
     if not files:
         say("No native test files selected", file=sys.stderr)
-    return files
+    return files, errors
 
 
 # pytest's --durations report lists each phase; "0.12s setup    tests/x.py::t".
@@ -119,23 +129,24 @@ def measure(files, out):
                 timeout=FILE_TIMEOUT_SECONDS,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
             )
         except subprocess.TimeoutExpired as exc:
-            # On timeout CPython hands back the captured output as bytes.
-            partial = exc.output or b""
-            if isinstance(partial, bytes):
-                partial = partial.decode(errors="replace")
-            say(partial, flush=True)
             seconds = round(time.monotonic() - start, 2)
+            # A timeout can truncate the last character in the captured bytes.
+            say((exc.output or b"").decode(errors="replace"), flush=True)
             record(result, {"status": "timeout", "seconds": seconds})
             say(f"Timed out after {seconds}s: {path}", file=sys.stderr, flush=True)
             success = False
             continue
-        say(proc.stdout, flush=True)
+        seconds = round(time.monotonic() - start, 2)
+        # Match subprocess text mode (locale encoding and universal newlines),
+        # but keep decoding and the CI log sink outside the child's wall time.
+        with io.TextIOWrapper(io.BytesIO(proc.stdout)) as stream:
+            output = stream.read()
+        say(output, flush=True)
         row = {
-            "seconds": round(time.monotonic() - start, 2),
-            "setup_seconds": setup_seconds(proc.stdout),
+            "seconds": seconds,
+            "setup_seconds": setup_seconds(output),
             "exit_code": proc.returncode,
         }
         try:
@@ -160,7 +171,7 @@ def measure(files, out):
     return success
 
 
-def summarize(files, out):
+def summarize(files, out, selection_errors):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     say("## Native ClickHouse measurement\n")
@@ -183,22 +194,34 @@ def summarize(files, out):
         "each phase to 0.01 s, and a timed-out file prints no report; "
         "a dash means not measured.\n"
     )
+    if selection_errors:
+        say("Selection errors (no files run):\n")
+        for error in selection_errors:
+            say(f"    {error}")
+        say("")
     say("| File | Result | Pass | Fail | Error | Skip | Wall s | Setup s | Exit |")
     say("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     columns = (*COUNTS, "seconds", "setup_seconds", "exit_code")
     for path in files:
         result = (out / "results" / path).with_suffix(".json")
-        row = (
-            json.loads(result.read_text()) if result.exists() else {"status": "not run"}
-        )
+        # A blocked run launched no children: old results are not evidence.
+        row = {"status": "not run"}
+        if not selection_errors and result.exists():
+            row = json.loads(result.read_text())
         fields = {key: row.get(key) for key in columns}
         rows.append({"file": path, "status": row["status"], **fields})
         cells = [value if value is not None else "—" for value in fields.values()]
         say(f"| `{path}` | {row['status']} | " + " | ".join(map(str, cells)) + " |")
-    summary = {"db_preparation": prep, "files": rows}
+    summary = {
+        "db_preparation": prep,
+        "selection_errors": selection_errors,
+        "files": rows,
+    }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return bool(prep and prep["status"] == "ready" and rows) and all(
-        row["status"] == "measured" for row in rows
+    return (
+        not selection_errors
+        and bool(prep and prep["status"] == "ready" and rows)
+        and all(row["status"] == "measured" for row in rows)
     )
 
 
@@ -209,13 +232,32 @@ def main():
     for command in ("run", "summary"):
         sub.add_parser(command).add_argument("out", type=Path)
     args = parser.parse_args()
-    files = selected_files()
+    if args.command != "list":
+        out = args.out.resolve()
+        blocked = out / "selection-failure.json"
+        if blocked.is_file():
+            if args.command == "summary":
+                # Report what blocked this run even if the checkout has since changed.
+                failure = json.loads(blocked.read_text())
+                summarize(failure["files"], out, failure["errors"])
+            else:
+                say("Use a fresh report directory for another run.", file=sys.stderr)
+            return 1
+    files, errors = selection_inventory()
+    if args.command == "summary":
+        return 0 if summarize(files, out, errors) else 1
+    if errors:
+        if args.command == "run":
+            out.mkdir(parents=True, exist_ok=True)
+            record(blocked, {"files": files, "errors": errors})
+        for error in errors:
+            say(error, file=sys.stderr)
+        return 1
     if args.command == "list":
         for path in files:
             say(path)
         return 0
-    action = measure if args.command == "run" else summarize
-    return 0 if action(files, args.out.resolve()) else 1
+    return 0 if measure(files, args.out.resolve()) else 1
 
 
 if __name__ == "__main__":

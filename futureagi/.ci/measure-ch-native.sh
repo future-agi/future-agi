@@ -12,14 +12,12 @@
 #   run=$(mktemp -d); start=$SECONDS
 #   GITHUB_REPOSITORY=future-agi/future-agi python3 -I .ci/fetch_migrated_db.py "$run/dump"
 #   elapsed=$((SECONDS - start)); unset GH_TOKEN
-#   rc=0
-#   SAVED_DB_RECORD="$run/dump" DB_FETCH_SECONDS=$elapsed bash .ci/measure-ch-native.sh "$run/out" || rc=$?
-#   python3 -I .ci/ch_native_suites.py summary "$run/out" | tee "$run/summary.txt"
-#   grep -Fq 'restored dump (ready)' "$run/summary.txt"
-#   exit "$rc"
+#   SAVED_DB_RECORD="$run/dump" DB_FETCH_SECONDS=$elapsed bash .ci/check-ch-native-restore.sh "$run"
 # )
-# A "migrated from zero" header means no usable dump was found or replayed;
-# the measurement may be valid, but it is not a successful restore rerun.
+# The helper checks out/db-preparation.json even on a red baseline. A ready
+# migration from zero is a valid measurement, but does not verify a restore.
+# A bad receipt fails the check; otherwise the first failing command's exit
+# code is returned. Measurement and summary exit codes are reported separately.
 # Compare Wall s and Setup s per file; the pytest log names its slowest phases.
 set -euo pipefail
 cd "$(dirname "$0")/.."
