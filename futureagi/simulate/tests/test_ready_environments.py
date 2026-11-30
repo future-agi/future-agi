@@ -253,6 +253,9 @@ class TestSeed:
         seeded = ready.seed(pinned, fetch=fetched)
 
         assert "other releases than the list names" in seeded.failed["banking"]
+        # The other world's rows were rolled back: it is not a system release.
+        assert not HarnessEnvironmentRelease._base_manager.filter(name="hr").exists()
+        assert not HarnessSuiteRelease._base_manager.filter(name="hr_base").exists()
 
     def test_a_tampered_release_inside_the_archive_is_refused(
         self, published, fetched, stored, tmp_path
@@ -273,6 +276,53 @@ class TestSeed:
         assert not HarnessEnvironmentRelease.no_workspace_objects.filter(
             name="banking"
         ).exists()
+
+    @pytest.mark.parametrize(
+        "unreachable",
+        [
+            httpx.ConnectTimeout("timed out"),
+            httpx.ConnectError("connection refused"),
+            httpx.ProxyError("proxy refused"),
+        ],
+        ids=["connect-timeout", "connect-error", "proxy-error"],
+    )
+    def test_an_unreachable_host_stops_the_remaining_downloads(
+        self, published, stored, unreachable
+    ):
+        pinned, _, _ = published
+        calls = []
+
+        def fetch(url, *, sha256, size):
+            calls.append(url)
+            raise unreachable
+
+        seeded = ready.seed(pinned, fetch=fetch)
+
+        assert calls == [URL + "ready-environment-banking.tar.gz"]
+        assert seeded.registered == [] and seeded.present == []
+        assert "unreachable" in seeded.failed["banking"]
+        assert seeded.failed["retail"].startswith("not tried:")
+
+    def test_one_already_registered_stays_present_when_the_host_is_unreachable(
+        self, published, fetched, stored
+    ):
+        pinned, _, entries = published
+        document = json.loads(pinned.read_text())
+        document["environments"] = [entries[1]]
+        pinned.write_text(json.dumps(document))
+        ready.seed(pinned, fetch=fetched)
+        document["environments"] = entries
+        pinned.write_text(json.dumps(document))
+        calls = []
+
+        def fetch(url, *, sha256, size):
+            calls.append(url)
+            raise httpx.ConnectTimeout("timed out")
+
+        seeded = ready.seed(pinned, fetch=fetch)
+
+        assert seeded.present == ["retail"]
+        assert list(seeded.failed) == ["banking"] and len(calls) == 1
 
     def test_an_empty_list_registers_nothing(self, tmp_path, fetched):
         pinned = tmp_path / "ready_environments.json"
@@ -432,6 +482,10 @@ class TestDownload:
             ready.download(
                 URL + "a.tar.gz", sha256=hashlib.sha256(b"archive").hexdigest(), size=7
             )
+
+    def test_a_connect_gives_up_long_before_a_download(self):
+        assert ready.DOWNLOAD_TIMEOUT.connect == 10
+        assert ready.DOWNLOAD_TIMEOUT.read == 120
 
     def test_a_missing_archive_is_an_http_error(self, monkeypatch):
         self._serve(monkeypatch, lambda request: httpx.Response(404))

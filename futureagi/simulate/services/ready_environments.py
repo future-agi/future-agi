@@ -4,7 +4,9 @@
 here by that release's pull request: each environment's archive with its SHA-256 and both release
 digests, and the URL the archives are attached under. `seed` registers each listed environment
 that is not registered yet as a system release. One already registered is skipped before any
-download, so a deploy whose list did not change makes no request.
+download, so a deploy whose list did not change makes no request. Once GitHub cannot be reached,
+the rest are not tried, so an install whose firewall drops that traffic waits for one connect
+timeout, not one per environment.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Any
 
 import httpx
 import structlog
+from django.db import transaction
 
 from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
 from simulate.services.harness_releases import register_release
@@ -34,7 +37,8 @@ SCHEMA = "futureagi.ready-environments.v1"
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 512 * 1024 * 1024
 MAX_FILES = 20_000
-DOWNLOAD_TIMEOUT_SECONDS = 120
+DOWNLOAD_TIMEOUT = httpx.Timeout(120, connect=10)
+UNREACHABLE = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError)
 PARTS = frozenset({"environment", "suite"})
 _NAME = re.compile(r"[a-z0-9_]+")
 _ARCHIVE = re.compile(r"ready-environment-[a-z0-9_]+\.tar\.gz")
@@ -112,7 +116,7 @@ def download(url: str, *, sha256: str, size: int) -> bytes:
     """The archive at `url`, refused unless it is exactly `size` bytes with this SHA-256."""
     body = bytearray()
     with (
-        httpx.Client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT_SECONDS) as client,
+        httpx.Client(follow_redirects=True, timeout=DOWNLOAD_TIMEOUT) as client,
         client.stream("GET", url) as response,
     ):
         response.raise_for_status()
@@ -156,16 +160,23 @@ def unpack(archive: bytes, destination: Path) -> None:
 
 
 def _register(entry: dict[str, Any], body: bytes) -> None:
+    """Register the archive's releases, rolled back unless they are the ones the entry names.
+    An archive object already uploaded stays in storage, harmless: its key is the release digest,
+    and no row points at it."""
     with tempfile.TemporaryDirectory(prefix="ready-environment-") as scratch:
         root = Path(scratch)
         unpack(body, root)
-        environment, suite = register_release(
-            root / "environment", root / "suite", organization=None
-        )
-    if (environment.digest, suite.digest) != (entry["environment"], entry["suite"]):
-        raise ReadyEnvironmentError(
-            "the archive holds other releases than the list names"
-        )
+        with transaction.atomic():
+            environment, suite = register_release(
+                root / "environment", root / "suite", organization=None
+            )
+            if (environment.digest, suite.digest) != (
+                entry["environment"],
+                entry["suite"],
+            ):
+                raise ReadyEnvironmentError(
+                    "the archive holds other releases than the list names"
+                )
 
 
 def seed(
@@ -174,14 +185,19 @@ def seed(
     fetch: Callable[..., bytes] | None = None,
 ) -> Seeded:
     """Register every pinned ready environment not registered yet. One that fails is reported
-    and the rest still register."""
+    and the rest still register, except that once the download host cannot be reached the
+    remaining downloads are not tried and are reported as failed."""
     fetch = fetch or download
     document = pinned(path)
     seeded = Seeded()
+    unreachable = None
     for entry in document["environments"]:
         name = entry["name"]
         if registered(entry):
             seeded.present.append(name)
+            continue
+        if unreachable is not None:
+            seeded.failed[name] = f"not tried: {unreachable}"
             continue
         try:
             body = fetch(
@@ -196,9 +212,10 @@ def seed(
                 if isinstance(exc, HostedHarnessError)
                 else str(exc) or type(exc).__name__
             )
-            logger.exception(
-                "ready_environment_not_registered", name=name, error=reason
-            )
+            if isinstance(exc, UNREACHABLE):
+                unreachable = f"the download host was unreachable ({reason})"
+                reason = unreachable
+            logger.warning("ready_environment_not_registered", name=name, error=reason)
             seeded.failed[name] = reason
             continue
         seeded.registered.append(name)
