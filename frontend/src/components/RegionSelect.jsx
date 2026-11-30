@@ -20,18 +20,18 @@ export default function RegionSelect({ sx }) {
 
   if (
     !config?.cloud ||
-    !config.availableRegions?.length ||
-    config.availableRegions.length <= 1
+    !config.available_regions?.length ||
+    config.available_regions.length <= 1
   )
     return null;
 
   const handleChange = (e) => {
-    const selected = config.availableRegions.find(
+    const selected = config.available_regions.find(
       (r) => r.code === e.target.value,
     );
     if (selected && selected.code !== config.region) {
       const { pathname, search, hash } = window.location;
-      window.location.href = `${selected.appUrl}${pathname}${search}${hash}`;
+      window.location.href = `${selected.app_url}${pathname}${search}${hash}`;
     }
   };
 
@@ -44,7 +44,7 @@ export default function RegionSelect({ sx }) {
           onChange={handleChange}
           label="Data Region"
         >
-          {config.availableRegions.map((r) => (
+          {config.available_regions.map((r) => (
             <MenuItem key={r.code} value={r.code}>
               {r.label}
             </MenuItem>
