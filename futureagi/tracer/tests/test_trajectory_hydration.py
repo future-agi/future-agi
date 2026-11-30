@@ -38,10 +38,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     build_trajectory_items_query,
     hydrate_chspans,
     hydrate_span_dicts,
-    payload_checksum,
     reconstruct_payload,
     restore_promoted_in_attributes_extra,
 )
+from tracer.tests.trajectory_envelope_fixtures import envelope as _envelope
+from tracer.tests.trajectory_envelope_fixtures import side as _side
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 SESSION_ID = "22222222-2222-4222-8222-222222222222"
@@ -51,26 +52,6 @@ TRACE_ID = "33333333-3333-4333-8333-333333333333"
 def _h(tag: str) -> str:
     """Deterministic 32-char lowercase hex hash for test fixtures."""
     return (tag.encode().hex() + "0" * 32)[:32]
-
-
-def _side(
-    gaps: list[str], slots: str, contents: list[str], **extra
-) -> tuple[dict, str]:
-    """A v2 side template plus the original text it rebuilds to."""
-    assert len(gaps) == len(slots) + 1 == len(contents) + 1
-    original = gaps[0] + "".join(c + g for c, g in zip(contents, gaps[1:], strict=True))
-    shape = {
-        "g": gaps,
-        "r": slots,
-        **extra,
-        "il": len(original),
-        "x": payload_checksum(original),
-    }
-    return shape, original
-
-
-def _envelope(**sides) -> str:
-    return json.dumps({"v": 2, **sides})
 
 
 CONTRACT_DIR = Path(__file__).parent / "fixtures" / "trajectory_contract"
