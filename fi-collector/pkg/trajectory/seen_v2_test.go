@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	redisserver "github.com/alicebob/miniredis/v2/server"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -84,7 +85,7 @@ func (e *seenV2Env) store(opts SeenOptions) *SeenStore {
 		opts.MaxReuseAge = seenV2Age
 	}
 	if opts.MemoryProbe == nil {
-		opts.MemoryProbe = func(context.Context) (int64, int64, error) { return 0, 0, nil }
+		opts.MemoryProbe = seenTestMemoryProbe
 	}
 	s := NewSeenStoreWithOptions(e.rdb, opts)
 	s.nowFn = e.clock.now
@@ -797,9 +798,9 @@ func TestSeenStoreConfiguredSharedRedisBudget(t *testing.T) {
 		name, config string
 		remote       SeenClass
 	}{
-		{"unset", "{}", SeenReuseOther},
+		{"fraction only without denominator", "{}", SeenNew},
 		{"below cap", "seen_redis_max_mb: 8192", SeenReuseOther},
-		{"above cap", "seen_redis_max_mb: 128", SeenNew},
+		{"other occupancy exceeds absolute cap", "seen_redis_max_mb: 128", SeenReuseOther},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var cfg Config
@@ -841,59 +842,33 @@ func TestSeenStoreStopsWritingAboveBudget(t *testing.T) {
 	}
 	items := seenV2Items(seenV2Pid)
 
-	// By default there is no absolute cap: used_memory counts the whole Redis
-	// instance, so a Redis already holding other data must not stop the store.
+	// A fraction-only budget must not become unlimited when maxmemory disappears.
 	used.Store(4 << 30)
-	dflt := env.store(SeenOptions{MemoryProbe: probe})
-	dflt.Commit(ctx, seenV2Items(seenV2Pid2), SeenStamp{Committer: seenV2TokA})
-	if keys := env.seenKeys(); len(keys) != 2 || dflt.Stats().BudgetSkips != 0 {
-		t.Fatalf("default store skipped writes on a 4 GiB Redis without maxmemory: keys=%v stats=%+v", keys, dflt.Stats())
-	}
-	for _, k := range env.seenKeys() {
-		env.mr.Del(k)
-	}
-
-	const capBytes = 256 << 20
-	pod := env.store(SeenOptions{MemoryProbe: probe, RedisMaxBytes: capBytes})
-	used.Store(capBytes + 1)
+	pod := env.store(SeenOptions{MemoryProbe: probe})
 	pod.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
-	if keys := env.seenKeys(); len(keys) != 0 {
-		t.Fatalf("wrote %v above the absolute budget", keys)
+	if keys := env.seenKeys(); len(keys) != 0 || pod.Stats().BudgetSkips != 1 {
+		t.Fatalf("missing denominator: keys=%v stats=%+v", keys, pod.Stats())
 	}
-	if pod.Stats().BudgetSkips == 0 {
-		t.Fatalf("budget skip not counted: %+v", pod.Stats())
-	}
-	seenV2WantAll(t, "same pod above budget", pod.Check(ctx, items, seenV2TokB), SeenReuseOther)
-	seenV2WantAll(t, "other pod above budget", env.pod().Check(ctx, items, seenV2TokB), SeenNew)
-
-	env.advance(11 * time.Second)
-	used.Store(80 << 20)
-	maxMem.Store(100 << 20) // 80% of maxmemory > 70%
+	seenV2WantAll(t, "local with no denominator", pod.Check(ctx, items, seenV2TokB), SeenReuseOther)
+	seenV2WantAll(t, "cold with no denominator", env.pod().Check(ctx, items, seenV2TokB), SeenNew)
+	env.advance(seenMemProbeTTL)
+	maxMem.Store(100 << 20)
+	used.Store(80 << 20) // unrelated occupancy above 70% does not charge the store
 	pod.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
-	if keys := env.seenKeys(); len(keys) != 0 {
-		t.Fatalf("wrote %v above the maxmemory fraction", keys)
-	}
-
-	env.advance(11 * time.Second)
-	used.Store(10 << 20)
-	pod.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
-	if len(env.seenKeys()) != 2 {
-		t.Fatalf("writes did not resume under budget: %v", env.seenKeys())
-	}
-	seenV2WantAll(t, "other pod under budget", env.pod().Check(ctx, items, seenV2TokB), SeenReuseOther)
+	seenV2WantAll(t, "remote after recovery", env.pod().Check(ctx, items, seenV2TokB), SeenReuseOther)
 
 	env.advance(seenMemProbeTTL)
 	probeErr.Store(true)
 	otherItems := seenV2Items(seenV2Pid2)
 	pod.Commit(ctx, otherItems, SeenStamp{Committer: seenV2TokA})
-	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 1 || pod.Stats().BudgetSkips != 3 {
+	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 2 || pod.Stats().BudgetSkips != 2 {
 		t.Fatalf("failed refresh must stop writes even after a good sample: keys=%v stats=%+v", env.seenKeys(), pod.Stats())
 	}
 	seenV2WantAll(t, "other pod after failed sample", env.pod().Check(ctx, otherItems, seenV2TokB), SeenNew)
 
 	probeErr.Store(false)
 	pod.Commit(ctx, otherItems, SeenStamp{Committer: seenV2TokA})
-	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 1 || pod.Stats().BudgetSkips != 4 {
+	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 2 || pod.Stats().BudgetSkips != 3 {
 		t.Fatalf("cached failure must still block writes: keys=%v stats=%+v", env.seenKeys(), pod.Stats())
 	}
 	env.advance(seenMemProbeTTL)
@@ -913,8 +888,15 @@ func TestSeenDefaultMemoryProbe(t *testing.T) {
 	}
 
 	env := newSeenV2Env(t)
-	hook := &seenV2RejectHook{banned: map[string]bool{"info": true}}
-	env.rdb.AddHook(hook)
+	var attempts atomic.Int64
+	env.mr.Server().SetPreHook(func(p *redisserver.Peer, cmd string, _ ...string) bool {
+		if !strings.EqualFold(cmd, "info") {
+			return false
+		}
+		attempts.Add(1)
+		p.WriteError("NOPERM INFO disabled")
+		return true
+	})
 	recorder := &seenV2RecordHook{}
 	env.rdb.AddHook(recorder)
 	var logs bytes.Buffer
@@ -927,8 +909,8 @@ func TestSeenDefaultMemoryProbe(t *testing.T) {
 		s.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
 	}
 	seenV2AssertNoRedisWrites(t, recorder)
-	if len(env.seenKeys()) != 0 || s.Stats().BudgetSkips != 2 || s.Stats().MemProbeErrors != 1 || hook.hits.Load() != 1 {
-		t.Fatalf("default probe on miniredis: keys=%v stats=%+v INFO attempts=%d", env.seenKeys(), s.Stats(), hook.hits.Load())
+	if len(env.seenKeys()) != 0 || s.Stats().BudgetSkips != 2 || s.Stats().MemProbeErrors != 1 || attempts.Load() != 1 {
+		t.Fatalf("default probe on miniredis: keys=%v stats=%+v INFO attempts=%d", env.seenKeys(), s.Stats(), attempts.Load())
 	}
 	if strings.Count(logs.String(), `"reason":"redis_memory_sample_unavailable"`) != 1 {
 		t.Fatalf("expected one rate-limited refusal warning, got %s", &logs)

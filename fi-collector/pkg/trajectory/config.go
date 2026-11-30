@@ -150,7 +150,7 @@ type Config struct {
 	// SeenRedis is "on" (default) or "off". Off keeps the seen store in the
 	// pod-local LRU only (single-collector installs).
 	SeenRedis string `yaml:"seen_redis"`
-	// SeenRedisMaxMB optionally caps total Redis used_memory in MiB.
+	// SeenRedisMaxMB optionally caps shared seen-store reservations in MiB.
 	// Zero uses only the fraction of Redis maxmemory, which must be configured.
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
 

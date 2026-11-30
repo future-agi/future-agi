@@ -136,7 +136,7 @@ trajectory:
   # it in the pod-local LRU ("off", single-collector installs)
   # (FI_TRAJECTORY_SEEN_REDIS).
   seen_redis: "on"
-  # Optional absolute cap on total Redis used_memory (MiB), not just seen keys.
+  # Optional absolute cap on shared seen-store reservations (MiB).
   # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
   # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
   seen_redis_max_mb: 0

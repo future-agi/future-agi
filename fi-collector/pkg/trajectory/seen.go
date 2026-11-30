@@ -85,8 +85,8 @@ func (it Item) ToRow(now time.Time) map[string]any {
 // holds the items committed during one R-long generation. value is the
 // committer token (first 16 hex of sha1(billing key), or "*" for requests
 // without a single billing key), plus "|r" when the commit was a refresh.
-// Every field is written with HSETNX, so the first committer of a generation
-// always wins. HSETNX and EXPIREAT run in one MULTI/EXEC, so each key expires
+// Only absent fields are written, so the first committer of a generation
+// always wins. Reservation precedes the atomic field writes and EXPIREAT, so each key expires
 // at (gen+4)*R + 1h and no read ever touches a TTL: every entry has a hard age
 // bound. A commit whose usage event is a known duplicate (unbilled) records
 // nothing.
@@ -139,13 +139,8 @@ const (
 	SeenContractTTL     = 24 * time.Hour
 	SeenContractRefresh = time.Hour
 
-	// SeenDefaultRedisMaxFraction caps the Redis memory the seen store may grow
-	// into, as a fraction of Redis maxmemory. The seen store shares Redis with
-	// the billing usage stream and quota counters, so once used_memory is above
-	// the limit the store stops writing (reads continue; the cost is only lost
-	// cross-pod dedup, never correctness). An absolute cap
-	// (SeenOptions.RedisMaxBytes) applies only when it is set explicitly,
-	// because used_memory counts the whole instance, not the seen keys.
+	// SeenDefaultRedisMaxFraction reserves at most this share of maxmemory
+	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
 
 	seenKeyPrefix      = "traj:seen:v2:"
@@ -314,15 +309,14 @@ type SeenOptions struct {
 	// ProjectMaxReuseAge overrides MaxReuseAge for the __project__ scope
 	// (0 -> MaxReuseAge; same clamp).
 	ProjectMaxReuseAge time.Duration
-	// RedisMaxBytes, when positive, stops Redis writes while Redis used_memory
-	// (the whole instance) is above it. 0 or negative: no absolute cap.
+	// RedisMaxBytes optionally caps seen-store reservations in bytes.
 	RedisMaxBytes int64
-	// RedisMaxFraction stops Redis writes while used_memory is above this
-	// fraction of maxmemory (0 -> SeenDefaultRedisMaxFraction, negative
-	// disables). It has no effect while Redis has no maxmemory.
+	// RedisMaxFraction also caps reservations at this share of Redis maxmemory
+	// (0 -> default; negative disables the fractional cap).
 	RedisMaxFraction float64
-	// MemoryProbe reports Redis used_memory and maxmemory. nil -> INFO memory.
-	// A failed or stale sample blocks shared seen writes when a budget is enabled.
+	// MemoryProbe supplies validated INFO samples (including eviction policy).
+	// The default probe validates policy and both numeric fields. used_memory
+	// is required for a complete sample, not used as seen-store occupancy.
 	MemoryProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	// Logger receives rate-limited trajectory_seen_* events (nil -> slog.Default()).
 	Logger *slog.Logger
@@ -379,7 +373,8 @@ type SeenStore struct {
 	epochFailed bool
 	epochFailAt time.Time
 
-	memMu     sync.Mutex
+	memGate   chan struct{} // bounds the wait for another caller refreshing INFO
+	memCap    int64
 	memAt     time.Time // start of the latest probe, successful or not
 	memValid  bool      // at least one probe attempted
 	memReason string    // empty only for a usable, under-budget probe result
@@ -451,6 +446,7 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		log:       logger,
 		writerID:  writerID,
 		memProbe:  opts.MemoryProbe,
+		memGate:   make(chan struct{}, 1),
 		maxBytes:  maxBytes,
 		maxFrac:   maxFrac,
 		cap:       lruCap,
@@ -461,7 +457,11 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		lastLog:   make(map[string]time.Time),
 	}
 	if s.memProbe == nil && rdb != nil {
-		s.memProbe = func(ctx context.Context) (int64, int64, error) { return redisInfoMemory(ctx, rdb) }
+		s.memProbe = func(ctx context.Context) (int64, int64, error) {
+			client := s.probeClient(ctx)
+			defer client.Close()
+			return redisInfoMemory(ctx, client)
+		}
 	}
 	return s
 }
@@ -617,7 +617,11 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
 	defer cancel()
 	pipe := s.rdb.Pipeline()
-	pipe.SetNX(rctx, SeenEpochKey, newSeenEpoch(), 0)
+	// Only an entirely new epoch AND accounting namespace may bootstrap
+	// empty reservations. Losing accounting alone must never mint headroom.
+	candidate := newSeenEpoch()
+	pipe.MSetNX(rctx, SeenEpochKey, candidate, seenBudgetKey, "1;", seenBudgetWitness, "0")
+	pipe.SetNX(rctx, SeenEpochKey, candidate, 0)
 	get := pipe.Get(rctx, SeenEpochKey)
 	_, err := pipe.Exec(rctx)
 	v := ""
@@ -893,40 +897,16 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 		gens[i] = seenGen(at, s.genLen(c.item.ScopeID))
 	}
 	winners := append([]string(nil), values...)
-	fromRedis := false
-
-	if s.rdb != nil && s.redisWritable(ctx) {
-		rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-		defer cancel()
-		// MULTI/EXEC: a key never exists without its EXPIREAT.
-		pipe := s.rdb.TxPipeline()
-		gets := make([]*redis.StringCmd, len(uniq))
-		expired := make(map[string]struct{})
-		for i, c := range uniq {
-			key := SeenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i])
-			pipe.HSetNX(rctx, key, c.item.ItemHash, values[i])
-			gets[i] = pipe.HGet(rctx, key, c.item.ItemHash)
-			if _, done := expired[key]; !done {
-				expired[key] = struct{}{}
-				pipe.ExpireAt(rctx, key, seenExpireAt(gens[i], s.genLen(c.item.ScopeID)))
-			}
-		}
-		if _, err := pipe.Exec(rctx); err != nil && !errors.Is(err, redis.Nil) {
-			s.redisErr.Add(1)
-			s.logRateLimited("write", slog.LevelWarn, "trajectory_seen_redis_error", "op", "commit", "err", err.Error())
-		} else {
-			fromRedis = true
-			for i, g := range gets {
-				if v, err := g.Result(); err == nil && v != "" {
-					winners[i] = v
-				}
-			}
+	fromRedis := make([]bool, len(uniq))
+	if s.rdb != nil {
+		if limit, ok := s.sharedWriteLimit(ctx); ok {
+			s.writeShared(ctx, limit, epoch, uniq, gens, winners, fromRedis)
 		}
 	}
 
 	s.mu.Lock()
 	for i, c := range uniq {
-		s.mergeLocked(c.item.Key(), gens[i], winners[i], epoch, fromRedis)
+		s.mergeLocked(c.item.Key(), gens[i], winners[i], epoch, fromRedis[i])
 	}
 	s.mu.Unlock()
 }
@@ -977,82 +957,9 @@ func (s *SeenStore) removeLocked(elem *list.Element) {
 	}
 }
 
-// redisWritable admits a shared write only with a usable, under-budget sample.
-// Cache failed probes too, so an outage does not cause INFO on every commit.
 func (s *SeenStore) redisWritable(ctx context.Context) bool {
-	if s.memProbe == nil || (s.maxBytes <= 0 && s.maxFrac < 0) {
-		return true
-	}
-	s.memMu.Lock()
-	now := s.now()
-	if age := now.Sub(s.memAt); !s.memValid || age >= seenMemProbeTTL || age < 0 {
-		pctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-		used, maxMem, err := s.memProbe(pctx)
-		cancel()
-		s.memAt, s.memValid = now, true
-		switch {
-		case err != nil:
-			s.probeErrs.Add(1)
-			s.memReason = "redis_memory_sample_unavailable"
-		case s.maxBytes > 0 && used > s.maxBytes,
-			s.maxFrac > 0 && maxMem > 0 && float64(used) > s.maxFrac*float64(maxMem):
-			s.memReason = "redis_memory_over_budget"
-		default:
-			s.memReason = ""
-		}
-	}
-	reason := s.memReason
-	// Waiting for INFO may itself age out this sample. Use the start of the
-	// call as a conservative bound on when Redis measured used_memory.
-	if age := s.now().Sub(s.memAt); reason != "redis_memory_sample_unavailable" && (age >= seenMemProbeMaxAge || age < 0) {
-		reason = "redis_memory_sample_stale"
-	}
-	s.memMu.Unlock()
-	if reason == "" {
-		return true
-	}
-	s.budgetSkips.Add(1)
-	s.logRateLimited(reason, slog.LevelWarn, "trajectory_seen_redis_budget_exceeded",
-		"reason", reason, "max_bytes", s.maxBytes, "max_fraction", s.maxFrac)
-	return false
-}
-
-// redisInfoMemory reads used_memory and maxmemory from INFO memory.
-func redisInfoMemory(ctx context.Context, rdb *redis.Client) (int64, int64, error) {
-	txt, err := rdb.Info(ctx, "memory").Result()
-	if err != nil {
-		return 0, 0, err
-	}
-	return parseRedisInfoMemory(txt)
-}
-
-func parseRedisInfoMemory(txt string) (used, maxBytes int64, err error) {
-	foundUsed := false
-	for _, line := range strings.Split(txt, "\n") {
-		line = strings.TrimSpace(line)
-		name, val, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		switch name {
-		case "used_memory":
-			n, perr := strconv.ParseInt(val, 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("used_memory: %w", perr)
-			}
-			used, foundUsed = n, true
-		case "maxmemory":
-			n, perr := strconv.ParseInt(val, 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("maxmemory: %w", perr)
-			}
-			maxBytes = n
-		}
-	}
-	if !foundUsed {
-		return 0, 0, errors.New("INFO memory has no used_memory")
-	}
-	return used, maxBytes, nil
+	_, ok := s.sharedWriteLimit(ctx)
+	return ok
 }
 
 func (s *SeenStore) logRateLimited(kind string, level slog.Level, msg string, args ...any) {

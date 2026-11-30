@@ -61,12 +61,15 @@ func TestBudgetAttribution(t *testing.T) {
 	}
 	a.MarkCommitted(ctx, []Item{item(0)})
 	before := count()
-	// Return the data plane to the identical empty state; retain the same
-	// epoch and change only the instance occupancy before replaying the write.
+	// Return the data plane to the identical empty state; start with identical
+	// empty store state and change only unrelated occupancy before replay.
 	for _, key := range r.Keys(ctx, seenKeyPrefix+"*").Val() {
 		if err := r.Del(ctx, key).Err(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := r.Del(ctx, seenBudgetKey, seenBudgetWitness, SeenEpochKey).Err(); err != nil {
+		t.Fatal(err)
 	}
 	if err := r.Set(ctx, "unrelated", strings.Repeat("x", 2<<20), 0).Err(); err != nil {
 		t.Fatal(err)
@@ -98,5 +101,59 @@ func TestBudgetAttribution(t *testing.T) {
 	}
 	if measured > capBytes {
 		t.Fatalf("attributable MEMORY USAGE %d exceeds %d", measured, capBytes)
+	}
+	reserved, err := r.Get(ctx, seenBudgetWitness).Int64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("admitted %d entries; field+key reservations=%d attributable MEMORY USAGE=%d cap=%d", n, reserved, measured, capBytes)
+}
+
+func TestBudgetLifetime(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	opts := SeenOptions{RedisMaxBytes: 1 << 20, RedisMaxFraction: -1}
+	items := seenV2Items(seenV2Pid)
+	s := env.store(opts)
+	s.MarkCommitted(ctx, items)
+	reserved := func() int64 {
+		n, err := env.rdb.Get(ctx, seenBudgetWitness).Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	original := reserved()
+	if original == 0 || len(env.seenKeys()) != 2 {
+		t.Fatal("not admitted")
+	}
+	env.store(opts).MarkCommitted(ctx, items)
+	if reserved() != original {
+		t.Fatal("new collector double-reserved retry")
+	}
+	if _, err := s.EraseProject(ctx, seenV2Pid); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.seenKeys()) != 0 || reserved() != original {
+		t.Fatal("erase did not leave only conservative anonymous reservations")
+	}
+	s.MarkCommitted(ctx, items)
+	if reserved() != 2*original {
+		t.Fatal("recreation must reserve before writing")
+	}
+	env.advance(6 * 24 * time.Hour)
+	s.MarkCommitted(ctx, items)
+	if reserved() != original {
+		t.Fatalf("expired reservation not reclaimed: %d vs %d", reserved(), original)
+	}
+	env.mr.Del(seenBudgetKey)
+	s.MarkCommitted(ctx, seenV2Items(seenV2Pid2))
+	if len(env.seenKeys()) != 2 || s.RedisErrors() == 0 {
+		t.Fatal("incomplete ledger must deny shared writes")
+	}
+	env.mr.Del(seenBudgetWitness)
+	s.MarkCommitted(ctx, seenV2Items(seenV2Pid2))
+	if len(env.seenKeys()) != 2 {
+		t.Fatal("lost ledger and witness with surviving epoch must not bootstrap")
 	}
 }
