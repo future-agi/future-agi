@@ -6,6 +6,7 @@ sandboxes and the scheduler are stand-ins (test_evidence_dispatch)."""
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -17,6 +18,7 @@ from simulate.models import (
 from simulate.selectors.evidence_import import DRAFT_BATCH
 from simulate.selectors.evidence_review import batches
 from simulate.services import evidence_drafts
+from simulate.services.evidence_import import ImportSettings, create_evidence_import
 from simulate.tests.test_evidence_dispatch import BASE_URL
 from simulate.tests.test_evidence_dispatch import deletable as deletable
 from simulate.tests.test_evidence_dispatch import scheduled as scheduled
@@ -24,6 +26,8 @@ from simulate.tests.test_evidence_drafts import cases as cases
 from simulate.tests.test_evidence_drafts import environment as environment
 from simulate.tests.test_evidence_drafts import storage as storage
 from simulate.tests.test_evidence_drafts import versioning_on as versioning_on
+from simulate.tests.test_evidence_import_api import T0, _evidence, _observe
+from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
 pytestmark = pytest.mark.django_db
 
@@ -210,6 +214,77 @@ def test_blocked_starting_data_blocks_every_case_with_no_builder_turn(
     assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
         payload___origin=evidence_drafts.ORIGIN
     ).exists()
+
+
+def _said(source_id, text) -> SourceEvidence:
+    """An Observe source holding one conversation of its own."""
+    return _evidence(
+        source_id,
+        turns=(
+            Turn("user", text, False, "t", T0),
+            Turn("agent", "On its way.", False, "t", T0),
+        ),
+    )
+
+
+def _imported(cases, user, found, goal=EvidenceImport.Goal.REPRODUCE):
+    """An Observe import of ``found``'s sources in order, as the API makes one:
+    only the first batch is read now."""
+    project = cases[0].evidence_import.project
+    made, _evidence_read = create_evidence_import(
+        environment=cases[0].evidence_import.environment,
+        project=project,
+        source_kind="session",
+        source_ids=list(found),
+        user=user,
+        settings=ImportSettings(goal=goal),
+    )
+    return made
+
+
+def test_a_repeat_in_a_later_batch_is_caught_when_its_batch_is_read(
+    cases, environment, user, scheduled, deletable
+):
+    ids = [str(uuid.uuid4()) for _ in range(DRAFT_BATCH + 2)]
+    found = {
+        one: _said(one, "Where is my parcel" + " please" * n)
+        for n, one in enumerate(ids)
+    }
+    # The first of the second batch holds the conversation the fourth source holds.
+    found[ids[DRAFT_BATCH]] = replace(found[ids[3]], source_id=ids[DRAFT_BATCH])
+
+    with _observe(found):
+        made = _imported(cases, user, found)
+        later = made.cases.filter(position__gte=DRAFT_BATCH)
+        assert set(later.values_list("parts", flat=True)) == {None}
+        _draft(made, user)
+        first = _in_flight(made)
+        made.cases.filter(id__in=first).update(
+            status=EvidenceImportCase.Status.DRAFTED,
+            environment_hash=environment.environment_version.hash,
+        )
+        _settle(made)
+
+    original = made.cases.get(position=3)
+    repeat, fresh = made.cases.filter(position__gte=DRAFT_BATCH).order_by("position")
+    assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", original.id)
+    assert _in_flight(made) == [str(fresh.id)]
+
+
+def test_a_sources_variants_are_never_repeats_of_each_other(cases, user, scheduled):
+    ids = [str(uuid.uuid4()) for _ in range(2)]
+    found = {
+        one: _said(one, "Where is my parcel" + " please" * n)
+        for n, one in enumerate(ids)
+    }
+
+    with _observe(found):
+        made = _imported(cases, user, found, goal=EvidenceImport.Goal.VARIANTS)
+        _draft(made, user)
+
+    assert made.cases.count() == 6
+    assert not made.cases.filter(status="duplicate").exists()
+    assert len(_in_flight(made)) == 6
 
 
 @pytest.mark.parametrize(

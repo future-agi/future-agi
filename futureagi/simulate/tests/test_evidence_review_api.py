@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status
 
+from accounts.models import Workspace
 from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.models.develop_dataset import Dataset
 from model_hub.services.bulk_selection import ResolveResult
@@ -33,6 +34,7 @@ from simulate.tests.test_evidence_import_api import project as project
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from tracer.models.observability_provider import ObservabilityProvider
 
 pytestmark = pytest.mark.django_db
 
@@ -207,6 +209,43 @@ class TestReview:
         )
         assert progress["batch_size"] == DRAFT_BATCH
 
+    def test_a_case_shows_its_source_redacted_and_its_draft(
+        self, client, environment, project, storage
+    ):
+        made = _import(environment, project, [DRAFTED])
+        case = made.cases.get()
+        key = "refund-twice"
+        object_key = f"harness-suites/{environment.organization_id}/draft/{key}.tar.gz"
+        document = {
+            "name": "Refunded twice",
+            "scenario_key": key,
+            "instruction": "Ask for a refund of order 42 again.",
+            "sub_goals": [],
+        }
+        archives.put_archive(
+            object_key,
+            archives.pack_archive(
+                {f"scenarios/{key}/scenario.json": json.dumps(document).encode()}
+            ),
+        )
+        EvidenceImportCase.objects.filter(id=case.id).update(
+            proposal_object_key=object_key, scenario_key=key
+        )
+        other = _import(environment, project, [DRAFTED]).cases.get()
+
+        with _observe({case.source_id: _evidence(case.source_id)}):
+            response = client.get(_route(environment, made, f"cases/{case.id}/"))
+            elsewhere = client.get(_route(environment, made, f"cases/{other.id}/"))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        body = response.json()
+        assert (body["draft"]["name"], body["draft"]["instruction"]) == (
+            "Refunded twice",
+            "Ask for a refund of order 42 again.",
+        )
+        assert body["transcript"]["turns"], body
+        assert elsewhere.status_code == status.HTTP_404_NOT_FOUND
+
     def test_reject_keeps_the_persons_reason(self, client, environment, project):
         made = _import(environment, project, [DRAFTED, "blocked"])
 
@@ -303,6 +342,47 @@ class TestProjectLink:
     def test_the_environments_of_a_project_are_its_agents(
         self, client, linked, environment, project
     ):
+        response = client.get(f"{ENVIRONMENTS}/", {"project_id": str(project.id)})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert [row["id"] for row in response.data["results"]] == [str(linked.id)]
+
+    def test_an_agent_observed_into_the_project_is_linked_while_observability_is_on(
+        self, client, organization, workspace, linked, project
+    ):
+        def observed(name, enabled):
+            agent = _agent(organization, workspace, name)
+            agent.observability_provider = ObservabilityProvider.objects.create(
+                project=project,
+                provider="vapi",
+                enabled=enabled,
+                organization=organization,
+                workspace=workspace,
+            )
+            agent.save(update_fields=["observability_provider"])
+            return _environment(agent, 1)
+
+        on, _off = observed("Voice", True), observed("Paused", False)
+
+        response = client.get(f"{ENVIRONMENTS}/", {"project_id": str(project.id)})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert {row["id"] for row in response.data["results"]} == {
+            str(linked.id),
+            str(on.id),
+        }
+
+    def test_another_workspaces_environments_of_the_project_are_not_listed(
+        self, client, organization, workspace, user, linked, project
+    ):
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere", organization=organization, created_by=user
+        )
+        agent = _agent(organization, elsewhere, "Support elsewhere")
+        agent.production_project = project
+        agent.save(update_fields=["production_project"])
+        _environment(agent, 1)
+
         response = client.get(f"{ENVIRONMENTS}/", {"project_id": str(project.id)})
 
         assert response.status_code == status.HTTP_200_OK, response.data

@@ -1131,6 +1131,59 @@ def test_a_repeated_case_keeps_every_source_once_added(environment, storage, use
     ]
 
 
+def test_adding_a_kept_case_records_every_source_merged_into_it(
+    environment, cases, storage, user, workspace
+):
+    """A person merges two drafts of one situation and adds the kept one: the
+    scenario it became names both sources as where it came from."""
+    from simulate.selectors.evidence_import import evidence_origins
+
+    conversation, command = _command(environment, cases, 81)
+    names = [evidence_drafts.scenario_key_for(case) for case in cases]
+    key, digest = _save(conversation, command, storage, names)
+    _end_turn(conversation, command)
+    _promote(conversation, command, key, digest, 81)
+    kept, merged = _refreshed(cases)
+    assert (kept.status, merged.status) == ("drafted", "drafted")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    route = (
+        f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+        f"{kept.evidence_import_id}"
+    )
+
+    merging = client.post(
+        f"{route}/merge/",
+        {"case_ids": [str(kept.id), str(merged.id)], "keep": str(kept.id)},
+        format="json",
+    )
+    with _certifies():
+        adding = client.post(
+            f"{route}/add/",
+            {
+                "case_ids": [str(kept.id)],
+                "expected_drafts": {
+                    "environment": {"id": None, "revision": 0},
+                    "suite": {"id": None, "revision": 0},
+                },
+                "idempotency_key": "add-merged",
+            },
+            format="json",
+        )
+
+    assert merging.status_code == 200, merging.content
+    assert adding.status_code == 200, adding.content
+    origins = evidence_origins(environment, [kept.scenario_key])
+    assert [(one.import_id, one.source_ids, one.scenario_keys) for one in origins] == [
+        (
+            str(kept.evidence_import_id),
+            [kept.source_id, merged.source_id],
+            [kept.scenario_key] * 2,
+        )
+    ]
+
+
 def _imported(environment, user, name):
     return create_transcript_import(
         environment=environment,

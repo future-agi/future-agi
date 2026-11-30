@@ -1,17 +1,22 @@
 """Run Epoch from any import's review reuses the Error Feed issue's job: one
 AgentFixIssueJob linked to the import, the same baseline run and launch. The
-issue path stays as test_agent_fix_issue pins it."""
+issue path stays as test_agent_fix_issue pins it. The review, on a built
+environment, says what blocks Run Epoch and how the import's epoch ended."""
 
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
 from simulate.models import AgentFixIssueJob, EvidenceImportCase, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors import agent_fix_issue as reads
 from simulate.services import agent_fix_issue as jobs
+from simulate.services.harness_versioning import drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_issue import LAUNCH, _drafted, _import
@@ -29,9 +34,12 @@ from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
 )
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
+from simulate.tests.test_evidence_import_api import ENVIRONMENTS
+from simulate.tests.test_harness_amend_archive import NAMES
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_record import _authoring
 
 pytestmark = pytest.mark.django_db
 
@@ -110,3 +118,91 @@ def test_the_epoch_launches_from_the_imports_baseline_with_no_issue(
     assert [one["import_id"] for one in epoch.request["evidence"]] == [str(made.id)]
     assert reads.issue_job_phase(job) == IssueJobPhase.LAUNCHED
     temporal.start.assert_called_once_with(str(epoch.id))
+
+
+def _route(environment, made, tail="review/"):
+    return f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{made.id}/{tail}"
+
+
+def test_unsaved_changes_are_what_the_review_says_blocks_run_epoch(
+    environment, project, user, auth_client
+):
+    made, _case = _reviewed(environment, project)
+    before = auth_client.get(_route(environment, made))
+    drafts.record_draft(
+        environment,
+        _authoring([NAMES[0]]),
+        origin="manual",
+        user=user,
+        pieces={"suite"},
+    )
+
+    after = auth_client.get(_route(environment, made))
+
+    assert before.status_code == 200, before.content
+    assert before.json()["epoch_blocker"] is None
+    assert after.status_code == 200, after.content
+    assert after.json()["epoch_blocker"]["code"] == "fix_draft_open"
+
+
+def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
+    environment, project, auth_client, boundaries, django_capture_on_commit_callbacks
+):
+    made, case = _reviewed(environment, project)
+    route = _route(environment, made, "run-epoch/")
+    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(route, body, format="json")
+    again = auth_client.post(route, body, format="json")
+
+    assert response.status_code == 200, response.content
+    [only] = AgentFixIssueJob.no_workspace_objects.all()
+    assert (only.evidence_import_id, only.sample) == (made.id, [])
+    epoch = response.json()["epoch"]
+    assert (epoch["state"], epoch["job_id"]) == ("measuring", str(only.id))
+    boundaries.workflow.assert_called_once_with(str(only.id))
+    assert again.status_code == 409, again.content
+    assert AgentFixIssueJob.no_workspace_objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("ending", "waited"),
+    [("issue_epoch_timed_out", jobs._BASELINE_PATIENCE), ("usage_limit", None)],
+    ids=["timeout", "refusal"],
+)
+def test_the_review_shows_how_an_imports_epoch_ended(
+    environment,
+    project,
+    user,
+    auth_client,
+    django_capture_on_commit_callbacks,
+    ending,
+    waited,
+):
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    job.refresh_from_db()
+    _receipts(job.baseline_run, {case.scenario_key: {"refunded": False}})
+    finished = {"state": "completed"}
+    if waited is not None:
+        finished["created_at"] = timezone.now() - waited - timedelta(minutes=1)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.baseline_run_id).update(
+        **finished
+    )
+
+    with patch(
+        "simulate.services.agent_fix_issue.launch_fix_run",
+        side_effect=HostedHarnessError(ending, "Refused", status_code=402),
+    ):
+        assert jobs.advance_issue_job(str(job.id)) is True
+    response = auth_client.get(_route(environment, made))
+
+    assert response.status_code == 200, response.content
+    epoch = response.json()["epoch"]
+    assert (epoch["state"], epoch["job_id"]) == ("ended", str(job.id))
+    assert epoch["ending"]["code"] == ending
+    assert epoch["fix_run_id"] is None
