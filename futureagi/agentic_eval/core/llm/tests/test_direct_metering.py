@@ -24,7 +24,12 @@ def make_job(kind):
 
 def chunk(text=None, final_usage=None):
     return SimpleNamespace(
-        choices=[SimpleNamespace(delta=SimpleNamespace(content=text))],
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(content=text),
+                finish_reason="stop" if final_usage else None,
+            )
+        ],
         usage=final_usage,
     )
 
@@ -91,6 +96,9 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
                     ["started", "running"],
                 )
                 self.assertEqual(job.partial_text, "preview")
+                self.assertEqual(
+                    (job.partial_activity, job.partial_position), ("final", 1)
+                )
                 prior, current = job.calls
                 self.assertEqual(
                     (prior["ordinal"], prior["actual_cost"], prior["estimated"]),
@@ -198,6 +206,30 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
                 )
             ],
             [None] * 5,
+        )
+
+    async def test_filtered_stream_is_not_a_successful_stage(self):
+        job = make_job("generate")
+
+        async def stream():
+            response = chunk("partial", final_usage=object())
+            response.choices[0].finish_reason = "content_filter"
+            yield response
+
+        manager = SimpleNamespace(send_generate_prompt_activity_message=AsyncMock())
+        with self.assertRaisesRegex(ValueError, "did not confirm completion"):
+            await meter.dispatch(
+                job,
+                self.payload,
+                AsyncMock(return_value=stream()),
+                consume=partial(meter.consume_stream, Mock(), manager, "final"),
+            )
+        self.assertNotIn(
+            "completed",
+            [
+                f.kwargs["status"]
+                for f in manager.send_generate_prompt_activity_message.await_args_list
+            ],
         )
 
     async def test_non_direct_call_is_transparent(self):

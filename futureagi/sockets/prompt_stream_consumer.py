@@ -83,6 +83,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
     async def send_json(self, content, close=False):
         if not await self._guard.ensure_live(inbound=False):
+            if (
+                self._guard.pending
+                and isinstance(content, dict)
+                and (content.get("generation_id") or content.get("improve_id"))
+                and (
+                    content.get("status") in ("completed", "error", "stopped")
+                    or content.get("type") == "error"
+                )
+            ):
+                await self.close(code=1013)
             return
         # The session check can await. Recheck the local delivery decision
         # before handing an already-built prompt frame to the transport.
@@ -411,6 +421,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         )
         return bool(user and workspace and user.can_access_workspace(workspace))
 
+    @database_sync_to_async
+    def _require_improve_entitlement(self, org):
+        from tfc.ee_gating import EEFeature, check_ee_feature
+
+        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org))
+
     async def _start_direct(self, kind, payload, runner):
         key = "generation_id" if kind == "generate" else "improve_id"
         job_id = f"{kind}_{uuid4()}"
@@ -437,13 +453,17 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 )
                 await self.close(code=MEMBERSHIP_CLOSE_CODE)
 
+        async def renew_grant():
+            await self._guard.validate_job_credential()
+            return await self._renew_workspace(user_id, ws_id, org)
+
         job = DirectPromptJob(
             kind,
             job_id,
             ws_id,
             org,
             self.session_uuid,
-            lambda: self._renew_workspace(user_id, ws_id, org),
+            renew_grant,
             denied,
         )
         manager = self._make_ws_manager(org)
@@ -456,10 +476,11 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 if not await job.ensure_live(force=True):
                     return
                 if kind == "improve":
+                    await self._require_improve_entitlement(org)
                     payload[
                         "original_prompt"
                     ] = await replace_ids_with_column_name_async(
-                        payload["original_prompt"]
+                        payload["original_prompt"], workspace_id=ws_id
                     )
                 if job.denied:
                     return

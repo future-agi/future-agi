@@ -259,7 +259,7 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
         return
     # No await between observing the connection flags and reserving this result.
     # A stop accepted before this point wins, even after the last provider chunk.
-    proposed = "denied" if job.denied else "stopped" if job.stop_requested else proposed
+    proposed = "stopped" if job.stop_requested else "denied" if job.denied else proposed
     job.outcome = "settling"  # Internal reservation, never a wire outcome.
     try:
         outcome, fresh = (
@@ -276,6 +276,7 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
     except Exception:
         job.outcome = "settlement_unknown"
         logger.exception("direct_prompt_settlement_unknown", log_id=str(_job_uuid(job)))
+        await manager.notify_outcome_unavailable()
         return
     job.outcome = outcome
     if not fresh:

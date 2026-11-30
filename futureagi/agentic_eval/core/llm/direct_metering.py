@@ -107,7 +107,7 @@ class DirectCall:
             self.row["actual_cost"] = _actual(self.row["model"], response)
 
     def interrupt(self):
-        if self.job.stop_requested and not self.job.denied:
+        if self.job.stop_requested:
             joined = "".join(self.parts)
             self.job.partial_text = joined
             if not self.has_usage:
@@ -124,6 +124,9 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
             return await consume(call, response)
         call.observe_usage(response)
         check_live(job)
+        choice = response.choices[0] if getattr(response, "choices", None) else None
+        if getattr(choice, "finish_reason", None) != "stop":
+            raise ValueError("Prompt provider did not confirm completion")
         return response
     except asyncio.CancelledError:
         call.interrupt()
@@ -138,7 +141,7 @@ async def consume_stream(llm, manager, activity, call, stream):
         else manager.send_generate_prompt_activity_message
     )
     pos = last_text_pos = 0
-    usage_chunk = None
+    usage_chunk = finish_reason = None
     try:
         check_live(job)
         await send(job.job_id, activity, status="started")
@@ -147,11 +150,14 @@ async def consume_stream(llm, manager, activity, call, stream):
             if getattr(chunk, "usage", None) is not None:
                 usage_chunk = chunk
                 call.observe_usage(chunk)
-            delta = getattr(chunk.choices[0], "delta", None) if chunk.choices else None
+            choice = chunk.choices[0] if chunk.choices else None
+            finish_reason = getattr(choice, "finish_reason", None) or finish_reason
+            delta = getattr(choice, "delta", None)
             text = getattr(delta, "content", None)
             if text:
                 call.parts.append(text)
                 last_text_pos = pos
+                job.partial_activity, job.partial_position = activity, pos
             check_live(job)
             if text:
                 await send(
@@ -159,6 +165,8 @@ async def consume_stream(llm, manager, activity, call, stream):
                 )
                 check_live(job)
             pos += 1
+        if finish_reason != "stop":
+            raise ValueError("Prompt provider did not confirm completion")
         if usage_chunk is not None:
             llm._update_token_usage(usage_chunk)
             llm._update_cost()

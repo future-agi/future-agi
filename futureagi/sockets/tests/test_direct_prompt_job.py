@@ -110,6 +110,7 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             return_value=(SimpleNamespace(id="original"), "org")
         )
         consumer._renew_workspace = AsyncMock(return_value=True)
+        consumer._require_improve_entitlement = AsyncMock()
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.manager = None

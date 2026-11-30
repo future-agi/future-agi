@@ -138,6 +138,19 @@ class WebSocketDirectManager:
         if job.attached and not job.denied:
             await self._deliver(frame)
 
+    async def notify_outcome_unavailable(self):
+        job = self.direct_job
+        if job is not None and job.attached and not job.denied:
+            await self._deliver(
+                {
+                    "type": "error",
+                    "code": "prompt_job_unavailable",
+                    "message": "Prompt outcome unavailable",
+                    job.id_field: job.job_id,
+                    "session_uuid": self.session_uuid,
+                }
+            )
+
     async def _deliver(self, data):
         if self.consumer_send_json_func:
             try:

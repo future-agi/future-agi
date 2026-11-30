@@ -437,7 +437,7 @@ def replace_ids_with_column_name(prompt: str) -> str:
         return prompt
 
 
-async def replace_ids_with_column_name_async(prompt: str) -> str:
+async def replace_ids_with_column_name_async(prompt: str, *, workspace_id) -> str:
     """
     Async version of replace_ids_with_column_name for use in async contexts (e.g., WebSocket consumers).
 
@@ -470,7 +470,9 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
         def fetch_columns():
             return {
                 str(col.id): col.name
-                for col in Column.objects.filter(id__in=filtered_placeholders)
+                for col in Column.objects.filter(
+                    id__in=filtered_placeholders, dataset__workspace_id=workspace_id
+                )
             }
 
         columns = await fetch_columns()

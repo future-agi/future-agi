@@ -275,3 +275,4 @@ def test_unknown_settlement_never_republishes_or_reruns(organization, monkeypatc
     emit.assert_not_called()
     factory.assert_called_once()
     manager.publish_terminal.assert_not_awaited()
+    manager.notify_outcome_unavailable.assert_awaited_once()
