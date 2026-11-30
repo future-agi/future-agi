@@ -380,7 +380,10 @@ class APIKeyAuthentication(BaseAuthentication):
 
         if not api_key or not secret_key:
             return None
+        return self._authenticate_key_pair(request, api_key, secret_key)
 
+    def _authenticate_key_pair(self, request, api_key, secret_key):
+        """The user an organization API key pair acts as, with every key refusal applied."""
         try:
             org_api_key = OrgApiKey.objects.select_related(
                 "organization", "workspace", "minted_by"
