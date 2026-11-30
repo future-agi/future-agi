@@ -264,3 +264,47 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
         AgentFixIssueJob.no_workspace_objects.filter(evidence_import=made).count() == 2
     )
     assert response.json()["epoch"]["job_id"] != str(first.id)
+
+
+def test_an_import_whose_baseline_did_not_finish_says_to_draft_more_cases(
+    environment, project, user, boundaries, django_capture_on_commit_callbacks
+):
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.baseline_run_id).update(
+        state="failed"
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+    job.refresh_from_db()
+    assert job.ending["code"] == "issue_epoch_baseline_failed"
+    assert job.ending["message"].endswith("Draft more cases, then run Epoch again.")
+
+
+def test_an_import_whose_epoch_could_not_be_scheduled_says_to_draft_more_cases(
+    environment, project, user, boundaries, django_capture_on_commit_callbacks
+):
+    boundaries.workflow.side_effect = RuntimeError("no workflow")
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+
+    job.refresh_from_db()
+    assert job.ending["code"] == "issue_epoch_dispatch_failed"
+    assert job.ending["message"].endswith("Draft more cases, then run Epoch again.")
+
+
+def test_an_issues_endings_still_say_run_epoch_again():
+    from types import SimpleNamespace
+
+    job = SimpleNamespace(evidence_import=SimpleNamespace(source_issue_id="issue"))
+
+    assert jobs._baseline_failed(job).message.endswith(" Run Epoch again.")
+    assert jobs._again(job) == "Run Epoch again."

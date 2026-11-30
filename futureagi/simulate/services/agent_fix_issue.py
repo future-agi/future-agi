@@ -561,6 +561,14 @@ def _run(
     return locked
 
 
+def _again(job: AgentFixIssueJob) -> str:
+    """What to do once the job ended after Run Epoch discarded the drafts it did not
+    keep: an import has none left to run, so it needs more; an issue starts again."""
+    if job.evidence_import.source_issue_id:
+        return "Run Epoch again."
+    return "Draft more cases, then run Epoch again."
+
+
 def _start_workflow(job_id: str) -> None:
     """Start the job's workflow; a job whose workflow cannot start ends at once, so its
     baseline never holds the environment with nobody to launch from it."""
@@ -568,11 +576,14 @@ def _start_workflow(job_id: str) -> None:
         start_agent_fix_issue_workflow(job_id)
     except Exception:
         logger.exception("agent_fix_issue_workflow_start_failed", job=job_id)
+        job = AgentFixIssueJob.no_workspace_objects.select_related(
+            "evidence_import"
+        ).get(id=job_id)
         stopped = _end(
             job_id,
             IssueJobEnding(
                 code="issue_epoch_dispatch_failed",
-                message="The epoch could not be scheduled. Run Epoch again.",
+                message=f"The epoch could not be scheduled. {_again(job)}",
             ),
         )
         if stopped is not None and stopped.baseline_run is not None:
@@ -594,7 +605,7 @@ def advance_issue_job(job_id: str) -> bool:
             return True
         run = job.baseline_run
         if run is None:
-            _set_ending(job, _baseline_failed())
+            _set_ending(job, _baseline_failed(job))
             return True
         # Checked before anything else, so nothing a look raises keeps the job going.
         if timezone.now() - run.created_at > _BASELINE_PATIENCE:
@@ -602,12 +613,7 @@ def advance_issue_job(job_id: str) -> bool:
                 job,
                 IssueJobEnding(
                     code="issue_epoch_timed_out",
-                    message="The epoch did not start in time. "
-                    + (
-                        "Run Epoch again."
-                        if job.evidence_import.source_issue_id
-                        else "Draft more cases, then run Epoch again."
-                    ),
+                    message=f"The epoch did not start in time. {_again(job)}",
                 ),
             )
             if run.state not in FINISHED_RUN_STATES:
@@ -620,7 +626,7 @@ def advance_issue_job(job_id: str) -> bool:
         if run.state != HostedHarnessJob.State.COMPLETED or all(
             one.passed is None for one in ran
         ):
-            _set_ending(job, _baseline_failed())
+            _set_ending(job, _baseline_failed(job))
             return True
         launch = IssueLaunch.model_validate(job.launch)
         # A test-split case is never must-pass: the search would learn from it.
@@ -660,10 +666,10 @@ def advance_issue_job(job_id: str) -> bool:
     return True
 
 
-def _baseline_failed() -> IssueJobEnding:
+def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
     return IssueJobEnding(
         code="issue_epoch_baseline_failed",
-        message="The run on today's version did not finish. Run Epoch again.",
+        message=f"The run on today's version did not finish. {_again(job)}",
     )
 
 
