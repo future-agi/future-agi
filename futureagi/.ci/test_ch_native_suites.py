@@ -1,5 +1,6 @@
 """Native measurement contracts; required Backend CI discovery runs before installs."""
 
+import io
 import json
 import re
 import runpy
@@ -9,6 +10,7 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,10 +80,57 @@ class NativeMeasurementTest(unittest.TestCase):
         self.assertRegex(overlay, r"(?m)^hostname: catalog-session-test$")
         network = block(block(override, "networks"), "default")
         self.assertIn("name: ${COMPOSE_PROJECT_NAME}_default", network)
-        self.assertIn('export COMPOSE_PROJECT_NAME="ch-native-', HARNESS)
         self.assertIn('docker compose -p "$COMPOSE_PROJECT_NAME"', HARNESS)
+        self.assertLess(
+            HARNESS.index("Compose project is already in use"), HARNESS.index("trap ")
+        )
 
-    def test_runner_selects_the_live_rule_and_surviving_measured_native_files_once(self):
+    def test_prepare_the_shared_database_once_before_measurement(self):
+        backend_ci = (GITHUB / "workflows/backend-ci.yml").read_text()
+        fetch = ".ci/fetch_migrated_db.py"
+        self.assertIn(fetch, backend_ci)
+        self.assertLess(
+            WORKFLOW.index(fetch), WORKFLOW.index("bash .ci/measure-ch-native.sh")
+        )
+        # Both helpers address the fixed Backend CI project, not just its DB name.
+        helpers = "../.github/actions/backend-test-packages/database"
+        for helper in (BACKEND / helpers / "key.sh", CI / "migrated_db.py"):
+            self.assertIn("-p futureagi-test", helper.read_text())
+        self.assertIn("export COMPOSE_PROJECT_NAME=futureagi-test", HARNESS)
+        before, after = HARNESS.split(".ci/ch_native_suites.py run")
+        migrate = "uv run pytest .ci/migrated_db.py --create-db -q"
+        restore = "python3 -I .ci/db_dump.py restore"
+        shared_commands = (
+            f"{helpers}/key.sh",
+            f"{helpers}/verify-record.sh",
+            restore,
+            migrate,
+        )
+        for command in shared_commands:
+            self.assertIn(command, backend_ci)
+        commands = [
+            f"key=$(bash {helpers}/key.sh)",
+            f'bash {helpers}/verify-record.sh "$record" "$key"',
+            '"${db[@]}" createdb -U test_user "$PG_TEST_DB"',
+            f'{restore} "$record/dump.sql.gz" test_user "$PG_TEST_DB"',
+            'CI_PRESEED_DIGEST="$out/replayed" uv run pytest .ci/migrated_db.py -q',
+            'cmp "$out/replayed" "$record/preseed"; then',
+            migrate,
+            "[[ $status == ready ]] || exit 1",
+            'export PG_DB="$PG_TEST_DB"',
+        ]
+        for command in commands:
+            self.assertEqual(before.count(command), 1, command)
+        offsets = [before.index(command) for command in commands]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("--create-db", after)
+        self.assertRegex((BACKEND / "pytest.ini").read_text(), r"(?m)^\s+--reuse-db$")
+        self.assertEqual(HARNESS.count('"${compose[@]}" down'), 1)
+        self.assertIn("trap '\"${compose[@]}\" down -v' EXIT", before)
+
+    def test_runner_selects_the_live_rule_and_surviving_measured_native_files_once(
+        self,
+    ):
         self.assertIn(".ci/ch_native_suites.py run", HARNESS)
         rules = json.loads((CI / "runtime-skips.json").read_text())
         (live,) = (r for r in rules if "FI_LIVE_CH_TESTS" in r["reason"])
@@ -96,7 +145,7 @@ class NativeMeasurementTest(unittest.TestCase):
             )
         }
         listed = subprocess.check_output(
-            [sys.executable, "-I", RUNNER, "list"], text=True
+            [sys.executable, "-IS", RUNNER, "list"], text=True
         )
         self.assertEqual(listed.splitlines(), sorted(expected))
 
@@ -124,6 +173,26 @@ class NativeMeasurementTest(unittest.TestCase):
             (ci / "runtime-skips.json").write_text("[]")
             self.assertEqual(select(ci), [])
 
+    def test_passing_junit_without_setup_durations_is_not_measured(self):
+        runner = runpy.run_path(str(RUNNER))
+        path = "tests/test_plain.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            report = (out / "junit" / path).with_suffix(".xml")
+            report.parent.mkdir(parents=True)
+            report.write_text(
+                '<testsuites><testsuite failures="0" errors="0" skipped="0">'
+                '<testcase time="99"/></testsuite></testsuites>'
+            )
+            plain = subprocess.CompletedProcess([], 0, stdout="1 passed in 99.00s\n")
+            with patch.object(subprocess, "run", return_value=plain):
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(runner["measure"]([path], out))
+            row = json.loads((out / "results" / path).with_suffix(".json").read_text())
+            self.assertEqual(row["status"], "no setup timing")
+            self.assertEqual(row["passed"], 1)
+            self.assertIsNone(row["setup_seconds"])
+
     def test_timeout_is_reported_as_a_failure_and_the_next_file_runs(self):
         runner = runpy.run_path(str(RUNNER))
         files = ["tests/test_slow.py", "tests/test_next.py"]
@@ -133,23 +202,51 @@ class NativeMeasurementTest(unittest.TestCase):
             report.parent.mkdir(parents=True)
             report.write_text(
                 '<testsuites><testsuite failures="0" errors="0" skipped="0">'
-                "<testcase/></testsuite></testsuites>"
+                '<testcase time="20.0"/><testcase time="5.0"/>'
+                "</testsuite></testsuites>"
             )
+            prep = {"status": "ready", "path": "restored dump", "seconds": 9}
+            (out / "db-preparation.json").write_text(json.dumps(prep))
+            durations = textwrap.dedent("""\
+                ============ slowest durations ============
+                18.67s call     tests/test_next.py::test_a
+                1.33s setup    tests/test_next.py::test_a
+                0.00s setup    tests/test_next.py::test_b
+                0.01s teardown tests/test_next.py::test_b
+                2 passed in 25.10s
+                """)
             outcomes = [
-                subprocess.TimeoutExpired("pytest", runner["FILE_TIMEOUT_SECONDS"]),
-                subprocess.CompletedProcess([], 0),
+                subprocess.TimeoutExpired(
+                    "pytest", runner["FILE_TIMEOUT_SECONDS"], output="partial\n"
+                ),
+                subprocess.CompletedProcess([], 0, stdout=durations),
             ]
             with patch.object(subprocess, "run", side_effect=outcomes) as run:
                 self.assertFalse(runner["measure"](files, out))
             self.assertEqual([call.args[0][-1] for call in run.call_args_list], files)
             for call in run.call_args_list:
+                argv = call.args[0]
+                self.assertNotIn("-p", argv)  # stock pytest-django DB setup
+                self.assertIn("--durations=0", argv)
+                self.assertIn("--durations-min=0", argv)
+                self.assertEqual(call.kwargs["stdout"], subprocess.PIPE)
+                self.assertNotIn("--create-db", argv)
+                self.assertNotIn("env", call.kwargs)  # inherit the one prepared DB
                 self.assertEqual(call.kwargs["timeout"], runner["FILE_TIMEOUT_SECONDS"])
-            self.assertFalse(runner["summarize"](files, out))
-            timeout, completed = json.loads((out / "summary.json").read_text())
+            with redirect_stdout(io.StringIO()) as markdown:
+                self.assertFalse(runner["summarize"](files, out))
+            self.assertIn("| Setup s |", markdown.getvalue())
+            self.assertIn("restored dump (ready), 9 s", markdown.getvalue())
+            summary = json.loads((out / "summary.json").read_text())
+            self.assertEqual(summary["db_preparation"], prep)
+            timeout, completed = summary["files"]
             self.assertEqual(timeout["status"], "timeout")
             self.assertIsNone(timeout["exit_code"])
             self.assertIsNotNone(timeout["seconds"])
-            self.assertEqual((completed["status"], completed["passed"]), ("measured", 1))
+            self.assertIsNone(timeout["setup_seconds"])
+            self.assertEqual(completed["setup_seconds"], 1.33)
+            self.assertEqual(completed["status"], "measured")
+            self.assertEqual(completed["passed"], 2)
 
 
 if __name__ == "__main__":

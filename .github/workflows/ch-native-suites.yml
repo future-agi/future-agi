@@ -16,6 +16,9 @@ jobs:
   measure:
     name: Measure native ClickHouse suites
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # read Backend CI's dev-push database artifact
     timeout-minutes: 150
     defaults:
       run:
@@ -49,9 +52,22 @@ jobs:
           uv pip install --no-config --python .venv/bin/python --offline --no-deps --require-hashes -r "$RUNNER_TEMP/lock-wheels.txt"
           python3 -I .ci/lock_wheels.py check uv.lock .venv/bin/python
       - name: Check measurement workflow structure
-        run: uv run --no-sync python -I .ci/test_ch_native_suites.py
+        run: python3 -IS .ci/test_ch_native_suites.py
+      - name: Fetch the newest dev-push dump for these migrate inputs
+        id: saved-db
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          record="$RUNNER_TEMP/migrated-db"
+          if python3 -I .ci/fetch_migrated_db.py "$record"; then
+            echo "record=$record" >> "$GITHUB_OUTPUT"
+          fi
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
       - name: Run each selected file once on owned services
         timeout-minutes: 120
+        env:
+          SAVED_DB_RECORD: ${{ steps.saved-db.outputs.record }}
+          DB_FETCH_SECONDS: ${{ steps.saved-db.outputs.seconds }}
         run: bash .ci/measure-ch-native.sh "$RUNNER_TEMP/ch-native"
       - name: Summarize completed and missing measurements
         if: always()

@@ -19,6 +19,14 @@ COUNTS = ("passed", "failed", "errors", "skipped")
 FILE_TIMEOUT_SECONDS = 10 * 60
 
 
+def say(text, file=None, flush=False):
+    """Write one line; CI logs and the step summary read these streams."""
+    stream = file or sys.stdout
+    stream.write(f"{text}\n")
+    if flush:
+        stream.flush()
+
+
 def selected_files(ci=CI):
     backend = ci.resolve().parent
     rules = json.loads((ci / "runtime-skips.json").read_text())
@@ -44,10 +52,20 @@ def selected_files(ci=CI):
         elif path in live:
             raise ValueError(f"Missing live native test file: {path!r}")
         else:
-            print(f"Retired native test file no longer present: {path}", file=sys.stderr)
+            say(f"Retired native test file no longer present: {path}", file=sys.stderr)
     if not files:
-        print("No native test files selected", file=sys.stderr)
+        say("No native test files selected", file=sys.stderr)
     return files
+
+
+# pytest's --durations report lists each phase; "0.12s setup    tests/x.py::t".
+SETUP_LINE = re.compile(r"^\s*(\d+(?:\.\d+)?)s setup\s", re.MULTILINE)
+
+
+def setup_seconds(output):
+    """Sum of the setup phases in pytest's durations report, or None if absent."""
+    found = SETUP_LINE.findall(output)
+    return round(sum(map(float, found)), 3) if found else None
 
 
 def counts_from_junit(report):
@@ -57,11 +75,9 @@ def counts_from_junit(report):
     # A failed call can also have a teardown error. Count actual passing
     # cases rather than subtracting both outcomes from the suite total.
     nonpass = ("failure", "error", "skipped")
+    cases = suite.findall("testcase")
     return {
-        "passed": sum(
-            all(case.find(tag) is None for tag in nonpass)
-            for case in suite.findall("testcase")
-        ),
+        "passed": sum(all(case.find(tag) is None for tag in nonpass) for case in cases),
         "failed": int(suite.attrib["failures"]),
         "errors": int(suite.attrib["errors"]),
         "skipped": int(suite.attrib["skipped"]),
@@ -82,7 +98,7 @@ def measure(files, out):
         result = (out / "results" / path).with_suffix(".json")
         result.parent.mkdir(parents=True, exist_ok=True)
         record(result, {"status": "incomplete"})
-        print(f"\nMeasuring {path}", flush=True)
+        say(f"\nMeasuring {path}", flush=True)
         start = time.monotonic()
         try:
             proc = subprocess.run(
@@ -92,34 +108,51 @@ def measure(files, out):
                     "pytest",
                     "-q",
                     "-ra",
+                    # Every phase of every test, so setup time can be summed.
+                    "--durations=0",
+                    "--durations-min=0",
                     f"--junitxml={report}",
                     path,
                 ],
                 cwd=BACKEND,
                 check=False,
                 timeout=FILE_TIMEOUT_SECONDS,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            # On timeout CPython hands back the captured output as bytes.
+            partial = exc.output or b""
+            if isinstance(partial, bytes):
+                partial = partial.decode(errors="replace")
+            say(partial, flush=True)
             seconds = round(time.monotonic() - start, 2)
             record(result, {"status": "timeout", "seconds": seconds})
-            print(f"Timed out after {seconds}s: {path}", file=sys.stderr, flush=True)
+            say(f"Timed out after {seconds}s: {path}", file=sys.stderr, flush=True)
             success = False
             continue
+        say(proc.stdout, flush=True)
         row = {
             "seconds": round(time.monotonic() - start, 2),
+            "setup_seconds": setup_seconds(proc.stdout),
             "exit_code": proc.returncode,
         }
         try:
-            counts = counts_from_junit(report)
+            metrics = counts_from_junit(report)
         except (OSError, ET.ParseError, KeyError, ValueError) as exc:
-            print(f"No usable JUnit for {path}: {exc}", file=sys.stderr)
+            say(f"No usable JUnit for {path}: {exc}", file=sys.stderr)
             row["status"] = "no report"
         else:
-            row.update(counts)
-            if proc.returncode or counts["failed"] or counts["errors"]:
+            row.update(metrics)
+            if proc.returncode or metrics["failed"] or metrics["errors"]:
                 row["status"] = "failed"
-            elif not counts["passed"]:
+            elif not metrics["passed"]:
                 row["status"] = "no passes"
+            elif row["setup_seconds"] is None:
+                # A passing file always has setup phases in --durations=0 output;
+                # ordinary JUnit testcase time also counts the call phase.
+                row["status"] = "no setup timing"
             else:
                 row["status"] = "measured"
         success &= row["status"] == "measured"
@@ -130,22 +163,43 @@ def measure(files, out):
 def summarize(files, out):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
-    print("## Native ClickHouse measurement\n")
-    print("Fresh services; no historical rehearsal snapshot or host PID fixture.")
-    print("Seconds include pytest startup and teardown; a dash means not measured.\n")
-    print("| File | Result | Pass | Fail | Error | Skip | Seconds | Exit |")
-    print("|---|---|---:|---:|---:|---:|---:|---:|")
+    say("## Native ClickHouse measurement\n")
+    say("Fresh services; no historical rehearsal snapshot or host PID fixture.")
+    receipt = out / "db-preparation.json"
+    prep = json.loads(receipt.read_text()) if receipt.is_file() else None
+    if prep is None:
+        say("One-time DB preparation: not measured.")
+    else:
+        say(
+            f"One-time DB preparation: {prep['path']} ({prep['status']}), "
+            f"{prep['seconds']} s including dump lookup, excluding service startup."
+        )
+        if prep["path"] == "migrated from zero":
+            say("No usable dump was restored; this run does not validate restore.")
+    say("Wall s includes pytest startup, collection and teardown.")
+    say(
+        "Setup s sums the setup phases in pytest's --durations=0 report, including "
+        "session fixtures that run during the first test's setup. pytest rounds "
+        "each phase to 0.01 s, and a timed-out file prints no report; "
+        "a dash means not measured.\n"
+    )
+    say("| File | Result | Pass | Fail | Error | Skip | Wall s | Setup s | Exit |")
+    say("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    columns = (*COUNTS, "seconds", "setup_seconds", "exit_code")
     for path in files:
         result = (out / "results" / path).with_suffix(".json")
         row = (
             json.loads(result.read_text()) if result.exists() else {"status": "not run"}
         )
-        fields = {key: row.get(key) for key in (*COUNTS, "seconds", "exit_code")}
+        fields = {key: row.get(key) for key in columns}
         rows.append({"file": path, "status": row["status"], **fields})
         cells = [value if value is not None else "—" for value in fields.values()]
-        print(f"| `{path}` | {row['status']} | " + " | ".join(map(str, cells)) + " |")
-    (out / "summary.json").write_text(json.dumps(rows, indent=2) + "\n")
-    return bool(rows) and all(row["status"] == "measured" for row in rows)
+        say(f"| `{path}` | {row['status']} | " + " | ".join(map(str, cells)) + " |")
+    summary = {"db_preparation": prep, "files": rows}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return bool(prep and prep["status"] == "ready" and rows) and all(
+        row["status"] == "measured" for row in rows
+    )
 
 
 def main():
@@ -158,7 +212,7 @@ def main():
     files = selected_files()
     if args.command == "list":
         for path in files:
-            print(path)
+            say(path)
         return 0
     action = measure if args.command == "run" else summarize
     return 0 if action(files, args.out.resolve()) else 1
