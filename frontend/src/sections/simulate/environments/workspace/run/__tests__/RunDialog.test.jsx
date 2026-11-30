@@ -23,6 +23,7 @@ const PLAN_OK = {
 };
 const planCalls = [];
 const refetchPlan = vi.fn();
+const refetchVersions = vi.fn();
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
     "src/api/simulate-environments/versions",
@@ -37,6 +38,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       isLoading: enabled && !state.versions && !state.versionsError,
       isError: Boolean(state.versionsError),
       error: state.versionsError,
+      refetch: refetchVersions,
     })),
     // A plan is its data, `{ loading: true }` or `{ error }`.
     useRunPlan: vi.fn((envId, picks, { enabled, scenarioKeys, split } = {}) => {
@@ -310,6 +312,37 @@ describe("RunDialog", () => {
     );
   });
 
+  it("requires a successful version lookup and keeps the source agent on retry", async () => {
+    const user = userEvent.setup();
+    state.versions = undefined;
+    state.versionsError = { statusCode: 503 };
+    const props = {
+      open: true,
+      env: ENV,
+      initialPicks: { agent: "a3" },
+      onSubmit: vi.fn(),
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(<RunDialog {...props} />);
+    expect(runButton()).toBeDisabled();
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetchVersions).toHaveBeenCalledOnce();
+    state.versionsError = undefined;
+    state.versions = VERSIONS;
+    rerender(<RunDialog {...props} />);
+    expect(
+      screen.getByRole("combobox", { name: "Agent version" }),
+    ).toHaveTextContent("v3");
+    await user.click(runButton());
+    expect(props.onSubmit).toHaveBeenCalledWith(
+      { agent: "a3" },
+      undefined,
+      resolved({ agent: "a3" }),
+      null,
+    );
+  });
+
   it("pre-selects a re-run's agent version", () => {
     const { onSubmit } = renderDialog({ initialPicks: { agent: "a3" } });
     expect(
@@ -548,7 +581,7 @@ describe("RunDialog", () => {
     ).toHaveTextContent("v3 (default)");
     expect(planCalls.at(-1).picks).toEqual({});
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
-      "That run's versions can't run now; using the current defaults.",
+      "That run's versions can't run now. Use the current defaults instead?",
     );
   });
 
@@ -569,7 +602,11 @@ describe("RunDialog", () => {
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
-      "That run's agent version can't run now; using the current default agent.",
+      "That run's agent version can't run now. Use the current default agent instead?",
+    );
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Use these versions" }),
     );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
@@ -594,7 +631,11 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment version" }),
     ).toHaveTextContent("v1");
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
-      "That run's agent version can't run now; using the current default agent.",
+      "That run's agent version can't run now. Use the current default agent instead?",
+    );
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Use these versions" }),
     );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
@@ -627,9 +668,13 @@ describe("RunDialog", () => {
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
-      "That run's agent version can't run now; using the current default agent.",
+      "That run's agent version can't run now. Use the current default agent instead?",
     );
     expect(screen.queryByTestId("run-error")).toBeNull();
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Use these versions" }),
+    );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
@@ -653,9 +698,13 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment version" }),
     ).toHaveTextContent("v2 (default)");
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
-      "That run's versions can't run now; using the current defaults.",
+      "That run's versions can't run now. Use the current defaults instead?",
     );
     expect(screen.queryByTestId("run-error")).toBeNull();
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Use these versions" }),
+    );
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith(
       {},
@@ -680,6 +729,10 @@ describe("RunDialog", () => {
     ).toHaveTextContent("v2 (default)");
     expect(screen.getByTestId("rerun-fallback")).toBeInTheDocument();
     expect(screen.queryByTestId("run-error")).toBeNull();
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Use these versions" }),
+    );
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith(
       {},

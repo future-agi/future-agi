@@ -52,8 +52,7 @@ const optionLabel = (version) =>
 
 /**
  * Pick the agent, environment and scenario versions a run uses, see what to
- * watch out for, and start it. Only the versions the user changed are sent;
- * the rest run the environment's defaults at submit time. When the picked
+ * watch out for, and start it with the versions shown here. When the picked
  * pair is locked, the run can take its train or test split.
  */
 export default function RunDialog({
@@ -71,6 +70,10 @@ export default function RunDialog({
 }) {
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
+  const versioned = Boolean(env?.versioning?.enabled);
+  const lookupFailed = versioned && versions.isError;
+  const versionsReady =
+    !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && Boolean(env?.versioning?.enabled),
   });
@@ -153,7 +156,7 @@ export default function RunDialog({
     : scenarioIds.filter((key) => !missing.includes(key));
 
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && !versions.isLoading,
+    enabled: open && versionsReady,
     scenarioKeys: runIds ?? null,
     split: runSplit,
   });
@@ -164,7 +167,6 @@ export default function RunDialog({
   const warnings = allWarnings.filter(
     (one) => one.code !== CHANGED_SINCE_PROVED,
   );
-  const versioned = Boolean(env?.versioning?.enabled);
   // A whole split runs the scenarios its plan names: the lock's, less those the
   // run can't play now.
   const splitKeys =
@@ -181,7 +183,7 @@ export default function RunDialog({
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
     trials,
-    enabled: open && versioned && Boolean(data) && selectionSettled,
+    enabled: open && versioned && versionsReady && selectionSettled,
   });
   const selection = readiness.data?.selection;
   const readyView = useMemo(
@@ -198,7 +200,7 @@ export default function RunDialog({
     !isVersioningDisabled(plan.error);
 
   useEffect(() => {
-    if (rerun !== "checking" || !data) return;
+    if (rerun !== "checking" || !data || !versionsReady) return;
     const stale = PICKABLE.filter(
       (piece) =>
         overrides[piece] &&
@@ -225,6 +227,7 @@ export default function RunDialog({
     }
   }, [
     rerun,
+    versionsReady,
     data,
     options,
     overrides,
@@ -277,7 +280,8 @@ export default function RunDialog({
 
   const canSubmit =
     !submitting &&
-    !versions.isLoading &&
+    versionsReady &&
+    rerun === "done" &&
     // A failed plan leaves blocking to the run's own refusal.
     (Boolean(plan.data) || planFailed) &&
     !refusedPlan &&
@@ -301,11 +305,18 @@ export default function RunDialog({
     setRerun("done");
   };
 
-  // The resolved versions ride along so a resubmit after the defaults moved is
-  // a new request.
   const submit = () => {
     if (!canSubmit) return;
-    onSubmit?.(picks, runIds, selected, seedValue, runSplit);
+    // An agent default can exist before the environment and suite are built.
+    // Until both defaults exist, send only the user's explicit picks.
+    const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
+    onSubmit?.(
+      picks,
+      runIds,
+      canPinRuns ? selected : picks,
+      seedValue,
+      runSplit,
+    );
   };
 
   // A re-run's split that its versions can no longer take.
@@ -349,7 +360,7 @@ export default function RunDialog({
       label={COPY.pieces[piece]}
       value={selected[piece] || ""}
       onChange={(e) => pick(piece, e.target.value)}
-      disabled={!options[piece].length || submitting}
+      disabled={!options[piece].length || submitting || rerun === "fellBack"}
       SelectProps={{
         displayEmpty: true,
         renderValue: (id) => {
@@ -408,6 +419,24 @@ export default function RunDialog({
         </Stack>
       );
     }
+    if (lookupFailed) {
+      return (
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => versions.refetch()}
+            >
+              {COPY.retryPlan}
+            </Button>
+          }
+        >
+          {COPY.loadError}
+        </Alert>
+      );
+    }
     if (!data) {
       return (
         <>
@@ -426,7 +455,22 @@ export default function RunDialog({
         {PICKABLE.map(pickerField)}
         {splitField}
         {rerun === "fellBack" && (
-          <Alert severity="info" data-testid="rerun-fallback">
+          <Alert
+            severity="warning"
+            data-testid="rerun-fallback"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => {
+                  setOverrides(selected);
+                  setRerun("done");
+                }}
+              >
+                {COPY.acceptVersions}
+              </Button>
+            }
+          >
             {agentFellBack ? COPY.rerunAgentFallback : COPY.rerunFallback}
           </Alert>
         )}
