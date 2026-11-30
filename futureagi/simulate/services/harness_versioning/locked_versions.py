@@ -371,12 +371,20 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     locked_version = _locked_version(environment_version_id, suite_version_id)
     if locked_version is None:
         return None
-    # The lock's roster, as it locked them: a later rule, an edit or a new default
-    # never moves a scenario into or out of its test split.
+    return locked_version_splits(locked_version)
+
+
+def locked_version_splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
+    """A lock's roster by scenario key, in suite order, as it locked them: a later rule,
+    an edit or a new default never moves a scenario into or out of its test split."""
     members = locked_version_members(locked_version.id)
-    keys = HarnessSuiteMember.no_workspace_objects.filter(
-        suite_version_id=suite_version_id, scenario_id__in=members
-    ).values_list("scenario_id", "scenario_key")
+    keys = (
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=locked_version.suite_version_id, scenario_id__in=members
+        )
+        .order_by("number")
+        .values_list("scenario_id", "scenario_key")
+    )
     return LockedVersionSplits(
         id=locked_version.id,
         label=locked_version.label,

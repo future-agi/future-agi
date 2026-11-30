@@ -179,6 +179,18 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The platform model routing a long-lived ALK process in a sandbox runs with.
+MODEL_ROUTING_EXPORTS = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "CLAUDE_CODE_USE_VERTEX",
+    }
+)
 # Where the builder chat keeps its spend ledger (ALK reads ALK_SPEND_JOURNAL); a build runs
 # as a chat turn, so its spend is here. Outside /work/authoring: a chat beside a CLI build
 # would otherwise overwrite that build's cost.json, and checkpoints of that directory would
@@ -4298,16 +4310,7 @@ class HostedHarnessGateway:
             chat_exports = {
                 name: value
                 for name, value in simulator_env.items()
-                if name
-                in {
-                    "ALK_HARNESS",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "CLAUDE_CODE_USE_VERTEX",
-                }
+                if name in MODEL_ROUTING_EXPORTS
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
