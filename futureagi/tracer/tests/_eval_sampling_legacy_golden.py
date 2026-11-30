@@ -8,10 +8,14 @@ neither connects to ClickHouse nor uses the candidate's imports on the base.
 
 import hashlib
 import json
+import os
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from tracer.services.eval_tasks.sampling.policy import policy_version, validate_policy
 from tracer.services.eval_tasks.sampling.query import SamplingQuery, live_scan_windows
@@ -137,6 +141,18 @@ def digest(index, kind):
 
 
 def write_golden(path):
+    # Resolve against the imported implementation, not the caller's cwd.
+    import tracer.services.eval_tasks.sampling.query as source
+
+    root = Path(source.__file__).resolve().parents[5]
+    head = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if head != BASE:
+        raise ValueError(f"The reference must come from clean dev {BASE}.")
+    subprocess.run(
+        ["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"], check=True
+    )
     rows = [[digest(i, k) for k in KINDS] for i in range(500)]
     with Path(path).open("x") as out:
         json.dump({"base": BASE, "kinds": KINDS, "rows": rows}, out)
@@ -149,3 +165,9 @@ def check_golden(path):
     for i, row in enumerate(reference["rows"]):
         for kind, expected in zip(KINDS, row, strict=True):
             assert digest(i, kind) == expected, (i, kind)
+
+
+@pytest.mark.django_db
+def test_export_reference_on_clean_base():
+    """Explicit node only: this underscored helper isn't collected in normal CI."""
+    write_golden(os.environ["SAMPLING_BASE_GOLDEN_OUT"])

@@ -15,13 +15,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.db.models import Count, Max, Min, Q
-from tfc.routers import force_primary
 
+from tfc.routers import force_primary
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalLogger
@@ -33,6 +34,7 @@ from tracer.services.clickhouse.v2.adapter import _OVERFLOW_KEY_PREFIXES
 from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 from tracer.services.eval_tasks.sampling.audit import MAX_AUDIT_STRATA, parse_stratum
 from tracer.services.eval_tasks.sampling.errors import (
+    MAX_UNIT_ID_BYTES,
     SamplingProofBoundExceeded,
     SamplingReadCeilingExceeded,
     SamplingReadPressure,
@@ -44,8 +46,11 @@ from tracer.services.eval_tasks.sampling.policy import (
     OVERFLOW_V1,
     InvalidSamplingPolicy,
     parse_time,
+    validate_policy,
 )
 from tracer.services.eval_tasks.sampling.query import (
+    BATCH_SIZE,
+    READ_SETTINGS,
     SamplingQuery,
     live_scan_statement,
     rendered_statement_bytes,
@@ -54,6 +59,10 @@ from tracer.services.eval_tasks.sampling.query import (
 from tracer.services.eval_tasks.sampling.service import (
     SamplingPreviewTooLarge,
     task_policy,
+)
+from tracer.services.eval_tasks.sampling.unit_scope import (
+    MAX_UNIT_PARAMETER_BYTES,
+    unit_batches,
 )
 
 METRICS = (
@@ -177,14 +186,16 @@ def inventory(project_id, task_id, cohort_id, clock):
                 cohorts = cohorts.filter(policy__mode="closed")
             policy = None
             version = None
-            if not cohort_id and task.sampling_policy is not None:
+            if task.sampling_policy is not None:
                 try:
                     policy, version = task_policy(task, now=clock)
                 except InvalidSamplingPolicy:
                     problems.append((str(task.pk), None, "INVALID_POLICY"))
-                cohorts = cohorts.filter(
-                    Q(policy__mode="closed") | Q(policy_version=version)
-                )
+                    continue
+                if not cohort_id:
+                    cohorts = cohorts.filter(
+                        Q(policy__mode="closed") | Q(policy_version=version)
+                    )
             records = list(
                 cohorts.annotate(
                     audit_decided=Count("members"),
@@ -215,10 +226,22 @@ def inventory(project_id, task_id, cohort_id, clock):
                     filters=context.get("filters", task.filters or {}),
                     sampling_policy=c.policy,
                 )
+                try:
+                    selected = validate_policy(
+                        c.policy,
+                        row_type=frozen_task.row_type,
+                        now=clock,
+                        contact_attribute=task.project.sampling_contact_attribute,
+                    )
+                    if selected is None:
+                        raise InvalidSamplingPolicy("Missing cohort policy.")
+                except InvalidSamplingPolicy:
+                    problems.append((str(task.pk), str(c.pk), "INVALID_POLICY"))
+                    continue
                 subjects.append(
                     Subject(
                         frozen_task,
-                        c.policy,
+                        selected,
                         c.policy_version,
                         c.frozen_at if c.policy["mode"] == "closed" else clock,
                         c,
@@ -226,7 +249,12 @@ def inventory(project_id, task_id, cohort_id, clock):
                         pending,
                     )
                 )
-            if policy is not None and version is not None and not current_seen:
+            if (
+                not cohort_id
+                and policy is not None
+                and version is not None
+                and not current_seen
+            ):
                 subjects.append(
                     Subject(task, policy, version, clock, None, evaluators, pending)
                 )
@@ -330,7 +358,9 @@ def preflight(reads):
         clock.replace(tzinfo=UTC) if clock.tzinfo is None else clock.astimezone(UTC)
     ), {
         "overflow_storage": "string" if extra == "String" else "json",
-        "size_limit": limit,
+        "size_limit": min(
+            limit, 262144 if server_only else cast(int, READ_SETTINGS["max_query_size"])
+        ),
         "hourly_residency": server_only,
         "strips_inline_settings": client.server_enforced_readonly,
         "numeric_settings": {
@@ -419,11 +449,23 @@ def scan_residency(reads, subjects, profile, cutover, emit, key_label):
             if policy["mode"] == "closed"
             else subject.snapshot
         )
-        start = (
-            parse_time(policy["window"]["start"])
-            if policy["mode"] == "closed"
-            else end - 7 * DAY
-        )
+        start = parse_time(policy["window"]["start"])
+        if policy["mode"] == "live" and start < end - 7 * DAY:
+            # Residency is bounded triage, but a returning live unit is proved
+            # back to policy start. A clean week cannot clear its earlier days.
+            flags[index].add("ADMISSION_HISTORY_UNMEASURED")
+            start = end - 7 * DAY
+        if policy["mode"] == "live":
+            emit(
+                "admission_coverage",
+                admission_start=policy["window"]["start"],
+                residency_plan_start=start.isoformat(),
+                residency_plan_end=end.isoformat(),
+                plans_full_horizon="ADMISSION_HISTORY_UNMEASURED" not in flags[index],
+                **subject.ids,
+            )
+        if start >= end and policy["mode"] == "live":
+            continue
         if not timedelta(0) < end - start <= 31 * DAY:
             raise CommandError("Stored window exceeds the audit bound.")
         for interval in slices(
@@ -566,44 +608,133 @@ def differences(old, new):
     return {key: new[key] - old[key] for key in old}
 
 
-def statement_sizes(subject, policy, page_size):
-    """Compile only. A deterministic synthetic page, never persisted member IDs."""
+def unit_size_pages(policy, row_type):
+    """Exercise every reachable seed template, including a mixed fallback page."""
+    primary = policy["sampling_unit"]
+    fallback = {"spans": "span", "traces": "trace", "sessions": "session"}[row_type]
+    shapes: list[tuple[str, ...]] = [(primary,)]
+    if policy.get("missing_id") == "row" and primary != fallback:
+        shapes += [(fallback,), (primary, fallback)]
+
+    def units(kinds, width):
+        for i in range(BATCH_SIZE):
+            kind = kinds[i % len(kinds)]
+            if kind in ("session", "user"):
+                value = str(UUID(int=i + 1))
+            else:
+                suffix = format(i, "010b").translate(str.maketrans("01", "'\\"))
+                value = "'" * (width - len(kind) - 1 - len(suffix)) + suffix
+            yield f"{kind}:{value}"
+
+    for kinds in shapes:
+        # Long escaped values stress byte capacity; short values stress count.
+        for width in (24, MAX_UNIT_ID_BYTES):
+            yield "+".join(kinds) + f"/{width}", next(unit_batches(units(kinds, width)))
+
+
+def statement_sizes(subject, policy, diagnostic_page=None):
+    """Compile, never execute. Distinguish a legal witness from a safe upper bound."""
 
     def query():
         return subject.query(policy)
 
-    page = [f"{policy['sampling_unit']}:{i:032x}" for i in range(page_size)]
-    row_page = [f"{i:032x}" for i in range(page_size)]
-    builders = {
-        "preview": lambda: query().preview(),
-        "rows": lambda: query().rows(),
-        "current_rows": lambda: query().current_rows(row_page),
-    }
-    if policy["mode"] == "closed":
-        builders.update(
-            members=lambda: query().members(),
-            rows_page=lambda: query().rows(unit_ids=page),
-        )
-    else:
-        builders["live_scan_windows"] = lambda: live_scan_statement(
-            subject.task, policy, subject.snapshot, subject.snapshot - DAY
-        )
-        builders["live_member_decisions"] = lambda: query().live_member_decisions(page)
-        if subject.task.row_type == "sessions":
-            builders.update(
-                live_session_candidates=lambda: query().live_session_candidates(
-                    subject.snapshot - DAY
-                ),
-                live_session_rows=lambda: query().live_session_rows(row_page),
-            )
-    sizes = {}
-    blocked = []
-    for kind, build in builders.items():
+    row_type = subject.task.row_type
+    # current_rows reads pending PG PKs: UUID trace/session, varchar(255)
+    # Unicode span ID. Four-byte codepoints maximize native escaped bytes
+    # per PG character (ASCII quote/backslash escapes take only two bytes).
+    row_page = [
+        chr(0x10000 + i) * 255 if row_type == "spans" else str(UUID(int=i + 1))
+        for i in range(BATCH_SIZE)
+    ]
+    sizes: dict[str, int] = {}
+    upper: dict[str, int] = {}
+    blocked: list[str] = []
+
+    def record(kind, build, unit_page=False):
         try:
-            sizes[kind] = rendered_statement_bytes(*build())
+            sql, params = build()
         except SamplingProofBoundExceeded:
             blocked.append(kind)
-    return sizes, blocked
+            return
+        sizes[kind] = rendered_statement_bytes(sql, params)
+        if unit_page:
+            # unit_batches charges 2*UTF8 bytes + 8 per complete prefixed
+            # ID. This covers native escaping, quotes, tuple delimiters and
+            # separators for the full page and every namespace subset. Bound
+            # *each occurrence* in the real SQL, including remap subqueries.
+            # Giving every subset the whole budget is conservative for mixed
+            # pages: don't report a bound-only exceedance as an actual failure.
+            bound = {
+                key: (
+                    "x" * MAX_UNIT_PARAMETER_BYTES
+                    if key.startswith(("sp_member_", "sp_new_"))
+                    else value
+                )
+                for key, value in params.items()
+            }
+            upper[kind] = rendered_statement_bytes(sql, bound)
+
+    floor = subject.snapshot - DAY
+    record("preview", lambda: query().preview())
+    record("rows", lambda: query().rows(arrival_floor=floor))
+    record("current_rows", lambda: query().current_rows(row_page))
+    if diagnostic_page:
+        record(
+            "current_rows/diagnostic",
+            lambda: query().current_rows(row_page[:diagnostic_page]),
+        )
+    if policy["mode"] == "closed":
+        record("members", lambda: query().members())
+    else:
+        record(
+            "live_scan_windows",
+            lambda: live_scan_statement(subject.task, policy, subject.snapshot, floor),
+        )
+        if row_type == "sessions":
+            record(
+                "live_session_candidates",
+                lambda: query().live_session_candidates(floor),
+            )
+            record("live_session_rows", lambda: query().live_session_rows(row_page))
+    for shape, page in unit_size_pages(policy, row_type):
+        if policy["mode"] == "closed":
+            record(
+                "rows_page/" + shape,
+                lambda page=page: query().rows(unit_ids=page, arrival_floor=floor),
+                True,
+            )
+        else:
+            record(
+                "live_member_decisions/" + shape,
+                lambda page=page: query().live_member_decisions(page),
+                True,
+            )
+    return sizes, upper, blocked
+
+
+def check_statement_sizes(subject, flags, profile, emit):
+    with pg_snapshot():
+        sizes, upper, blocked = statement_sizes(
+            subject,
+            {**subject.policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1},
+            profile.get("size_page"),
+        )
+    limit = profile["size_limit"]
+    emit(
+        "statement_bytes",
+        max_page_count=BATCH_SIZE,
+        limit=limit,
+        sizes=sizes,
+        unit_page_upper_bounds=upper,
+        proof_bound_exceeded=blocked,
+        **subject.ids,
+    )
+    if blocked:
+        flags.add("PROOF_BOUND_EXCEEDED")
+    if any(size > limit for size in sizes.values()):
+        flags.add("SQL_TOO_LARGE")
+    elif any(size > limit for size in upper.values()):
+        flags.add("SIZE_BOUND_UNPROVEN")
 
 
 def slice_diagnostics(reads, subject, old, new, emit):
@@ -658,21 +789,6 @@ def compare(reads, subject, flags, profile, emit):
     old = {k: v for k, v in subject.policy.items() if k != ATTRIBUTE_SEMANTICS}
     new = {**old, ATTRIBUTE_SEMANTICS: OVERFLOW_V1}
     marked = subject.policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
-    with pg_snapshot():
-        sizes, blocked = statement_sizes(subject, new, profile["size_page"])
-    emit(
-        "statement_bytes",
-        synthetic_unit_page=profile["size_page"],
-        synthetic_row_page=profile["size_page"],
-        limit=profile["size_limit"],
-        sizes=sizes,
-        proof_bound_exceeded=blocked,
-        **subject.ids,
-    )
-    if blocked:
-        flags.add("PROOF_BOUND_EXCEEDED")
-    if any(size > profile["size_limit"] for size in sizes.values()):
-        flags.add("SQL_TOO_LARGE")
     try:
         before, after = preview_pair(reads, subject, old, new)
     except READ_LIMIT:
@@ -782,8 +898,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--size-page",
             type=int,
-            default=1,
-            help="Synthetic IDs per page when reporting rendered bytes (1–512). Never executes these probes.",
+            help="Optional smaller diagnostic row page (1–1000); mandatory full-page bounds still run.",
         )
         parser.add_argument(
             "--schema-cutover",
@@ -794,7 +909,10 @@ class Command(BaseCommand):
         if (
             not 1 <= options["max_statements"] <= 4096
             or not 0 <= options["sleep_ms"] <= 10000
-            or not 1 <= options["size_page"] <= 512
+            or (
+                options["size_page"] is not None
+                and not 1 <= options["size_page"] <= BATCH_SIZE
+            )
         ):
             raise CommandError("Invalid statement budget or pacing.")
         if options["cohort_id"] and not options["task_id"]:
@@ -892,14 +1010,23 @@ class Command(BaseCommand):
             try:
                 roles = span_roles(subject.policy)
                 evidence = bool(flags)
+                check_statement_sizes(subject, flags, profile, emit)
                 flags.discard("_OVERFLOW_ROWS")
                 frozen = (
                     subject.cohort is not None and subject.policy["mode"] == "closed"
                 )
                 if roles and (evidence or frozen or any("." in key for key in roles)):
+                    if (
+                        subject.policy["mode"] == "live"
+                        and evidence
+                        and parse_time(subject.policy["window"]["start"])
+                        < subject.snapshot - DAY
+                    ):
+                        flags.add("ADMISSION_REPLAY_UNMEASURED")
                     spend = compare(reads, subject, flags, profile, emit)
                 else:
-                    flags.add("UNAFFECTED")
+                    if not flags:
+                        flags.add("UNAFFECTED")
                     spend = 0.0
             except SamplingValueTooLarge:
                 flags.add("WOULD_FAIL_OVERSIZED")
@@ -924,7 +1051,9 @@ class Command(BaseCommand):
                 verdicts=sorted(flags),
                 already_marked=marked,
                 expected_evaluations_delta=spend,
-                basis="daily" if subject.policy["mode"] == "live" else "one_off",
+                basis="last_24h_preview"
+                if subject.policy["mode"] == "live"
+                else "one_off",
             )
             tallies.update(flags)
         complete = not bool(
@@ -937,6 +1066,9 @@ class Command(BaseCommand):
                 "PIN_CHANGED",
                 "PIN_INCOMPLETE",
                 "PROOF_BOUND_EXCEEDED",
+                "SIZE_BOUND_UNPROVEN",
+                "ADMISSION_HISTORY_UNMEASURED",
+                "ADMISSION_REPLAY_UNMEASURED",
                 "SQL_TOO_LARGE",
                 "WOULD_FAIL_OVERSIZED",
                 "WOULD_EXCEED_STRATA",
@@ -951,7 +1083,7 @@ class Command(BaseCommand):
             measured_live_evaluations_delta_per_day=forecasts["live"],
             measured_closed_resave_evaluations_delta=forecasts["closed"],
             adoption_candidates=candidates,
-            note="Same-seed comparison; an actual policy re-save can redraw the sample. Totals exclude already marked policies and unmeasured comparisons.",
+            note="Live spend is a last-24h preview, not a full-history unit admission replay. Same-seed comparison; an actual policy re-save can redraw the sample. Totals exclude already marked policies and unmeasured comparisons.",
         )
         if not complete:
             raise CommandError(

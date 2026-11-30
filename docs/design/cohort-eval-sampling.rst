@@ -109,12 +109,24 @@ the result to see which lookup the preview used.
   They group as **(no text value)** and follow the missing-ID rule when used as
   contact IDs. Row-filter operators, including ``contains``, are unchanged.
 
-The deployment selects the marker for new or changed populations. Preserve
-``sampling_policy.attribute_semantics`` when editing a policy; do not add it
-to an existing policy to upgrade it. An unchanged edit keeps the cohort and
-its queued work. To change the population without losing the previous run,
-preview and create a duplicate. **Delete & rerun** replaces the previous run.
+This compatibility release cannot create a marked population. Only ``1`` is
+valid for ``EVAL_SAMPLING_ATTRIBUTE_SEMANTICS``; setting ``2`` is a startup
+configuration error, not an activation switch. Existing policies and cohorts
+retain their original hashes and readers. A marked policy may be replayed or
+edited without changing its population, not stripped of its marker. **Delete &
+rerun** is refused when the task or any of its cohorts carries a marker: this
+action deletes entries across all versions, not only the current cohort.
 
+Activation requires a separately controlled release **after** every API,
+worker and rollback target is at least this compatibility release. Before
+allowing any marker, enforce that floor in deployment/rollback tooling and
+exercise the real supported image pair on disposable data, including omitted-
+policy fresh runs and named-cohort audits. A pre-compatibility binary cannot
+be made safe by switching a setting: it can delete results before its worker
+rejects a marker, or incorrectly report an older cohort using legacy SQL.
+Do not deploy such an image to a database with marked populations. No
+activation, downgrade enforcement outside this image, or audit of a hosted
+environment is provided by this change.
 
 Closed windows must end in the past. At first successful reconciliation, the
 eligible units visible before ``frozen_at`` are ranked within their assigned

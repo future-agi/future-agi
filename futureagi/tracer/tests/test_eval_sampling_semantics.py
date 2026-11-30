@@ -7,7 +7,9 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask
+from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.services.eval_tasks.sampling.policy import (
     ATTRIBUTE_SEMANTICS,
@@ -53,15 +55,15 @@ def test_resolution_truth_table(settings, flag, explicit, existing, change):
         "row_type": "traces" if change == "row_type" else "spans",
         "filters": {"observation_type": "llm"} if change == "filters" else {},
     }
-    if explicit and flag == 1 and existing != OVERFLOW_V1:
-        with pytest.raises(InvalidSamplingPolicy, match="not enabled"):
+    # Even an injected out-of-band setting cannot activate this binary.
+    if (explicit and existing != OVERFLOW_V1) or (existing == OVERFLOW_V1 and change):
+        with pytest.raises(InvalidSamplingPolicy):
             resolve_attribute_semantics(incoming, **context)
     else:
         resolved = resolve_attribute_semantics(incoming, **context)
-        expected = explicit or (
-            existing == OVERFLOW_V1 if existing and not change else flag == 2
+        assert (resolved.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1) == (
+            existing == OVERFLOW_V1
         )
-        assert (resolved.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1) == expected
         assert resolve_attribute_semantics(resolved, **context) == resolved
 
 
@@ -78,90 +80,248 @@ def test_experiment_project_is_never_opted_in(settings):
         resolve_attribute_semantics({**P, **MARK}, **context)
 
 
-@pytest.mark.parametrize("existing", [{}, MARK])
-def test_unversionable_stored_population_remains_pinned_until_scope_changes(
-    settings, existing
-):
-    settings.EVAL_SAMPLING_ATTRIBUTE_SEMANTICS = 2
+def test_unversionable_marked_population_refuses_a_new_pin():
     project = Project(id=uuid4(), trace_type="observe")
-    old = validate_policy({**P, **existing})
-    filters = {"date_preset": "yesterday"}  # task_policy refuses this second window
     task = EvalTask(
-        project=project, row_type="spans", filters=filters, sampling_policy=old
-    )
-    incoming = {k: v for k, v in old.items() if k != ATTRIBUTE_SEMANTICS}
-    result = resolve_attribute_semantics(
-        incoming, stored=task, project=project, row_type="spans", filters=filters
-    )
-    assert result == old
-    result = resolve_attribute_semantics(
-        incoming,
-        stored=task,
         project=project,
         row_type="spans",
-        filters={"observation_type": "llm"},
+        filters={"date_preset": "yesterday"},
+        sampling_policy={**P, **MARK},
     )
-    assert result[ATTRIBUTE_SEMANTICS] == OVERFLOW_V1
+    with pytest.raises(InvalidSamplingPolicy):
+        resolve_attribute_semantics(
+            P, stored=task, project=project, row_type="spans", filters={}
+        )
+
+
+ROOT = "/tracer/eval-task/"
+
+
+def restriction(key, text):
+    return {
+        "column_id": key,
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": text,
+        },
+    }
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("create_flag,edit_flag", [(1, 2), (2, 1)])
-def test_create_edit_preview_pin_across_rollout(
-    auth_client, project, custom_eval_config, settings, create_flag, edit_flag
+@pytest.mark.parametrize("mixed", [False, True])
+def test_editor_preview_and_named_save_share_population(
+    auth_client, project, custom_eval_config, mixed
 ):
     project.trace_type = "observe"
     project.save(update_fields=["trace_type"])
-    settings.EVAL_SAMPLING_ATTRIBUTE_SEMANTICS = create_flag
-    result = auth_client.post(
-        "/tracer/eval-task/",
-        {
-            "name": "sampling",
-            "project": str(project.pk),
-            "run_type": "historical",
-            "row_type": "spans",
-            "evals": [str(custom_eval_config.pk)],
-            "sampling_policy": P,
-        },
-        format="json",
-    )
+    filters = {"span_attributes_filters": [restriction("tier", "gold")]}
+    if mixed:
+        filters["filters"] = [restriction("country", "US")]
+    create = {
+        "name": "sampling",
+        "project": str(project.pk),
+        "row_type": "spans",
+        "run_type": "historical",
+        "sampling_rate": 100,
+        "evals": [str(custom_eval_config.pk)],
+        "sampling_policy": P,
+        "filters": filters,
+    }
+    result = auth_client.post(ROOT, create, format="json")
     assert result.status_code == 200, result.data
     task = EvalTask.objects.get(pk=result.data["result"]["id"])
-    before = deepcopy(task.sampling_policy)
-    assert (ATTRIBUTE_SEMANTICS in before) == (create_flag == 2)
     now = datetime.now(UTC)
     version = task_policy(task, now=now)[1]
-    settings.EVAL_SAMPLING_ATTRIBUTE_SEMANTICS = edit_flag
-    payload = {
-        "sampling_policy": {k: v for k, v in before.items() if k != ATTRIBUTE_SEMANTICS}
+    details = auth_client.get(ROOT + "get_eval_details/", {"eval_id": str(task.pk)})
+    assert details.status_code == 200, details.data
+    detail = details.data["result"]
+    assert detail["filters_applied"] == {**filters, "project_id": str(project.id)}
+    editor = {
+        "task": str(task.pk),
+        "project": str(project.pk),
+        "row_type": "spans",
+        "evals": create["evals"],
+        "filters": detail["filters_applied"],
+        "sampling_policy": detail["sampling_policy"],
     }
-    for endpoint, extra in [
-        (f"/tracer/eval-task/{task.pk}/", {}),
-        (
-            "/tracer/eval-task/update_eval_task/",
-            {"eval_task_id": str(task.pk), "edit_type": "edit_rerun"},
-        ),
-    ]:
-        result = auth_client.patch(endpoint, {**payload, **extra}, format="json")
-        assert result.status_code == 200, result.data
-        task.refresh_from_db()
-        assert (
-            task.sampling_policy == before and task_policy(task, now=now)[1] == version
-        )
 
-    def preview(**extra):
-        return auth_client.post(
-            "/tracer/eval-task/sampling_preview/",
+    def preview(payload):
+        with (
+            patch("tracer.views.eval_sampling.preview_slot"),
+            patch(
+                "tracer.services.eval_tasks.sampling.service.sampling_clock",
+                return_value=now,
+            ),
+            patch(
+                "tracer.services.eval_tasks.sampling.service.stream_query",
+                return_value=[],
+            ),
+        ):
+            return auth_client.post(ROOT + "sampling_preview/", payload, format="json")
+
+    def edit(payload, action):
+        return auth_client.patch(
+            ROOT + "update_eval_task/",
             {
-                "project": str(project.pk),
-                "row_type": "spans",
-                "filters": task.filters,
-                **payload,
-                **extra,
+                "eval_task_id": str(task.pk),
+                "edit_type": action,
+                "evals": payload["evals"],
+                "filters": payload["filters"],
+                "sampling_policy": payload["sampling_policy"],
             },
             format="json",
         )
 
-    # Exercise scoping and the real preview version resolver, not a mock version.
+    before = deepcopy(task.sampling_policy)
+    assert preview(editor).data["result"]["policy_version"] == version
+    assert edit(editor, "edit_rerun").status_code == 200
+    task.refresh_from_db()
+    assert task_policy(task, now=now)[1] == version
+    assert task.filters == detail["filters_applied"] and task.sampling_policy == before
+    # Omitted rate/target defaults to JSON integer 100 in both paths. A
+    # second wire parse *after* resolution changes this to JSON float 100.0.
+    editor["sampling_policy"] = {
+        **P,
+        "strata": [{"name": "new", "filters": [{"key": "tier", "op": "exists"}]}],
+    }
+    new = preview(editor)
+    assert new.status_code == 200, new.data
+    assert edit(editor, "edit_rerun").status_code == 400
+    assert edit(editor, "fresh_run").status_code == 200
+    task.refresh_from_db()
+    assert type(task.sampling_policy["strata"][0]["rate"]) is int
+    assert (
+        version != task_policy(task, now=now)[1] == new.data["result"]["policy_version"]
+    )
+    assert task.filters == detail["filters_applied"]
+    assert preview({**editor, "task": str(uuid4())}).status_code == 400
+    assert preview({**editor, "sampling_policy": {**P, **MARK}}).status_code == 400
+    assert (
+        auth_client.post(
+            ROOT, {**create, "sampling_policy": {**P, **MARK}}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        auth_client.patch(
+            f"{ROOT}{task.pk}/", {"sampling_policy": {**P, **MARK}}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        edit({**editor, "sampling_policy": {**P, **MARK}}, "fresh_run").status_code
+        == 400
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("marker", ["future-format", OVERFLOW_V1])
+@pytest.mark.parametrize("task_carries_marker", [False, True])
+def test_compat_boundary_checks_persisted_bytes_before_delete_or_named_audit(
+    auth_client, project, custom_eval_config, task_carries_marker, marker
+):
+    # Test a known pin AND an unsupported future pin. A named
+    # historical cohort need not share the current task's policy version.
+    pinned = {**P, ATTRIBUTE_SEMANTICS: marker}
+    task = EvalTask.objects.create(
+        project=project,
+        row_type="spans",
+        run_type="historical",
+        status="paused",
+        sampling_rate=100,
+        sampling_policy=pinned if task_carries_marker else P,
+    )
+    task.evals.add(custom_eval_config)
+    cohort = EvalSamplingCohort.objects.create(
+        task=task,
+        policy=P if task_carries_marker else pinned,
+        policy_version="a" * 64,
+        complete=True,
+        frozen_at=datetime.now(UTC),
+    )
+    EvalSamplingMember.objects.create(
+        cohort=cohort,
+        unit_key="b" * 64,
+        unit_id="session:fixture",
+        stratum="fixture",
+        selected=True,
+        inclusion_probability=1,
+        population_size=1,
+    )
+    EvalLogger.objects.create(
+        eval_task_id=str(task.id),
+        custom_eval_config=custom_eval_config,
+        trace_id=uuid4(),
+        observation_span_id="pending-row",
+        status="pending",
+    )
+
+    def snapshot():
+        return [
+            list(q.order_by("pk").values())
+            for q in (
+                EvalTask.objects.filter(pk=task.pk),
+                EvalSamplingCohort.objects.filter(task=task),
+                EvalSamplingMember.objects.filter(cohort=cohort),
+                EvalLogger.objects.filter(eval_task_id=str(task.id)),
+            )
+        ]
+
+    before = snapshot()
+    with (
+        patch("tracer.views.eval_sampling.preview_slot"),
+        patch("tracer.services.eval_tasks.sampling.query.stream_query") as read,
+    ):
+        resp = auth_client.get(
+            ROOT + "sampling_audit/",
+            {"eval_task_id": str(task.pk), "cohort_id": str(cohort.pk)},
+        )
+        if marker != OVERFLOW_V1:
+            assert resp.status_code == 400, resp.data
+            read.assert_not_called()
+        else:
+            assert resp.status_code == 200, resp.data
+            read.assert_called_once()
+            compiled = read.call_args.args[1].policy
+            assert compiled.get(ATTRIBUTE_SEMANTICS) == (
+                None if task_carries_marker else marker
+            )
+    resp = auth_client.patch(
+        ROOT + "update_eval_task/",
+        {"eval_task_id": str(task.pk), "edit_type": "fresh_run"},
+        format="json",
+    )
+    assert resp.status_code == 400, resp.data
+    assert (
+        "attribute_semantics"
+        if task_carries_marker and marker != OVERFLOW_V1
+        else "marked sampling history"
+    ) in str(resp.data)
+    assert snapshot() == before
+
+
+@pytest.mark.django_db
+def test_dark_image_preserves_existing_marked_pin_but_cannot_adopt_or_downgrade(
+    auth_client, project, custom_eval_config
+):
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    stored = validate_policy({**P, **MARK, "coordination": "project", "prn_start": 25})
+    task = EvalTask.objects.create(
+        project=project,
+        sampling_policy=stored,
+        filters={},
+        row_type="spans",
+        run_type="historical",
+        status="paused",
+        spans_limit=100,
+    )
+    task.evals.add(custom_eval_config)
+    now = datetime.now(UTC)
+    version = task_policy(task, now=now)[1]
+    legacy_client = {k: v for k, v in stored.items() if k != ATTRIBUTE_SEMANTICS}
     with (
         patch("tracer.views.eval_sampling.preview_slot"),
         patch(
@@ -172,14 +332,36 @@ def test_create_edit_preview_pin_across_rollout(
             "tracer.services.eval_tasks.sampling.service.stream_query", return_value=[]
         ),
     ):
-        saved = preview(task=str(task.pk))
-        assert saved.status_code == 200, saved.data
-        assert saved.data["result"]["policy_version"] == version
-        assert saved.data["result"][ATTRIBUTE_SEMANTICS] == before.get(
-            ATTRIBUTE_SEMANTICS, "legacy"
+        resp = auth_client.post(
+            ROOT + "sampling_preview/",
+            {
+                "task": str(task.pk),
+                "project": str(project.pk),
+                "sampling_policy": legacy_client,
+            },
+            format="json",
         )
-        new = preview()
-        assert new.data["result"][ATTRIBUTE_SEMANTICS] == (
-            OVERFLOW_V1 if edit_flag == 2 else "legacy"
-        )
-        assert preview(task=str(uuid4())).status_code == 400
+        assert resp.status_code == 200, resp.data
+        assert resp.data["result"]["attribute_semantics"] == OVERFLOW_V1
+        assert resp.data["result"]["policy_version"] == version
+    endpoint = f"{ROOT}{task.pk}/"
+    assert (
+        auth_client.patch(
+            endpoint, {"sampling_policy": legacy_client}, format="json"
+        ).status_code
+        == 200
+    )
+    assert (
+        auth_client.patch(
+            endpoint, {"sampling_policy": None}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        auth_client.patch(
+            endpoint, {"filters": {"observation_type": ["llm"]}}, format="json"
+        ).status_code
+        == 400
+    )
+    task.refresh_from_db()
+    assert task_policy(task, now=now)[1] == version and task.sampling_policy == stored

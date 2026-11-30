@@ -115,7 +115,12 @@ def test_frozen_replay_is_seed_pinned_read_only_redacted_and_measures_spend(
     task.filters = {"observation_type": ["embedding"]}
     task.save(update_fields=["filters"])
     out, err = io.StringIO(), io.StringIO()
-    with CaptureQueriesContext(connection) as captured:
+    # A full pending span page is legal and exceeds the rendered limit;
+    # the measured replay still returns deltas, not a successful summary.
+    with (
+        CaptureQueriesContext(connection) as captured,
+        pytest.raises(CommandError, match="Incomplete audit"),
+    ):
         call_command(
             "eval_sampling_overflow_audit",
             "--project-id",
@@ -149,6 +154,7 @@ def test_frozen_replay_is_seed_pinned_read_only_redacted_and_measures_spend(
         "DEAD_QUOTA_KEYS",
         "IDENTITY_CHANGES",
         "POPULATION_CHANGES",
+        "SQL_TOO_LARGE",
     ]
     assert results[0]["expected_evaluations_delta"] == pytest.approx(1)
     assert [line["population_check"] for line in lines if line["kind"] == "pin"] == [
@@ -167,7 +173,9 @@ def test_frozen_replay_is_seed_pinned_read_only_redacted_and_measures_spend(
     }
     assert lines[-1]["measured_closed_resave_evaluations_delta"] == 1
     assert lines[-1]["measured_live_evaluations_delta_per_day"] == 0
-    assert lines[-1]["complete"] is True
+    assert lines[-1]["complete"] is False
+    sizes = next(row for row in lines if row["kind"] == "statement_bytes")
+    assert sizes["sizes"]["current_rows"] > sizes["limit"]
 
 
 def test_residency_binds_flat_and_nested_keys_and_both_window_edges():
@@ -235,6 +243,7 @@ def test_failed_comparison_reports_typed_verdict_not_an_empty_or_successful_fore
     monkeypatch.setattr(audit, "preflight", lambda reads: (subject.snapshot, {}))
     monkeypatch.setattr(audit, "inventory", lambda *args: ([subject], []))
     monkeypatch.setattr(audit, "scan_residency", lambda *args: {0: set()})
+    monkeypatch.setattr(audit, "check_statement_sizes", lambda *args: None)
     monkeypatch.setattr(
         audit, "compare", Mock(side_effect=failure("sensitive-fixture-value"))
     )
@@ -393,3 +402,107 @@ def test_live_pair_uses_stored_seed_and_one_24_hour_snapshot_without_resolving_m
     }
     assert audit.ATTRIBUTE_SEMANTICS not in built[0][4] and built[1][4] == marked
     assert audit.ATTRIBUTE_SEMANTICS not in stored
+
+
+def test_clean_recent_residency_cannot_clear_an_older_live_admission(monkeypatch):
+    clock = timezone.now()
+    project = uuid.uuid4()
+    subject = audit.Subject(
+        SimpleNamespace(
+            pk=uuid.uuid4(),
+            project_id=project,
+            row_type="spans",
+            status="paused",
+            run_type="continuous",
+        ),
+        {
+            "mode": "live",
+            "window": {"start": (clock - 12 * audit.DAY).isoformat()},
+            "sampling_unit": "session",
+            "strata": [],
+            "group_by": [{"source": "span", "key": "tier"}],
+        },
+        "seed",
+        clock,
+        None,
+        1,
+        0,
+    )
+    reads = Mock(used=7)
+    reads.rows.return_value = []
+    monkeypatch.setattr(audit, "Reads", lambda *args: reads)
+    monkeypatch.setattr(
+        audit, "preflight", lambda _: (clock, {"hourly_residency": False})
+    )
+    monkeypatch.setattr(audit, "inventory", lambda *args: ([subject], []))
+    monkeypatch.setattr(audit, "check_statement_sizes", lambda *args: None)
+    monkeypatch.setattr(audit, "compare", lambda *args: 0.0)
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="Incomplete audit"):
+        call_command(
+            "eval_sampling_overflow_audit", "--project-id", str(project), stdout=out
+        )
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert "ADMISSION_HISTORY_UNMEASURED" in lines[-2]["verdicts"]
+    assert "UNAFFECTED" not in lines[-2]["verdicts"]
+    assert not lines[-1]["complete"]
+
+
+def test_size_pages_cover_legal_escaped_bytes_count_and_fallback_seed_templates():
+    from tracer.services.eval_tasks.sampling.unit_scope import unit_batches
+
+    pages = dict(
+        audit.unit_size_pages(
+            {"sampling_unit": "attribute", "missing_id": "row"}, "sessions"
+        )
+    )
+    assert {shape.split("/")[0] for shape in pages} == {
+        "attribute",
+        "session",
+        "attribute+session",
+    }
+    assert all(list(unit_batches(page)) == [page] for page in pages.values())
+    short = pages["attribute/24"]
+    assert len(short) == len(set(short)) == audit.BATCH_SIZE
+    long = pages[f"attribute/{audit.MAX_UNIT_ID_BYTES}"]
+    assert len(long) > 1 and all(
+        len(v.encode()) == audit.MAX_UNIT_ID_BYTES for v in long
+    )
+    assert "'" in long[0] and "\\" in long[-1]
+    assert audit.rendered_statement_bytes(
+        "SELECT %(page)s, %(page)s", {"page": tuple(long)}
+    ) > 3 * sum(map(len, long))
+
+
+@pytest.mark.django_db
+def test_faceted_seed_bound_is_charged_on_the_native_repeated_session_binds(project):
+    now = timezone.now()
+    raw = {
+        "version": 1,
+        "mode": "closed",
+        "window": {
+            "start": (now - timedelta(days=1)).isoformat(),
+            "end": now.isoformat(),
+        },
+        "sampling_unit": "attribute",
+        "unit_attribute": {"key": "tier"},
+        "missing_id": "row",
+        audit.ATTRIBUTE_SEMANTICS: audit.OVERFLOW_V1,
+    }
+    task = EvalTask(
+        project=project,
+        row_type="sessions",
+        run_type="historical",
+        filters={},
+        sampling_policy=raw,
+    )
+    policy, version = task_policy(task, now=now)
+    subject = audit.Subject(task, policy, version, now, None, 0, 0)
+    actual, upper, blocked = audit.statement_sizes(subject, policy, diagnostic_page=1)
+    assert not blocked and actual["current_rows/diagnostic"] < actual["current_rows"]
+    assert any(name.startswith("rows_page/attribute+session/") for name in upper)
+    assert all(upper[name] >= actual[name] for name in upper)
+    assert (
+        max(n for name, n in actual.items() if name.startswith("rows_page/session/"))
+        > actual["current_rows/diagnostic"]
+    )

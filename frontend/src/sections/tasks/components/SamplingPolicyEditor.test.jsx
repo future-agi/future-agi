@@ -341,6 +341,7 @@ describe("sampling preview and validation boundaries", () => {
       );
       const next = {
         samplingTaskId: "other-task",
+        storedFilterEnvelope: { span_attributes_filters: [] },
         project: "other",
         rowType: "traces",
         filters: [

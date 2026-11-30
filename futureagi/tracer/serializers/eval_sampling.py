@@ -53,7 +53,7 @@ class SamplingPolicySerializer(StrictInputSerializer):
     attribute_semantics = serializers.ChoiceField(
         choices=("overflow-v1",),
         required=False,
-        help_text="Server-selected semantics for top-level span attribute keys. Preserve this field when editing a saved policy.",
+        help_text="Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
     )
     version = serializers.IntegerField(min_value=1, max_value=1)
     sampling_unit = serializers.ChoiceField(

@@ -94,10 +94,9 @@ from tracer.services.eval_tasks.entries import (
 )
 from tracer.services.eval_tasks.sampling.policy import (
     InvalidSamplingPolicy,
-    normalize_policy_update,
     population_changed,
 )
-from tracer.services.eval_tasks.sampling.semantics import resolve_policy_update
+from tracer.services.eval_tasks.sampling.semantics import validate_fresh_run
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
@@ -3151,11 +3150,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 original_evals = set(eval_task.evals.values_list("id", flat=True))
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
-                try:
-                    normalize_policy_update(eval_task, update_fields)
-                    resolve_policy_update(eval_task, update_fields)
-                except InvalidSamplingPolicy as exc:
-                    return self._gm.bad_request(str(exc))
+                if edit_type == "fresh_run":
+                    # A fresh run deletes results even when the client sent no policy.
+                    # Refuse semantics this binary cannot interpret before *any* write.
+                    try:
+                        validate_fresh_run(eval_task)
+                    except InvalidSamplingPolicy as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Validate the requested evals belong to the task's project.
                 requested_evals = validated_data.get("evals")
@@ -3177,6 +3178,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 evals_changed = (
                     requested_evals is not None and new_evals != original_evals
                 )
+                # Resolve against the locked task once. The guard and save must use
+                # these very same values: a second wire parse can turn an implicit
+                # integer rate of 100 into 100.0, changing the population hash.
+                update_fields["status"] = EvalTaskStatus.PENDING
+                update_fields["last_run"] = timezone.now()
+                task_serializer = self.get_serializer(
+                    eval_task, data=update_fields, partial=True
+                )
+                task_serializer.is_valid(raise_exception=True)
+                update_fields = task_serializer.validated_data
                 rows_changed = any(
                     field in update_fields
                     and update_fields[field] != getattr(eval_task, field)
@@ -3226,13 +3237,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Switching to a historical task requires a row limit."
                     )
 
-                # Write the desired config (evals are an m2m the serializer sets).
-                update_fields["status"] = EvalTaskStatus.PENDING
-                update_fields["last_run"] = timezone.now()
-                task_serializer = self.get_serializer(
-                    eval_task, data=update_fields, partial=True
-                )
-                task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)

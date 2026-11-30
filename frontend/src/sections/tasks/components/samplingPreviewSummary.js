@@ -34,6 +34,7 @@ export const SAMPLING_PREVIEW_SCOPE = [
   "project",
   "rowType",
   "filters",
+  "storedFilterEnvelope",
   "runType",
   "startDate",
   "endDate",

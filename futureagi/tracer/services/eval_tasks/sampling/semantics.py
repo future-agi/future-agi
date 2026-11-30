@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from django.conf import settings
-
 from tracer.services.eval_tasks.sampling.policy import (
     ATTRIBUTE_SEMANTICS,
     OVERFLOW_V1,
@@ -29,7 +27,17 @@ def resolve_attribute_semantics(
     row_type: str,
     filters: dict | None,
 ) -> dict | None:
+    raw = stored.sampling_policy if stored is not None else None
+    if raw is not None and not isinstance(raw, dict):
+        raise InvalidSamplingPolicy("Invalid stored sampling policy.")
+    old: dict | None = raw
+    marker = (old or {}).get(ATTRIBUTE_SEMANTICS)
+    if old and ATTRIBUTE_SEMANTICS in old and marker != OVERFLOW_V1:
+        raise InvalidSamplingPolicy("Unsupported stored attribute_semantics.")
+    marked = marker == OVERFLOW_V1
     if policy is None:
+        if marked:
+            raise InvalidSamplingPolicy("Cannot clear a pinned sampling population.")
         return None
     now = datetime.now(UTC)
 
@@ -43,71 +51,80 @@ def resolve_attribute_semantics(
         assert result is not None
         return result
 
-    old: dict | None = stored.sampling_policy if stored is not None else None
-    marked = (old or {}).get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
     eligible = project is not None and project.trace_type == "observe"
-    enabled = (
-        eligible and getattr(settings, "EVAL_SAMPLING_ATTRIBUTE_SEMANTICS", 1) == 2
-    )
     if ATTRIBUTE_SEMANTICS in policy:
         if policy[ATTRIBUTE_SEMANTICS] != OVERFLOW_V1:
             raise InvalidSamplingPolicy("attribute_semantics must be overflow-v1.")
-        if not eligible or (not enabled and not marked):
+        if not eligible or not marked:
             raise InvalidSamplingPolicy(
                 "overflow-v1 is not enabled for this sampling population."
             )
 
-    # Before allowing a rollout switch to redraw anything, compare the incoming
-    # population with the stored one *under the same marker*. An old client may
-    # omit it, or send a defaulted rule rate as a JSON float (100 -> 100.0).
-    # Predicate literals, in contrast, are type-sensitive and never coerced.
-    if (
-        stored is not None
-        and old is not None
-        and (ATTRIBUTE_SEMANTICS not in policy or marked)
-        and (not marked or eligible)
-    ):
+    # Compare only under the existing pin. Reuse the actual stored JSON when
+    # the wire parser represented an unchanged default rate as 100.0 instead
+    # of 100. Predicate literal types are significant and never normalized.
+    if stored is not None and old is not None and (not marked or eligible):
         from tracer.services.eval_tasks.sampling.service import task_policy
 
         pinned = {**policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1} if marked else policy
+        candidate = normalize(pinned)
         try:
             prior, version = task_policy(stored, now=now)
         except InvalidSamplingPolicy:
-            if (
-                pinned == old
-                and project is not None
-                and project.pk == stored.project_id
-                and row_type == stored.row_type
-                and filters == stored.filters
-            ):
-                return normalize(pinned)
+            if marked:
+                raise
         else:
-            try:
-                candidate = normalize(pinned)
-            except InvalidSamplingPolicy:
-                # A new cell quota for a present non-scalar only validates
-                # under the new marker. Validate again under the chosen mode.
-                pass
-            else:
-                for rule, previous in zip(
-                    [candidate["default"], *candidate["strata"]],
-                    [prior["default"], *prior["strata"]],
-                    strict=False,
-                ):
-                    if "rate" in rule and previous.get("rate") == rule["rate"]:
-                        rule["rate"] = previous["rate"]
-                if (
-                    policy_version(
-                        candidate,
-                        project_id=str(getattr(project, "pk", None)),
-                        row_type=row_type,
-                        filters=policy_task_filters(filters),
-                    )
-                    == version
-                ):
-                    return old
-    chosen = {**policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1} if enabled else policy
-    return normalize(chosen)
+            for rule, previous in zip(
+                [candidate["default"], *candidate["strata"]],
+                [prior["default"], *prior["strata"]],
+                strict=False,
+            ):
+                if "rate" in rule and previous.get("rate") == rule["rate"]:
+                    rule["rate"] = previous["rate"]
+            if (
+                "prn_start" in candidate
+                and prior.get("prn_start") == candidate["prn_start"]
+            ):
+                candidate["prn_start"] = prior["prn_start"]
+            if (
+                policy_version(
+                    candidate,
+                    project_id=str(getattr(project, "pk", None)),
+                    row_type=row_type,
+                    filters=policy_task_filters(filters),
+                )
+                == version
+            ):
+                return old
+    # Compatibility image: even an explicit marker or an out-of-band setting
+    # cannot create a new marked population (or downgrade an existing pin).
+    if marked:
+        raise InvalidSamplingPolicy(
+            "Cannot change a pinned population in this release."
+        )
+    return normalize(policy)
+
+
+def validate_fresh_run(task: EvalTask) -> None:
+    """Called with the task row locked, the same lock that serializes freeze.
+
+    soft_delete_live operates on *all* versions' entries, not just those of
+    today's task policy. Marked history is read-compatible, not an approved
+    destructive operation in this compatibility stage.
+    """
+    policy = validate_policy(
+        task.sampling_policy,
+        row_type=task.row_type,
+        contact_attribute=task.project.sampling_contact_attribute
+        if task.sampling_policy and task.project_id
+        else "",
+    )
+    if (policy and ATTRIBUTE_SEMANTICS in policy) or task.sampling_cohorts.filter(
+        policy__has_key=ATTRIBUTE_SEMANTICS
+    ).exists():
+        raise InvalidSamplingPolicy(
+            "A fresh run cannot delete a marked sampling history in this release."
+        )
 
 
 def scoped_edit_filters(stored: EvalTask, project_id: object, filters: dict) -> dict:
