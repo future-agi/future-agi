@@ -20,7 +20,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
 from simulate.selectors.agent_environments import listed_environment_jobs, owned_by
 from simulate.selectors.agent_fix_issue import issue_scenarios
-from simulate.selectors.agent_fix_outside import cases_readable
+from simulate.selectors.agent_fix_outside import cases_readable, import_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -30,6 +30,7 @@ from simulate.selectors.evidence_import import (
 )
 from simulate.selectors.held_back import (
     coding_agent_key,
+    coding_agent_reader,
     detail_without,
     members_without,
     refusal_body,
@@ -173,7 +174,11 @@ from simulate.services.harness_provider import (
     request_workspace,
     scope_jobs,
 )
-from simulate.services.harness_verify import require_default_suite, start_verify
+from simulate.services.harness_verify import (
+    require_default_suite,
+    require_held_back,
+    start_verify,
+)
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -315,9 +320,11 @@ def _uuid_or_none(value):
 
 def _bundle(request, job, evidence_import, evidence=None):
     """An import as its caller reads it: a coding agent's read leaves out the cases its
-    environment holds back from it (cases_readable)."""
+    environment holds back from it, and keeps the ones it reads shown (import_readable)."""
     return import_bundle(
-        evidence_import, evidence, readable=cases_readable(request, job)
+        evidence_import,
+        evidence,
+        readable=import_readable(request, job, evidence_import),
     )
 
 
@@ -1340,6 +1347,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        if coding_agent_reader(request) is not None:
+            # Its cases must join the cases shown to it (import_readable), which
+            # needs a suite version: refused before anything is imported.
+            require_held_back(job)
         body = request.validated_data
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
             evidence_import = create_transcript_import(

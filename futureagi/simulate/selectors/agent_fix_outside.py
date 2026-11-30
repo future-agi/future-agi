@@ -21,6 +21,8 @@ from pydantic import ValidationError
 from simulate.models import (
     AgentFixRun,
     CallExecution,
+    EvidenceImport,
+    EvidenceImportCase,
     HostedHarnessExecution,
     HostedHarnessJob,
     TestExecution,
@@ -67,6 +69,7 @@ from simulate.services.agent_fix_engine import (
     run_source_archive,
 )
 from simulate.services.agent_fix_runs import split_held_back
+from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import ensure_held_back, require_held_back
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -164,6 +167,23 @@ def cases_readable(request: Any, environment: HostedHarnessJob) -> Readable | No
         return None
     chosen = ensure_held_back(environment)
     return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
+
+
+def import_readable(
+    request: Any, environment: HostedHarnessJob, evidence_import: EvidenceImport
+) -> Readable | None:
+    """cases_readable for a read of ``evidence_import``. A coding agent reads each case
+    not added yet, one it made itself or a person's, so each joins the cases its
+    environment shows it (require_held_back) before the read is served: no suite it is
+    added to later holds it back, and no verdict claims a check on it. Its scenario key
+    is set when the case is made (scenario_key_for), so the first read marks it: the
+    create that made it, or a read of a person's import. With no suite version nothing
+    can be marked, so the read is refused."""
+    if coding_agent_reader(request) is None:
+        return None
+    pending = evidence_import.cases.exclude(status=EvidenceImportCase.Status.ADDED)
+    shown = require_held_back(environment, [scenario_key_for(case) for case in pending])
+    return frozenset(shown.seen_keys)
 
 
 def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:

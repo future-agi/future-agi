@@ -41,6 +41,7 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    EvidenceImport,
     EvidenceImportCase,
     HostedHarnessJob,
 )
@@ -79,8 +80,11 @@ from simulate.services.agent_fix_runs import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
+from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.evidence_import import TranscriptInput, create_transcript_import
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
+from simulate.services.harness_verify import ensure_held_back
+from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_fix_api import ENGINE_MODEL, _armed, _engine
@@ -118,6 +122,7 @@ from simulate.tests.test_harness_agent_versions import (
     _passing,
     _preflight,
 )
+from simulate.tests.test_harness_amend_archive import NAMES
 from simulate.tests.test_harness_connected_versions import (
     Trigger,
     _built_from,
@@ -129,6 +134,7 @@ from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_record import _authoring
 
 pytestmark = pytest.mark.django_db
 
@@ -3446,6 +3452,149 @@ class TestACodingAgentSignInHoldsBackItsEnvironmentsSet:
 
         assert listed(None) == (3, 2, f"chat about {HELD}")
         assert listed(_grant()) == (2, 1, f"chat about {SEEN}")
+
+
+TRANSCRIPT = {
+    "name": "refund call",
+    "format": "text",
+    "text": "User: refund\nAgent: ok",
+}
+
+
+def _imported_by(user, workspace, environment, scopes):
+    """The one case of a transcript import made over MCP with ``scopes``."""
+    made = _tool(
+        user,
+        workspace,
+        "create_evidence_import",
+        scopes,
+        id=str(environment.id),
+        source_kind="transcript",
+        transcripts=[TRANSCRIPT],
+    )
+    return EvidenceImportCase.no_workspace_objects.get(evidence_import_id=made["id"])
+
+
+def _added(user, environment, case):
+    """``case`` drafted and added as add_to_suite leaves it: a new default suite with
+    its scenario, keyed as the builder is told to key it, and the case added."""
+    key = scenario_key_for(case)
+    record_authoring(
+        environment, _authoring(names=[*NAMES[:2], key]), origin="manual", user=user
+    )
+    EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(
+        status=EvidenceImportCase.Status.ADDED, scenario_key=key, scenario_name=key
+    )
+    environment.refresh_from_db()
+    return key
+
+
+class TestACaseACodingAgentReadsBeforeItIsAdded:
+    """An evidence import's case a coding agent's sign-in made or read was read before
+    any suite held it: it joins the cases its environment shows it, so the suite it is
+    added to never holds it back and no attempt's verdict claims a check on it. A
+    person's own import marks nothing, and the same carry can hold its case back."""
+
+    @pytest.fixture(autouse=True)
+    def every_case_seen(self, environment):
+        # None held and both cases seen: the next suite's one new case fills the
+        # share of a third, unless it is seen too.
+        _key_holds_back(environment, [])
+
+    def test_the_suite_it_is_added_to_does_not_hold_it_back(
+        self, user, workspace, environment
+    ):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.suite_version_id == environment.suite_version_id
+        assert key not in chosen.scenario_keys
+        assert key in chosen.seen_keys
+
+    def test_no_attempt_holds_it_back(self, user, workspace, environment):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+        run = _run(environment, [SEEN, key], key="after-add")
+        _receipts(run, {SEEN: {"greeted": False}, key: {"refunded": False}})
+
+        attempt = outside_attempt_request(
+            run,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+
+        assert key in attempt.target_scenario_keys
+        assert attempt.held_back_scenario_keys == []
+
+    def test_a_persons_import_it_reads_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=made.json()["id"],
+        )
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+
+        key = _added(user, environment, case)
+
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_a_persons_import_marks_nothing(self, auth_client, user, environment):
+        before = held_back(environment)
+
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+
+        assert made.status_code == 201, made.content
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+        # The same carry as the coding agent's case: nobody but the person read it.
+        key = _added(user, environment, case)
+        assert ensure_held_back(environment).scenario_keys == (key,)
+
+    def test_without_a_suite_version_nothing_is_imported(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.tests.test_harness_versioning_backfill import _legacy
+
+        settings.HARNESS_VERSIONING_ENABLED = False
+        legacy = _legacy(user, workspace, "no-suite", storage)
+        assert legacy.suite_version_id is None
+
+        with pytest.raises(APIExecutionError) as refused:
+            _imported_by(user, workspace, legacy, _grant())
+
+        assert refused.value.status_code == 409
+        assert "coding_agent_needs_suite_version" in json.dumps(refused.value.data)
+        assert not EvidenceImport.no_workspace_objects.filter(
+            environment=legacy
+        ).exists()
 
 
 class TestACallerThatReadsEveryCase:

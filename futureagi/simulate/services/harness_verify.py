@@ -1,7 +1,8 @@
 """Hold back a third of an environment's scenarios from a coding agent, and verify an
 agent version on them in a run the user's reads never show."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID, uuid4
 
@@ -50,13 +51,23 @@ def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     chosen = held_back(environment)
     if not _behind(chosen, environment.suite_version_id):
         return chosen
+    return _stored(environment, frozenset())
+
+
+def _stored(environment: HostedHarnessJob, shown: frozenset[str]) -> HeldBack | None:
+    """The set read again under the environment's lock, carried to its default suite
+    when behind, with ``shown`` among its seen cases; stored when that changes it."""
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=environment.id
         )
-        chosen = held_back(locked)
+        before = chosen = held_back(locked)
         if _behind(chosen, locked.suite_version_id):
-            chosen = _carried(locked, chosen)
+            chosen = _carried(locked, chosen, shown)
+        elif chosen is not None:
+            seen = set(chosen.seen_keys).union(shown - set(chosen.scenario_keys))
+            chosen = replace(chosen, seen_keys=tuple(sorted(seen)))
+        if chosen is not None and chosen != before:
             metadata = dict(locked.payload.get("metadata") or {})
             metadata[HELD_BACK_METADATA_KEY] = {
                 "suite_version_id": str(chosen.suite_version_id),
@@ -84,13 +95,15 @@ def _suite_keys(suite_version_id: UUID) -> list[str]:
     )
 
 
-def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack:
+def _carried(
+    environment: HostedHarnessJob, chosen: HeldBack | None, shown: frozenset[str]
+) -> HeldBack:
     """The held-back cases for the environment's default suite. A case held back stays
-    held back, even once a suite drops it. A case of any suite the set was carried to
-    stays shown, even when a revert brings it back. Only new cases can fill the
-    remaining share of all cases encountered so far."""
+    held back, even once a suite drops it. A case of any suite the set was carried to,
+    or one ``shown`` to a coding agent, stays shown, even when a revert brings it back.
+    Only new cases can fill the remaining share of all cases encountered so far."""
     held = set(chosen.scenario_keys) if chosen is not None else set()
-    seen = set(chosen.seen_keys) if chosen is not None else set()
+    seen = (set(chosen.seen_keys) if chosen is not None else set()).union(shown - held)
     keys = _suite_keys(environment.suite_version_id)
     new = [key for key in keys if key not in held and key not in seen]
     target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)
@@ -102,10 +115,22 @@ def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack
     )
 
 
-def require_held_back(environment: HostedHarnessJob) -> HeldBack:
+def require_held_back(
+    environment: HostedHarnessJob, shown: Iterable[str] = ()
+) -> HeldBack:
     """``ensure_held_back`` for a coding agent's call. Without a suite version nothing
-    can be hidden, so the call is refused rather than served every case."""
-    chosen = ensure_held_back(environment)
+    can be hidden, so the call is refused rather than served every case.
+
+    ``shown``: cases the call shows the coding agent that no suite holds yet, as an
+    evidence import's cases before they are added. They join the seen cases, so no
+    suite they are added to later holds one back; a held-back case stays held back."""
+    keys = frozenset(shown)
+    chosen = held_back(environment)
+    if _behind(chosen, environment.suite_version_id) or (
+        chosen is not None
+        and not keys.issubset({*chosen.scenario_keys, *chosen.seen_keys})
+    ):
+        chosen = _stored(environment, keys)
     if chosen is None:
         raise no_held_back()
     return chosen
@@ -126,7 +151,7 @@ def require_default_suite(
 
 def no_held_back() -> HostedHarnessError:
     """The refusal of a coding agent's call when nothing can be held back from it; the
-    same code its key gets at authentication."""
+    same code a coding agent's key gets at authentication."""
     return HostedHarnessError(
         CodingAgentNeedsSuiteVersion.default_code,
         str(CodingAgentNeedsSuiteVersion.default_detail),

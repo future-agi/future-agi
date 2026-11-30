@@ -312,14 +312,14 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
 
 class CodingAgentNeedsSuiteVersion(APIException):
     """No case can be held back from a coding agent whose environment has no suite
-    version, or on an install with versioning off; its key is refused, so it is never
+    version, or on an install with versioning off; its call is refused, so it is never
     served every case."""
 
     status_code = status.HTTP_409_CONFLICT
     default_code = "coding_agent_needs_suite_version"
     default_detail = (
-        "A coding agent key needs an environment with a scenario version and"
-        " versioning on, to hold cases back from it"
+        "A coding agent needs an environment with a scenario version and"
+        " versioning on, so cases can be held back from it"
     )
 
 
