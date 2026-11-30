@@ -137,7 +137,7 @@ describe("UploadDropZone", () => {
     expect(screen.getByText("agent")).toBeInTheDocument();
   });
 
-  it("drops a scan that finishes after another way was opened", async () => {
+  it("keeps a scan that finishes after another way was opened, for Open", async () => {
     mockUpload.mockResolvedValue({ source_id: "src-1" });
     let finish;
     mockStartScan.mockImplementation((_source, { onSuccess }) => {
@@ -159,8 +159,46 @@ describe("UploadDropZone", () => {
     act(() => finish());
 
     expect(onScanned).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("connect-upload-ready")).toHaveTextContent(
+      "agent",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: { name: "agent", files: 1, bytes: 1, sourceId: "src-1" },
+      scanId: "scan-1",
+    });
+    expect(screen.queryByTestId("connect-upload-ready")).toBeNull();
+  });
+
+  it("can discard a scan that came back late", async () => {
+    mockUpload.mockResolvedValue({ source_id: "src-1" });
+    let finish;
+    mockStartScan.mockImplementation((_source, { onSuccess }) => {
+      finish = () => onSuccess({ id: "scan-1" });
+    });
+    const onScanned = vi.fn();
+    const { container, rerender } = render(
+      <UploadDropZone onScanned={onScanned} />,
+    );
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("agent/main.py")] },
+    });
+    await waitFor(() => expect(mockStartScan).toHaveBeenCalled());
+    rerender(<UploadDropZone onScanned={onScanned} disabled />);
+    act(() => finish());
+
+    // Still covered by the other way: Open waits.
+    expect(screen.getByRole("button", { name: "Open" })).toBeDisabled();
+    rerender(<UploadDropZone onScanned={onScanned} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Discard this folder" }),
+    );
+    expect(onScanned).not.toHaveBeenCalled();
     expect(
-      await screen.findByText("Choose a folder or drag & drop it here"),
+      screen.getByText("Choose a folder or drag & drop it here"),
     ).toBeInTheDocument();
   });
 

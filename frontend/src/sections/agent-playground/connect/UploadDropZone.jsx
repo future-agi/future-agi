@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  LinearProgress,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useDropzone } from "react-dropzone";
 import { useAuthContext } from "src/auth/hooks";
@@ -31,11 +38,14 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
   const [stage, setStage] = useState("idle");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
+  // A scan that came back after the user moved on waits here for Open.
+  const [ready, setReady] = useState(null);
   // An open drawer only takes the folder picker away; the zone stays as is.
   const inert = !canConnect;
   /* A scan can finish after the user has moved on: left the page, or opened
-     another way (the zone is then disabled). Its result is dropped then, so
-     it never replaces the form they're on or pulls them back here. */
+     another way (the zone is then disabled). It never replaces the form
+     they're on or pulls them back here: off the page it's dropped, and on
+     the page the zone keeps it, with Open, until they want it. */
   const mounted = useRef(true);
   const movedOn = useRef(false);
   useEffect(() => {
@@ -63,6 +73,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
       bytes: prepared.totalBytes,
     };
     movedOn.current = false;
+    setReady(null);
     setFolder(summary);
     setProgress(0);
     setStage("uploading");
@@ -83,8 +94,12 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
           if (!mounted.current) return;
           setStage("idle");
           setFolder(null);
-          if (movedOn.current) return;
-          onScanned({ folder: stored, scanId: data.id });
+          const result = { folder: stored, scanId: data.id };
+          if (movedOn.current) {
+            setReady(result);
+            return;
+          }
+          onScanned(result);
         },
         onError: (e) => {
           setStage("idle");
@@ -112,6 +127,18 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
     noKeyboard: true,
     onDrop: (accepted) => drop(accepted),
   });
+
+  const openReady = (event) => {
+    event.stopPropagation();
+    if (disabled || !ready) return;
+    const result = ready;
+    setReady(null);
+    onScanned(result);
+  };
+  const dismissReady = (event) => {
+    event.stopPropagation();
+    setReady(null);
+  };
 
   const browse = () => {
     if (inert || disabled || busy) return;
@@ -166,6 +193,44 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
               variant={stage === "uploading" ? "determinate" : "indeterminate"}
               value={progress}
             />
+          </Stack>
+        ) : ready ? (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.25}
+            data-testid="connect-upload-ready"
+          >
+            <Iconify
+              icon="solar:folder-with-files-linear"
+              width={20}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Box flex={1} minWidth={0}>
+              <Typography noWrap sx={{ typography: "s1", fontWeight: 500 }}>
+                {ready.folder.name}
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {`Uploaded and read · ${ready.folder.files} file${ready.folder.files === 1 ? "" : "s"} · ${fData(ready.folder.bytes)}`}
+              </Typography>
+            </Box>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={disabled}
+              onClick={openReady}
+              sx={{ flexShrink: 0 }}
+            >
+              Open
+            </Button>
+            <IconButton
+              size="small"
+              aria-label="Discard this folder"
+              onClick={dismissReady}
+            >
+              <Iconify icon="solar:close-linear" width={16} />
+            </IconButton>
           </Stack>
         ) : (
           <Stack direction="row" alignItems="center" spacing={1.5}>
