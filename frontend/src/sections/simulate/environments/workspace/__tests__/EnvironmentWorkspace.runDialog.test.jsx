@@ -580,7 +580,13 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { trials: 1, environment_version_id: "e1", split: "test" },
+        {
+          trials: 1,
+          agent_version_id: "a1",
+          environment_version_id: "e1",
+          suite_version_id: "s1",
+          split: "test",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -612,7 +618,9 @@ describe("EnvironmentWorkspace run start", () => {
     expect(axios.post.mock.calls[1][1]).toEqual({
       scenario_ids: ["k1", "k2"],
       trials: 2,
+      agent_version_id: "a1",
       environment_version_id: "e1",
+      suite_version_id: "s1",
       split: "train",
     });
     expect(axios.post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(

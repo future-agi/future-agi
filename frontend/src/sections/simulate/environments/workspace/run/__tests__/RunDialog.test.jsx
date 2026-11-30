@@ -340,6 +340,7 @@ describe("RunDialog", () => {
       undefined,
       resolved({ agent: "a3" }),
       null,
+      null,
     );
   });
 
