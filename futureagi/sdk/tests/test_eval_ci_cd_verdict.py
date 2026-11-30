@@ -416,33 +416,33 @@ class TestVerdictOutputTypeQuery:
         from model_hub.models.evals_metric import EvalTemplate
         from sdk.utils.cicd_verdict import template_output_rows
 
-        # A system template and an organization template may share a name (an organization template's
-        # name follows the lower-case naming rule, so the shared name does too). Here the system one
-        # scores and the organization one answers with choices.
+        # EvalTemplate.clean() keeps a live organization template's name unique, but not against a
+        # soft-deleted one (the product never hard-deletes), whose evaluations stay in the project. Here
+        # a choices template is used, soft-deleted, and its name reused by a score template.
         shared = "verdict-shared-template"
-        system_template = _make_template(shared, "score", 999105)
-        organization_template = EvalTemplate.objects.create(
-            name=shared,
-            description="same name, choices output",
-            eval_id=999106,
-            eval_tags=["test", "cicd"],
-            config={
-                "eval_type_id": "TestEval",
-                "required_keys": ["output"],
-                "optional_keys": [],
-                "output": "choices",
-            },
-            choices=["a", "b"],
-            owner="user",
-            organization=project.organization,
-        )
-        _make_run(project, "v1", _done(system_template, 0.9, 0.8), user)
-        _make_run(
-            project,
-            "v2",
-            _done(system_template, 0.7) + _done(organization_template, ["a"], ["b"]),
-            user,
-        )
+
+        def organization_template(output, eval_id, **extra):
+            return EvalTemplate.objects.create(
+                name=shared,
+                description=f"{output} output",
+                eval_id=eval_id,
+                eval_tags=["test", "cicd"],
+                config={
+                    "eval_type_id": "TestEval",
+                    "required_keys": ["output"],
+                    "optional_keys": [],
+                    "output": output,
+                },
+                owner="user",
+                organization=project.organization,
+                **extra,
+            )
+
+        retired = organization_template("choices", 999105, choices=["a", "b"])
+        _make_run(project, "v1", _done(retired, ["a"], ["b"]), user)
+        EvalTemplate.objects.filter(id=retired.id).update(deleted=True)
+        current = organization_template("score", 999106)
+        _make_run(project, "v2", _done(current, 0.9, 0.7), user)
 
         assert len(list(template_output_rows(project, [shared]))) == 2
         response = _post(
