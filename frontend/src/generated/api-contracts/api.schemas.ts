@@ -25363,6 +25363,7 @@ export interface AgentVersionChangeResponseApi {
   readonly created?: boolean;
   readonly up_to_date?: boolean;
   readonly missing_required_names?: readonly string[];
+  readonly followers_to_rebuild?: number;
 }
 
 export type AgentVersionCreateRequestApiAgentType =

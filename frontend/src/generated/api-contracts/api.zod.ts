@@ -55567,6 +55567,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
   created: zod.boolean().optional(),
   up_to_date: zod.boolean().optional(),
   missing_required_names: zod.array(zod.string().min(1)).optional(),
+  followers_to_rebuild: zod.number().optional(),
 });
 
 /**

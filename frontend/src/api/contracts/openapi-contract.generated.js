@@ -64762,6 +64762,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        followers_to_rebuild: {
+          title: "Followers to rebuild",
+          type: "integer",
+          readOnly: true,
+        },
       },
     },
     AgentVersionCompatibilityResponse: {

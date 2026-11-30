@@ -180284,6 +180284,11 @@
                         "minLength": 1
                     },
                     "readOnly": true
+                },
+                "followers_to_rebuild": {
+                    "title": "Followers to rebuild",
+                    "type": "integer",
+                    "readOnly": true
                 }
             }
         },
