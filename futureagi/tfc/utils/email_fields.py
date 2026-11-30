@@ -1,6 +1,6 @@
 """Email syntax checks for API inputs; identity and persistence use the original value."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.core.validators import EmailValidator
@@ -45,7 +45,13 @@ class IDNAFormEmailField(forms.EmailField):
     default_validators = [InternationalizedEmailValidator()]
 
 
-class AccountEmailField(models.EmailField[str, str]):
+if TYPE_CHECKING:
+    _EmailField = models.EmailField[str, str]
+else:
+    _EmailField = models.EmailField
+
+
+class AccountEmailField(_EmailField):
     """Apply the same syntax check during User model and admin form validation."""
 
     default_validators = [InternationalizedEmailValidator()]
