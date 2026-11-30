@@ -644,14 +644,18 @@ export default function RunDialog({
             {line}
           </Typography>
         )}
-        {selection && !blocked && Number.isInteger(selection.running) && (
-          <Typography
-            data-testid="run-will-run"
-            sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
-          >
-            {COPY.willRun(selection.running, selection.requested)}
-          </Typography>
-        )}
+        {/* Only when some are held back: otherwise the title, Run and the list already say how many. */}
+        {selection &&
+          !blocked &&
+          Number.isInteger(selection.running) &&
+          selection.running < selection.requested && (
+            <Typography
+              data-testid="run-will-run"
+              sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
+            >
+              {COPY.willRun(selection.running, selection.requested)}
+            </Typography>
+          )}
         <Box sx={refreshing ? DIMMED_SX : LIVE_SX}>
           <HeldBackBox
             shownRows={readyView?.open.map((line) => line.rowId)}
