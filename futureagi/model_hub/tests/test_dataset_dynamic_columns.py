@@ -17,6 +17,7 @@ Endpoints covered:
 import json
 import time
 import uuid
+from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 import pytest
@@ -27,7 +28,7 @@ from rest_framework.test import APIClient, APITestCase
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.api_key import SecretModel
+from model_hub.models.api_key import ApiKey, SecretModel
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -42,6 +43,7 @@ from model_hub.views.dynamic_columns import (
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
+    add_vector_db_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -50,6 +52,9 @@ from tfc.middleware.workspace_context import set_workspace_context
 @pytest.mark.django_db
 class DynamicColumnsBaseTestCase(APITestCase):
     """Base test case for Dynamic Columns API tests."""
+
+    organization: Organization
+    workspace: Workspace
 
     @classmethod
     def setUpTestData(cls):
@@ -1389,6 +1394,126 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
         assert not Column.objects.filter(
             dataset=dataset, name="Vector Result", deleted=False
         ).exists()
+
+    def _check_vector_failure(self, failure, *, rerun=False, preview=False):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        destination = Column.objects.create(
+            dataset=dataset,
+            name="Matches",
+            data_type=source.data_type,
+            source=source.source,
+        )
+        if rerun:
+            # A rerun may have both a stale cell and a newly added row.
+            Cell.objects.create(
+                dataset=dataset, column=destination, row=rows[0], value="stale"
+            )
+        if failure != "missing key":
+            ApiKey.objects.create(
+                organization=self.organization,
+                workspace=self.workspace,
+                provider="huggingface",
+                key="fixture",
+            )
+        config = {
+            "column_id": str(source.id),
+            "sub_type": "pinecone",
+            "embedding_config": {
+                "type": "huggingface",
+                "model": "not/a/hub-id" if failure == "model" else "owner/model",
+            },
+        }
+        reason = {
+            "model": "The embedding model must be a Hugging Face model id, like owner/name.",
+            "missing key": "API key not configured for huggingface. Please add your API key in settings.",
+            "index": "index unavailable",
+        }[failure]
+
+        def submit(fn, *args):
+            future: Future[object] = Future()
+            future.set_result(fn(*args))
+            return future
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.require_serving"),
+            patch(
+                "agentic_eval.core.embeddings.serving_client.serving_available",
+                return_value=True,
+            ),
+            patch("requests.Session.post") as post,
+            patch(
+                "model_hub.views.dynamic_columns.AddVectorDBColumnView._query_pinecone",
+                side_effect=RuntimeError("index unavailable"),
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = submit
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"embeddings": [[0.1, 0.2]]}
+            if preview:
+                url = reverse(
+                    "preview-dataset-operation",
+                    kwargs={"dataset_id": dataset.id, "operation_type": "vector_db"},
+                )
+                response = self.client.post(
+                    url, {"column_id": str(source.id), "config": config}, format="json"
+                )
+                assert response.status_code == status.HTTP_200_OK
+                result = response.json()["result"]["preview_results"]
+                assert [item.get("details") for item in result] == [
+                    {"reason": reason}
+                ] * len(rows)
+                assert all(reason in item["output"] for item in result)
+            else:
+                add_vector_db_column_async._original_func(
+                    config,
+                    dataset.id,
+                    1,
+                    source.id,
+                    self.organization.id,
+                    destination.id,
+                    self.workspace.id,
+                    is_rerun=rerun,
+                )
+                cells = list(Cell.objects.filter(column=destination))
+                assert len(cells) == len(rows)
+                assert [cell.status for cell in cells] == [
+                    CellStatus.ERROR.value
+                ] * len(rows)
+                assert all(
+                    cell.value is None
+                    and isinstance(cell.value_infos, str)
+                    and json.loads(cell.value_infos) == {"reason": reason}
+                    for cell in cells
+                )
+                destination.refresh_from_db()
+                assert destination.status == StatusType.FAILED.value
+            assert (
+                query.call_count
+                == post.call_count
+                == (len(rows) if failure == "index" else 0)
+            )
+
+    def test_worker_refused_model(self):
+        self._check_vector_failure("model")
+
+    def test_worker_refused_model_rerun(self):
+        self._check_vector_failure("model", rerun=True)
+
+    def test_worker_missing_key(self):
+        self._check_vector_failure("missing key")
+
+    def test_worker_missing_key_rerun(self):
+        self._check_vector_failure("missing key", rerun=True)
+
+    def test_worker_index_failure(self):
+        self._check_vector_failure("index")
+
+    def test_worker_index_failure_rerun(self):
+        self._check_vector_failure("index", rerun=True)
+
+    def test_vector_preview_reports_reason(self):
+        self._check_vector_failure("index", preview=True)
 
     def _vector_db_request(self):
         dataset, columns, _ = self.create_test_dataset()

@@ -1049,6 +1049,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = middleware.CORS(cfg.CORS)(handler)
 	}
 	handler = middleware.Recovery(handler)
+	// Outermost, so every response carries them, including the ones the
+	// middleware above writes itself.
+	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
