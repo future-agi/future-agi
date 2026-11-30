@@ -637,7 +637,7 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 
 func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	ch := &fakeTrajectoryCH{}
-	f := newTrajFixture(t, trajectory.Config{}, ch, false)
+	f := newTrajFixture(t, trajectory.Config{}, ch, true)
 	const orgID = "99999999-9999-4999-8999-999999999999"
 	if err := f.rdb.SetEx(context.Background(), "tracing_billing_mode:"+orgID, "storage", 5*time.Minute).Err(); err != nil {
 		t.Fatal(err)
