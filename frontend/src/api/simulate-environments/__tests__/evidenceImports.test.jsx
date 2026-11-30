@@ -656,6 +656,8 @@ describe("the environment's unfinished imports", () => {
     source_available: true,
     case_count: 3,
     added_count: 1,
+    drafted_count: 2,
+    queued_count: 0,
     status: "partly_added",
     created_at: "2026-11-12T10:00:00Z",
     can_discard: true,

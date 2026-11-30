@@ -528,9 +528,15 @@ import type {
   EvidenceImportAddApi,
   EvidenceImportAddResponseApi,
   EvidenceImportApi,
+  EvidenceImportCaseDetailApi,
   EvidenceImportCreateApi,
   EvidenceImportDraftApi,
   EvidenceImportListItemApi,
+  EvidenceImportMergeApi,
+  EvidenceImportRejectApi,
+  EvidenceImportReviewApi,
+  EvidenceImportRunEpochApi,
+  EvidencePeekApi,
   ExecutePromptSimulationRequestApi,
   ExecutePromptSimulationResponseApi,
   ExecuteRequestApi,
@@ -1412,6 +1418,7 @@ import type {
   SimulateApiHarnessEnvironmentsDeleteActorParams,
   SimulateApiHarnessEnvironmentsListParams,
   SimulateApiHarnessEnvironmentsNudgesParams,
+  SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
   SimulateApiHarnessEnvironmentsRunPlanParams,
   SimulateApiHarnessEnvironmentsRunsRunReportParams,
   SimulateApiHarnessEnvironmentsScenarioRecordsParams,
@@ -84778,9 +84785,63 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCases =
     );
   };
 
+export type simulateApiHarnessEnvironmentsEvidenceImportCaseResponse200 = {
+  data: EvidenceImportCaseDetailApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsEvidenceImportCaseResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSuccess =
+  simulateApiHarnessEnvironmentsEvidenceImportCaseResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsEvidenceImportCaseResponseError =
+  simulateApiHarnessEnvironmentsEvidenceImportCaseResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
+  | simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSuccess
+  | simulateApiHarnessEnvironmentsEvidenceImportCaseResponseError;
+
+export const getSimulateApiHarnessEnvironmentsEvidenceImportCaseUrl = (
+  id: string,
+  importId: string,
+  caseId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/cases/${caseId}/`;
+};
+
+/**
+ * One case of an import with its source read now, redacted, and the
+scenario the builder drafted for it.
+ */
+export const simulateApiHarnessEnvironmentsEvidenceImportCase = async (
+  id: string,
+  importId: string,
+  caseId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsEvidenceImportCaseResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsEvidenceImportCaseResponse>(
+    getSimulateApiHarnessEnvironmentsEvidenceImportCaseUrl(
+      id,
+      importId,
+      caseId,
+    ),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesResponse202 =
   {
-    data: EvidenceImportApi;
+    data: EvidenceImportReviewApi;
     status: 202;
   };
 
@@ -84810,9 +84871,10 @@ export const getSimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesU
   };
 
 /**
- * Ask the environment's builder to draft a scenario for each of an import's
-waiting cases. The turn runs in a chat of the import's own; nothing it does
-reaches the environment until a person adds the drafted cases.
+ * Queue an import's waiting cases for the environment's builder, which
+drafts them DRAFT_BATCH at a time, one batch after another. Each turn runs
+in a chat of the import's own; nothing it does reaches the environment
+until a person adds the drafted cases.
  */
 export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCases =
   async (
@@ -84834,6 +84896,324 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCases =
       },
     );
   };
+
+export type simulateApiHarnessEnvironmentsStopEvidenceDraftingResponse202 = {
+  data: EvidenceImportReviewApi;
+  status: 202;
+};
+
+export type simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 202>;
+  };
+
+export type simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseSuccess =
+  simulateApiHarnessEnvironmentsStopEvidenceDraftingResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseError =
+  simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsStopEvidenceDraftingResponse =
+  | simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseSuccess
+  | simulateApiHarnessEnvironmentsStopEvidenceDraftingResponseError;
+
+export const getSimulateApiHarnessEnvironmentsStopEvidenceDraftingUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/draft/stop/`;
+};
+
+/**
+ * Stop drafting between batches: the batch drafting now finishes and keeps
+its drafts, and no further batch starts. Asking again changes nothing.
+ */
+export const simulateApiHarnessEnvironmentsStopEvidenceDrafting = async (
+  id: string,
+  importId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsStopEvidenceDraftingResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsStopEvidenceDraftingResponse>(
+    getSimulateApiHarnessEnvironmentsStopEvidenceDraftingUrl(id, importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsMergeEvidenceCasesResponse200 = {
+  data: EvidenceImportReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseSuccess =
+  simulateApiHarnessEnvironmentsMergeEvidenceCasesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseError =
+  simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
+  | simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseSuccess
+  | simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsMergeEvidenceCasesUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/merge/`;
+};
+
+/**
+ * Merge drafted cases into one: the kept case carries every merged
+source as its provenance once it is added.
+ */
+export const simulateApiHarnessEnvironmentsMergeEvidenceCases = async (
+  id: string,
+  importId: string,
+  evidenceImportMergeApi: EvidenceImportMergeApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsMergeEvidenceCasesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsMergeEvidenceCasesResponse>(
+    getSimulateApiHarnessEnvironmentsMergeEvidenceCasesUrl(id, importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evidenceImportMergeApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsRejectEvidenceCasesResponse200 = {
+  data: EvidenceImportReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseSuccess =
+  simulateApiHarnessEnvironmentsRejectEvidenceCasesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseError =
+  simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
+  | simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseSuccess
+  | simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsRejectEvidenceCasesUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/reject/`;
+};
+
+/**
+ * Reject drafted or blocked cases, keeping the person's reason on each.
+ */
+export const simulateApiHarnessEnvironmentsRejectEvidenceCases = async (
+  id: string,
+  importId: string,
+  evidenceImportRejectApi: EvidenceImportRejectApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsRejectEvidenceCasesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsRejectEvidenceCasesResponse>(
+    getSimulateApiHarnessEnvironmentsRejectEvidenceCasesUrl(id, importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evidenceImportRejectApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsEvidenceImportReviewResponse200 = {
+  data: EvidenceImportReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsEvidenceImportReviewResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsEvidenceImportReviewResponseSuccess =
+  simulateApiHarnessEnvironmentsEvidenceImportReviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsEvidenceImportReviewResponseError =
+  simulateApiHarnessEnvironmentsEvidenceImportReviewResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
+  | simulateApiHarnessEnvironmentsEvidenceImportReviewResponseSuccess
+  | simulateApiHarnessEnvironmentsEvidenceImportReviewResponseError;
+
+export const getSimulateApiHarnessEnvironmentsEvidenceImportReviewUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/review/`;
+};
+
+/**
+ * An import as its review and its drafting progress read it: from the
+database only, with no source read, so it can be asked every few seconds.
+ */
+export const simulateApiHarnessEnvironmentsEvidenceImportReview = async (
+  id: string,
+  importId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsEvidenceImportReviewResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsEvidenceImportReviewResponse>(
+    getSimulateApiHarnessEnvironmentsEvidenceImportReviewUrl(id, importId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsRunEvidenceEpochResponse200 = {
+  data: EvidenceImportReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsRunEvidenceEpochResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsRunEvidenceEpochResponseSuccess =
+  simulateApiHarnessEnvironmentsRunEvidenceEpochResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsRunEvidenceEpochResponseError =
+  simulateApiHarnessEnvironmentsRunEvidenceEpochResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
+  | simulateApiHarnessEnvironmentsRunEvidenceEpochResponseSuccess
+  | simulateApiHarnessEnvironmentsRunEvidenceEpochResponseError;
+
+export const getSimulateApiHarnessEnvironmentsRunEvidenceEpochUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/run-epoch/`;
+};
+
+/**
+ * Run Epoch from the review: add the kept drafts, discard every other
+case, run the current version on the kept scenarios, and start the epoch
+from that run once it finishes.
+ */
+export const simulateApiHarnessEnvironmentsRunEvidenceEpoch = async (
+  id: string,
+  importId: string,
+  evidenceImportRunEpochApi: EvidenceImportRunEpochApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsRunEvidenceEpochResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsRunEvidenceEpochResponse>(
+    getSimulateApiHarnessEnvironmentsRunEvidenceEpochUrl(id, importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evidenceImportRunEpochApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse200 = {
+  data: EvidencePeekApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseSuccess =
+  simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseError =
+  simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse =
+  | simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseSuccess
+  | simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseError;
+
+export const getSimulateApiHarnessEnvironmentsPeekEvidenceSourceUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/evidence-sources/peek/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/evidence-sources/peek/`;
+};
+
+/**
+ * One Observe session, trace or call of the environment's agent's linked
+project at a glance, redacted as an import redacts it.
+ */
+export const simulateApiHarnessEnvironmentsPeekEvidenceSource = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse>(
+    getSimulateApiHarnessEnvironmentsPeekEvidenceSourceUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
 
 export type simulateApiHarnessEnvironmentsUploadFileResponse200 = {
   data: HarnessEnvironmentFileUploadedApi;

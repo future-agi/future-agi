@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
-import { screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { screen, fireEvent, waitFor, within } from "src/utils/test-utils";
 
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ScenariosStep from "../ScenariosStep";
@@ -9,13 +9,14 @@ import {
   TEST_ENV,
   SERVER_ROWS,
   envStateFor,
+  openDisplay,
+  pickGroupBy,
   renderWithClient,
 } from "./scenariosTestUtils";
 
-// Add scenarios is the Scenarios tab's one way in. Its panel offers the
-// sources that work today: Observe and dataset evidence is picked where it
-// lives, and its import lands back here as `?import=`; a transcript is added
-// here, and its review opens at once.
+// Add scenarios is the Scenarios tab's one way in. Its drawer offers the
+// sources that work today, and each is picked, set up and drafted inside the
+// drawer; the review then opens here as `?import=`.
 
 configure({ asyncUtilTimeout: 5000 });
 afterAll(() => configure({ asyncUtilTimeout: 1000 }));
@@ -375,5 +376,43 @@ describe("hard rule: dataset and upload", () => {
     ).toBeInTheDocument();
     stayedInDrawer();
     get.mockRestore();
+  });
+});
+
+// The Suite and Tags an import gives its scenarios group the list. The
+// groupings are the server's, so the toolbar offers them as they come.
+describe("Group by Suite and Tag", () => {
+  it("offers the server's Suite and Tag groupings and asks for one", async () => {
+    listScenarios.mockImplementation(async (jobId, params) => ({
+      ...(await queryScenarioFixture(params, SERVER_ROWS)),
+      groupings: [
+        { value: "", label: "No grouping" },
+        { value: "suite", label: "Suite" },
+        { value: "tag", label: "Tag" },
+      ],
+    }));
+    renderAt("?tab=scenarios");
+    await screen.findByRole("table");
+
+    const panel = openDisplay();
+    fireEvent.mouseDown(
+      await within(panel).findByRole("combobox", { name: "Group by" }),
+    );
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual(
+      ["No grouping", "Suite", "Tag"],
+    );
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Display" }), {
+      key: "Escape",
+    });
+
+    pickGroupBy("Tag");
+
+    await waitFor(() =>
+      expect(listScenarios).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ group_by: "tag" }),
+      ),
+    );
   });
 });
