@@ -31143,17 +31143,6 @@ export const HarnessCapabilitySelectionRowApiStatus = {
   stale: "stale",
 } as const;
 
-export type HarnessCapabilitySelectionRowApiFinding =
-  (typeof HarnessCapabilitySelectionRowApiFinding)[keyof typeof HarnessCapabilitySelectionRowApiFinding];
-
-export const HarnessCapabilitySelectionRowApiFinding = {
-  passed: "passed",
-  failed: "failed",
-  limited: "limited",
-  not_applicable: "not_applicable",
-  not_run: "not_run",
-} as const;
-
 /**
  * agent_tool: a tool of the agent version the environment lacks.
  */
@@ -31176,18 +31165,6 @@ export interface HarnessCapabilityTargetApi {
   result: string;
 }
 
-export type HarnessCapabilitySelectionRowApiWas =
-  (typeof HarnessCapabilitySelectionRowApiWas)[keyof typeof HarnessCapabilitySelectionRowApiWas];
-
-export const HarnessCapabilitySelectionRowApiWas = {
-  supported: "supported",
-  partial: "partial",
-  blocked: "blocked",
-  unavailable: "unavailable",
-  untested: "untested",
-  stale: "stale",
-} as const;
-
 /**
  * What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.
  */
@@ -31200,20 +31177,6 @@ export interface HarnessCapabilityEvidenceApi {
    */
   result: string;
 }
-
-/**
- * The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.
- */
-export type HarnessCapabilityFixApiCategory =
-  (typeof HarnessCapabilityFixApiCategory)[keyof typeof HarnessCapabilityFixApiCategory];
-
-export const HarnessCapabilityFixApiCategory = {
-  startup: "startup",
-  message_mapping: "message_mapping",
-  tool_routing: "tool_routing",
-  evidence: "evidence",
-  agent_version: "agent_version",
-} as const;
 
 export type HarnessCapabilityFixRecheckApiScope =
   (typeof HarnessCapabilityFixRecheckApiScope)[keyof typeof HarnessCapabilityFixRecheckApiScope];
@@ -31243,33 +31206,21 @@ export interface HarnessCapabilityFixRecheckApi {
 export interface HarnessCapabilityFixApi {
   /** @minLength 1 */
   type: string;
-  /** The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check. */
-  category: HarnessCapabilityFixApiCategory;
-  /** @minLength 1 */
-  target: string;
+  category:
+    | "startup"
+    | "message_mapping"
+    | "tool_routing"
+    | "evidence"
+    | "agent_version"
+    | null;
+  target: string | null;
   /** @minLength 1 */
   action: string;
   /** @minLength 1 */
   would: string;
-  recheck: HarnessCapabilityFixRecheckApi;
-  /**
-   * What a builder fix sends to the builder chat; null for the others.
-   * @minLength 1
-   */
-  message?: string;
+  recheck: HarnessCapabilityFixRecheckApi | null;
+  message?: string | null;
 }
-
-/**
- * Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.
- */
-export type HarnessCapabilitySelectionRowApiFixGroup =
-  (typeof HarnessCapabilitySelectionRowApiFixGroup)[keyof typeof HarnessCapabilitySelectionRowApiFixGroup];
-
-export const HarnessCapabilitySelectionRowApiFixGroup = {
-  needs_you: "needs_you",
-  builder: "builder",
-  recheck: "recheck",
-} as const;
 
 export type HarnessCapabilityFixProgressApiState =
   (typeof HarnessCapabilityFixProgressApiState)[keyof typeof HarnessCapabilityFixProgressApiState];
@@ -31364,29 +31315,35 @@ export interface HarnessCapabilitySelectionRowApi {
   id: string;
   /** @minLength 1 */
   label: string;
-  /** @minLength 1 */
-  area: string;
+  area: string | null;
   status: HarnessCapabilitySelectionRowApiStatus;
   /** A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata. */
   measured: boolean;
-  finding: HarnessCapabilitySelectionRowApiFinding;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  finding:
+    | "passed"
+    | "failed"
+    | "limited"
+    | "not_applicable"
+    | "not_run"
+    | null;
+  reason_code: string | null;
+  reason: string | null;
   targets: HarnessCapabilityTargetApi[];
-  /** @minLength 1 */
-  blocked_by: string;
-  /** @minLength 1 */
-  stale_because: string;
-  was: HarnessCapabilitySelectionRowApiWas;
+  blocked_by: string | null;
+  stale_because: string | null;
+  was:
+    | "supported"
+    | "partial"
+    | "blocked"
+    | "unavailable"
+    | "untested"
+    | "stale"
+    | null;
   /** What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item. */
   evidence: HarnessCapabilityEvidenceApi[];
-  /** @minLength 1 */
-  checked_at: string;
-  fix: HarnessCapabilityFixApi;
-  /** Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix. */
-  fix_group?: HarnessCapabilitySelectionRowApiFixGroup;
+  checked_at: string | null;
+  fix: HarnessCapabilityFixApi | null;
+  fix_group?: "needs_you" | "builder" | "recheck" | null;
   /**
    * What the status means for the cases, their spend and their independence.
    * @minLength 1
@@ -31495,9 +31452,8 @@ export interface WorkerBoundaryApi {
    * @minimum 0
    */
   bypassed_count: number;
-  fix: HarnessCapabilityFixApi;
-  /** @minLength 1 */
-  checked_at: string;
+  fix: HarnessCapabilityFixApi | null;
+  checked_at: string | null;
 }
 
 export interface HarnessCapabilityCountsApi {
@@ -31938,7 +31894,7 @@ export interface HarnessReadinessFixApi {
 }
 
 export interface HarnessReadinessFixResponseApi {
-  fix: HarnessReadinessFixApi;
+  fix: HarnessReadinessFixApi | null;
 }
 
 export type HarnessReadinessFixStartApiGroup =
@@ -41140,69 +41096,40 @@ export const HarnessCapabilityRowApiStatus = {
   stale: "stale",
 } as const;
 
-export type HarnessCapabilityRowApiFinding =
-  (typeof HarnessCapabilityRowApiFinding)[keyof typeof HarnessCapabilityRowApiFinding];
-
-export const HarnessCapabilityRowApiFinding = {
-  passed: "passed",
-  failed: "failed",
-  limited: "limited",
-  not_applicable: "not_applicable",
-  not_run: "not_run",
-} as const;
-
-export type HarnessCapabilityRowApiWas =
-  (typeof HarnessCapabilityRowApiWas)[keyof typeof HarnessCapabilityRowApiWas];
-
-export const HarnessCapabilityRowApiWas = {
-  supported: "supported",
-  partial: "partial",
-  blocked: "blocked",
-  unavailable: "unavailable",
-  untested: "untested",
-  stale: "stale",
-} as const;
-
-/**
- * Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.
- */
-export type HarnessCapabilityRowApiFixGroup =
-  (typeof HarnessCapabilityRowApiFixGroup)[keyof typeof HarnessCapabilityRowApiFixGroup];
-
-export const HarnessCapabilityRowApiFixGroup = {
-  needs_you: "needs_you",
-  builder: "builder",
-  recheck: "recheck",
-} as const;
-
 export interface HarnessCapabilityRowApi {
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
   label: string;
-  /** @minLength 1 */
-  area: string;
+  area: string | null;
   status: HarnessCapabilityRowApiStatus;
   /** A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata. */
   measured: boolean;
-  finding: HarnessCapabilityRowApiFinding;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  finding:
+    | "passed"
+    | "failed"
+    | "limited"
+    | "not_applicable"
+    | "not_run"
+    | null;
+  reason_code: string | null;
+  reason: string | null;
   targets: HarnessCapabilityTargetApi[];
-  /** @minLength 1 */
-  blocked_by: string;
-  /** @minLength 1 */
-  stale_because: string;
-  was: HarnessCapabilityRowApiWas;
+  blocked_by: string | null;
+  stale_because: string | null;
+  was:
+    | "supported"
+    | "partial"
+    | "blocked"
+    | "unavailable"
+    | "untested"
+    | "stale"
+    | null;
   /** What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item. */
   evidence: HarnessCapabilityEvidenceApi[];
-  /** @minLength 1 */
-  checked_at: string;
-  fix: HarnessCapabilityFixApi;
-  /** Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix. */
-  fix_group?: HarnessCapabilityRowApiFixGroup;
+  checked_at: string | null;
+  fix: HarnessCapabilityFixApi | null;
+  fix_group?: "needs_you" | "builder" | "recheck" | null;
   /**
    * What the status means for the cases, their spend and their independence.
    * @minLength 1
