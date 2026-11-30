@@ -11392,6 +11392,8 @@ export interface SDKEvaluationDenialResponseApi {
   completed_results?: SDKEvaluationDenialResponseApiCompletedResultsItem[];
   /** @minimum 0 */
   failed_index?: number;
+  window?: string;
+  reset_at?: string;
 }
 
 export interface EvalPlayGroundFeedbackApi {
