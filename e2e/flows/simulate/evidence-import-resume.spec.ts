@@ -5,10 +5,12 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Narrowed on purpose: this stack starts no sandbox, so no import can be drafted or added here.
-// The drafting, drafted and partly added states, Resume's scroll to the step each reached, and
-// the partial discard that keeps added scenarios are covered instead by the backend's
-// simulate/tests/test_evidence_import_list.py and test_evidence_drafts.py (a real draft and add,
-// then a discard) and by DraftImports.test.jsx and EvidenceReviewDrawer.test.jsx.
+// The drafting, drafted and partly added states, Resume of a drafting import (its progress
+// while nothing is drafted, the review once one draft is), and the partial discard that keeps
+// added scenarios are covered instead by the backend's simulate/tests/test_evidence_import_list.py
+// and test_evidence_drafts.py (a real draft and add, then a discard) and by DraftImports.test.jsx,
+// DraftingProgress.test.tsx and EvidenceReviewDrawer.test.tsx. Their status comes from the real
+// list route, which this stack can only show as waiting.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. seed B before A: the strip and the list read A first.
@@ -99,7 +101,9 @@ test(
       // Check 2.
       await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${a}$`), { timeout: UI_READY });
       const review = page.getByTestId('evidence-review');
-      await expect(review.locator('[data-testid^="evidence-case-"]')).toHaveText([new RegExp(names.a)], { timeout: UI_READY });
+      // The two-pane review: one row per case, on the left (DraftList.tsx).
+      await expect(review.getByTestId('draft-list').locator('[data-testid^="draft-row-"]'))
+        .toHaveText([new RegExp(names.a)], { timeout: UI_READY });
       expect(mutating()).toEqual([]);
     });
 
