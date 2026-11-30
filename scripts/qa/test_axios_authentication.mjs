@@ -328,7 +328,7 @@ await test("blob response failures retain status and transport classification", 
     return true;
   });
   assert.equal(f.requests[0].responseType, "blob");
-  assert.equal(f.contracts.assertContractedResponse.mock.calls[0].arguments[0].data, blob);
+  assert.equal(f.contracts.checkResponseContract.mock.calls[0].arguments[0].data, blob);
   assertUntouched(f);
 });
 
