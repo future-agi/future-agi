@@ -6,11 +6,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
+	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
@@ -181,5 +185,53 @@ func TestShippedCollectorYAMLTrajectoryDefaults(t *testing.T) {
 	if n.ItemsMaxRetries != trajectory.DefaultItemsMaxRetries || n.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout ||
 		n.MaxReuseAge != trajectory.DefaultMaxReuseAge || !n.SeenRedisEnabled() {
 		t.Fatalf("shipped knobs differ from the defaults: %+v", n)
+	}
+}
+
+func TestTrajectoryOptionsRedisBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, cap, policy, refused string
+		maxmemory                  int
+	}{
+		{name: "unbounded", cap: "0", policy: "noeviction", refused: "redis_maxmemory_unset"},
+		{name: "fraction only", cap: "0", policy: "noeviction", maxmemory: 128 << 20},
+		{name: "absolute only", cap: "64", policy: "noeviction"},
+		{name: "allkeys", cap: "0", policy: "allkeys-lru", maxmemory: 128 << 20, refused: "redis_allkeys_eviction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := miniredis.RunT(t)
+			if err := mr.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, args []string) {
+				if len(args) != 2 || args[0] != "get" || args[1] != "maxmemory*" {
+					peer.WriteError("ERR unexpected CONFIG command")
+					return
+				}
+				peer.WriteStrings([]string{"maxmemory", strconv.Itoa(tc.maxmemory), "maxmemory-policy", tc.policy})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			defer rdb.Close()
+			cfg, err := trajectory.ConfigFromEnv(trajectory.Config{Mode: trajectory.ModeOn, SeenRedisMaxMB: 99}, func(key string) string {
+				if key == "FI_TRAJECTORY_SEEN_REDIS_MAX_MB" {
+					return tc.cap
+				}
+				return ""
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logs := &guardedBuffer{}
+			log := slog.New(slog.NewJSONHandler(logs, nil))
+			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, nil)
+			if tc.refused == "" {
+				if len(opts) != 2 {
+					t.Fatalf("expected to wire dedup, got %d options: %s", len(opts), logs.String())
+				}
+			} else if len(opts) != 0 || !strings.Contains(logs.String(), tc.refused) {
+				t.Fatalf("expected dedup to stay off with reason %q, got %d options: %s", tc.refused, len(opts), logs.String())
+			}
+		})
 	}
 }

@@ -404,8 +404,8 @@ func NewSeenStore(rdb *redis.Client, lruCap int, sessionTTL, projectTTL time.Dur
 		projectTTL = DefaultProjectTTL
 	}
 	return NewSeenStoreWithOptions(rdb, SeenOptions{
-		LRUSize: lruCap,
-		MaxReuseAge: sessionTTL,
+		LRUSize:            lruCap,
+		MaxReuseAge:        sessionTTL,
 		ProjectMaxReuseAge: projectTTL,
 	})
 }
