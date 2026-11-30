@@ -72304,7 +72304,7 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "An environment's epochs, or without ``environment_id``, those of every\nenvironment in the workspace; newest first.",
+                "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",

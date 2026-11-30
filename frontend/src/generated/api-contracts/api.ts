@@ -80836,8 +80836,8 @@ export const getSimulateApiAgentFixRunsListUrl = (
 };
 
 /**
- * An environment's epochs, or without ``environment_id``, those of every
-environment in the workspace; newest first.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsList = async (
   params?: SimulateApiAgentFixRunsListParams,

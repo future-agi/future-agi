@@ -207,8 +207,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         responses={200: AgentFixRunListSerializer},
     )
     def list(self, request):
-        """An environment's epochs, or without ``environment_id``, those of every
-        environment in the workspace; newest first."""
+        """A user's epochs: an environment's, or without ``environment_id``, those
+        of every environment in the workspace; newest first."""
         query = request.validated_query_data
         environments = self._jobs(request).filter(environment__isnull=True)
         if "environment_id" in query:
