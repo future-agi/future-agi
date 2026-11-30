@@ -337,8 +337,12 @@ const projectHeatmapData = (
 const RRWEB_META = 4;
 const RRWEB_CUSTOM = 5;
 const RRWEB_PLUGIN = 6;
-const RECORDING_ADDRESS_TAGS = new Set(["$pageview", "$url_changed"]);
 const NETWORK_PLUGIN = "rrweb/network@1";
+// Keys of custom record payloads that hold a page address: href in the
+// $pageview and $url_changed records, matchedUrl in the $recording_started
+// record the recorder adds when a URL trigger matches, and the same names in
+// any other custom record.
+const CUSTOM_ADDRESS_KEY = /(?:url|href|referrer)$/i;
 
 type RecordingEvent = Record<string, unknown> & {
   data: Record<string, unknown>;
@@ -373,10 +377,36 @@ const projectNetworkRecord = (record: RecordingEvent): RecordingEvent => {
   };
 };
 
-// Session replay batches: the page address in Meta records, in the
-// $pageview / $url_changed custom records the SDK adds, and in the navigation
-// timing of the network plugin. Other records (page snapshots, mutations,
-// resource and API timings) are left as recorded.
+// A custom record payload with every text under a page address key
+// (CUSTOM_ADDRESS_KEY) sent as origin + route template, in nested objects and
+// arrays too, down to MAX_DEPTH levels. Other values are kept as they are.
+const projectCustomPayload = (
+  key: string,
+  value: unknown,
+  depth: number,
+): unknown => {
+  if (typeof value === "string") {
+    return CUSTOM_ADDRESS_KEY.test(key) ? projectPageAddress(value) : value;
+  }
+  if (depth >= MAX_DEPTH) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => projectCustomPayload(key, item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    const projected: Record<string, unknown> = {};
+    Object.entries(value).forEach(([name, item]) => {
+      projected[name] = projectCustomPayload(name, item, depth + 1);
+    });
+    return projected;
+  }
+  return value;
+};
+
+// Session replay batches: the page address in Meta records, in every custom
+// record the SDK or the app adds ($pageview, $url_changed,
+// $recording_started, ...), and in the navigation timing of the network
+// plugin. Other records (page snapshots, mutations, console output, resource
+// and API timings) are left as recorded.
 const projectRecordingEvent = (record: unknown): unknown => {
   if (!isPlainObject(record) || !isPlainObject(record.data)) return record;
   const recording = record as RecordingEvent;
@@ -388,22 +418,10 @@ const projectRecordingEvent = (record: unknown): unknown => {
       data: { ...data, href: projectPageAddress(data.href) },
     };
   }
-  if (
-    record.type === RRWEB_CUSTOM &&
-    typeof data.tag === "string" &&
-    RECORDING_ADDRESS_TAGS.has(data.tag) &&
-    isPlainObject(data.payload) &&
-    typeof data.payload.href === "string"
-  ) {
+  if (record.type === RRWEB_CUSTOM && isPlainObject(data.payload)) {
     return {
       ...record,
-      data: {
-        ...data,
-        payload: {
-          ...data.payload,
-          href: projectPageAddress(data.payload.href),
-        },
-      },
+      data: { ...data, payload: projectCustomPayload("", data.payload, 0) },
     };
   }
   return record;

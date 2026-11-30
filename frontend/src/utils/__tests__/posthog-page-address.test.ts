@@ -701,7 +701,7 @@ describe("projectEventPageAddresses", () => {
     });
   });
 
-  it("projects the page address in replay meta and page records only", () => {
+  it("projects the page address in replay meta and $pageview / $url_changed records", () => {
     const fullSnapshot = { type: 2, data: "compressed", timestamp: 2 };
     const sent = projectEventPageAddresses(
       event({
@@ -751,6 +751,115 @@ describe("projectEventPageAddresses", () => {
         timestamp: 4,
       },
     ]);
+  });
+
+  it("projects page addresses in every replay custom record", () => {
+    // $recording_started is added when a remote URL trigger matches, with the
+    // page address that matched; other custom records (from the SDK or the
+    // app) are projected by key: any key ending in url, href or referrer.
+    const sent = projectEventPageAddresses(
+      event({
+        event: "$snapshot",
+        properties: {
+          $snapshot_data: [
+            {
+              type: 5,
+              data: {
+                tag: "$recording_started",
+                payload: {
+                  reason: "url_trigger_matched",
+                  matchedUrl: `${ORIGIN}/dashboard/users/${USER_ID}${STATE}`,
+                },
+              },
+              timestamp: 1,
+            },
+            {
+              type: 5,
+              data: {
+                tag: "app-state",
+                payload: {
+                  title: "navigate",
+                  stateEvent: {
+                    location: {
+                      HREF: `${ORIGIN}/a?q=APPSTATEQ1`,
+                      lastReferrer: "https://search.example.test/r?q=REFQ9",
+                      pathname: "/a",
+                    },
+                    visited: [{ pageUrl: `/b?x=VISITQ2` }],
+                    urlCount: 2,
+                  },
+                },
+              },
+              timestamp: 2,
+            },
+            {
+              type: 5,
+              data: {
+                tag: "$remote_config_received",
+                payload: {
+                  endpoint: "/s/",
+                  urlTriggers: [{ url: "^.*/users/.*$", matching: "regex" }],
+                },
+              },
+              timestamp: 3,
+            },
+            {
+              type: 5,
+              data: { tag: "window hidden", payload: {} },
+              timestamp: 4,
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(sent?.properties.$snapshot_data).toEqual([
+      {
+        type: 5,
+        data: {
+          tag: "$recording_started",
+          payload: {
+            reason: "url_trigger_matched",
+            matchedUrl: `${ORIGIN}/dashboard/users/:id`,
+          },
+        },
+        timestamp: 1,
+      },
+      {
+        type: 5,
+        data: {
+          tag: "app-state",
+          payload: {
+            title: "navigate",
+            stateEvent: {
+              location: {
+                HREF: `${ORIGIN}/a`,
+                lastReferrer: "https://search.example.test",
+                pathname: "/a",
+              },
+              visited: [{ pageUrl: "/b" }],
+              urlCount: 2,
+            },
+          },
+        },
+        timestamp: 2,
+      },
+      {
+        type: 5,
+        data: {
+          tag: "$remote_config_received",
+          payload: {
+            endpoint: "/s/",
+            urlTriggers: [{ url: "", matching: "regex" }],
+          },
+        },
+        timestamp: 3,
+      },
+      { type: 5, data: { tag: "window hidden", payload: {} }, timestamp: 4 },
+    ]);
+    expect(JSON.stringify(sent)).not.toMatch(
+      /USERMAILQ7|CUSTNAME7Q|HASHMARK5|APPSTATEQ1|REFQ9|VISITQ2/,
+    );
   });
 
   it("projects the document's navigation timing in replay network records", () => {
