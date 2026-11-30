@@ -1750,6 +1750,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from django.db.models import Count, Q
 
         from simulate.models import TestExecution
+        from simulate.selectors.debug_failures import connected_call_counts
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare_page import build_compare_page
@@ -1818,6 +1819,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         pinned = run_version_labels(wanted, readiness=True)
         resumes = resume_states(runs)
+        connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -1825,6 +1827,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ordinal=ordinals[f"run_{index}"],
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
+                connected_calls=connected[str(run.id)],
             )
         return Response(page)
 

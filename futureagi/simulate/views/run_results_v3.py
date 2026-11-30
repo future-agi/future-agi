@@ -819,9 +819,10 @@ def _execution_payload(
     ordinal: int | None = None,
     pinned: dict[str, Any] | None = None,
     resume: ResumeState | None = None,
+    connected_calls: int | None = None,
     coding_agent: bool = False,
 ) -> dict[str, Any]:
-    """``ordinal``, ``pinned`` and ``resume`` let a caller of many runs batch them."""
+    """``ordinal``, ``pinned``, ``resume`` and ``connected_calls`` let a caller of many runs batch them."""
     version = execution.agent_version or execution.run_test.agent_version
     if pinned is None:
         pinned = (
@@ -871,7 +872,11 @@ def _execution_payload(
             (execution.execution_metadata or {}).get("selected_scenario_keys") or []
         ),
         "trials": execution.trials or 1,
-        "connected_calls": connected_call_count(execution),
+        "connected_calls": (
+            connected_call_count(execution)
+            if connected_calls is None
+            else connected_calls
+        ),
         "seed": str(job.seed) if job is not None else None,
         "resume": asdict(resume or resume_state(execution)),
         "summary": summary,

@@ -88,6 +88,7 @@ const execution = (id, ordinal, agent, env, wholeRun) => ({
   suite_version: { id: uuid(400), label: "v1" },
   agent_type: "voice",
   trials: 2,
+  connected_calls: 4,
   started_at: "2026-11-01T10:00:00Z",
   completed_at: "2026-11-01T10:30:00Z",
   resume: { resumable: false, finished: 4, unfinished: 0, history: [] },
