@@ -2,13 +2,13 @@
 the finished run it fixes. Its engine calls no model; it checks the submitted tree."""
 
 import uuid
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 from django.db import transaction
 
 from simulate.models import AgentFixRun, HostedHarnessJob
-from simulate.pydantic_schemas.agent_fix import CodingAgentReader
+from simulate.pydantic_schemas.agent_fix import CodingAgentReader, OutsideChangedFile
 from simulate.selectors.agent_fix import (
     active_fix_blocker,
     base_commit,
@@ -24,6 +24,8 @@ from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     archive_files,
     candidate_patch,
+    pack_tree,
+    patch_files,
     refuse_unwritable,
     run_source_archive,
     store_outside_trees,
@@ -36,10 +38,27 @@ from simulate.services.hosted_harness import HostedHarnessError
 logger = structlog.get_logger(__name__)
 
 
+class OutsideChanges(NamedTuple):
+    """An outside attempt sent as its changes on the run's tree instead of a whole tree:
+    each new or changed text file in full, and the paths it deletes."""
+
+    files: dict[str, str]
+    deleted: list[str]
+
+
+def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> dict[str, bytes]:
+    """The run's tree with ``changes`` made, read back through archive_files, so a path,
+    a size or a file count it refuses in a submitted tree is refused here too."""
+    merged = {path: data for path, data in base.items() if path not in changes.deleted}
+    merged.update({path: text.encode() for path, text in changes.files.items()})
+    return archive_files(pack_tree(merged))
+
+
 def submit_outside_attempt(
     source_run: HostedHarnessJob,
     *,
-    tree: bytes,
+    tree: bytes | None = None,
+    changes: OutsideChanges | None = None,
     summary: str,
     sent_base_commit: str,
     locked_paths: list[str] | None,
@@ -52,8 +71,9 @@ def submit_outside_attempt(
     what would refuse a launch, the run's attempts used up, a GitHub agent's commit that
     moved, and a tree that cannot be read, changes nothing, changes or deletes a locked
     file, or makes too large a patch. A file left out of the tree is deleted, and new
-    files are allowed. ``reader``: the kind of coding agent that sent it, the only callers
-    an attempt holds cases back from (readable_cases); None for any other."""
+    files are allowed. ``changes`` stands in for ``tree``: the run's tree with them made.
+    ``reader``: the kind of coding agent that sent it, the only callers an attempt holds
+    cases back from (readable_cases); None for any other."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -71,9 +91,9 @@ def submit_outside_attempt(
             " it again.",
             status_code=409,
         )
-    files = archive_files(tree)
     base_body = run_source_archive(source_run)
     base = archive_files(base_body)
+    files = archive_files(tree) if changes is None else _changed_tree(base, changes)
     if files == base:
         raise HostedHarnessError(
             "fix_outside_tree_unchanged",
@@ -112,7 +132,11 @@ def submit_outside_attempt(
             reader=reader,
         )
         # Here, with the locks the previous attempt leaves this one.
-        candidate_patch(base, files, request.locked_paths)
+        patch = candidate_patch(base, files, request.locked_paths)
+        request.outside_candidate.changed_files = [
+            OutsideChangedFile(path=one.path, added=one.added, removed=one.removed)
+            for one in patch_files(patch)
+        ]
         fix_run = create_fix_run(
             source_run,
             base_version_id=previous.base_agent_version_id

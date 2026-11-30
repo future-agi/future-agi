@@ -305,6 +305,7 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:v3-call-execution-detail", "GET"): _CALL,
     ("simulate:agent-fix-run-brief", "GET"): None,
     ("simulate:agent-fix-run-submit-attempt", "POST"): None,
+    ("simulate:agent-fix-run-submit-changes", "POST"): None,
     ("simulate:agent-fix-run-verdict", "GET"): None,
 }
 

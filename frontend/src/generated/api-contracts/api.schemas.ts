@@ -27354,6 +27354,15 @@ export const AgentFixRunApiState = {
   too_few_cases: "too_few_cases",
 } as const;
 
+export interface AgentFixChangedFileApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 0 */
+  added: number;
+  /** @minimum 0 */
+  removed: number;
+}
+
 export interface AgentFixOutsideCandidateApi {
   summary: string;
   /**
@@ -27361,6 +27370,7 @@ export interface AgentFixOutsideCandidateApi {
    * @maximum 4
    */
   number: number;
+  changed_files?: AgentFixChangedFileApi[];
 }
 
 export type AgentFixRequestApiVariationParents = { [key: string]: string };
@@ -27545,6 +27555,40 @@ export interface AgentFixLaunchApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number;
+}
+
+/**
+ * Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.
+ */
+export interface AgentFixSentFileApi {
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  path: string;
+  content: string;
+}
+
+export interface AgentFixCodingAgentChangesApi {
+  source_run_id: string;
+  /** @maxLength 2000 */
+  summary?: string;
+  /**
+   * A GitHub agent's change is refused unless this is the brief's base_commit.
+   * @maxLength 64
+   */
+  base_commit?: string;
+  locked_paths?: string[];
+  /**
+   * The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits?: number;
+  /** Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`. */
+  files?: AgentFixSentFileApi[];
+  /** Each file of the brief the change deletes. */
+  deleted_paths?: string[];
 }
 
 export interface AgentFixLaunchSourceRunApi {
@@ -27877,6 +27921,7 @@ export interface AgentFixAttemptVerdictApi {
   must_pass_regressions: string[];
   patch_available: boolean;
   pull_request_url: string;
+  changed_files: AgentFixChangedFileApi[];
 }
 
 export type AgentPromptOptimiserRunListApiOptimiserType =
@@ -58697,14 +58742,14 @@ export type SimulateApiAgentFixRunsListParams = {
 
 export type SimulateApiAgentFixRunsSubmitAttemptBody = {
   source_run_id: string;
-  /** A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted. */
-  tree: Blob;
   summary?: string;
   /** A GitHub agent's change is refused unless this is the brief's base_commit. */
   base_commit?: string;
   locked_paths?: string[];
   /** The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once. */
   budget_credits?: number;
+  /** A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted. */
+  tree: Blob;
 };
 
 export type SimulateApiAgentFixRunsBriefParams = {

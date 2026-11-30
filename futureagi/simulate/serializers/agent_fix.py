@@ -134,11 +134,23 @@ class AgentFixListQuerySerializer(serializers.Serializer):
         return states
 
 
+class AgentFixChangedFileSerializer(serializers.Serializer):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them."""
+
+    path = serializers.CharField()
+    added = serializers.IntegerField(min_value=0)
+    removed = serializers.IntegerField(min_value=0)
+
+
 class AgentFixOutsideCandidateSerializer(serializers.Serializer):
     # The coding agent's own words for its change.
     summary = serializers.CharField(allow_blank=True)
     # This attempt's number among the outside attempts on the source run.
     number = serializers.IntegerField(min_value=1, max_value=OUTSIDE_ATTEMPTS_MAX)
+    # The files its change touches, counted when it was submitted; none on an attempt
+    # sent before they were counted.
+    changed_files = AgentFixChangedFileSerializer(many=True, required=False)
 
 
 class AgentFixRequestSerializer(serializers.Serializer):
@@ -984,13 +996,11 @@ class AgentFixCodingAgentBriefSerializer(serializers.Serializer):
     )
 
 
-class AgentFixCodingAgentAttemptSerializer(serializers.Serializer):
+class _OutsideAttemptFields(serializers.Serializer):
+    """What every outside attempt sends besides its change."""
+
     # A run is known to the user by its test execution, as for launch.
     source_run_id = serializers.UUIDField()
-    tree = serializers.FileField(
-        help_text="A `source/`-rooted tar.gz: each file of the brief it keeps, changed "
-        "or not, and any new file. A file of the brief left out is deleted."
-    )
     summary = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=OUTSIDE_SUMMARY_MAX
     )
@@ -1013,6 +1023,39 @@ class AgentFixCodingAgentAttemptSerializer(serializers.Serializer):
         help_text=f"The attempt's limit in credits. Left out, the attempt's hold × "
         f"{BUDGET_HEADROOM}, capped at {BUDGET_CREDITS_MAX:,} credits. Its hold is the "
         "most its check runs can hold at once.",
+    )
+
+
+class AgentFixCodingAgentAttemptSerializer(_OutsideAttemptFields):
+    tree = serializers.FileField(
+        help_text="A `source/`-rooted tar.gz: each file of the brief it keeps, changed "
+        "or not, and any new file. A file of the brief left out is deleted."
+    )
+
+
+class AgentFixSentFileSerializer(serializers.Serializer):
+    path = serializers.CharField(max_length=1024)
+    # The file's whole new text, as UTF-8.
+    content = serializers.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class AgentFixCodingAgentChangesSerializer(_OutsideAttemptFields):
+    """An outside attempt sent as its changes on the run's tree: a coding agent that can't
+    upload a tree (MCP) sends each new or changed text file in full, and the paths it
+    deletes."""
+
+    files = AgentFixSentFileSerializer(
+        many=True,
+        required=False,
+        default=list,
+        help_text="Each file the change adds or changes, with its full new text. Send the "
+        "exact files you tested. A binary file needs `fagi epoch submit`.",
+    )
+    deleted_paths = serializers.ListField(
+        child=serializers.CharField(max_length=1024),
+        required=False,
+        default=list,
+        help_text="Each file of the brief the change deletes.",
     )
 
 
@@ -1044,3 +1087,6 @@ class AgentFixAttemptVerdictSerializer(serializers.Serializer):
     patch_available = serializers.BooleanField()
     # Blank until a pull request is opened for it.
     pull_request_url = serializers.CharField(allow_blank=True)
+    # What the attempt changed, file by file: compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files = AgentFixChangedFileSerializer(many=True)

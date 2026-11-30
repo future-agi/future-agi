@@ -146,7 +146,12 @@ def readable_cases(
       that Epoch held them back.
     - Any other caller can read every call of the run."""
     if reader == "coding_agent_key":
-        seen = frozenset(require_held_back(source_run.environment).seen_keys)
+        environment = source_run.environment
+        if environment is None:
+            raise HostedHarnessError(
+                "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+            )
+        seen = frozenset(require_held_back(environment).seen_keys)
         return seen.__contains__
     if reader == "coding_agent_mcp":
         seed = str(source_run.id)
@@ -467,6 +472,7 @@ def coding_agent_brief(
             used=used,
             locked=request.locked_paths if request else [],
             held_back=bool(held_back) if request else None,
+            reader=reader,
         ),
     )
 
@@ -481,10 +487,13 @@ def _instructions(
     used: int,
     locked: list[str],
     held_back: bool | None,
+    reader: CodingAgentReader | None,
 ) -> str:
     """The brief as the prompt a coding agent follows, in markdown. It promises a check
     on cases the coding agent was not given only when the attempt holds some back, and
-    says nothing of them when the brief has no attempt scope (``held_back`` is None)."""
+    says nothing of them when the brief has no attempt scope (``held_back`` is None). A
+    coding agent signed in through MCP submits with MCP tools, never the CLI."""
+    mcp = reader == "coding_agent_mcp"
     reasons = {
         record.scenario_key: {
             name: record.reasons.get(name, "")[:REASON_CHARS]
@@ -515,13 +524,22 @@ def _instructions(
         )
     lines += [
         "",
-        "Each failed conversation is in the brief's `failures`. To read them, run"
-        f" `fagi epoch brief --run {source_run_id} --json`.",
+        "Each failed conversation is in the brief's `failures`."
+        + (
+            ""
+            if mcp
+            else f" To read them, run `fagi epoch brief --run {source_run_id} --json`."
+        ),
         "",
         "## Rules for your change",
         "",
         "- Change the agent's files that the brief lists in `files`. You can add new"
-        " files. A file you leave out of the tree is deleted.",
+        + (
+            " files. Send each file you change or add in full, and name each file you"
+            " delete. Send the exact files you tested."
+            if mcp
+            else " files. A file you leave out of the tree is deleted."
+        ),
         "- Do not change or delete a locked file. Future AGI refuses an attempt that does."
         + (
             f" Earlier attempts on this run locked: {', '.join(f'`{one}`' for one in locked)}."
@@ -532,6 +550,10 @@ def _instructions(
     ]
     if commit:
         lines.append(f"- Start from commit `{commit}`. This is the commit the run ran.")
+    elif mcp:
+        lines.append(
+            "- Change text files only. A binary file needs `fagi epoch submit` instead."
+        )
     else:
         lines.append(
             "- Work in a git working tree of the agent's files, and submit from it."
@@ -539,22 +561,41 @@ def _instructions(
             " track."
         )
     left = max(0, OUTSIDE_ATTEMPTS_MAX - used)
-    lines += [
-        "",
-        "## Submit your fix",
-        "",
-        "```sh",
-        f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
-        "fagi epoch verdict <attempt-id> --wait",
-        "```",
-        "",
+    attempts = (
         f"A run takes at most {OUTSIDE_ATTEMPTS_MAX} attempts. This run has {left} left."
         " Each attempt runs the agent on the run's cases and uses credits. A verdict can"
-        " take tens of minutes.",
-        "",
-        "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
-        "",
-    ]
+        " take tens of minutes."
+    )
+    if mcp:
+        lines += [
+            "",
+            "## Submit your fix",
+            "",
+            f"Call `submit_epoch_attempt` with `source_run_id` `{source_run_id}`, a"
+            " `summary` of what you changed and why, each changed or new file in `files`"
+            " (its path and full content) and each deleted path in `deleted_paths`. Then"
+            " call `get_epoch_attempt_verdict` with the attempt's ID until it ends. Its"
+            " `changed_files` counts each file's lines: compare them with"
+            " `git diff --numstat` on what you tested.",
+            "",
+            attempts,
+            "",
+        ]
+    else:
+        lines += [
+            "",
+            "## Submit your fix",
+            "",
+            "```sh",
+            f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
+            "fagi epoch verdict <attempt-id> --wait",
+            "```",
+            "",
+            attempts,
+            "",
+            "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
+            "",
+        ]
     if held_back is not None:
         lines += [
             "## Held-back cases",
@@ -605,6 +646,7 @@ def attempt_verdict(fix_run: AgentFixRun) -> AttemptVerdict:
         ),
         patch_available=candidate is not None,
         pull_request_url=candidate.pull_request_url if candidate else "",
+        changed_files=request.outside_candidate.changed_files,
     )
 
 

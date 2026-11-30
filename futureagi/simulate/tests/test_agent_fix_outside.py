@@ -2893,6 +2893,187 @@ class TestAnEpochOnlySignIn:
         assert HELD in json.dumps(reads(None)["get"], default=str)
 
 
+def _send(client, source_run, files, deleted=(), **fields):
+    """An attempt sent as its changed files, as the MCP tool sends it."""
+    return client.post(
+        f"{EPOCHS}/coding-agent-attempts/changes/",
+        {
+            "source_run_id": str(source_run.test_execution_id),
+            "summary": "refund before closing",
+            "base_commit": base_commit(source_run),
+            "files": [{"path": path, "content": text} for path, text in files.items()],
+            "deleted_paths": list(deleted),
+            **fields,
+        },
+        format="json",
+    )
+
+
+REFUND_FIRST = {"agent.py": FIXED["agent.py"].decode()}
+
+
+class TestSubmitChanges:
+    """An outside attempt sent as its changed text files, for a coding agent that can't
+    upload a tree: checked as a submitted tree is, with what it changed counted."""
+
+    def test_changed_files_submit_as_the_tree_would(
+        self, key_client, both_failing, storage
+    ):
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 201, response.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        changed = [one.model_dump() for one in request.outside_candidate.changed_files]
+        assert changed == [{"path": "agent.py", "added": 1, "removed": 1}]
+        assert (
+            response.json()["request"]["outside_candidate"]["changed_files"] == changed
+        )
+        assert request.outside_candidate.reader is None
+        assert request.held_back_scenario_keys == []
+
+    def test_a_deleted_file_is_gone_from_the_change(
+        self, key_client, both_failing, storage
+    ):
+        response = _send(key_client, both_failing, {}, deleted=["prompts/system.md"])
+
+        assert response.status_code == 201, response.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        assert fix_run.request["outside_candidate"]["changed_files"] == [
+            {"path": "prompts/system.md", "added": 0, "removed": 1}
+        ]
+
+    @pytest.mark.parametrize(
+        "files",
+        [{"../escape.py": "x"}, {"/etc/agent.py": "x"}, {"a//b.py": "x"}],
+        ids=["parent", "absolute", "empty-part"],
+    )
+    def test_a_path_a_tree_could_not_hold_is_refused(
+        self, key_client, both_failing, storage, files
+    ):
+        response = _send(key_client, both_failing, files)
+
+        assert (response.status_code, response.json()["error"]) == (
+            400,
+            "fix_tree_invalid",
+        ), response.content
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_an_unchanged_file_changes_nothing(self, key_client, both_failing, storage):
+        response = _send(
+            key_client, both_failing, {"agent.py": BASE["agent.py"].decode()}
+        )
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "fix_outside_tree_unchanged"
+
+    def test_too_much_is_refused_before_it_is_read(
+        self, settings, key_client, both_failing
+    ):
+        settings.AGENT_FIX_MAX_CHANGES_BYTES = 64
+
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 413, response.content
+        body = response.json()
+        assert body["error"] == "fix_changes_too_large"
+        assert "fagi epoch submit" in body["message"]
+
+    def test_the_route_is_off_with_the_deployment_setting(
+        self, settings, key_client, both_failing
+    ):
+        settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = False
+
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+    def test_a_coding_agent_key_sends_its_changes_and_holds_back_what_it_cannot_read(
+        self, coding_client, both_failing, storage
+    ):
+        response = _send(coding_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 201, response.content
+        assert HELD not in json.dumps(response.json())
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        assert fix_run.request["held_back_scenario_keys"] == [HELD]
+
+
+class TestAnEpochOnlySignInSubmits:
+    """Through the generated MCP tool, an epoch-only sign-in submits its changed files;
+    the attempt holds back the split it can't read, and its verdict counts what it
+    changed. A full sign-in's attempt holds nothing back."""
+
+    @pytest.fixture(autouse=True)
+    def split(self):
+        with patch(
+            "simulate.selectors.agent_fix_outside.split_held_back", return_value=[HELD]
+        ):
+            yield
+
+    def _submit(self, user, workspace, source_run, scopes):
+        return _tool(
+            user,
+            workspace,
+            "submit_epoch_attempt",
+            scopes,
+            source_run_id=str(source_run.test_execution_id),
+            summary="refund first",
+            base_commit=base_commit(source_run),
+            files=[
+                {"path": path, "content": text} for path, text in REFUND_FIRST.items()
+            ],
+        )
+
+    def test_its_attempt_holds_back_the_split_and_its_verdict_counts_the_change(
+        self, user, workspace, both_failing, storage
+    ):
+        submitted = self._submit(user, workspace, both_failing, EPOCH_ONLY)
+
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.reader == "coding_agent_mcp"
+        assert HELD not in json.dumps(submitted, default=str)
+        verdict = _tool(
+            user, workspace, "get_epoch_attempt_verdict", EPOCH_ONLY, id=str(fix_run.id)
+        )
+        assert verdict["changed_files"] == [
+            {"path": "agent.py", "added": 1, "removed": 1}
+        ]
+        assert HELD not in json.dumps(verdict, default=str)
+
+    def test_a_full_sign_in_holds_nothing_back(
+        self, user, workspace, both_failing, storage
+    ):
+        submitted = self._submit(user, workspace, both_failing, None)
+
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted["id"])
+        assert fix_run.request["held_back_scenario_keys"] == []
+
+    def test_its_brief_names_the_mcp_tools_and_no_cli(
+        self, user, workspace, both_failing
+    ):
+        source = str(both_failing.test_execution_id)
+
+        mcp = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            EPOCH_ONLY,
+            source_run_id=source,
+        )["instructions"]
+        cli = _tool(
+            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+        )["instructions"]
+
+        assert "submit_epoch_attempt" in mcp and "get_epoch_attempt_verdict" in mcp
+        assert "Send the exact files you tested." in mcp
+        assert "fagi epoch brief --run" not in mcp
+        assert "fagi epoch verdict" not in mcp
+        assert "fagi epoch submit --run" in cli
+
+
 class TestACallerThatReadsEveryCase:
     """An API key that is not a coding agent's, or MCP, can read every call of the run:
     an attempt holds none back from it, and the brief says so plainly."""

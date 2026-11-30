@@ -60,6 +60,7 @@ CHECKED_TOOLS = {
     "stop_epoch",
     "retry_epoch",
     "get_epoch_coding_agent_brief",
+    "submit_epoch_attempt",
     "get_epoch_attempt_verdict",
     "get_epoch_candidate_patch",
     "make_epoch_candidate_default",

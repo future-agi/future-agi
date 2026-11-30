@@ -59758,6 +59758,10 @@ export const simulateApiAgentFixRunsListResponseResultsItemRequestMeasuredAutoma
   false;
 export const simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneNumberMax = 4;
 
+export const simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneChangedFilesItemAddedMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneChangedFilesItemRemovedMin = 0;
+
 export const simulateApiAgentFixRunsListResponseResultsItemReportOneFlakyProtectedItemPassedMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemReportOneFlakyProtectedDefault =
@@ -59952,6 +59956,23 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
                 .max(
                   simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneNumberMax,
                 ),
+              changed_files: zod
+                .array(
+                  zod.object({
+                    path: zod.string().min(1),
+                    added: zod
+                      .number()
+                      .min(
+                        simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneChangedFilesItemAddedMin,
+                      ),
+                    removed: zod
+                      .number()
+                      .min(
+                        simulateApiAgentFixRunsListResponseResultsItemRequestOutsideCandidateOneChangedFilesItemRemovedMin,
+                      ),
+                  }),
+                )
+                .optional(),
             }),
             zod.null(),
           ])
@@ -60253,7 +60274,6 @@ export const simulateApiAgentFixRunsSubmitAttemptBodyLockedPathsItemMax = 512;
 
 export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
   source_run_id: zod.string().uuid(),
-  tree: zod.instanceof(File),
   summary: zod.string().optional(),
   base_commit: zod
     .string()
@@ -60275,7 +60295,109 @@ export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
     .describe(
       "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
     ),
+  tree: zod.instanceof(File),
 });
+
+/**
+ * Submit a coding agent's fix for a finished run as its changes on the run's
+ */
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodySummaryDefault = ``;
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodySummaryMax = 2000;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBaseCommitDefault = ``;
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBaseCommitMax = 64;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyLockedPathsItemMax = 512;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBudgetCreditsMax = 50000;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyFilesItemPathMax = 1024;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyFilesDefault =
+  [];
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyDeletedPathsItemMax = 1024;
+
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyDeletedPathsDefault =
+  [];
+
+export const SimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBody =
+  zod.object({
+    source_run_id: zod.string().uuid(),
+    summary: zod
+      .string()
+      .max(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodySummaryMax,
+      )
+      .default(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodySummaryDefault,
+      ),
+    base_commit: zod
+      .string()
+      .max(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBaseCommitMax,
+      )
+      .default(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBaseCommitDefault,
+      )
+      .describe(
+        "A GitHub agent's change is refused unless this is the brief's base_commit.",
+      ),
+    locked_paths: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyLockedPathsItemMax,
+          ),
+      )
+      .optional(),
+    budget_credits: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBudgetCreditsMax,
+      )
+      .optional()
+      .describe(
+        "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+      ),
+    files: zod
+      .array(
+        zod
+          .object({
+            path: zod
+              .string()
+              .min(1)
+              .max(
+                simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyFilesItemPathMax,
+              ),
+            content: zod.string(),
+          })
+          .describe(
+            "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+          ),
+      )
+      .default(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyFilesDefault,
+      )
+      .describe(
+        "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+      ),
+    deleted_paths: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyDeletedPathsItemMax,
+          ),
+      )
+      .default(
+        simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyDeletedPathsDefault,
+      )
+      .describe("Each file of the brief the change deletes."),
+  });
 
 /**
  * What a person's own coding agent reads to fix a finished run: its failing cases,
@@ -60556,6 +60678,10 @@ export const simulateApiAgentFixRunsReadResponseRequestMeasuredAutomaticallyDefa
   false;
 export const simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneNumberMax = 4;
 
+export const simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneChangedFilesItemAddedMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneChangedFilesItemRemovedMin = 0;
+
 export const simulateApiAgentFixRunsReadResponseReportOneFlakyProtectedItemPassedMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseReportOneFlakyProtectedDefault =
@@ -60721,6 +60847,23 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
             .max(
               simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneNumberMax,
             ),
+          changed_files: zod
+            .array(
+              zod.object({
+                path: zod.string().min(1),
+                added: zod
+                  .number()
+                  .min(
+                    simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneChangedFilesItemAddedMin,
+                  ),
+                removed: zod
+                  .number()
+                  .min(
+                    simulateApiAgentFixRunsReadResponseRequestOutsideCandidateOneChangedFilesItemRemovedMin,
+                  ),
+              }),
+            )
+            .optional(),
         }),
         zod.null(),
       ])
@@ -61056,6 +61199,10 @@ export const simulateApiAgentFixRunsStopResponseRequestMeasuredAutomaticallyDefa
   false;
 export const simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneNumberMax = 4;
 
+export const simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneChangedFilesItemAddedMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneChangedFilesItemRemovedMin = 0;
+
 export const simulateApiAgentFixRunsStopResponseReportOneFlakyProtectedItemPassedMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseReportOneFlakyProtectedDefault =
@@ -61219,6 +61366,23 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
             .max(
               simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneNumberMax,
             ),
+          changed_files: zod
+            .array(
+              zod.object({
+                path: zod.string().min(1),
+                added: zod
+                  .number()
+                  .min(
+                    simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneChangedFilesItemAddedMin,
+                  ),
+                removed: zod
+                  .number()
+                  .min(
+                    simulateApiAgentFixRunsStopResponseRequestOutsideCandidateOneChangedFilesItemRemovedMin,
+                  ),
+              }),
+            )
+            .optional(),
         }),
         zod.null(),
       ])
@@ -61415,6 +61579,10 @@ export const SimulateApiAgentFixRunsVerdictParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiAgentFixRunsVerdictResponseChangedFilesItemAddedMin = 0;
+
+export const simulateApiAgentFixRunsVerdictResponseChangedFilesItemRemovedMin = 0;
+
 export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
   id: zod.string().uuid(),
   number: zod.number(),
@@ -61463,6 +61631,17 @@ export const SimulateApiAgentFixRunsVerdictResponse = zod.object({
   must_pass_regressions: zod.array(zod.string().min(1)),
   patch_available: zod.boolean(),
   pull_request_url: zod.string(),
+  changed_files: zod.array(
+    zod.object({
+      path: zod.string().min(1),
+      added: zod
+        .number()
+        .min(simulateApiAgentFixRunsVerdictResponseChangedFilesItemAddedMin),
+      removed: zod
+        .number()
+        .min(simulateApiAgentFixRunsVerdictResponseChangedFilesItemRemovedMin),
+    }),
+  ),
 });
 
 /**

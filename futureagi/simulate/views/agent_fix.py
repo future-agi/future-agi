@@ -1,5 +1,7 @@
 """HTTP surface of "Fix my agent": the user's runs, and the engine's calls from its sandbox."""
 
+from typing import Any
+
 from django.conf import settings
 from django.db.models import Q
 from django.http import HttpResponse
@@ -9,7 +11,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -49,6 +51,7 @@ from simulate.serializers.agent_fix import (
     AgentFixCodingAgentAttemptSerializer,
     AgentFixCodingAgentBriefQuerySerializer,
     AgentFixCodingAgentBriefSerializer,
+    AgentFixCodingAgentChangesSerializer,
     AgentFixEngineReportSerializer,
     AgentFixEngineStateSerializer,
     AgentFixLaunchOptionsQuerySerializer,
@@ -64,7 +67,7 @@ from simulate.serializers.agent_fix import (
 )
 from simulate.services import agent_fix_engine, agent_fix_models
 from simulate.services.agent_fix_github import open_pull_request
-from simulate.services.agent_fix_outside import submit_outside_attempt
+from simulate.services.agent_fix_outside import OutsideChanges, submit_outside_attempt
 from simulate.services.agent_fix_runs import (
     launch_fix_run,
     make_candidate_default,
@@ -141,7 +144,9 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
     # A coding agent's own attempts: not there at all, for any request, while the
     # deployment has them off.
-    OUTSIDE_ATTEMPT_ACTIONS = frozenset({"brief", "submit_attempt", "verdict"})
+    OUTSIDE_ATTEMPT_ACTIONS = frozenset(
+        {"brief", "submit_attempt", "submit_changes", "verdict"}
+    )
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -159,6 +164,15 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             limit = settings.AGENT_FIX_MAX_UPLOAD_BYTES
             if declared_length_over(request, limit + _ATTEMPT_FRAMING_BYTES):
                 raise _tree_too_large(limit)
+        if self.action == "submit_changes":
+            limit = settings.AGENT_FIX_MAX_CHANGES_BYTES
+            if declared_length_over(request, limit):
+                raise HostedHarnessError(
+                    "fix_changes_too_large",
+                    f"The changed files are over {limit // (1024 * 1024)} MB. Send a"
+                    " large or binary change with `fagi epoch submit` instead.",
+                    status_code=413,
+                )
 
     def handle_exception(self, exc):
         return _error_response(exc) or super().handle_exception(exc)
@@ -204,7 +218,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         sees them. Any other caller reads each Epoch without its own held-back cases, and
         an MCP sign-in granted only a coding agent's tools also without every case its
         run holds back (run_held_back), which every read it has hides."""
-        context = {"held_back_visible": is_browser_session(request)}
+        context: dict[str, Any] = {"held_back_visible": is_browser_session(request)}
         if coding_agent_reader(request) == "coding_agent_mcp":
             held: dict = {}
 
@@ -337,9 +351,42 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         limit = settings.AGENT_FIX_MAX_UPLOAD_BYTES
         if data["tree"].size > limit:
             raise _tree_too_large(limit)
+        return self._submitted(request, source_run, tree=data["tree"].read())
+
+    @validated_request(
+        request_serializer=AgentFixCodingAgentChangesSerializer,
+        responses={201: AgentFixRunSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="coding-agent-attempts/changes",
+        parser_classes=[JSONParser],
+    )
+    def submit_changes(self, request):
+        """Submit a coding agent's fix for a finished run as its changes on the run's
+        tree: each new or changed text file in full, and the paths it deletes. For a
+        coding agent that can't upload a tree (MCP); it is checked as submit_attempt's."""
+        data = request.validated_data
+        source_run = self._source_run(request, data["source_run_id"])
+        if source_run is None:
+            return _not_found()
+        return self._submitted(
+            request,
+            source_run,
+            changes=OutsideChanges(
+                files={one["path"]: one["content"] for one in data["files"]},
+                deleted=list(data["deleted_paths"]),
+            ),
+        )
+
+    def _submitted(self, request, source_run, **change):
+        """An outside attempt submitted, read as its caller reads an Epoch."""
+        data = request.validated_data
         fix_run = submit_outside_attempt(
             source_run,
-            tree=data["tree"].read(),
+            **change,
             summary=data["summary"],
             sent_base_commit=data["base_commit"],
             locked_paths=data.get("locked_paths"),
