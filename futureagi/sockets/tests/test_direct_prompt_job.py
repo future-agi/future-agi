@@ -293,7 +293,9 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         entitlement.assert_not_called()
         resolve.assert_awaited_once()
         run.assert_awaited_once()
-        self.assertEqual(run.await_args.kwargs["organization_id"], "org")
+        call = run.await_args
+        assert call is not None
+        self.assertEqual(call.kwargs["organization_id"], "org")
 
     async def test_empty_connection_map_stop_requires_no_lookup(self):
         # An arbitrary local correlation on an idle socket does nothing.
