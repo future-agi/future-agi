@@ -304,21 +304,25 @@ jobs:
           for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
             git show "$GITHUB_SHA:futureagi/.ci/$tool" > "$tools/$tool"
           done
+          # Every stack's key is written before any fetch. The timeout can cut
+          # a fetch off: a leg with a key and nothing found saves a fresh dump,
+          # a leg with no key cannot run its control and fails.
           db='{}'
           for stack in $(jq -r '.[]' <<< "$STACKS"); do
             key=$(python3 -I "$tools/e2e_db.py" key "$stack" --root "$GITHUB_WORKSPACE")
-            found=false
+            db=$(jq -c --arg stack "$stack" --arg key "$key" '.[$stack] = {key: $key, found: false}' <<< "$db")
+            echo "db=$db" >> "$GITHUB_OUTPUT"
+          done
+          for stack in $(jq -r '.[]' <<< "$STACKS"); do
+            key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
             if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
               python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
-              found=true
               echo "artifact=e2e-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+              db=$(jq -c --arg stack "$stack" '.[$stack].found = true' <<< "$db")
+              echo "db=$db" >> "$GITHUB_OUTPUT"
             else
               rm -rf "${records:?}/$stack"
             fi
-            db=$(jq -c --arg stack "$stack" --arg key "$key" --argjson found "$found" \
-              '.[$stack] = {key: $key, found: $found}' <<< "$db")
-            # Written after each stack: a failure on the next keeps this one.
-            echo "db=$db" >> "$GITHUB_OUTPUT"
           done
       - name: Hand the saved database dumps to the legs that compare them
         if: steps.db.outputs.artifact != ''
