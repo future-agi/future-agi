@@ -56314,6 +56314,11 @@ export type ModelHubApiModelsListListParams = {
   search?: string;
   model_type?: string;
   exclude_providers?: string[];
+  /**
+   * 1-based page number. The URL also accepts `last`.
+   * @minimum 1
+   */
+  page?: number;
 };
 
 export type ModelHubDatasetOptimizationListParams = {
