@@ -32,68 +32,48 @@ describe("getNodeConfig", () => {
 });
 
 describe("buildNodeOutputTree", () => {
-  it("maps executed node fields and converts seconds to milliseconds", () => {
-    const result = buildNodeOutputTree([
+  const brief = {
+    id: "run",
+    status: "completed",
+    started_at: "2026-01-01T00:00:00Z",
+    completed_at: "2026-01-01T00:00:01.250Z",
+    error_message: null,
+  };
+
+  it("maps nested execution-detail records and skips unexecuted nodes", () => {
+    const rows = buildNodeOutputTree([
+      { id: "skipped", type: "atomic", node_execution: null },
       {
-        id: "prompt",
-        name: "Fallback name",
-        node_execution: {
-          node_name: "Generate answer",
-          node_type: "llm_prompt",
-          duration_seconds: 1.25,
+        id: "group",
+        type: "subgraph",
+        name: "Nested agent",
+        sub_graph: {
+          id: "graph",
+          node_connections: [],
+          nodes: [{ id: "inner", name: "Generate", type: "atomic", node_execution: brief }],
         },
       },
     ]);
-
-    expect(result).toEqual([
-      {
-        id: "prompt",
-        name: "Generate answer",
+    expect(rows).toEqual([{
+      id: "group",
+      name: "Nested agent",
+      type: "agent",
+      children: [{
+        id: "group__inner",
+        name: "Generate",
         type: "llm_prompt",
         duration: 1250,
         children: [],
-      },
-    ]);
+      }],
+    }]);
   });
 
-  it("omits nodes that did not execute and prefixes subgraph child ids", () => {
-    const result = buildNodeOutputTree([
-      { id: "skipped", name: "Skipped" },
-      {
-        id: "agent",
-        name: "Nested agent",
-        subGraph: {
-          nodes: [
-            {
-              id: "inner",
-              nodeExecution: {
-                node_name: "Inner prompt",
-                node_type: "llm_prompt",
-                duration_seconds: 0.5,
-              },
-            },
-          ],
-        },
-      },
+  it("omits duration for unfinished runs and preserves zero duration", () => {
+    const [running, instant] = buildNodeOutputTree([
+      { id: "running", node_execution: { ...brief, status: "running", completed_at: null } },
+      { id: "instant", node_execution: { ...brief, completed_at: brief.started_at } },
     ]);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe("agent");
-    expect(result[0].children[0]).toMatchObject({
-      id: "agent__inner",
-      name: "Inner prompt",
-      duration: 500,
-    });
-  });
-
-  it("includes cost and token metrics only when the API supplies them", () => {
-    const [node] = buildNodeOutputTree([
-      {
-        id: "prompt",
-        nodeExecution: { cost: 0, tokens: 0 },
-      },
-    ]);
-
-    expect(node).toMatchObject({ cost: 0, tokens: 0 });
+    expect(running).not.toHaveProperty("duration");
+    expect(instant.duration).toBe(0);
   });
 });
