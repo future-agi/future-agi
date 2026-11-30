@@ -199,8 +199,8 @@ class ExtendedOverlayTest(unittest.TestCase):
             for ceiling in (1, 0):
                 (root / "ceiling").write_text(str(ceiling))
                 result = self.run_report(root)
-                self.assertEqual(result.returncode == 0, bool(ceiling))
-                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.returncode, 0 if ceiling else 1)
+                self.assertEqual(result.stderr, result.stdout)
                 self.assertEqual(
                     result.stdout,
                     textwrap.dedent(f"""\
@@ -297,8 +297,13 @@ class ExtendedOverlayTest(unittest.TestCase):
                         else "".join(json.dumps(row) + "\n" for row in rows)
                     )
                     result = self.run_report(root)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, result.stdout)
+                    if defect not in {"empty", "zero retention", "bad ceiling"}:
+                        self.assertEqual(
+                            result.stdout,
+                            "Extended overlay: missing, invalid or incomplete run receipts.\n",
+                        )
                     self.assertNotRegex(result.stdout, "PRIVATE|::|Traceback")
 
 

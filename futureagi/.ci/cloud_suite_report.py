@@ -87,6 +87,7 @@ def summarize(root):
 
 def emit(line):
     sys.stdout.write(line + "\n")
+    sys.stderr.write(line + "\n")
 
 
 def main():
