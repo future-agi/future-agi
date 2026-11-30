@@ -3,7 +3,6 @@ import json  # Add this import at the top of the file
 import re
 import time
 import traceback
-import uuid
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -15,14 +14,12 @@ from tfc.utils.ssrf_guard import safe_fetch
 
 try:
     from ee.agenthub.prompt_generate_agent.prompt_generate import (
-        PromptGenerator,
         PromptSuggestionGenerator,
     )
     from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
         SyntheticDataAgent,
     )
 except ImportError:
-    PromptGenerator = _ee_stub("PromptGenerator")
     PromptSuggestionGenerator = _ee_stub("PromptSuggestionGenerator")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
 from django.core.cache import cache
@@ -34,9 +31,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import filters, viewsets
+from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -167,6 +163,15 @@ _PROMPT_TEMPLATE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=10
 atexit.register(lambda: _PROMPT_TEMPLATE_EXECUTOR.shutdown(wait=False))
 
 
+def _prompt_job_unavailable():
+    # No REST bind exists yet; never dispatch unbound work, even if V1 is requested.
+    # TODO(TH-11020): Before admitting bound jobs here, require a mandatory SQL
+    # sweep or per-log Temporal registration to recover lost V1 pending stops.
+    return Response(
+        {"code": "prompt_job_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+    )
+
+
 def _safe_background_task(func, *args, **kwargs):
     """
     Wrapper that ensures proper database connection handling in background threads.
@@ -186,11 +191,9 @@ def _safe_background_task(func, *args, **kwargs):
 
 try:
     from ee.usage.utils.usage_entries import (
-        count_text_tokens,
         log_and_deduct_cost_for_api_request,
     )
 except ImportError:
-    count_text_tokens = None
     log_and_deduct_cost_for_api_request = None
 
 MIME_TO_EXT = {
@@ -3456,266 +3459,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="generate-prompt")
     def generate_prompt(self, request):
-        try:
-            """
-            Generate a new prompt based on a provided statement.
-
-            Args:
-                request (Request): The request object containing 'statement' and optionally 'follow_up'.
-
-            Returns:
-                Response: A response with the generated prompt.
-            """
-            statement = request.data.get("statement")
-            # Validate the input
-            if not statement:
-                return self._gm.bad_request(get_error_message("MISSING_STATEMENT"))
-
-            config = {
-                "input_tokens": (
-                    count_text_tokens(statement) if count_text_tokens else 0
-                )
-            }
-            call_log_row = None
-            if log_and_deduct_cost_for_api_request is not None:
-                call_log_row = log_and_deduct_cost_for_api_request(
-                    getattr(request, "organization", None) or request.user.organization,
-                    APICallTypeChoices.PROMPT_BENCH.value,
-                    config=config,
-                    source="run_prompt_gen",
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
-                ):
-                    return self._gm.bad_request(
-                        get_error_message("INSUFFICIENT_CREDITS")
-                    )
-
-            # Dual-write: emit usage event for new billing system
-            try:
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-                try:
-                    from ee.usage.utils.event_properties import token_usage_properties
-                except ImportError:
-                    token_usage_properties = lambda token_usage: {}
-
-                _org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    emit is not None
-                    and UsageEvent is not None
-                    and BillingEventType is not None
-                ):
-                    emit(
-                        UsageEvent(
-                            org_id=str(_org.id),
-                            event_type=BillingEventType.AI_PROMPT_CREATION,
-                            properties={
-                                "source": "run_prompt_gen",
-                                "source_id": str(call_log_row.log_id),
-                                **token_usage_properties(config),
-                            },
-                        )
-                    )
-            except Exception:
-                pass  # Metering failure must not break the action
-
-            uid = None
-            if request.headers.get("X-Api-Key") is not None:
-                uid = str(uuid.uuid4())
-                properties = get_mixpanel_properties(
-                    user=request.user, message=statement, uid=uid
-                )
-                track_mixpanel_event(
-                    MixpanelEvents.SDK_PROMPT_GENERATE.value, properties
-                )
-
-            prompt_generator = PromptGenerator()
-
-            generation_payload = {
-                "description": statement,
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
-                "generation_id": f"generate_{uuid.uuid4()}",
-                "mixpanel_uid": uid,
-                "user_id": str(request.user.id),
-            }
-
-            submit_with_retry(
-                _PROMPT_TEMPLATE_EXECUTOR,
-                prompt_generator.generate_prompt,
-                generation_payload,
-                call_log_row,
-            )
-            return self._gm.success_response(
-                {"generation_id": generation_payload.get("generation_id")}
-            )
-
-        except Exception as e:
-            logger.exception(f"Error in generation of prompt: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(
-                f"Failed to generate prompt: {get_error_message('FAILED_TO_GENERATE_PROMPT')}"
-            )
+        return _prompt_job_unavailable()
 
     @action(detail=False, methods=["post"], url_path="improve-prompt")
     def improve_prompt(self, request):
-        try:
-            from tfc.ee_gating import EEFeature, check_ee_feature
+        from tfc.ee_gating import EEFeature, check_ee_feature
 
-            org = getattr(request, "organization", None) or request.user.organization
-            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
-
-            """
-            Improve an existing prompt while keeping the original variables intact.
-
-            Args:
-                request (Request): The request object containing 'existing_prompt' and improvement requirements.
-
-            Returns:
-                Response: A response with the improved prompt.
-            """
-            existing_prompt = request.data.get("existing_prompt")
-            existing_prompt = replace_ids_with_column_name(existing_prompt)
-            improvement_requirements = request.data.get("improvement_requirements", "")
-
-            # Validate the input
-            if not existing_prompt:
-                return self._gm.bad_request(
-                    get_error_message("EXISTING_PROMTP_REQUIRED")
-                )
-            if not improvement_requirements:
-                return self._gm.bad_request(
-                    get_error_message("MISSING_IMPROVEMENT_REQUIREMENTS")
-                )
-
-            config = {
-                "input_tokens": (
-                    count_text_tokens(existing_prompt + improvement_requirements)
-                    if count_text_tokens
-                    else 0
-                )
-            }
-            call_log_row = None
-            if log_and_deduct_cost_for_api_request is not None:
-                call_log_row = log_and_deduct_cost_for_api_request(
-                    getattr(request, "organization", None) or request.user.organization,
-                    APICallTypeChoices.PROMPT_BENCH.value,
-                    config=config,
-                    source="run_prompt_improve",
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
-                ):
-                    return self._gm.bad_request(
-                        get_error_message("INSUFFICIENT_CREDITS")
-                    )
-
-            # Dual-write: emit usage event for new billing system
-            try:
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-                try:
-                    from ee.usage.utils.event_properties import token_usage_properties
-                except ImportError:
-                    token_usage_properties = lambda token_usage: {}
-
-                _org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    emit is not None
-                    and UsageEvent is not None
-                    and BillingEventType is not None
-                ):
-                    emit(
-                        UsageEvent(
-                            org_id=str(_org.id),
-                            event_type=BillingEventType.AI_PROMPT_IMPROVEMENT,
-                            properties={
-                                "source": "run_prompt_improve",
-                                "source_id": str(call_log_row.log_id),
-                                **token_usage_properties(config),
-                            },
-                        )
-                    )
-            except Exception:
-                pass  # Metering failure must not break the action
-
-            prompt_improvement_agent = PromptGenerator()
-            uid = None
-            if request.headers.get("X-Api-Key") is not None:
-                uid = str(uuid.uuid4())
-                properties = get_mixpanel_properties(
-                    user=request.user, uid=uid, message=improvement_requirements
-                )
-                track_mixpanel_event(
-                    MixpanelEvents.SDK_PROMPT_IMPROVE.value, properties
-                )
-            # Create the payload for improving the prompt
-            payload = {
-                "original_prompt": existing_prompt,
-                "improvement_suggestions": improvement_requirements,
-                "improve_id": f"improve_{uuid.uuid4()}",
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
-                "user_id": str(request.user.id),
-                "mixpanel_uid": uid,
-            }
-
-            submit_with_retry(
-                _PROMPT_TEMPLATE_EXECUTOR,
-                prompt_improvement_agent.improve_prompt,
-                payload,
-                call_log_row,
-            )
-
-            return self._gm.success_response({"improve_id": payload.get("improve_id")})
-
-        except APIException:
-            raise
-        except Exception as e:
-            logger.exception(f"Error in improve the prompt: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(
-                {
-                    "error": f"Failed to improve prompt: {get_error_message('FAILED_TO_IMPROVE_PROMPT')}"
-                }
-            )
+        org = getattr(request, "organization", None) or request.user.organization
+        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        return _prompt_job_unavailable()
 
     @action(detail=True, methods=["get"], url_path="get-sdk-code/(?P<language>[^/.]+)?")
     def get_sdk_code(self, request, pk=None, language=None):
