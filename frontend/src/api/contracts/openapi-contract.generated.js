@@ -99844,6 +99844,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        window: {
+          title: "Window",
+          type: "string",
+        },
+        reset_at: {
+          title: "Reset at",
+          type: "string",
+          format: "date-time",
+        },
       },
     },
     SDKGetEvalsResponse: {
