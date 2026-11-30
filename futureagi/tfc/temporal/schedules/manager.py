@@ -382,7 +382,7 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
             # Describe queries the failed workflow; visibility reads its memo instead.
             try:
                 listed = await _listed_schedule(client, schedule_id)
-            except Exception as listing_error:
+            except Exception as listing_error:  # noqa: BLE001 - listing RPC boundary; fail closed on any cursor error
                 logger.warning(
                     "schedule_visibility_lookup_failed",
                     schedule_id=schedule_id,
