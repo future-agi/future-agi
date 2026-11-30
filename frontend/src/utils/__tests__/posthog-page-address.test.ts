@@ -862,6 +862,101 @@ describe("projectEventPageAddresses", () => {
     );
   });
 
+  describe("exception stack frames", () => {
+    const initial = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    beforeEach(() => {
+      window.history.replaceState(null, "", `/dashboard/users/${USER_ID}`);
+    });
+    afterEach(() => {
+      window.history.replaceState(null, "", initial);
+    });
+
+    const frame = (filename: string, extra: Record<string, unknown> = {}) => ({
+      platform: "web:javascript",
+      filename,
+      function: "onclick",
+      in_app: true,
+      lineno: 1,
+      colno: 12,
+      ...extra,
+    });
+
+    it("sends a frame in an inline script by the page's origin + template and keeps script files", () => {
+      const inline = `${ORIGIN}/dashboard/users/${USER_ID}?trace=FRAMEQ4${STATE}`;
+      const asset = `${ORIGIN}/assets/main-abc.js?v=1`;
+      const otherSite = `https://cdn.example.test/dashboard/users/${USER_ID}`;
+      const sent = projectEventPageAddresses(
+        event({
+          event: "$exception",
+          properties: {
+            $exception_list: [
+              {
+                type: "TypeError",
+                value: "x is undefined",
+                mechanism: { type: "onerror", handled: false },
+                stacktrace: {
+                  type: "raw",
+                  frames: [
+                    frame(asset, { chunk_id: "c1" }),
+                    frame(inline, { abs_path: inline }),
+                  ],
+                },
+              },
+              {
+                type: "Error",
+                value: "cause",
+                stacktrace: { type: "raw", frames: [frame(otherSite)] },
+              },
+            ],
+            $exception_level: "error",
+          },
+        }),
+      );
+
+      expect(sent?.properties.$exception_list).toEqual([
+        {
+          type: "TypeError",
+          value: "x is undefined",
+          mechanism: { type: "onerror", handled: false },
+          stacktrace: {
+            type: "raw",
+            frames: [
+              frame(asset, { chunk_id: "c1" }),
+              frame(`${ORIGIN}/dashboard/users/:id`, {
+                abs_path: `${ORIGIN}/dashboard/users/:id`,
+              }),
+            ],
+          },
+        },
+        {
+          type: "Error",
+          value: "cause",
+          stacktrace: { type: "raw", frames: [frame(otherSite)] },
+        },
+      ]);
+      expect(JSON.stringify(sent?.properties.$exception_list)).not.toMatch(
+        /FRAMEQ4|CUSTNAME7Q|HASHMARK5/,
+      );
+    });
+
+    it("keeps a script file's address with its query", () => {
+      const asset = `${ORIGIN}/assets/main-abc.js?v=1`;
+      const sent = projectEventPageAddresses(
+        event({
+          event: "$exception",
+          properties: {
+            $exception_list: [
+              { type: "Error", stacktrace: { frames: [frame(asset)] } },
+            ],
+          },
+        }),
+      );
+      expect(sent?.properties.$exception_list).toEqual([
+        { type: "Error", stacktrace: { frames: [frame(asset)] } },
+      ]);
+    });
+  });
+
   it("projects the document's navigation timing in replay network records", () => {
     // A network plugin record as the recorder adds it when performance
     // capture is on: the document's navigation entry is named after the page

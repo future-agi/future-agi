@@ -427,6 +427,55 @@ const projectRecordingEvent = (record: unknown): unknown => {
   return record;
 };
 
+// Exception stack frames name the script each frame ran in. A frame in an
+// inline script names the document itself, with its query and fragment; only
+// such a frame (an http(s) address with this page's origin and path) is sent
+// as origin + route template. Script files keep their address.
+const FRAME_ADDRESS_KEYS = ["filename", "abs_path"];
+
+const isThisDocument = (address: string): boolean => {
+  const url = parseHttpUrl(address);
+  if (!url) return false;
+  try {
+    return (
+      url.origin === window.location.origin &&
+      url.pathname === window.location.pathname
+    );
+  } catch {
+    return false;
+  }
+};
+
+const projectFrame = (frame: unknown): unknown => {
+  if (!isPlainObject(frame)) return frame;
+  const projected: Record<string, unknown> = { ...frame };
+  FRAME_ADDRESS_KEYS.forEach((key) => {
+    const value = frame[key];
+    if (typeof value === "string" && isThisDocument(value)) {
+      projected[key] = projectPageAddress(value);
+    }
+  });
+  return projected;
+};
+
+// $exception_list: [{ type, value, stacktrace: { type, frames: [...] } }].
+const projectException = (exception: unknown): unknown => {
+  if (
+    !isPlainObject(exception) ||
+    !isPlainObject(exception.stacktrace) ||
+    !Array.isArray(exception.stacktrace.frames)
+  ) {
+    return exception;
+  }
+  return {
+    ...exception,
+    stacktrace: {
+      ...exception.stacktrace,
+      frames: exception.stacktrace.frames.map(projectFrame),
+    },
+  };
+};
+
 const projectRecording = (snapshot: unknown): unknown =>
   Array.isArray(snapshot)
     ? snapshot.map(projectRecordingEvent)
@@ -444,6 +493,11 @@ const projectValue = (key: string, value: unknown, depth: number): unknown => {
   if (key === "$snapshot_data") return projectRecording(value);
   if (key === "$heatmap_data" && isPlainObject(value)) {
     return projectHeatmapData(value);
+  }
+  if (key === "$exception_list" && Array.isArray(value)) {
+    return value
+      .map((item) => projectValue(key, item, depth + 1))
+      .map(projectException);
   }
   if (Array.isArray(value)) {
     return value.map((item) => projectValue(key, item, depth + 1));
@@ -468,8 +522,8 @@ function projectProperties<T extends Record<string, unknown>>(
 /**
  * PostHog before_send hook: every page address in the event (properties,
  * $set, $set_once, autocapture element data, heatmap and replay page
- * addresses) is sent as origin + route template. Event names and other
- * values are unchanged.
+ * addresses, exception frames in an inline script) is sent as origin + route
+ * template. Event names and other values are unchanged.
  */
 export const projectEventPageAddresses = (
   event: CaptureResult | null,
