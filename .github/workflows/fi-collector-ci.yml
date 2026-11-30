@@ -191,6 +191,7 @@ jobs:
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \
+              TestPostgresColdBillingModeWaitsForAuthoritativeResult \
               TestClickHouseTrajectoryByteExactRoundTrip
       - name: Collect isolated fixture logs
         if: always()

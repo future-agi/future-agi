@@ -746,19 +746,29 @@ def build_evaluation_catalog(
     *,
     configs: list[Any] | None = None,
     cached_columns: Any = None,
+    live_evals: LiveEvals | None = None,
 ) -> tuple[list[dict[str, str]], set[str]]:
     """Return stable configured and harness-native columns for an execution.
 
     A caller of many runs passes the run test's ``configs`` and the run's
-    ``cached_columns`` entry, read once for all of them.
+    ``cached_columns`` entry, read once for all of them. ``live_evals``, when
+    given, supplies the configured columns, so they match the configs the
+    caller scores with.
     """
     # Configs can change after a run completes, so they must always be read
     # fresh; only the harness-native scan below is safe to cache.
     if configs is None:
-        configs = list(
-            SimulateEvalConfig.objects.filter(
-                run_test=execution.run_test, deleted=False
-            ).values("id", "name")
+        configs = (
+            [
+                {"id": live.config.id, "name": live.config.name}
+                for live in live_evals.values()
+            ]
+            if live_evals is not None
+            else list(
+                SimulateEvalConfig.objects.filter(
+                    run_test=execution.run_test, deleted=False
+                ).values("id", "name")
+            )
         )
     configured_columns = [
         {"id": str(config["id"]), "name": str(config["name"]), "kind": "evaluation"}

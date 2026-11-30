@@ -62265,6 +62265,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        tested_by_environment: {
+          title: "Tested by environment",
+          type: "boolean",
+          readOnly: true,
+        },
         observability_enabled: {
           title: "Observability enabled",
           type: "boolean",
@@ -62280,6 +62285,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         managed_by: {
           $ref: "#/definitions/RunEnvironmentRef",
+        },
+        managed_by_environment: {
+          title: "Managed by environment",
+          type: "boolean",
+          readOnly: true,
         },
         found_check: {
           $ref: "#/definitions/AgentFoundCheck",
@@ -62696,6 +62706,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         environment_count: {
           title: "Environment count",
           type: "integer",
+          readOnly: true,
+        },
+        tested_by_environment: {
+          title: "Tested by environment",
+          type: "boolean",
           readOnly: true,
         },
         environments: {
@@ -177068,7 +177083,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     StoredExtension: {
-      required: ["framework", "source"],
+      required: ["framework", "source", "model_source"],
       type: "object",
       properties: {
         framework: {
@@ -177076,6 +177091,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         source: {
           $ref: "#/definitions/StoredSourceEcho",
+        },
+        model_source: {
+          $ref: "#/definitions/StoredModelSource",
         },
       },
     },
@@ -183725,6 +183743,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Label",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    StoredModelSource: {
+      required: ["setting", "path", "line"],
+      type: "object",
+      properties: {
+        setting: {
+          title: "Setting",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
           "x-nullable": true,
         },
       },
