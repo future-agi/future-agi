@@ -1395,8 +1395,6 @@ class EvaluationRunner:
                 eval_instance,
                 partial_input_warning,
             ) = self._run_evaluation(row, mappings, config)
-            if eval_result is None:
-                raise ValueError(EVAL_NO_RESULT_REASON)
             # Format response first so we can access the formatted data
             response = self._format_response(
                 eval_result, partial_input_warning=partial_input_warning
@@ -2501,8 +2499,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if eval_result is None:
+            raise ValueError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,
