@@ -70302,6 +70302,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        run_limits: {
+          $ref: "#/definitions/HostedRunLimits",
+        },
         deployment_flavor: {
           title: "Deployment flavor",
           type: "string",
@@ -119989,6 +119992,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         oss_baseline: {
           title: "Oss baseline",
           type: "boolean",
+        },
+      },
+    },
+    HostedRunLimits: {
+      required: ["max_executions_per_run"],
+      type: "object",
+      properties: {
+        max_executions_per_run: {
+          title: "Max executions per run",
+          type: "integer",
         },
       },
     },

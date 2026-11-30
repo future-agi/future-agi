@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.test import RequestFactory
 from django.utils import timezone
 from structlog.testing import capture_logs
@@ -402,6 +402,40 @@ def test_launch_past_the_deadline_closes_the_run(fix_run, provider):
     assert launched.observation == Observation.ENDED
     assert fix_run.failure["code"] == "fix_deadline"
     assert provider.specs == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_organizations_share_a_transaction_lock_while_counting_slots(
+    user, workspace, monkeypatch, settings
+):
+    settings.AGENT_FIX_MAX_RUNNING = 1
+    first = _new_fix(user, workspace)
+    second = _new_fix(user, workspace)
+    AgentFixRun.no_workspace_objects.filter(pk=second.pk).update(
+        organization=Organization.objects.create(name="Second admission organization")
+    )
+
+    def held_locks():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT classid, objid, objsubid FROM pg_locks "
+                "WHERE pid = pg_backend_pid() AND locktype = 'advisory' "
+                "AND mode = 'ExclusiveLock' AND granted"
+            )
+            return set(cursor.fetchall())
+
+    observed = []
+    has_room = agent_fix_sandbox._has_room
+
+    def observe_lock(candidate):
+        observed.append(held_locks())
+        return has_room(candidate)
+
+    monkeypatch.setattr(agent_fix_sandbox, "_has_room", observe_lock)
+    assert agent_fix_sandbox.claim(str(first.pk)) is None
+    assert not held_locks()  # The admission lock does not outlive the claim.
+    assert agent_fix_sandbox.claim(str(second.pk)) == Observation.WAITING
+    assert observed[0] & observed[1], "both capacity reads need the same lock"
 
 
 def test_a_fix_waits_while_the_platform_is_full(

@@ -9348,6 +9348,11 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
+  run_limits: zod
+    .object({
+      max_executions_per_run: zod.number(),
+    })
+    .optional(),
   deployment_flavor: zod.enum([
     "oss_image",
     "self_hosted_ee_image",
