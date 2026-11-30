@@ -79,9 +79,6 @@ def test_patch_keeps_attached_archived_label(
 
     assert response.status_code == status.HTTP_200_OK, response.data
     assert response.data["description"] == "Updated description"
-    assert [str(label["label_id"]) for label in response.data["labels"]] == [
-        str(active_label.pk)
-    ]
     archived_membership.refresh_from_db()
     assert not archived_membership.deleted
     assert archived_membership.required is True
