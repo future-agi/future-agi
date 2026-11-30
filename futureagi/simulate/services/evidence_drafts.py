@@ -35,7 +35,10 @@ from simulate.models import (
 from simulate.models.harness_versioning import HashKind
 from simulate.pydantic_schemas.evidence_import import DraftNotes
 from simulate.selectors.evidence_import import DRAFT_BATCH, source_noun
-from simulate.services.harness_usage import require_harness_authoring
+from simulate.services.harness_usage import (
+    check_harness_action,
+    require_harness_authoring,
+)
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
@@ -86,7 +89,7 @@ REASON_CODES = {
     NO_STARTING_STATE: _CODES.NO_STARTING_STATE,
 }
 # What each goal asks every case to show, unless the person says otherwise.
-GOAL_SHOWS = {
+GOAL_SHOWS: dict[str, str] = {
     EvidenceImport.Goal.REPRODUCE: EvidenceImportCase.Shows.FAILURE,
     EvidenceImport.Goal.PRESERVE: EvidenceImportCase.Shows.SUCCESS,
 }
@@ -638,10 +641,16 @@ def start_drafting(
             case.shows = shows.get(str(case.id)) or case.shows or default
         EvidenceImportCase.objects.bulk_update(cases, ["status", "shows", "updated_at"])
         locked.drafting_stopped_at = None
+        locked.drafting_stopped_reason = None
         if idle:
             locked.drafting_batches_done = 0
         locked.save(
-            update_fields=["drafting_stopped_at", "drafting_batches_done", "updated_at"]
+            update_fields=[
+                "drafting_stopped_at",
+                "drafting_stopped_reason",
+                "drafting_batches_done",
+                "updated_at",
+            ]
         )
     return start_next_batch(
         str(locked.id), user=user, endpoint_base_url=endpoint_base_url
@@ -659,11 +668,18 @@ def stop_batches(evidence_import: EvidenceImport) -> None:
             of=("self",)
         ).get(id=evidence_import.id)
         if locked.drafting_stopped_at is None:
-            locked.drafting_stopped_at = timezone.now()
-            locked.save(update_fields=["drafting_stopped_at", "updated_at"])
+            _stop(locked, EvidenceImport.StopReason.USER)
         locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exclude(
             id__in=in_flight_case_ids(locked)
         ).update(status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now())
+
+
+def _stop(locked: EvidenceImport, reason: str) -> None:
+    locked.drafting_stopped_at = timezone.now()
+    locked.drafting_stopped_reason = reason
+    locked.save(
+        update_fields=["drafting_stopped_at", "drafting_stopped_reason", "updated_at"]
+    )
 
 
 def start_next_batch(
@@ -730,6 +746,19 @@ def start_next_batch(
                 ready = []
             if not ready:
                 continue
+            # Each batch is a builder turn the organization pays for. A refusal
+            # stops drafting: its cases wait again, and the review says why.
+            if not check_harness_action(
+                str(locked.organization_id), "harness_authoring"
+            )["allowed"]:
+                _stop(locked, EvidenceImport.StopReason.USAGE_LIMIT)
+                locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).update(
+                    status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now()
+                )
+                logger.info(
+                    "evidence_drafting_usage_refused", evidence_import=str(locked.id)
+                )
+                return None
             author = user or evidence_import.created_by
             locked.drafting_job = _drafting_job(environment, locked)
             locked.save(update_fields=["drafting_job", "updated_at"])
@@ -785,12 +814,14 @@ def read_batch_evidence(
     return current_evidence(evidence_import, unread)
 
 
-def _next_batch(evidence_import_id: str) -> None:
-    """A batch settled: count it, and start the next one. Never raises: the sweep
+def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
+    """A batch settled: count it when ``settled`` (this call deleted its job, so
+    no other call counts it), and start the next one. Never raises: the sweep
     starts a batch this could not."""
-    EvidenceImport._base_manager.filter(id=evidence_import_id).update(
-        drafting_batches_done=F("drafting_batches_done") + 1
-    )
+    if settled:
+        EvidenceImport._base_manager.filter(id=evidence_import_id).update(
+            drafting_batches_done=F("drafting_batches_done") + 1
+        )
     try:
         start_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - the sweep starts it on its next pass
@@ -1003,9 +1034,12 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
                 environment.save(update_fields=["payload", "updated_at"])
         HostedHarnessConversation._base_manager.filter(id=conversation.id).delete()
     # The import's drafting_job is SET_NULL by this delete.
-    HostedHarnessJob._base_manager.filter(id=job_id).delete()
+    _total, deleted = HostedHarnessJob._base_manager.filter(id=job_id).delete()
     logger.info("evidence_drafting_forgotten", evidence_import=str(evidence_import.id))
-    _next_batch(str(evidence_import.id))
+    _next_batch(
+        str(evidence_import.id),
+        settled=deleted.get(HostedHarnessJob._meta.label, 0) > 0,
+    )
 
 
 def sweep() -> dict[str, int]:

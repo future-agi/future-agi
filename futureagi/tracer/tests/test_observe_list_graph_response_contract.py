@@ -307,9 +307,13 @@ def test_voice_list_response_accepts_mixed_json_rows_and_typed_config():
             "current_page": 1,
             "next": None,
             "previous": None,
-            "results": _list_payload(
-                config_key="column_config", config=get_default_trace_config()
-            )["result"]["table"],
+            # A call row is its trace: the list names both.
+            "results": [
+                {**row, "trace_id": row["id"]}
+                for row in _list_payload(
+                    config_key="column_config", config=get_default_trace_config()
+                )["result"]["table"]
+            ],
             "config": _wire_format(get_default_trace_config()),
             "has_more": False,
             "query_complete": True,

@@ -441,7 +441,8 @@ class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     pass through unchanged as JSON.
     """
 
-    trace_id = _optional_char()
+    # Every row is one trace: the list keys its rows by it.
+    trace_id = serializers.CharField()
     project_id = _optional_char()
     trace_name = _optional_char()
     start_time = serializers.DateTimeField(required=False, allow_null=True)
@@ -488,7 +489,8 @@ class TraceObserveListResultSerializer(serializers.Serializer):
     )
     metadata = TraceObserveListMetadataSerializer()
     # allow_null: real rows carry null cells (cost, latency on error traces).
-    table = TraceListTableRowSerializer(
+    # Typed as any row serializer: the session list swaps in its own rows.
+    table: serializers.BaseSerializer = TraceListTableRowSerializer(
         many=True,
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
@@ -672,8 +674,9 @@ class TraceVoiceCallRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     pass through unchanged as JSON.
     """
 
-    id = _optional_char()
-    trace_id = _optional_char()
+    # A call is its trace: both name it.
+    id = serializers.CharField()
+    trace_id = serializers.CharField()
     project_id = _optional_char()
     call_id = _optional_char()
     phone_number = _optional_char()

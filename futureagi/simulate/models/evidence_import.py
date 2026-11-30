@@ -40,6 +40,13 @@ class EvidenceImport(BaseModel):
         CONVERSATION = "conversation", "Conversation only"
         BLOCKED = "blocked", "Keep blocked"
 
+    class StopReason(models.TextChoices):
+        """Why no further batch starts."""
+
+        USER = "user", "Stop pressed"
+        # The organization's usage refused the next batch's builder turn.
+        USAGE_LIMIT = "usage_limit", "Usage limit reached"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="+"
@@ -121,6 +128,10 @@ class EvidenceImport(BaseModel):
     selection = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
     # Stop: no further batch starts; the batch drafting now keeps its drafts.
     drafting_stopped_at = models.DateTimeField(null=True, blank=True)
+    # Why drafting stopped; null while it is not stopped.
+    drafting_stopped_reason = models.CharField(
+        max_length=16, choices=StopReason.choices, null=True, blank=True
+    )
     # Batches settled since drafting last started from idle.
     drafting_batches_done = models.PositiveIntegerField(default=0, db_default=0)
     # The throwaway job whose builder chat is drafting cases now; it and its chat

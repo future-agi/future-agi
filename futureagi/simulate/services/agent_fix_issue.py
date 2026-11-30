@@ -75,6 +75,7 @@ from simulate.services.evidence_import import (
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    redraft_stale_cases,
     sources_awaiting_review,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -100,7 +101,8 @@ logger = structlog.get_logger(__name__)
 
 # The Run Epoch refusal after which the job cannot go on: its drafts were made on an
 # environment that changed since, and they cannot be drafted again in the same import.
-_ENDS_THE_JOB = frozenset({"evidence_draft_stale"})
+STALE_DRAFTS = "evidence_draft_stale"
+_ENDS_THE_JOB = frozenset({STALE_DRAFTS})
 # How long a job may take from its baseline's start to its epoch's, whatever holds it
 # up: the run itself, or a launch that keeps failing in a way a later look might outlive.
 _BASELINE_PATIENCE = timedelta(hours=12)
@@ -310,13 +312,20 @@ def _active_epoch_refusal(environment: HostedHarnessJob) -> HostedHarnessError |
         )
     if (measuring := measuring_job(environment)) is not None:
         issue = live_issue(measuring.evidence_import.source_issue)
+        if issue is None:
+            # An import's epoch, or a gone issue's: no page to link.
+            return _refused(
+                "issue_epoch_measuring",
+                "An epoch is starting in this environment. Wait for it to start.",
+                job_id=str(measuring.id),
+            )
         return _refused(
             "issue_epoch_measuring",
-            f"An epoch from {issue.cluster_id if issue else 'another issue'} is starting"
-            " in this environment. Wait for it, or open it.",
+            f"An epoch from {issue.cluster_id} is starting in this environment. Wait"
+            " for it, or open it.",
             job_id=str(measuring.id),
             # Its issue's page shows it.
-            cluster_id=issue.cluster_id if issue else None,
+            cluster_id=issue.cluster_id,
         )
     return None
 
@@ -429,9 +438,13 @@ def run_import_epoch(
     the import adds the kept drafts, discards every other case and runs the
     current version on the kept scenarios, and the epoch starts from that run.
     Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
-    can be asked again."""
+    can be asked again; drafts made on an environment that changed since wait to
+    be drafted again, and every other case stays."""
     try:
         with transaction.atomic():
+            # The environment, then the import, then the job: start_next_batch
+            # takes the first two in this order.
+            lock_import_environment(evidence_import.environment_id)
             locked = EvidenceImport.no_workspace_objects.select_for_update(
                 of=("self",)
             ).get(id=evidence_import.id)
@@ -456,9 +469,8 @@ def run_import_epoch(
             )
             return _run(job, case_ids=case_ids, launch=launch, user=user)
     except HostedHarnessError as exc:
-        if exc.code in _ENDS_THE_JOB:
-            # Its drafts can go no further, so they hold back no later import.
-            discard_open_cases(evidence_import)
+        if exc.code == STALE_DRAFTS:
+            redraft_stale_cases(evidence_import)
         raise
 
 
@@ -566,7 +578,7 @@ def _again(job: AgentFixIssueJob) -> str:
     keep: an import has none left to run, so it needs more; an issue starts again."""
     if job.evidence_import.source_issue_id:
         return "Run Epoch again."
-    return "Draft more cases, then run Epoch again."
+    return "Import more evidence, then run Epoch."
 
 
 def _start_workflow(job_id: str) -> None:

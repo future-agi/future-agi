@@ -1595,7 +1595,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             if evidence_import is not None
             else None
         )
-        if case is None:
+        if evidence_import is None or case is None:
             raise NotFound("Evidence case not found")
         return Response(
             EvidenceImportCaseDetailSerializer(

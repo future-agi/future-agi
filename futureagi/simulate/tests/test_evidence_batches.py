@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 
@@ -14,9 +15,10 @@ from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
     HostedHarnessConversationMessage,
+    HostedHarnessJob,
 )
 from simulate.selectors.evidence_import import DRAFT_BATCH
-from simulate.selectors.evidence_review import batches
+from simulate.selectors.evidence_review import batches, import_review
 from simulate.services import evidence_drafts
 from simulate.services.evidence_import import ImportSettings, create_evidence_import
 from simulate.tests.test_evidence_dispatch import BASE_URL
@@ -190,11 +192,81 @@ def test_stop_returns_the_waiting_cases_and_keeps_the_running_batch(
 
 def test_a_new_draft_clears_a_stop(large, user, scheduled):
     evidence_drafts.stop_batches(large)
+    stopped = import_review(_fresh(large), epoch_blocker=None)["progress"]
 
     _draft(large, user)
 
-    assert _fresh(large).drafting_stopped_at is None
+    assert (stopped["stopped_reason"], stopped["stopped_message"]) == (
+        "user",
+        "You stopped drafting.",
+    )
+    fresh = _fresh(large)
+    assert (fresh.drafting_stopped_at, fresh.drafting_stopped_reason) == (None, None)
     assert len(_in_flight(large)) == DRAFT_BATCH
+
+
+def _usage_allows_only_the_first_batch(organization_id, action):
+    """The organization's authoring usage runs out once one batch has settled."""
+    spent = EvidenceImport.objects.filter(
+        organization_id=organization_id, drafting_batches_done__gt=0
+    ).exists()
+    return {"allowed": not spent, "reason": "Usage limit reached"}
+
+
+def test_usage_refusing_the_next_batch_stops_drafting_and_says_why(
+    large, user, scheduled
+):
+    with (
+        patch(
+            "simulate.services.evidence_drafts.check_harness_action",
+            side_effect=_usage_allows_only_the_first_batch,
+        ),
+        patch(
+            "simulate.services.harness_usage.check_harness_action",
+            side_effect=_usage_allows_only_the_first_batch,
+        ),
+    ):
+        _draft(large, user)
+        first = _in_flight(large)
+        large.cases.filter(id__in=first).update(
+            status=EvidenceImportCase.Status.DRAFTED
+        )
+        _settle(large)
+        evidence_drafts.sweep()
+
+    fresh = _fresh(large)
+    assert fresh.drafting_job_id is None
+    assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+        payload___origin=evidence_drafts.ORIGIN
+    ).exists()
+    assert fresh.drafting_stopped_at is not None
+    assert _count(large, QUEUED) == 0
+    assert _count(large, PENDING) == 45 - DRAFT_BATCH
+    progress = import_review(fresh, epoch_blocker=None)["progress"]
+    assert progress["stopped"] is True
+    assert progress["stopped_reason"] == "usage_limit"
+    assert progress["stopped_message"] == (
+        "Drafting stopped: your organization has reached its usage limit. Raise"
+        " the limit, then draft again."
+    )
+
+
+def test_a_batch_is_counted_only_by_the_call_that_deleted_its_job(
+    large, user, scheduled
+):
+    _draft(large, user)
+    job_id = _fresh(large).drafting_job_id
+    retire = evidence_drafts._retire_drafting_chat
+
+    def raced(job):
+        # Another call deleted the job, and counted its batch, first.
+        HostedHarnessJob._base_manager.filter(id=job_id).delete()
+        return retire(job)
+
+    with patch.object(evidence_drafts, "_retire_drafting_chat", side_effect=raced):
+        evidence_drafts.forget(str(large.id), str(job_id))
+
+    assert _fresh(large).drafting_batches_done == 0
 
 
 def test_blocked_starting_data_blocks_every_case_with_no_builder_turn(

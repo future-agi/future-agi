@@ -15,6 +15,7 @@ from django.utils import timezone
 from simulate.models import AgentFixIssueJob, EvidenceImportCase, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors import agent_fix_issue as reads
+from simulate.selectors.agent_fix import launch_blocker
 from simulate.services import agent_fix_issue as jobs
 from simulate.services.harness_versioning import drafts
 from simulate.services.hosted_harness import HostedHarnessError
@@ -23,6 +24,7 @@ from simulate.tests.test_agent_fix_issue import LAUNCH, _drafted, _import
 from simulate.tests.test_agent_fix_issue import boundaries as boundaries
 from simulate.tests.test_agent_fix_issue import issues_entitled as issues_entitled
 from simulate.tests.test_agent_fix_issue import project as project
+from simulate.tests.test_agent_fix_issue import source_run as source_run
 from simulate.tests.test_agent_fix_services import (
     _receipts,
 )
@@ -246,7 +248,7 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
         assert jobs.advance_issue_job(str(first.id)) is True
     first.refresh_from_db()
     assert first.ending["code"] == "issue_epoch_timed_out"
-    assert first.ending["message"].endswith("Draft more cases, then run Epoch again.")
+    assert first.ending["message"].endswith("Import more evidence, then run Epoch.")
     # Run Epoch discarded the drafts it did not keep, so the review needs a new one.
     extra = EvidenceImportCase.objects.create(
         evidence_import=made, position=9, source_id=str(uuid.uuid4()), status="pending"
@@ -266,7 +268,7 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
     assert response.json()["epoch"]["job_id"] != str(first.id)
 
 
-def test_an_import_whose_baseline_did_not_finish_says_to_draft_more_cases(
+def test_an_import_whose_baseline_did_not_finish_says_to_import_more_evidence(
     environment, project, user, boundaries, django_capture_on_commit_callbacks
 ):
     made, case = _reviewed(environment, project)
@@ -283,10 +285,10 @@ def test_an_import_whose_baseline_did_not_finish_says_to_draft_more_cases(
 
     job.refresh_from_db()
     assert job.ending["code"] == "issue_epoch_baseline_failed"
-    assert job.ending["message"].endswith("Draft more cases, then run Epoch again.")
+    assert job.ending["message"].endswith("Import more evidence, then run Epoch.")
 
 
-def test_an_import_whose_epoch_could_not_be_scheduled_says_to_draft_more_cases(
+def test_an_import_whose_epoch_could_not_be_scheduled_says_to_import_more(
     environment, project, user, boundaries, django_capture_on_commit_callbacks
 ):
     boundaries.workflow.side_effect = RuntimeError("no workflow")
@@ -298,7 +300,7 @@ def test_an_import_whose_epoch_could_not_be_scheduled_says_to_draft_more_cases(
 
     job.refresh_from_db()
     assert job.ending["code"] == "issue_epoch_dispatch_failed"
-    assert job.ending["message"].endswith("Draft more cases, then run Epoch again.")
+    assert job.ending["message"].endswith("Import more evidence, then run Epoch.")
 
 
 def test_an_issues_endings_still_say_run_epoch_again():
@@ -308,3 +310,63 @@ def test_an_issues_endings_still_say_run_epoch_again():
 
     assert jobs._baseline_failed(job).message.endswith(" Run Epoch again.")
     assert jobs._again(job) == "Run Epoch again."
+
+
+def test_a_stale_draft_waits_to_be_drafted_again_and_nothing_is_discarded(
+    environment, project, user, boundaries
+):
+    made, case = _reviewed(environment, project, statuses=("pending",) * 3)
+    waiting, blocked = made.cases.order_by("position")[1:]
+    EvidenceImportCase.objects.filter(id=blocked.id).update(status="blocked")
+    # The environment changed after the case was drafted.
+    EvidenceImportCase.objects.filter(id=case.id).update(environment_hash="0" * 64)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "evidence_draft_stale",
+        409,
+    )
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+    statuses = dict(made.cases.values_list("id", "status"))
+    assert statuses == {
+        case.id: "pending",
+        waiting.id: "pending",
+        blocked.id: "blocked",
+    }
+    redraft = EvidenceImportCase.objects.get(id=case.id)
+    assert (redraft.scenario_key, redraft.scenario_name, redraft.environment_hash) == (
+        "",
+        "",
+        "",
+    )
+    boundaries.dispatch.assert_not_called()
+
+
+def test_an_imports_starting_epoch_blocks_others_without_naming_an_issue(
+    environment,
+    project,
+    user,
+    boundaries,
+    source_run,
+    django_capture_on_commit_callbacks,
+):
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+
+    refused = jobs._active_epoch_refusal(environment)
+    blocked = launch_blocker(source_run)
+
+    assert refused is not None and refused.code == "issue_epoch_measuring"
+    assert refused.message == (
+        "An epoch is starting in this environment. Wait for it to start."
+    )
+    # No issue page to link: no cluster_id, not even a null one.
+    assert refused.details == {"job_id": str(job.id)}
+    assert blocked is not None and blocked.code == "issue_epoch_measuring"
+    assert "issue" not in blocked.message
+    assert blocked.details is None

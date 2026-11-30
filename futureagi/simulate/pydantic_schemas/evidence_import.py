@@ -78,7 +78,9 @@ def columns_from_roles(roles: dict[UUID, ColumnRole]) -> DatasetColumns:
         conversation=picked["request"][0],
         labels=[],
         expected=next(iter(picked["expected"]), None),
-        **{role: picked[role] for role in FACT_ROLES},
+        account=picked["account"],
+        persona=picked["persona"],
+        record=picked["record"],
     )
 
 

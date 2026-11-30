@@ -61,6 +61,14 @@ ENTITY_GROUPS = {
     "US_BANK_NUMBER": "account_numbers",
     "US_SSN": "account_numbers",
 }
+# What the drafting view says once drafting stopped, by why it stopped.
+STOPPED_MESSAGES: dict[str, str] = {
+    EvidenceImport.StopReason.USER: "You stopped drafting.",
+    EvidenceImport.StopReason.USAGE_LIMIT: (
+        "Drafting stopped: your organization has reached its usage limit. Raise"
+        " the limit, then draft again."
+    ),
+}
 _PHASE_STATE = {
     IssueJobPhase.MEASURING: "measuring",
     IssueJobPhase.LAUNCHED: "launched",
@@ -155,6 +163,8 @@ def import_review(
             "batches_done": done,
             "batches_total": done + batches(queued + drafting),
             "stopped": evidence_import.drafting_stopped_at is not None,
+            "stopped_reason": (stopped := evidence_import.drafting_stopped_reason),
+            "stopped_message": STOPPED_MESSAGES.get(stopped, "") if stopped else "",
         },
         "epoch_blocker": (
             {"code": epoch_blocker.code, "message": epoch_blocker.message}

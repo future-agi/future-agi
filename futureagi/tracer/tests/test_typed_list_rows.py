@@ -31,12 +31,21 @@ def test_trace_row_pins_core_cells_and_preserves_extras():
     assert data["llm.model"] == ["x", "y"]
 
     nulls = TraceListTableRowSerializer(
-        data={"trace_id": None, "latency": None, "start_time": None}
+        data={"trace_id": "t-1", "latency": None, "start_time": None}
     )
     assert nulls.is_valid(), nulls.errors
 
-    bad = TraceListTableRowSerializer(data={"latency": {"wrong": "shape"}})
+    bad = TraceListTableRowSerializer(
+        data={"trace_id": "t-1", "latency": {"wrong": "shape"}}
+    )
     assert not bad.is_valid()
+
+
+def test_a_row_without_its_trace_is_refused():
+    # Every row is one trace; the frontend contract rejects a row without one.
+    for cells in ({}, {"trace_id": None}, {"latency": 1.0}):
+        assert not TraceListTableRowSerializer(data=cells).is_valid()
+        assert not TraceVoiceCallRowSerializer(data=cells).is_valid()
 
 
 def test_voice_row_pins_core_cells_and_preserves_extras():
@@ -53,7 +62,9 @@ def test_voice_row_pins_core_cells_and_preserves_extras():
     assert data["phone_number"] == "+15550100"
     assert data["custom.attr"] == 7
 
-    bad = TraceVoiceCallRowSerializer(data={"duration_seconds": [1]})
+    bad = TraceVoiceCallRowSerializer(
+        data={"id": "t-1", "trace_id": "t-1", "duration_seconds": [1]}
+    )
     assert not bad.is_valid()
 
 

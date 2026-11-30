@@ -5,13 +5,6 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
-def mark_existing_cases_read(apps, schema_editor):
-    """A case made before batches read its source when its import was created.
-    A null ``parts`` now means "read when its batch drafts", so mark them read."""
-    EvidenceImportCase = apps.get_model("simulate", "EvidenceImportCase")
-    EvidenceImportCase.objects.filter(parts__isnull=True).update(parts={})
-
-
 class Migration(migrations.Migration):
     dependencies = [
         # Only Organization and Workspace are needed from accounts (see 0108).
@@ -73,6 +66,19 @@ class Migration(migrations.Migration):
             model_name="evidenceimport",
             name="drafting_stopped_at",
             field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name="evidenceimport",
+            name="drafting_stopped_reason",
+            field=models.CharField(
+                blank=True,
+                choices=[
+                    ("user", "Stop pressed"),
+                    ("usage_limit", "Usage limit reached"),
+                ],
+                max_length=16,
+                null=True,
+            ),
         ),
         migrations.AddField(
             model_name="evidenceimport",
@@ -172,6 +178,14 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="evidenceimportcase",
             name="parts",
+            # A case made before batches read its source when its import was
+            # created: existing rows get {} ("read"); the next step drops the
+            # default, so a new case starts null ("read when its batch drafts").
+            field=models.JSONField(blank=True, null=True, default={}),
+        ),
+        migrations.AlterField(
+            model_name="evidenceimportcase",
+            name="parts",
             field=models.JSONField(blank=True, null=True),
         ),
         migrations.AddField(
@@ -260,6 +274,4 @@ class Migration(migrations.Migration):
                 to="simulate.evidenceimport",
             ),
         ),
-        # Last: no schema change on the table follows the data change.
-        migrations.RunPython(mark_existing_cases_read, migrations.RunPython.noop),
     ]

@@ -11,6 +11,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -251,13 +252,13 @@ def selected_sources(
         "cap": MAX_IMPORT_CASES,
         "user": user,
     }
-    if source_kind == EvidenceImport.SourceKind.SESSION:
+    if source_kind == "session":
         found = resolve_filtered_session_ids(**common)
     else:
         # A call is its trace: the id space of call cases.
         found = resolve_filtered_trace_ids(
             **common,
-            is_voice_call=source_kind == EvidenceImport.SourceKind.CALL,
+            is_voice_call=source_kind == "call",
             remove_simulation_calls=bool(selection.get("remove_simulation_calls")),
         )
     if found.truncated:
@@ -336,7 +337,7 @@ def create_dataset_import(
 def _check_columns(dataset: Dataset, columns: DatasetColumns) -> None:
     """Refuses a picked column the dataset does not have, and one whose cells
     are audio, images or documents: an import reads text only."""
-    picked = {
+    picked: dict[str, list[UUID]] = {
         "conversation": [columns.conversation],
         "labels": columns.labels,
         "expected": [columns.expected] if columns.expected is not None else [],
@@ -827,6 +828,26 @@ def discard_open_cases(evidence_import: EvidenceImport) -> None:
         _promote_duplicates(evidence_import, leaving)
         leaving.update(
             status=EvidenceImportCase.Status.DISCARDED, updated_at=timezone.now()
+        )
+
+
+def redraft_stale_cases(evidence_import: EvidenceImport) -> None:
+    """Send the import's drafts made on an environment that changed since back to
+    wait for drafting, without their draft; every other case stays as it is.
+    Under the environment's lock, as a discard is."""
+    with transaction.atomic():
+        environment = lock_import_environment(evidence_import.environment_id)
+        EvidenceImportCase.objects.filter(
+            _stale_drafts(environment), evidence_import=evidence_import
+        ).update(
+            status=EvidenceImportCase.Status.PENDING,
+            scenario_key="",
+            scenario_name="",
+            proposal_object_key="",
+            environment_hash="",
+            new_sub_goals=[],
+            draft_notes=None,
+            updated_at=timezone.now(),
         )
 
 

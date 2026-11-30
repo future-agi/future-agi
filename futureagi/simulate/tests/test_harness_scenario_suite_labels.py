@@ -3,13 +3,12 @@ an import added it (HarnessScenarioLabel), and groups by them."""
 
 from __future__ import annotations
 
-from importlib import import_module
-
 import pytest
-from django.apps import apps
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 
 from model_hub.models.ai_model import AIModel
-from simulate.models import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from simulate.models import EvidenceImportCase, HarnessScenarioLabel
 from simulate.tests.test_harness_environment_detail_fields import _environment
 from tracer.models.project import Project
 
@@ -79,37 +78,49 @@ def test_a_scenario_sits_under_each_of_its_tags(auth_client, organization, works
     }
 
 
-def test_the_parts_backfill_marks_only_cases_never_read(environment_case):
-    migration = import_module(
-        "simulate.migrations.0131_evidence_import_batches_and_review"
-    )
-    unread, read = environment_case
-
-    migration.mark_existing_cases_read(apps, None)
-
-    assert EvidenceImportCase.objects.get(id=unread.id).parts == {}
-    assert EvidenceImportCase.objects.get(id=read.id).parts == {"transcript": {}}
+PREVIOUS = ("simulate", "0130_hostedharnessjob_locked_version_index")
+CURRENT = ("simulate", "0131_evidence_import_batches_and_review")
 
 
-@pytest.fixture
-def environment_case(organization, workspace):
-    job = _environment(organization, workspace, "labels-backfill")
-    made = EvidenceImport.objects.create(
+@pytest.mark.django_db(transaction=True)
+def test_cases_from_before_batches_read_as_read_and_new_ones_as_unread(
+    organization, workspace
+):
+    """A case made before batches read its source when its import was made: the
+    migration gives it ``{}``. A case made after it starts null, read when its
+    batch drafts."""
+    job = _environment(organization, workspace, "labels-parts")
+    project = Project.objects.create(
+        name="Support agent",
         organization=organization,
         workspace=workspace,
-        environment=job,
-        project=Project.objects.create(
-            name="Support agent",
-            organization=organization,
-            workspace=workspace,
-            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-            trace_type="observe",
-        ),
-        source_kind="session",
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
-    return [
-        EvidenceImportCase.objects.create(
-            evidence_import=made, position=i, source_id=str(i), parts=parts
+    executor = MigrationExecutor(connection)
+    original_targets = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate([PREVIOUS])
+        old = executor.loader.project_state([PREVIOUS]).apps
+        made = old.get_model("simulate", "EvidenceImport").objects.create(
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            environment_id=job.id,
+            project_id=project.id,
+            source_kind="session",
         )
-        for i, parts in enumerate([None, {"transcript": {}}])
-    ]
+        existing = old.get_model("simulate", "EvidenceImportCase").objects.create(
+            evidence_import_id=made.id, position=0, source_id="before"
+        )
+
+        executor.loader.build_graph()
+        executor.migrate([CURRENT])
+
+        assert EvidenceImportCase.objects.get(id=existing.id).parts == {}
+        new = EvidenceImportCase.objects.create(
+            evidence_import_id=made.id, position=1, source_id="after"
+        )
+        assert EvidenceImportCase.objects.get(id=new.id).parts is None
+    finally:
+        executor.loader.build_graph()
+        executor.migrate(original_targets)

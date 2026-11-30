@@ -668,6 +668,17 @@ class EvidenceProgressSerializer(serializers.Serializer):
     stopped = serializers.BooleanField(
         help_text="Stop was asked: no further batch starts."
     )
+    stopped_reason = serializers.ChoiceField(
+        choices=EvidenceImport.StopReason.choices,
+        allow_null=True,
+        help_text="Why drafting stopped: user (Stop pressed) or usage_limit (the"
+        " organization's usage refused the next batch). Null while not stopped.",
+    )
+    stopped_message = serializers.CharField(
+        allow_blank=True,
+        help_text="What the drafting view says about the stop, in plain words;"
+        " blank while not stopped.",
+    )
 
 
 class EvidenceEpochSerializer(serializers.Serializer):
