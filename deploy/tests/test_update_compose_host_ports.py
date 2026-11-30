@@ -10,27 +10,52 @@ from compose_test_tools import compose_command
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# What the dev overlay requires to render; placeholders, never real values.
+DEV_OVERLAY_ENV = {
+    "ALK_HOST_WORKSPACE_ROOT": "/compose-contract/workspace",
+    "FI_API_KEY": "compose-contract-api-key",
+    "FI_SECRET_KEY": "compose-contract-secret-key",
+}
+
+
+def beyond_loopback(*files: str, **env_overrides: str) -> tuple[set[str], set[str]]:
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    env["COMPOSE_PROFILES"] = "all"
+    env.update(env_overrides)
+    args = ["--env-file", os.devnull]
+    for name in files:
+        args += ["-f", name]
+    result = subprocess.run(
+        [*compose_command(), *args, "config", "--format", "json"],
+        cwd=ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    services = json.loads(result.stdout)["services"]
+    beyond = {
+        name
+        for name, service in services.items()
+        for port in service.get("ports") or []
+        if port.get("host_ip") != "127.0.0.1"
+    }
+    return set(services), beyond
+
 
 class DistributedHostPortTest(unittest.TestCase):
     def test_only_the_public_services_listen_beyond_loopback(self):
-        env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
-        env["COMPOSE_PROFILES"] = "all"
-        args = ["--env-file", os.devnull, "-f", "docker-compose.distributed.yml"]
-        result = subprocess.run(
-            [*compose_command(), *args, "config", "--format", "json"],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=120,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        services = json.loads(result.stdout)["services"]
-        self.assertTrue({"temporal-ui", "peerdb-ui", "serving"} <= set(services))
-        beyond = {
-            name
-            for name, service in services.items()
-            for port in service.get("ports") or []
-            if port.get("host_ip") != "127.0.0.1"
-        }
+        services, beyond = beyond_loopback("docker-compose.distributed.yml")
+        self.assertTrue({"temporal-ui", "peerdb-ui", "serving"} <= services)
         self.assertEqual(beyond, {"frontend", "backend", "agentcc-gateway"})
+
+    def test_the_dev_overlay_keeps_datastores_and_ops_ports_on_loopback(self):
+        services, beyond = beyond_loopback(
+            "docker-compose.distributed.yml",
+            "docker-compose.distributed.dev.yml",
+            **DEV_OVERLAY_ENV,
+        )
+        self.assertTrue({"postgres", "pgbouncer", "temporal-ui", "backend"} <= services)
+        self.assertEqual(beyond, {"frontend", "dev-api-proxy", "agentcc-gateway"})
