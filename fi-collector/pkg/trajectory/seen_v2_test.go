@@ -1,6 +1,7 @@
 package trajectory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -881,17 +882,27 @@ func TestSeenStoreStopsWritingAboveBudget(t *testing.T) {
 	}
 	seenV2WantAll(t, "other pod under budget", env.pod().Check(ctx, items, seenV2TokB), SeenReuseOther)
 
-	env.advance(11 * time.Second)
+	env.advance(seenMemProbeTTL)
 	probeErr.Store(true)
-	pod2 := env.store(SeenOptions{MemoryProbe: pod.memProbe})
-	pod2.Commit(ctx, seenV2Items(seenV2Pid2), SeenStamp{Committer: seenV2TokA})
-	if len(env.seenKeys()) != 4 || pod2.Stats().MemProbeErrors == 0 {
-		t.Fatalf("probe error must not stop writes: keys=%v stats=%+v", env.seenKeys(), pod2.Stats())
+	otherItems := seenV2Items(seenV2Pid2)
+	pod.Commit(ctx, otherItems, SeenStamp{Committer: seenV2TokA})
+	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 1 || pod.Stats().BudgetSkips != 3 {
+		t.Fatalf("failed refresh must stop writes even after a good sample: keys=%v stats=%+v", env.seenKeys(), pod.Stats())
 	}
+	seenV2WantAll(t, "other pod after failed sample", env.pod().Check(ctx, otherItems, seenV2TokB), SeenNew)
+
+	probeErr.Store(false)
+	pod.Commit(ctx, otherItems, SeenStamp{Committer: seenV2TokA})
+	if len(env.seenKeys()) != 2 || pod.Stats().MemProbeErrors != 1 || pod.Stats().BudgetSkips != 4 {
+		t.Fatalf("cached failure must still block writes: keys=%v stats=%+v", env.seenKeys(), pod.Stats())
+	}
+	env.advance(seenMemProbeTTL)
+	pod.Commit(ctx, otherItems, SeenStamp{Committer: seenV2TokA})
+	seenV2WantAll(t, "other pod after recovery", env.pod().Check(ctx, otherItems, seenV2TokB), SeenReuseOther)
 }
 
 // The default INFO memory probe parses real output, and its failure (INFO
-// rejected, as on a Redis that disables it) does not stop writes.
+// rejected, as on a Redis that disables it) stops shared writes.
 func TestSeenDefaultMemoryProbe(t *testing.T) {
 	used, maxMem, err := parseRedisInfoMemory("# Memory\r\nused_memory:1048576\r\nused_memory_human:1.00M\r\nmaxmemory:402653184\r\nmaxmemory_policy:volatile-lru\r\n")
 	if err != nil || used != 1<<20 || maxMem != 384<<20 {
@@ -904,10 +915,79 @@ func TestSeenDefaultMemoryProbe(t *testing.T) {
 	env := newSeenV2Env(t)
 	hook := &seenV2RejectHook{banned: map[string]bool{"info": true}}
 	env.rdb.AddHook(hook)
-	s := NewSeenStoreWithOptions(env.rdb, SeenOptions{MaxReuseAge: seenV2Age, Now: env.clock.now})
-	s.Commit(context.Background(), seenV2Items(seenV2Pid), SeenStamp{Committer: seenV2TokA})
-	if len(env.seenKeys()) != 2 || s.Stats().MemProbeErrors == 0 || hook.hits.Load() == 0 {
-		t.Fatalf("default probe on miniredis: keys=%v stats=%+v", env.seenKeys(), s.Stats())
+	recorder := &seenV2RecordHook{}
+	env.rdb.AddHook(recorder)
+	var logs bytes.Buffer
+	s := NewSeenStoreWithOptions(env.rdb, SeenOptions{
+		MaxReuseAge: seenV2Age, Now: env.clock.now, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+	})
+	ctx := context.Background()
+	items := seenV2Items(seenV2Pid)
+	for range 2 {
+		s.Commit(ctx, items, SeenStamp{Committer: seenV2TokA})
+	}
+	seenV2AssertNoRedisWrites(t, recorder)
+	if len(env.seenKeys()) != 0 || s.Stats().BudgetSkips != 2 || s.Stats().MemProbeErrors != 1 || hook.hits.Load() != 1 {
+		t.Fatalf("default probe on miniredis: keys=%v stats=%+v INFO attempts=%d", env.seenKeys(), s.Stats(), hook.hits.Load())
+	}
+	if strings.Count(logs.String(), `"reason":"redis_memory_sample_unavailable"`) != 1 {
+		t.Fatalf("expected one rate-limited refusal warning, got %s", &logs)
+	}
+	seenV2WantAll(t, "same pod after failed probe", s.Check(ctx, items, seenV2TokB), SeenReuseOther)
+	remote := env.pod().Check(ctx, items, seenV2TokB)
+	seenV2WantAll(t, "other pod after failed probe", remote, SeenNew)
+	if remote.BilledItemBytes() != seenV2Bytes(items) {
+		t.Fatalf("failed probe remote billed=%d, want %d", remote.BilledItemBytes(), seenV2Bytes(items))
+	}
+}
+
+func TestSeenStoreRejectsStaleMemorySample(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	stamp := SeenStamp{Committer: seenV2TokA}
+	priorItems := seenV2Items(seenV2Pid)
+	env.pod().Commit(ctx, priorItems, stamp)
+
+	recorder := &seenV2RecordHook{}
+	env.rdb.AddHook(recorder)
+	var logs bytes.Buffer
+	slow := true
+	pod := env.store(SeenOptions{
+		MemoryProbe: func(context.Context) (int64, int64, error) {
+			if slow {
+				// Model INFO returning an under-budget sample after its maximum age.
+				env.advance(seenMemProbeMaxAge + time.Second)
+			}
+			return 1 << 20, 128 << 20, nil
+		},
+		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+	})
+	items := seenV2Items(seenV2Pid2)
+	pod.Commit(ctx, items, stamp)
+	seenV2AssertNoRedisWrites(t, recorder)
+	if len(env.seenKeys()) != 2 || pod.Stats().BudgetSkips != 1 || pod.Stats().MemProbeErrors != 0 {
+		t.Fatalf("stale sample must stop writes: keys=%v stats=%+v", env.seenKeys(), pod.Stats())
+	}
+	if !strings.Contains(logs.String(), `"reason":"redis_memory_sample_stale"`) {
+		t.Fatalf("expected stale sample warning, got %s", &logs)
+	}
+	seenV2WantAll(t, "Redis read with stale sample", pod.Check(ctx, priorItems, seenV2TokB), SeenReuseOther)
+
+	slow = false
+	pod.Commit(ctx, items, stamp)
+	seenV2WantAll(t, "other pod after fresh sample", env.pod().Check(ctx, items, seenV2TokB), SeenReuseOther)
+}
+
+func seenV2AssertNoRedisWrites(t *testing.T, hook *seenV2RecordHook) {
+	t.Helper()
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+	for _, names := range hook.pipelines {
+		for _, name := range names {
+			if name == "hsetnx" || name == "expireat" {
+				t.Fatalf("unexpected Redis seen write in pipeline %v", names)
+			}
+		}
 	}
 }
 

@@ -154,6 +154,7 @@ const (
 	seenEpochCacheTTL  = 5 * time.Second
 	seenEpochRetry     = time.Second
 	seenMemProbeTTL    = 10 * time.Second
+	seenMemProbeMaxAge = 2 * seenMemProbeTTL
 	seenKeySlack       = time.Hour
 	seenRedisTimeout   = 500 * time.Millisecond
 	seenLogInterval    = 30 * time.Second
@@ -321,7 +322,7 @@ type SeenOptions struct {
 	// disables). It has no effect while Redis has no maxmemory.
 	RedisMaxFraction float64
 	// MemoryProbe reports Redis used_memory and maxmemory. nil -> INFO memory.
-	// A probe error does not stop writes; it is counted and logged.
+	// A failed or stale sample blocks shared seen writes when a budget is enabled.
 	MemoryProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	// Logger receives rate-limited trajectory_seen_* events (nil -> slog.Default()).
 	Logger *slog.Logger
@@ -349,8 +350,9 @@ type lruEntry struct {
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
-// state for trajectory items. rdb == nil gives an LRU-only store. Redis errors
-// fail open: the affected items are classed New and written again.
+// state for trajectory items. rdb == nil gives an LRU-only store. Redis lookup
+// errors fail open: the affected items are classed New and written again.
+// Shared seen writes require a usable memory sample when a budget is enabled.
 type SeenStore struct {
 	rdb      *redis.Client
 	rSession time.Duration // generation length for session/trace scopes
@@ -377,10 +379,10 @@ type SeenStore struct {
 	epochFailed bool
 	epochFailAt time.Time
 
-	memMu    sync.Mutex
-	memAt    time.Time
-	memValid bool
-	memOver  bool
+	memMu     sync.Mutex
+	memAt     time.Time // start of the latest probe, successful or not
+	memValid  bool      // at least one probe attempted
+	memReason string    // empty only for a usable, under-budget probe result
 
 	logMu   sync.Mutex
 	lastLog map[string]time.Time
@@ -975,39 +977,44 @@ func (s *SeenStore) removeLocked(elem *list.Element) {
 	}
 }
 
-// redisWritable reports whether Redis memory is under the seen-store budget.
-// The answer is cached for seenMemProbeTTL. A probe error allows writes.
+// redisWritable admits a shared write only with a usable, under-budget sample.
+// Cache failed probes too, so an outage does not cause INFO on every commit.
 func (s *SeenStore) redisWritable(ctx context.Context) bool {
 	if s.memProbe == nil || (s.maxBytes <= 0 && s.maxFrac < 0) {
 		return true
 	}
-	now := s.now()
 	s.memMu.Lock()
-	defer s.memMu.Unlock()
-	if !s.memValid || now.Sub(s.memAt) >= seenMemProbeTTL || now.Before(s.memAt) {
+	now := s.now()
+	if age := now.Sub(s.memAt); !s.memValid || age >= seenMemProbeTTL || age < 0 {
 		pctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
 		used, maxMem, err := s.memProbe(pctx)
 		cancel()
 		s.memAt, s.memValid = now, true
-		if err != nil {
+		switch {
+		case err != nil:
 			s.probeErrs.Add(1)
-			s.memOver = false
-			s.logRateLimited("memprobe", slog.LevelWarn, "trajectory_seen_redis_memory_probe_unavailable", "err", err.Error())
-		} else {
-			over := s.maxBytes > 0 && used > s.maxBytes
-			if s.maxFrac > 0 && maxMem > 0 && float64(used) > s.maxFrac*float64(maxMem) {
-				over = true
-			}
-			s.memOver = over
+			s.memReason = "redis_memory_sample_unavailable"
+		case s.maxBytes > 0 && used > s.maxBytes,
+			s.maxFrac > 0 && maxMem > 0 && float64(used) > s.maxFrac*float64(maxMem):
+			s.memReason = "redis_memory_over_budget"
+		default:
+			s.memReason = ""
 		}
 	}
-	if s.memOver {
-		s.budgetSkips.Add(1)
-		s.logRateLimited("budget", slog.LevelWarn, "trajectory_seen_redis_budget_exceeded",
-			"max_bytes", s.maxBytes, "max_fraction", s.maxFrac)
-		return false
+	reason := s.memReason
+	// Waiting for INFO may itself age out this sample. Use the start of the
+	// call as a conservative bound on when Redis measured used_memory.
+	if age := s.now().Sub(s.memAt); reason != "redis_memory_sample_unavailable" && (age >= seenMemProbeMaxAge || age < 0) {
+		reason = "redis_memory_sample_stale"
 	}
-	return true
+	s.memMu.Unlock()
+	if reason == "" {
+		return true
+	}
+	s.budgetSkips.Add(1)
+	s.logRateLimited(reason, slog.LevelWarn, "trajectory_seen_redis_budget_exceeded",
+		"reason", reason, "max_bytes", s.maxBytes, "max_fraction", s.maxFrac)
+	return false
 }
 
 // redisInfoMemory reads used_memory and maxmemory from INFO memory.
