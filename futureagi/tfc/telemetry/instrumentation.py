@@ -1463,8 +1463,10 @@ def _redis_response_hook(span, instance, response) -> None:
 
         # A pipeline span is named after every queued command ("GET GET ..."),
         # so its name grows with the pipeline's length. Name it by its distinct
-        # commands; db.redis.pipeline_length keeps the count.
-        if hasattr(instance, "command_stack") or hasattr(instance, "_command_stack"):
+        # commands; db.redis.pipeline_length keeps the count. Commands a
+        # pipeline runs immediately (WATCH mode) have no length and keep
+        # their command name.
+        if "db.redis.pipeline_length" in (span.attributes or {}):
             commands = sorted(set(span.name.split()))
             span.update_name(" ".join(["PIPELINE", *commands]))
 

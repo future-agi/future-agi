@@ -17,7 +17,7 @@ from tfc.telemetry import instrumentation
 
 pytestmark = pytest.mark.integration
 
-ORG = str(uuid.uuid4())
+ORG = "6f1c2a9e-4b7d-4e21-9a3c-0d5e8f7b1a24"  # synthetic
 # Every form of the id that must stay out of span names and attributes,
 # including the first and last groups a truncated key would keep.
 ID_FORMS = (ORG, uuid.UUID(ORG).hex, ORG.split("-")[0], ORG.split("-")[-1])
@@ -85,6 +85,7 @@ def _assert_no_id(span):
         ),
         (f"budget:{ORG}:tokens".encode(), "budget:{id}:tokens"),
     ],
+    ids=["uuid", "hex-uuid", "dated", "django-prefix", "long", "bytes"],
 )
 def test_get_span_is_named_by_command(exporter, client, key, pattern):
     client.get(key)
@@ -140,6 +141,19 @@ def test_pipeline_name_does_not_grow_with_its_length(exporter, client, rounds):
     assert span.name == "PIPELINE GET SET"
     assert span.attributes["db.redis.pipeline_length"] == 2 * rounds
     _assert_no_id(span)
+
+
+def test_watched_pipeline_commands_keep_their_names(exporter, client):
+    key = f"budget:{ORG}:tokens"
+    with client.pipeline() as pipe:
+        pipe.watch(key)
+        pipe.get(key)
+
+    spans = exporter.get_finished_spans()
+    assert [span.name for span in spans] == ["WATCH", "GET"]
+    for span in spans:
+        assert span.attributes["db.redis.key_pattern"] == "budget:{id}:tokens"
+        _assert_no_id(span)
 
 
 def test_async_client_span_is_named_by_command(exporter):
