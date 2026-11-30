@@ -253,6 +253,31 @@ def test_a_provider_key_changed_while_held_by_name_has_one_value(
     )
 
 
+def test_keys_that_move_to_a_provider_row_leave_no_older_value_by_name(
+    auth_client, agent, production
+):
+    keys = {"LIVEKIT_URL": "wss://x", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": "s"}
+    first = _set(auth_client, agent, secret_values={**keys, "KEEP": "k"})
+    _passed(first["version"]["id"])
+    second = _set(auth_client, agent, remove_names=["LIVEKIT_API_KEY"])
+    _passed(second["version"]["id"])
+    runtime = _side_row(second["version"]["id"], blob=True)
+    assert set(credential_set(runtime).env) == {
+        "LIVEKIT_URL",
+        "LIVEKIT_API_SECRET",
+        "KEEP",
+    }
+    # Reached through its provider from here on.
+    _retargeted(AgentVersion.objects.get(id=second["version"]["id"]), "livekit")
+
+    new = {"LIVEKIT_URL": "wss://y", "LIVEKIT_API_KEY": "l", "LIVEKIT_API_SECRET": "t"}
+    third = _set(auth_client, agent, secret_values=new)
+
+    runtime = _side_row(third["version"]["id"], blob=True)
+    assert set(credential_set(runtime).env) == {"KEEP"}
+    assert _held(third["version"]["id"])[0] == {**new, "KEEP": "k"}
+
+
 def test_a_key_of_a_row_that_names_an_agent_stays(auth_client, agent, production):
     first = _set(auth_client, agent, secret_values={"VAPI_API_KEY": "one"})
     row = _own_provider_row(first["version"]["id"])
