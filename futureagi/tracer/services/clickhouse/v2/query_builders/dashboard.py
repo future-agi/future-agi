@@ -74,9 +74,8 @@ _EXACT_QUANTILE_RE = re.compile(
 )
 _SAFE_CLUSTER_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
 
-# The replay winner reproduces ``SELECT spans.*``: ClickHouse expands ``*`` to
-# the ordinary (non-MATERIALIZED, non-ALIAS) columns, which is exactly
-# ``CH_INSERT_COLUMNS`` plus the version column.
+# The replay winner draws from CH_INSERT_COLUMNS, not spans.*. It omits the
+# six trajectory pointer columns because no dashboard expression reads them.
 _EXACT_REPLAY_IDENTITY_COLUMNS = (
     "project_id",
     "observation_type",
@@ -609,7 +608,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         *,
         overflow: bool,
     ) -> tuple[tuple[str, str], ...]:
-        """The winner tuple: ``SELECT *`` minus identity minus fat payload.
+        """Pack non-identity insert columns, excluding unused payloads.
 
         The narrowing keys are inlined rather than bound. This source is built
         once per alias against one shared parameter dict — the annotation

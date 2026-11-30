@@ -26,7 +26,10 @@ from tracer.services.derived_metrics.changes import (
     SourceKey,
     UnitKey,
 )
-from tracer.services.derived_metrics.publication import committed_rows_select
+from tracer.services.derived_metrics.publication import (
+    WRITE_SETTINGS,
+    committed_rows_select,
+)
 from tracer.services.derived_metrics.queries import Scope
 from tracer.services.derived_metrics.service import MetricUnavailableError
 from tracer.services.derived_metrics.storage import FIELD_VALUES
@@ -1415,7 +1418,7 @@ def test_capture_page_over_many_parts_stays_well_under_the_statement_cap(
     1.19 GiB (Code 241 at the 512 MiB cap) while reading 34k rows. Parallel
     primary-key/skip-index analysis keeps untracked per-thread memory
     proportional to parts x IN-set size; one index-analysis thread bounds it.
-    A ~480-conversation page over ~1,200 parts, captured twice (the second time
+    A 500-conversation page over 1,000 parts, captured twice (the second time
     with its committed preimage pairs), stays well under the cap."""
     writer = live_writer
     scope = Scope(workspace.organization_id, workspace.id, observe_project.id)
@@ -1424,17 +1427,20 @@ def test_capture_page_over_many_parts_stays_well_under_the_statement_cap(
     if mode == "forward":
         definition = _forward(definition, now - timedelta(days=3))
     at = now - timedelta(hours=2)
-    sessions = [uuid4() for _ in range(480)]
+    sessions = [uuid4() for _ in range(500)]
     traces = {session: uuid4() for session in sessions}
     spans = [
-        (traces[session], f"{n}-{i}", session, at + timedelta(seconds=n * 5 + i))
+        (traces[session], f"{n}-{i}", session, at + timedelta(seconds=n * 4 + i))
         for n, session in enumerate(sessions)
-        for i in range(5)
+        for i in range(4)
     ]
     writer.store.execute("SYSTEM STOP MERGES spans")
     try:
-        for offset in range(0, len(spans), 2):
-            writer.store.execute(
+        # The read depends on active parts, not on individual INSERT queries.
+        # Send 100 two-row native blocks per statement without squashing them
+        # into larger parts or inserting past the 1,000-part fixture target.
+        for offset in range(0, len(spans), 200):
+            writer.store.client.execute(
                 "INSERT INTO spans (id, trace_id, project_id, org_id, "
                 "trace_session_id, start_time, end_time, created_at, updated_at, "
                 "attrs_number, attrs_string) VALUES",
@@ -1452,14 +1458,20 @@ def test_capture_page_over_many_parts_stays_well_under_the_statement_cap(
                         "attrs_number": {"resolved": 1.0},
                         "attrs_string": {"region": "west"},
                     }
-                    for trace, span, session, start in spans[offset : offset + 2]
+                    for trace, span, session, start in spans[offset : offset + 200]
                 ],
+                settings={
+                    **WRITE_SETTINGS,
+                    "insert_block_size": 2,
+                    "min_insert_block_size_rows": 2,
+                    "min_insert_block_size_bytes": 0,
+                },
             )
         parts = writer.store.execute(
             "SELECT count() FROM system.parts WHERE active AND table = 'spans' "
             "AND database = currentDatabase()"
         )[0][0]
-        assert parts >= 1_000, parts
+        assert parts == 1_000, f"expected 1,000 active two-row parts, observed {parts}"
         dependencies = [
             Dependency(str(trace), span, str(session), str(session), "", "", start)
             for trace, span, session, start in spans

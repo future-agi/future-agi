@@ -7,7 +7,7 @@ re-parented span, a cleared key, a corrected timestamp and an equal-version
 tie. Rows are synthetic and live in a disposable table on the local instance.
 
 This module issues DDL and DML as an admin user, so it opts in explicitly
-before it opens a socket: see ``_live_native_port``. Nothing here resolves a
+before it opens a socket: see ``ch_client``. Nothing here resolves a
 default port, because a developer host's well-known ClickHouse ports are held
 by port-forwards to shared clusters.
 """
@@ -21,27 +21,19 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver import Client
 from clickhouse_driver.util.escape import escape_params
 
+from conftest import CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE, _ch_test_native_client
 from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import TRAJECTORY_SPAN_COLUMNS
 
 pytestmark = pytest.mark.integration
 
-CH_HOST = os.environ.get("CH25_HOST", "127.0.0.1")
-CH_USER = os.environ.get("CH25_USER", "default")
-CH_PASSWORD = os.environ.get("CH25_PASSWORD", "")
 CH_DATABASE = os.environ.get("CH25_DATABASE", "default")
-
 LIVE_CH_TESTS_ENV_VAR = "FI_LIVE_CH_TESTS"
-
-# Native ports a developer host keeps pointed at shared ClickHouse clusters.
-# This suite creates and drops objects, so it refuses them outright rather
-# than trusting whoever exported the variable to have meant the test stack.
-REFUSED_NATIVE_PORTS = frozenset({19000, 19001, 19002, 19010, *range(18230, 18233)})
 
 DRIVER_CONTEXT = SimpleNamespace(
     server_info=SimpleNamespace(get_timezone=lambda: "UTC")
@@ -123,59 +115,21 @@ _SPANS_DDL = """
 """
 
 
-def _live_native_port() -> int:
-    """Return the opted-into native port, or skip before any socket is opened.
-
-    There is deliberately no default and no fallback chain onto a sibling
-    variable. An unpinned run must not resolve to whatever happens to be
-    listening on a well-known port: on a developer host those are held by
-    port-forwards to shared clusters, and this suite runs ``CREATE``/``INSERT``
-    as an admin user. The caller names the disposable stack, or gets a skip.
-    """
-
+@pytest.fixture(scope="module")
+def ch_client():
     if os.environ.get(LIVE_CH_TESTS_ENV_VAR) != "1":
         pytest.skip(f"live ClickHouse tests are opt-in: set {LIVE_CH_TESTS_ENV_VAR}=1")
-
-    raw_port = os.environ.get("CH25_NATIVE_PORT", "").strip()
-    if not raw_port:
-        pytest.skip(
-            "CH25_NATIVE_PORT is not set; this suite will not guess a "
-            "ClickHouse port for a test that writes"
-        )
-    try:
-        port = int(raw_port)
-    except ValueError:
-        pytest.skip(f"CH25_NATIVE_PORT={raw_port!r} is not a port number")
-
-    if port in REFUSED_NATIVE_PORTS:
-        pytest.skip(
-            f"refusing to write to ClickHouse on port {port}: that port is "
-            "reserved for port-forwards to shared clusters on this host"
-        )
-    return port
-
-
-@pytest.fixture(scope="module")
-def ch_port() -> int:
-    return _live_native_port()
-
-
-@pytest.fixture(scope="module")
-def ch_client(ch_port: int):
-    client = Client(
-        host=CH_HOST,
-        port=ch_port,
-        user=CH_USER,
-        password=CH_PASSWORD,
-        database=CH_DATABASE,
-        connect_timeout=3,
-        settings={"optimize_on_insert": 0},
-    )
-    try:
-        client.execute("SELECT 1")
-    except Exception as exc:  # pragma: no cover - environment probe
-        pytest.skip(f"CH 25.3 not reachable on {CH_HOST}:{ch_port} ({exc!r})")
-    return client
+    if not any(
+        os.environ.get(name, "").strip()
+        for name in (CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE, "CH25_NATIVE_PORT")
+    ):
+        pytest.skip("no disposable ClickHouse native port named for dashboard replay")
+    # The shared guard refuses forwarded ports named via CH25_NATIVE_PORT and
+    # verifies the replica macro on a sidecar port before yielding the client.
+    with _ch_test_native_client(
+        database=CH_DATABASE, settings={"optimize_on_insert": 0}
+    ) as client:
+        yield client
 
 
 def _row(
@@ -437,12 +391,11 @@ def test_replay_leg_reads_no_attribute_map(ch_client, churn_table):
 
 
 def test_stored_projection_matches_the_column_set_the_winner_packs(ch_client):
-    """A new ordinary column must reach the winner tuple, not vanish from it.
+    """Account for every ordinary span column, including payload-only storage.
 
-    ``SELECT spans.*`` used to publish every ordinary column. The packed winner
-    is built from ``CH_INSERT_COLUMNS``; if the deployed table grows an ordinary
-    column that constant does not list, the replay source would silently stop
-    publishing it. Fail here rather than at a customer's widget.
+    The replay builder selects from CH_INSERT_COLUMNS. Optional trajectory
+    pointers are read by span detail hydration, not by dashboard expressions.
+    Any other new column must still be accounted for explicitly.
     """
 
     stored = {
@@ -456,4 +409,9 @@ def test_stored_projection_matches_the_column_set_the_winner_packs(ch_client):
     }
     if not stored:  # pragma: no cover - environment probe
         pytest.skip("no spans table on this instance")
-    assert stored == set(CH_INSERT_COLUMNS) | {"_version"}
+    expected = set(CH_INSERT_COLUMNS) | {"_version"}
+    missing = expected - stored
+    unexpected = stored - expected - set(TRAJECTORY_SPAN_COLUMNS)
+    assert not (missing or unexpected), (
+        f"{CH_DATABASE}.spans: missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+    )

@@ -1,3 +1,4 @@
+# ruff: noqa: F811 -- shared native ClickHouse fixture
 """Live CH 25.3 proof that the replay's aggregation strategy is not its answer.
 
 The exact dashboard replay groups both legs by the full sorting key. Under
@@ -16,19 +17,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from clickhouse_driver import Client
 
 from tracer.tests.test_dashboard_narrow_replay_ch25 import (
     _SPANS_DDL,
-    CH_DATABASE,
-    CH_HOST,
-    CH_PASSWORD,
-    CH_USER,
     COLUMNS,
     POPULATION,
     _config,
-    _live_native_port,
     _render,
+    ch_client,  # noqa: F401 -- shared native fixture
 )
 
 pytestmark = pytest.mark.integration
@@ -39,24 +35,6 @@ IN_ORDER_PROCESSORS = (
     "AggregatingInOrderTransform",
     "FinishAggregatingInOrderTransform",
 )
-
-
-@pytest.fixture(scope="module")
-def ch_client():
-    client = Client(
-        host=CH_HOST,
-        port=_live_native_port(),
-        user=CH_USER,
-        password=CH_PASSWORD,
-        database=CH_DATABASE,
-        connect_timeout=3,
-        settings={"optimize_on_insert": 0},
-    )
-    try:
-        client.execute("SELECT 1")
-    except Exception as exc:  # pragma: no cover - environment probe
-        pytest.skip(f"CH 25.3 not reachable ({exc!r})")
-    return client
 
 
 @pytest.fixture()

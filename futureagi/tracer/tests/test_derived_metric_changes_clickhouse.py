@@ -15,8 +15,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from clickhouse_driver import Client
 
+from conftest import (
+    CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE,
+    _ch_test_native_client,
+    _ch_test_owned_database,
+)
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
 from tracer.services.derived_metrics import changes
 from tracer.services.derived_metrics.changes import (
@@ -70,19 +74,22 @@ class Analytics:
 
 @pytest.fixture
 def store():
-    port = os.environ.get("FI_METRIC_CHANGES_TEST_NATIVE_PORT")
+    port = os.environ.get("FI_METRIC_CHANGES_TEST_NATIVE_PORT", "").strip()
     if not port:
         pytest.skip("owned ClickHouse change-discovery sidecar not requested")
-    admin = Client("127.0.0.1", port=int(port))
-    database = "test_metric_changes_" + uuid4().hex
-    admin.execute(f"CREATE DATABASE {database}")
-    client = Client(
-        "127.0.0.1",
-        port=int(port),
-        database=database,
-        settings={"max_threads": 2, "max_memory_usage": 268435456},
-    )
-    try:
+    # Keep the explicit loopback target. A forwarded port is usable only when
+    # also named as the sidecar and verified by the shared client guard.
+    environ = {"CH25_NATIVE_PORT": port}
+    if os.environ.get(CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE, "").strip() == port:
+        environ[CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE] = port
+    with (
+        _ch_test_owned_database("test_metric_changes_", environ=environ) as database,
+        _ch_test_native_client(
+            database=database,
+            environ=environ,
+            settings={"max_threads": 2, "max_memory_usage": 268435456},
+        ) as client,
+    ):
         for name in (
             "019_id_remap.sql",
             "033_metric_unit_state.sql",
@@ -152,10 +159,6 @@ def store():
             config=str(uuid4()),
         )
         yield value
-    finally:
-        client.disconnect()
-        admin.execute(f"DROP DATABASE {database} SYNC")
-        admin.disconnect()
 
 
 def seed_span(
