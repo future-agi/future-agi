@@ -16,8 +16,10 @@ import uuid
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
+from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -33,6 +35,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
+from simulate.selectors.agent_environments import in_scope
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -308,10 +311,7 @@ def request_workspace(request):
 
 def scope_jobs(queryset, request):
     """Apply the exact tenant scope captured by the submitting request."""
-    workspace = request_workspace(request)
-    if workspace is None:
-        return queryset.filter(workspace__isnull=True)
-    return queryset.filter(workspace=workspace)
+    return queryset.filter(in_scope(request_workspace(request)))
 
 
 def _scoped_job(request, pk):
@@ -1794,6 +1794,19 @@ class HostedHarnessProvider:
             connected_runtime = None
             version_bound = False
         connected_build = connected_runtime is not None
+        source = payload.get("source") or {}
+        if (
+            not connected_build
+            and source.get("kind") == "github"
+            and source.get("commit_sha")
+            and source.get("commit_sha_explicit") is True
+        ):
+            # A scanned branch head is not an explicit pin. Only the caller's
+            # separate intent signal opts this environment out of watching.
+            payload["metadata"] = {
+                **(payload.get("metadata") or {}),
+                "agent_source_explicit_commit": True,
+            }
         if (
             not connected_build
             and (payload.get("source") or {}).get("kind") == "provider"
@@ -1965,12 +1978,65 @@ class HostedHarnessProvider:
         from simulate.services.harness_usage import builder_turn_credit_totals
 
         organization = request_organization(request)
-        jobs = scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                user_runs(), organization=organization
-            ),
-            request,
-        ).order_by("-created_at")[:100]
+        workspace = request_workspace(request)
+        jobs = HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), organization=organization, workspace=workspace
+        ).order_by("-created_at", "-id")
+        params = getattr(request, "query_params", {})
+        if "page_size" in params or "cursor" in params:
+            try:
+                size = int(params.get("page_size", 100))
+                if not 1 <= size <= 100:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response(
+                    build_error_envelope(
+                        "page_size must be 1 to 100",
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        code="invalid_page_size",
+                    ),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            salt = f"hosted-job-inventory:{getattr(organization, 'pk', None)}:{getattr(workspace, 'pk', None)}"
+            if "cursor" in request.query_params:
+                try:
+                    created, pk = signing.loads(
+                        request.query_params["cursor"], salt=salt
+                    )
+                except signing.BadSignature:
+                    return Response(
+                        build_error_envelope(
+                            "Invalid job cursor",
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            code="invalid_cursor",
+                        ),
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                jobs = jobs.filter(
+                    Q(created_at__lt=created) | Q(created_at=created, pk__lt=pk)
+                )
+            rows = list(
+                jobs.values(
+                    "id",
+                    "run_id",
+                    "name",
+                    "state",
+                    "current_stage",
+                    "created_at",
+                    "scenario_count",
+                    "completed_count",
+                    "failed_count",
+                )[: size + 1]
+            )
+            next_cursor = None
+            if len(rows) > size:
+                rows.pop()
+                last = rows[-1]
+                next_cursor = signing.dumps(
+                    (last["created_at"].isoformat(), str(last["id"])), salt=salt
+                )
+            return Response({"results": rows, "next_cursor": next_cursor})
+        jobs = jobs[:100]
         turn_totals = builder_turn_credit_totals([job.id for job in jobs])
         return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
 
@@ -2135,7 +2201,11 @@ class HostedHarnessProvider:
     def run(self, request, pk) -> Response:
         """Create and dispatch one immutable selected-scenario simulation Run."""
 
-        from simulate.selectors.held_back import coding_agent_key, refusal_body
+        from simulate.selectors.held_back import (
+            coding_agent_key,
+            refusal_body,
+            refuse_coding_agent_split,
+        )
         from simulate.services.harness_verify import require_default_suite
         from simulate.services.harness_versioning.run_warnings import created_run
         from simulate.services.hosted_harness import (
@@ -2168,7 +2238,9 @@ class HostedHarnessProvider:
                 return response
             raise
         coder = coding_agent_key(request)
+        split = request.validated_data.get("split")
         try:
+            refuse_coding_agent_split(request, split)
             if coder is not None:
                 # The cases a coding agent may not run are chosen before its first run,
                 # and it runs only the default suite.
@@ -2184,6 +2256,9 @@ class HostedHarnessProvider:
             )
             if "scenario_ids" in request.validated_data:
                 scenario_keys = list(request.validated_data["scenario_ids"])
+            elif split is not None:
+                # A split's scenarios are its lock's: the run resolves them.
+                scenario_keys = []
             else:
                 # Run all: every scenario of the chosen suite, resolved here, then
                 # planned and checked as a list.
@@ -2199,6 +2274,7 @@ class HostedHarnessProvider:
             child, created = create_selected_harness_run(
                 environment,
                 scenario_keys=scenario_keys,
+                split=split,
                 trials=request.validated_data["trials"],
                 idempotency_key=idempotency_key,
                 seed=request.validated_data.get("seed"),
@@ -2575,6 +2651,7 @@ class HostedHarnessProvider:
             trials=trials,
             idempotency_key=str(uuid4()),
             rerun_of=job if job.environment_id is not None else None,
+            split=job.split,
             picks=(
                 VersionPicks(agent_version_id=credentials_agent.id)
                 if credentials_agent is not None
