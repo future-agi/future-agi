@@ -196,9 +196,7 @@ class TestSimulatorAgentListHappyPath:
         response = auth_client.get("/simulate/simulator-agents/", {"limit": limit})
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.json()["details"]["limit"] == [
-            "Must be a positive integer."
-        ]
+        assert response.json()["details"]["limit"] == ["Must be a positive integer."]
 
     def test_list_returns_seeded_agents_with_id_and_name(
         self, auth_client, organization, workspace
