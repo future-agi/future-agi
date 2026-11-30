@@ -44,8 +44,9 @@ const GROUP_ID = "group:";
 
 /* Epochs under their environment, in the order the list puts them: an
    environment comes where its newest epoch would — Error Feed's grouping
-   of issues by project. Each group leads with its own header row. */
-const withEnvGroups = (rows) => {
+   of issues by project. Each group leads with its own header row; a closed
+   group keeps only that row. */
+const withEnvGroups = (rows, closed = new Set()) => {
   const groups = new Map();
   rows.forEach((r) => {
     const key = r.envId || "";
@@ -63,9 +64,10 @@ const withEnvGroups = (rows) => {
             ? ` (${items[0].agentId})`
             : ""),
         count: items.length,
+        open: !closed.has(envId),
       },
     },
-    ...items,
+    ...(closed.has(envId) ? [] : items),
   ]);
 };
 
@@ -253,9 +255,18 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
      project. An environment's or agent's tab lists one scope — no groups. */
   const embedded = !!agent || !!run || !!inEnv;
   const grouped = !embedded;
+  /* Groups the person folded, by environment id; all open to start. */
+  const [closedGroups, setClosedGroups] = useState(() => new Set());
+  const toggleGroup = (envId) =>
+    setClosedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(envId)) next.delete(envId);
+      else next.add(envId);
+      return next;
+    });
   const listed = useMemo(
-    () => (grouped ? withEnvGroups(filtered) : filtered),
-    [grouped, filtered],
+    () => (grouped ? withEnvGroups(filtered, closedGroups) : filtered),
+    [grouped, filtered, closedGroups],
   );
   const openEnvEpochs = (envId) =>
     navigate(
@@ -278,7 +289,11 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
           ? agent.name
           : "Epochs",
   };
-  const openRow = (r) => !r.group && navigate(r.href, { state: { back } });
+  /* A group row folds its group; an epoch row opens the epoch. */
+  const openRow = (r) =>
+    r.group
+      ? toggleGroup(r.group.envId)
+      : navigate(r.href, { state: { back } });
 
   const toggleRow = (id) =>
     setSelectedIds((ids) =>
@@ -361,6 +376,8 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
             noun={["epoch", "epochs"]}
             openHint="Open this environment's epochs"
             onOpen={() => openEnvEpochs(row.original.group.envId)}
+            open={row.original.group.open}
+            onToggle={() => toggleGroup(row.original.group.envId)}
           />
         ) : (
           <Checkbox
