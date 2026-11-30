@@ -192,6 +192,37 @@ def test_batch_denial_exposes_completed_prefix():
     assert response.data["failed_index"] == 1
 
 
+@pytest.mark.parametrize(
+    "lookup_error",
+    [
+        pytest.param("does_not_exist", id="does-not-exist"),
+        pytest.param("connection-closed", id="connection-closed"),
+    ],
+)
+def test_async_lookup_error_is_not_masked(lookup_error):
+    from django.db import OperationalError
+
+    from model_hub.models.evaluation import Evaluation
+    from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+    error = (
+        Evaluation.DoesNotExist("evaluation not found")
+        if lookup_error == "does_not_exist"
+        else OperationalError("connection is closed")
+    )
+    with (
+        patch("tfc.temporal.evaluations.activities.close_old_connections") as close,
+        patch.object(Evaluation.objects, "select_related") as related,
+        patch.object(Evaluation, "save") as save,
+    ):
+        related.return_value.get.side_effect = error
+        with pytest.raises(type(error)) as caught:
+            _run_single_evaluation_sync("missing-evaluation")
+    assert caught.value is error
+    save.assert_not_called()
+    assert close.call_count == 2
+
+
 @pytest.mark.django_db
 def test_async_denial_survives_polling(
     sdk_client, user, organization, workspace, eval_template
@@ -284,7 +315,7 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
         ),
     ],
 )
-def test_direct_evaluator_never_bypasses_denial(denial):
+def test_direct_evaluator_keeps_the_denial(denial):
     from ee.tests.test_direct_evaluator_scoring import (
         _direct_evaluator,
         _eval_template,

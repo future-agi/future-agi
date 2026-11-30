@@ -1478,6 +1478,16 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
         "client_request_id": "browser-1",
     }
 
+    # The job belongs to this caller: it was created through the same API.
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    ):
+        created = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+    assert created.status_code == 202
+
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.adjust",
         return_value=expected,

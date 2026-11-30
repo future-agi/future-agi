@@ -4,6 +4,12 @@ import openai
 import structlog
 from sentence_transformers import SentenceTransformer
 
+from app.utils.request_params import (
+    RequestParamsError,
+    is_builtin_module_ref,
+    is_hub_model_id,
+)
+
 from .base import ModelServing
 
 logger = structlog.get_logger(__name__)
@@ -50,6 +56,18 @@ class OpenAIEmbeddingModel(ModelServing):
         return output
 
 
+class _BuiltInModulesOnly(SentenceTransformer):
+    """Loads a model whose modules.json names only sentence-transformers'
+    own module classes; any other class reference is refused."""
+
+    def _load_module_class_from_ref(self, class_ref, *args, **kwargs):
+        if not is_builtin_module_ref(class_ref):
+            raise RequestParamsError(
+                f"Model module type '{class_ref}' is not a sentence-transformers module"
+            )
+        return super()._load_module_class_from_ref(class_ref, *args, **kwargs)
+
+
 class HuggingFaceEmbeddingModel(ModelServing):
     """
     A wrapper for Hugging Face's sentence-transformer models.
@@ -57,9 +75,12 @@ class HuggingFaceEmbeddingModel(ModelServing):
 
     def __init__(self, model: str, **kwargs):
         super().__init__()  # type: ignore[safe-super]
+        if not is_hub_model_id(model):
+            raise RequestParamsError("'model' must be a Hugging Face model id")
         self.model_name = model
         try:
-            self.model = SentenceTransformer(self.model_name, trust_remote_code=True)
+            # A model named in a request loads without code from its repository.
+            self.model = _BuiltInModulesOnly(self.model_name, trust_remote_code=False)
             logger.info(f"Loaded HuggingFace model: {self.model_name}")
         except Exception as e:
             logger.error(f"Failed to load HuggingFace model {self.model_name}: {e}")
