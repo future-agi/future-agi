@@ -16,6 +16,7 @@ from simulate.models import (
     HostedHarnessJob,
     RunTest,
 )
+from simulate.serializers.harness_environment import HarnessNudgeSerializer
 from simulate.services import harness_agent_versions as versions
 from simulate.services.harness_agent_changes import HeadResult
 from simulate.services.harness_versioning import nudges, rebuild, validation
@@ -861,6 +862,10 @@ def test_a_rebuild_card_names_the_values_its_version_lacks_when_read(world, stat
         f"/simulate/api/harness-environments/{world.env.id}/nudges/"
     ).json()
     assert [one["missing_values"] for one in listed] == [["KEY", "OTHER"]]
+    # The endpoint sends its own dictionary, so the declared contract is checked here.
+    declared = HarnessNudgeSerializer(data=listed[0])
+    assert declared.is_valid(), declared.errors
+    assert declared.validated_data["missing_values"] == ["KEY", "OTHER"]
 
     # Nothing of it is stored with the offer, so a value added later clears it.
     card.refresh_from_db()
