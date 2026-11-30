@@ -8,6 +8,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from pathlib import PureWindowsPath
 from typing import Any
 
 # Constructor arguments a request may pass, per model. Other models take none.
@@ -48,23 +49,42 @@ def check_request_params(model_name: str, params: Mapping[str, Any]) -> None:
 
 
 # The files a request-named model downloads: every file in each module
-# directory its modules.json names, and from the repository root what the
-# torch backend reads (configs, tokenizer files and one weight format,
-# safetensors when present). Root files for other runtimes, and directories
-# no module names, are not fetched. The wrapper fetches exactly this list by
-# name at the checked revision and loads only from those local files.
+# directory its modules.json names, and every root file except recognized
+# other-runtime suffixes and duplicate PyTorch weights when safetensors is
+# present. This conservatively includes other root files the loader may ignore
+# (for example README.md and training metadata). Unnamed nested directories are
+# not fetched. The wrapper stages exactly this list by name at the checked
+# revision and loads only from those local files.
 _OTHER_RUNTIME_SUFFIXES = (".onnx", ".h5", ".msgpack", ".ot", ".tflite", ".mlmodel")
-# Largest modules.json or sentence_*_config.json read before loading.
+# Largest modules.json, sentence_*_config.json or config.json read before
+# loading.
 MAX_MODULES_JSON_BYTES = 1024 * 1024
 _GLOB_CHARS = frozenset("*?[]")
 _SBERT_CONFIG = re.compile(r"(?:.*/)?sentence_[^/]*_config\.json")
+OUTSIDE_MODULE_PATH = "Model modules.json names a path outside the model repository"
+OUTSIDE_CONFIG_VALUE = "Model config names a path or URL outside the model repository"
+
+
+def _is_absolute(path: str) -> bool:
+    # A POSIX root, a Windows drive (``C:``) or a UNC share (``\\host\share``).
+    return path.startswith(("/", "\\")) or bool(PureWindowsPath(path).drive)
+
+
+def resolves_inside(root: str | os.PathLike[str], relative: str) -> bool:
+    """Whether ``relative``, joined to ``root`` and with every symlink
+    resolved, still names ``root`` or something inside it."""
+    base = os.path.realpath(root)
+    target = os.path.realpath(os.path.join(base, relative))
+    return target == base or target.startswith(base + os.sep)
 
 
 def module_dirs(modules_json: str) -> frozenset[str]:
     """The module directories a repository's modules.json names (root excluded).
 
-    A path is matched literally; one with glob characters or ``.``/``..``
-    segments does not name a single directory and is refused.
+    A path is taken literally, never normalised. An absolute path, a Windows
+    path or one with a ``..`` segment points outside the repository and is
+    refused. One with glob characters, ``.`` or empty segments (including a
+    trailing ``/``) does not name a single directory and is refused too.
     """
     try:
         entries = json.loads(modules_json)
@@ -77,11 +97,14 @@ def module_dirs(modules_json: str) -> frozenset[str]:
         path = entry.get("path") if isinstance(entry, dict) else None
         if not isinstance(path, str):
             raise RequestParamsError("Cannot determine Hub model size")
-        path = path.strip("/")
-        if _GLOB_CHARS.intersection(path) or {".", ".."}.intersection(path.split("/")):
+        if path == "":
+            continue
+        parts = path.split("/")
+        if _is_absolute(path) or "\\" in path or "\x00" in path or ".." in parts:
+            raise RequestParamsError(OUTSIDE_MODULE_PATH)
+        if _GLOB_CHARS.intersection(path) or any(part in {"", "."} for part in parts):
             raise RequestParamsError("Cannot determine Hub model size")
-        if path:
-            dirs.add(path)
+        dirs.add(path)
     return frozenset(dirs)
 
 
@@ -130,19 +153,148 @@ def is_sbert_config(name: str) -> bool:
     return _SBERT_CONFIG.fullmatch(name) is not None
 
 
-def check_sbert_config(text: str) -> None:
-    """A sentence_*_config.json may not name a tokenizer from another
-    repository: the loader would read it from there instead of the
-    fetched files."""
+# Loader arguments a sentence_*_config.json may not set at any depth: each
+# chooses where files come from (another folder, revision or repository, a
+# cache, credentials) or whether repository code runs.
+DENIED_SBERT_CONFIG_KEYS = frozenset(
+    {
+        "subfolder",
+        "cache_dir",
+        "revision",
+        "code_revision",
+        "local_files_only",
+        "token",
+        "use_auth_token",
+        "trust_remote_code",
+        "gguf_file",
+        "adapter_name_or_path",
+        "pretrained_model_name_or_path",
+        "_commit_hash",
+        "proxies",
+        "force_download",
+    }
+)
+
+
+def _parse_config(text: str) -> dict[str, Any]:
     try:
         config = json.loads(text)
     except ValueError as e:
-        raise RequestParamsError("Cannot determine Hub model size") from e
+        raise RequestParamsError("Cannot determine Hub model config") from e
     if not isinstance(config, dict):
-        raise RequestParamsError("Cannot determine Hub model size")
+        raise RequestParamsError("Cannot determine Hub model config")
+    return config
+
+
+def _is_plain_value(value: str, root: str | os.PathLike[str] | None) -> bool:
+    """A string that cannot name a file or location outside ``root``: no
+    path separator, URL, ``..``, drive or absolute form, and (given ``root``)
+    not a name that resolves outside it through a symlink."""
+    if (
+        "/" in value
+        or "\\" in value
+        or "://" in value
+        or "\x00" in value
+        or value == ".."
+        or _is_absolute(value)
+    ):
+        return False
+    return root is None or resolves_inside(root, value)
+
+
+def _check_loader_args(value: Any, root: str | os.PathLike[str] | None) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in DENIED_SBERT_CONFIG_KEYS:
+                raise RequestParamsError(
+                    f"Model config sets '{key}', which a request-named model "
+                    "may not set"
+                )
+            _check_loader_args(item, root)
+    elif isinstance(value, list):
+        for item in value:
+            _check_loader_args(item, root)
+    elif isinstance(value, str) and not _is_plain_value(value, root):
+        raise RequestParamsError(OUTSIDE_CONFIG_VALUE)
+
+
+# Only independently reviewed options may be passed to the underlying loaders.
+# An absent group or an empty object needs no exception to the policy.
+_ALLOWED_SBERT_ARGS: dict[str, frozenset[str]] = {
+    "model_args": frozenset(),
+    "tokenizer_args": frozenset(),
+    "config_args": frozenset(),
+}
+
+
+def sbert_arg_refusals(config: dict[str, Any]) -> set[str]:
+    """Names (never values) of refused loader arguments or malformed groups."""
+    refused = set()
+    for group, allowed in _ALLOWED_SBERT_ARGS.items():
+        args = config.get(group, {})
+        if not isinstance(args, dict):
+            refused.add(group)
+            continue
+        for key, value in args.items():
+            if key not in allowed or isinstance(value, (list, dict)):
+                refused.add(key)
+    return refused
+
+
+def check_sbert_config(text: str, root: str | os.PathLike[str] | None = None) -> None:
+    """Require approved scalar loader arguments as well as repository containment."""
+    config = _parse_config(text)
     if config.get("tokenizer_name_or_path") is not None:
         raise RequestParamsError(
             "Model config names a tokenizer outside the model repository"
+        )
+    _check_loader_args(config, root)
+    if sbert_arg_refusals(config):
+        raise RequestParamsError("Model config sets an unsupported loader argument")
+
+
+def is_model_config(name: str) -> bool:
+    """Default and versioned configs in any staged directory. Arbitrary config
+    redirects never become reachable: configuration_files itself is refused.
+    """
+    base = name.rpartition("/")[2]
+    return base.startswith("config.") and base.endswith(".json")
+
+
+_REFUSED_MODEL_KEYS = frozenset(
+    {"auto_map", "backbone", "configuration_files", "use_pretrained_backbone"}
+)
+_PRETRAINED_NAMES = ("_name_or_path", "name_or_path", "pretrained_model_name_or_path")
+
+
+def model_config_refusals(value: Any) -> set[str]:
+    """Collect independent refusal reasons at every depth, including lists."""
+    refused: set[str] = set()
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            refused.update(_REFUSED_MODEL_KEYS.intersection(item))
+            if item.get("trust_remote_code"):
+                refused.add("trust_remote_code")
+            backbone = item.get("backbone_config")
+            if isinstance(backbone, str) or (
+                isinstance(backbone, dict)
+                and any(isinstance(backbone.get(k), str) for k in _PRETRAINED_NAMES)
+            ):
+                refused.add("backbone_config")
+            pending.extend(item.values())
+    return refused
+
+
+def check_model_config(text: str) -> None:
+    refused = model_config_refusals(_parse_config(text))
+    if refused:
+        # Only fixed policy keys appear in this error, never repository values.
+        raise RequestParamsError(
+            f"Model config requests external files or code: {', '.join(sorted(refused))}"
         )
 
 

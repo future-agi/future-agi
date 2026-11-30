@@ -1,5 +1,14 @@
+import errno
+import gc
+import hashlib
+import json
+import os
 import runpy
+import shutil
 import sys
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -171,15 +180,24 @@ def hub_wrapper(tmp_path, monkeypatch):
     contents = {"modules.json": DEFAULT_MODULES_JSON}
 
     def snapshot(repo_id, revision):
-        return tmp_path / repo_id.replace("/", "--") / "snapshots" / revision
+        repo = tmp_path / f"models--{repo_id.replace('/', '--')}"
+        return repo / "snapshots" / revision
 
     def fetch(repo_id, filename, revision=None, cache_dir=None):
-        # Lays the file out the way the Hub cache does: <snapshot>/<filename>.
+        # Lays the file out the way the Hub cache does: the content in
+        # <repo>/blobs/<etag>, and <snapshot>/<filename> a relative symlink
+        # to it (../../blobs/<etag> for a root file).
+        data = contents.get(filename, "{}" if filename.endswith(".json") else "")
+        etag = hashlib.sha256(f"{filename}\0{data}".encode()).hexdigest()
+        blob = snapshot(repo_id, revision).parent.parent / "blobs" / etag
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_text(data)
         path = snapshot(repo_id, revision) / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            contents.get(filename, "{}" if filename.endswith(".json") else "")
-        )
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        depth = len(PurePosixPath(filename).parts)
+        path.symlink_to(Path(*[".."] * (depth + 1), "blobs", etag))
         return str(path)
 
     download = Mock(side_effect=fetch)
@@ -187,8 +205,20 @@ def hub_wrapper(tmp_path, monkeypatch):
         "sentence_transformers": SimpleNamespace(SentenceTransformer=Loader),
         "openai": Mock(),
         "structlog": Mock(),
-        "huggingface_hub": SimpleNamespace(HfApi=lambda: api, hf_hub_download=download),
-        "huggingface_hub.utils": SimpleNamespace(RepositoryNotFoundError=LookupError),
+        "huggingface_hub": SimpleNamespace(
+            HfApi=lambda: api,
+            hf_hub_download=download,
+            constants=SimpleNamespace(HF_HUB_OFFLINE=False),
+        ),
+        "huggingface_hub.utils": SimpleNamespace(
+            RepositoryNotFoundError=LookupError,
+            _http=SimpleNamespace(
+                _GLOBAL_BACKEND_FACTORY=None, configure_http_backend=Mock()
+            ),
+        ),
+        "transformers.utils": SimpleNamespace(
+            hub=SimpleNamespace(_is_offline_mode=False)
+        ),
     }
     with patch.dict(sys.modules, deps):
         wrapper = runpy.run_module("app.servable_models.external_models")[
@@ -231,19 +261,32 @@ def test_hub_wrapper_refuses_before_loading(hub_wrapper, failure):
     load.assert_not_called()
 
 
-def test_hub_wrapper_loads_checked_snapshot(hub_wrapper):
+def test_hub_wrapper_loads_only_the_checked_files_from_an_isolated_directory(
+    hub_wrapper,
+):
     wrapper, lookup, load = hub_wrapper
     lookup.return_value = SimpleNamespace(
         id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
     )
-    wrapper("org/model")
+    instance = wrapper("org/model")
     lookup.assert_called_once_with("org/model", files_metadata=True)
     assert fetched(wrapper.download) == {"model.safetensors"}
-    load.assert_called_once_with(
-        str(wrapper.snapshot("org/model", "abc")),
-        local_files_only=True,
-        trust_remote_code=False,
-    )
+    load.assert_called_once()
+    assert load.call_args.kwargs == {
+        "local_files_only": True,
+        "trust_remote_code": False,
+    }
+    staged = Path(load.call_args.args[0])
+    assert staged != wrapper.snapshot("org/model", "abc")
+    assert {
+        path.relative_to(staged).as_posix()
+        for path in staged.rglob("*")
+        if path.is_file()
+    } == {"model.safetensors"}
+    assert staged.is_dir()
+    del instance
+    gc.collect()
+    assert not staged.exists()
 
 
 def test_bare_sentence_transformer_name(hub_wrapper):
@@ -256,16 +299,20 @@ def test_bare_sentence_transformer_name(hub_wrapper):
             siblings=listing(("model.safetensors", 1)),
         ),
     ]
-    wrapper("model")
+    instance = wrapper("model")
     assert lookup.call_args_list[-1].args == ("sentence-transformers/model",)
     assert {call.args[0] for call in wrapper.download.call_args_list} == {
         "sentence-transformers/model"
     }
-    load.assert_called_once_with(
-        str(wrapper.snapshot("sentence-transformers/model", "abc")),
-        local_files_only=True,
-        trust_remote_code=False,
+    load.assert_called_once()
+    assert load.call_args.kwargs == {
+        "local_files_only": True,
+        "trust_remote_code": False,
+    }
+    assert Path(load.call_args.args[0]) != wrapper.snapshot(
+        "sentence-transformers/model", "abc"
     )
+    del instance
 
 
 def test_offline_hub_loads_from_the_local_cache_without_a_lookup(
@@ -374,7 +421,11 @@ def test_a_module_directory_counts_every_file_it_holds():
 @pytest.mark.parametrize(
     ("text", "dirs"),
     [
-        ('[{"idx": 0, "path": ""}, {"idx": 1, "path": "1_Pooling/"}]', {"1_Pooling"}),
+        ('[{"idx": 0, "path": ""}, {"idx": 1, "path": "1_Pooling"}]', {"1_Pooling"}),
+        (
+            '[{"idx": 1, "path": "1_Pooling"}, {"idx": 2, "path": "a/b"}]',
+            {"1_Pooling", "a/b"},
+        ),
         ("[]", set()),
     ],
 )
@@ -412,7 +463,7 @@ def test_hub_wrapper_fetches_exactly_the_counted_files(hub_wrapper):
         sha="abc",
         siblings=listing(*DEFAULT_EMBEDDING_MODEL_FILES),
     )
-    wrapper("all-mpnet-base-v2")
+    instance = wrapper("all-mpnet-base-v2")
     counted = {
         name
         for name, _ in request_params.files_to_fetch(
@@ -423,20 +474,59 @@ def test_hub_wrapper_fetches_exactly_the_counted_files(hub_wrapper):
     assert fetched(wrapper.download) == counted
     assert "model.safetensors" in counted and "1_Pooling/config.json" in counted
     assert not {"pytorch_model.bin", "onnx/model.onnx"} & counted
-    load.assert_called_once_with(
-        str(wrapper.snapshot("sentence-transformers/all-mpnet-base-v2", "abc")),
-        local_files_only=True,
-        trust_remote_code=False,
-    )
+    load.assert_called_once()
+    staged = Path(load.call_args.args[0])
+    assert staged != wrapper.snapshot("sentence-transformers/all-mpnet-base-v2", "abc")
+    assert {
+        path.relative_to(staged).as_posix()
+        for path in staged.rglob("*")
+        if path.is_file()
+    } == counted
+    assert load.call_args.kwargs == {
+        "local_files_only": True,
+        "trust_remote_code": False,
+    }
+    del instance
 
 
-def test_a_config_selected_weight_format_is_not_fetched(hub_wrapper):
-    # sentence_bert_config.json asks the loader for the TensorFlow weights,
-    # which the count leaves out; the load reads only the fetched files.
+def test_staging_directory_is_cleaned_when_loading_fails(hub_wrapper):
     wrapper, lookup, load = hub_wrapper
-    wrapper.contents["sentence_bert_config.json"] = (
-        '{"max_seq_length": 128, "model_args": {"from_tf": true}}'
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
     )
+
+    def fail_loading(directory, **kwargs):
+        assert Path(directory).is_dir()
+        raise RuntimeError("loader failed")
+
+    load.side_effect = fail_loading
+    with pytest.raises(RuntimeError, match="loader failed"):
+        wrapper("org/model")
+
+    staged = Path(load.call_args.args[0])
+    assert not staged.exists()
+    assert (wrapper.snapshot("org/model", "abc") / "model.safetensors").is_file()
+
+
+def test_stale_tensorflow_weight_is_not_visible_to_the_checked_load(hub_wrapper):
+    # Even for a valid config, an old, uncounted file must not be visible to
+    # the constructor. The separate loader-policy test covers refusal of from_tf.
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["sentence_bert_config.json"] = '{"max_seq_length": 128}'
+    shared_snapshot = wrapper.snapshot("org/model", "abc")
+    shared_snapshot.mkdir(parents=True, exist_ok=True)
+    stale_weight = shared_snapshot / "tf_model.h5"
+    stale_blob = shared_snapshot.parent.parent / "blobs" / "stale-tf-model.h5"
+    stale_blob.parent.mkdir(parents=True, exist_ok=True)
+    stale_blob.write_text("stale uncounted TensorFlow weights")
+    stale_weight.symlink_to(stale_blob)
+    checked_names = {
+        "modules.json",
+        "sentence_bert_config.json",
+        "config.json",
+        "model.safetensors",
+        "1_Pooling/config.json",
+    }
     lookup.return_value = SimpleNamespace(
         id="org/model",
         sha="abc",
@@ -445,16 +535,39 @@ def test_a_config_selected_weight_format_is_not_fetched(hub_wrapper):
             ("sentence_bert_config.json", 60),
             ("config.json", 1),
             ("model.safetensors", 10),
+            ("1_Pooling/config.json", 10),
             ("tf_model.h5", 10**15),
         ),
     )
-    wrapper("org/model")
-    assert "tf_model.h5" not in fetched(wrapper.download)
-    assert load.call_args.args == (str(wrapper.snapshot("org/model", "abc")),)
-    assert load.call_args.kwargs["local_files_only"] is True
+
+    def inspect_loader_directory(directory, **kwargs):
+        staged = Path(directory)
+        assert staged != shared_snapshot
+        assert {
+            path.relative_to(staged).as_posix()
+            for path in staged.rglob("*")
+            if path.is_file()
+        } == checked_names
+        assert not (staged / "tf_model.h5").exists()
+        with pytest.raises(FileNotFoundError):
+            (staged / "tf_model.h5").read_bytes()
+        assert kwargs["local_files_only"] is True
+        assert kwargs["trust_remote_code"] is False
+
+    load.side_effect = inspect_loader_directory
+    instance = wrapper("org/model")
+    assert fetched(wrapper.download) == checked_names
+    staged = Path(load.call_args.args[0])
+    del instance
+    gc.collect()
+    assert not staged.exists()
+    assert stale_weight.is_symlink()
+    assert stale_blob.read_text() == "stale uncounted TensorFlow weights"
 
 
-@pytest.mark.parametrize("path", ["*", "1_Pooling*", "blob/[ab]", "x?", "..", "a/./b"])
+@pytest.mark.parametrize(
+    "path", ["*", "1_Pooling*", "blob/[ab]", "x?", "a/./b", ".", "1_Pooling/", "a//b"]
+)
 def test_a_module_path_that_is_not_one_directory_is_refused(path):
     text = f'[{{"idx": 0, "path": ""}}, {{"idx": 1, "path": "{path}"}}]'
     with pytest.raises(RequestParamsError, match="determine"):
@@ -562,3 +675,432 @@ def test_an_oversized_module_directory_refuses_before_loading(hub_wrapper):
         wrapper("org/model")
     assert fetched(wrapper.download) == {"modules.json"}
     load.assert_not_called()
+
+
+def modules_json(*paths):
+    return json.dumps(
+        [
+            {"idx": idx, "name": str(idx), "path": path, "type": "x"}
+            for idx, path in enumerate(paths)
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/1_Pooling",
+        "/etc",
+        "..",
+        "../other-model",
+        "1_Pooling/../..",
+        "C:/models",
+        "C:models",
+        "//server/share",
+        "\\\\server\\share",
+        "1_Pooling\\..\\..",
+    ],
+)
+def test_a_module_path_outside_the_repository_is_refused_not_normalised(path):
+    with pytest.raises(RequestParamsError, match="outside the model repository"):
+        request_params.module_dirs(modules_json("", path))
+
+
+def test_hub_wrapper_refuses_an_absolute_module_path(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["modules.json"] = modules_json("", "/1_Pooling")
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("model.safetensors", 10),
+            ("1_Pooling/config.json", 10),
+        ),
+    )
+    with pytest.raises(RequestParamsError, match="outside the model repository"):
+        wrapper("org/model")
+    assert fetched(wrapper.download) == {"modules.json"}
+    load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        # A module directory that holds a fetched file: refused before any
+        # file is written through the link.
+        "1_Pooling",
+        # A module directory with no fetched files: refused by the check of
+        # every module path after staging.
+        "2_Normalize",
+    ],
+)
+def test_a_symlink_in_the_staged_tree_pointing_outside_is_refused(
+    hub_wrapper, tmp_path, monkeypatch, planted
+):
+    wrapper, lookup, load = hub_wrapper
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    staged_dirs = []
+    real_temporary_directory = tempfile.TemporaryDirectory
+
+    class PlantedTemporaryDirectory(real_temporary_directory):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            staged_dirs.append(Path(self.name))
+            os.symlink(outside, os.path.join(self.name, planted))
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", PlantedTemporaryDirectory)
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("model.safetensors", 10),
+            ("1_Pooling/config.json", 10),
+        ),
+    )
+    with pytest.raises(RequestParamsError, match="outside the model repository"):
+        wrapper("org/model")
+    load.assert_not_called()
+    assert list(outside.iterdir()) == []
+    assert len(staged_dirs) == 1 and not staged_dirs[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [
+        ({"model_args": {"subfolder": "../snapshots/x"}}, "subfolder"),
+        ({"model_args": {"weights_name": "/etc/model.bin"}}, "outside"),
+        ({"model_args": {"weights_name": "C:model.bin"}}, "outside"),
+        ({"model_args": {"weights_name": ".."}}, "outside"),
+        ({"model_args": {"weights_name": "a\\b"}}, "outside"),
+        ({"tokenizer_args": {"vocab": "http://example.com/vocab.txt"}}, "outside"),
+        ({"config_args": {"extra": {"deep": ["ok", "x/../../y"]}}}, "outside"),
+        ({"model_args": {"adapter_kwargs": {"revision": "main"}}}, "revision"),
+        ({"cache_dir": "x"}, "cache_dir"),
+    ]
+    + [
+        ({"model_args": {key: True}}, key)
+        for key in sorted(request_params.DENIED_SBERT_CONFIG_KEYS)
+    ],
+)
+def test_a_sentence_config_pointing_the_loader_elsewhere_is_refused(config, reason):
+    with pytest.raises(RequestParamsError, match=reason):
+        request_params.check_sbert_config(json.dumps(config))
+
+
+def test_an_ordinary_sentence_config_is_accepted(tmp_path):
+    request_params.check_sbert_config(
+        json.dumps(
+            {
+                "max_seq_length": 384,
+                "do_lower_case": False,
+                "backend": "torch",
+                "model_args": {},
+                "tokenizer_args": {},
+                "config_args": {},
+            }
+        ),
+        tmp_path,
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"model_args": {"from_tf": True}},
+        {"model_args": {"from_tf": False}},
+        {"model_args": {"device_map": "cuda:0"}},
+        {
+            "model_args": {
+                "quantization_config": {
+                    "bnb_4bit_compute_dtype": "torch.bfloat16",
+                    "llm_int8_skip_modules": ["lm_head", "v1.5"],
+                }
+            }
+        },
+        {"config_args": {"id2label": {"0": "NEG"}}},
+    ],
+)
+def test_loader_selection_and_nested_loader_arguments_are_refused(config):
+    with pytest.raises(RequestParamsError, match="unsupported loader argument"):
+        request_params.check_sbert_config(json.dumps(config))
+
+
+def test_a_sentence_config_value_resolving_outside_the_staged_tree_is_refused(
+    tmp_path,
+):
+    root = tmp_path / "staged"
+    root.mkdir()
+    (tmp_path / "outside").mkdir()
+    (root / "escape").symlink_to(tmp_path / "outside")
+    text = json.dumps({"model_args": {"weights_name": "escape"}})
+    with pytest.raises(RequestParamsError, match="outside"):
+        request_params.check_sbert_config(text, root)
+
+
+def test_hub_wrapper_refuses_a_sentence_config_with_a_subfolder(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents["sentence_bert_config.json"] = json.dumps(
+        {"model_args": {"subfolder": "../snapshots/x"}}
+    )
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(("sentence_bert_config.json", 60), ("model.safetensors", 10)),
+    )
+    with pytest.raises(RequestParamsError, match="subfolder"):
+        wrapper("org/model")
+    load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [
+        (
+            {"use_pretrained_backbone": True, "backbone": "microsoft/resnet-50"},
+            "backbone",
+        ),
+        ({"use_pretrained_backbone": True, "backbone": None}, "backbone"),
+        (
+            {"use_pretrained_backbone": False, "backbone": "microsoft/resnet-50"},
+            "backbone",
+        ),
+        ({"trust_remote_code": True}, "code"),
+        ({"auto_map": {"AutoModel": "modeling.Model"}}, "code"),
+        ({"text_config": {"auto_map": {"AutoModel": "modeling.Model"}}}, "code"),
+    ],
+)
+def test_a_model_config_asking_for_outside_code_or_weights_is_refused(config, reason):
+    with pytest.raises(RequestParamsError, match=reason):
+        request_params.check_model_config(json.dumps(config))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"model_type": "bert", "trust_remote_code": False},
+        {"model_type": "not-a-known-type"},
+    ],
+)
+def test_an_ordinary_model_config_is_accepted(config):
+    request_params.check_model_config(json.dumps(config))
+
+
+@pytest.mark.parametrize("text", ["not json", "[1]", '"x"'])
+def test_a_malformed_model_config_is_refused(text):
+    with pytest.raises(RequestParamsError, match="Cannot determine"):
+        request_params.check_model_config(text)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "reason"),
+    [
+        ("config.json", '{"auto_map": {"AutoModel": "m.M"}}', "code"),
+        ("1_Pooling/config.json", '{"trust_remote_code": true}', "code"),
+        (
+            "config.json",
+            '{"use_pretrained_backbone": true, "backbone": "other/repo"}',
+            "backbone",
+        ),
+        ("config.json", "not json", "Cannot determine"),
+        pytest.param(
+            "config.json",
+            "{" + " " * request_params.MAX_MODULES_JSON_BYTES + "}",
+            "Cannot determine",
+            id="oversized-config.json",
+        ),
+    ],
+)
+def test_hub_wrapper_checks_every_fetched_config_json(hub_wrapper, name, text, reason):
+    wrapper, lookup, load = hub_wrapper
+    wrapper.contents[name] = text
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("config.json", 1),
+            ("model.safetensors", 10),
+            ("1_Pooling/config.json", 10),
+        ),
+    )
+    with pytest.raises(RequestParamsError, match=reason):
+        wrapper("org/model")
+    load.assert_not_called()
+
+
+def _age(path, hours):
+    stamp = time.time() - hours * 3600
+    os.utime(path, (stamp, stamp), follow_symlinks=False)
+
+
+def test_stale_staging_directories_are_swept_once_per_process(hub_wrapper, tmp_path):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
+    )
+    repo = wrapper.snapshot("org/model", "abc").parent.parent
+    repo.mkdir(parents=True)
+    stale = repo / ".model-serving-load-stale"
+    (stale / "1_Pooling").mkdir(parents=True)
+    (stale / "1_Pooling" / "config.json").write_text("{}")
+    _age(stale, 48)
+    fresh = repo / ".model-serving-load-fresh"
+    fresh.mkdir()
+    _age(fresh, 1)
+    unrelated = repo / "not-a-staging-dir"
+    unrelated.mkdir()
+    _age(unrelated, 48)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    link = repo / ".model-serving-load-link"
+    link.symlink_to(outside)
+    _age(link, 48)
+    plain_file = repo / ".model-serving-load-file"
+    plain_file.write_text("x")
+    _age(plain_file, 48)
+    other_root = tmp_path / ".model-serving-load-cache-root"
+    other_root.mkdir()
+    _age(other_root, 48)
+
+    first = wrapper("org/model")
+    assert not stale.exists()
+    assert fresh.is_dir() and unrelated.is_dir() and other_root.is_dir()
+    assert link.is_symlink() and (outside / "keep.txt").read_text() == "keep"
+    assert plain_file.is_file()
+
+    # The sweep runs once per folder per process, not on every load.
+    later = repo / ".model-serving-load-later"
+    later.mkdir()
+    _age(later, 48)
+    second = wrapper("org/model")
+    assert later.is_dir()
+    del first, second
+
+
+def test_the_staging_age_limit_comes_from_the_environment(hub_wrapper, monkeypatch):
+    wrapper, lookup, load = hub_wrapper
+    monkeypatch.setenv("MODEL_SERVING_STAGING_MAX_AGE_HOURS", "0.5")
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
+    )
+    repo = wrapper.snapshot("org/model", "abc").parent.parent
+    hour_old = repo / ".model-serving-load-hour-old"
+    hour_old.mkdir(parents=True)
+    _age(hour_old, 1)
+    instance = wrapper("org/model")
+    assert not hour_old.exists()
+    del instance
+
+
+def test_a_failed_sweep_does_not_fail_the_load(hub_wrapper, monkeypatch):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 10))
+    )
+    repo = wrapper.snapshot("org/model", "abc").parent.parent
+    stale = repo / ".model-serving-load-stale"
+    stale.mkdir(parents=True)
+    _age(stale, 48)
+
+    real_rmtree = shutil.rmtree
+
+    def refuse_stale(path, *args, **kwargs):
+        if Path(path).name == stale.name:
+            raise PermissionError(errno.EACCES, "denied", path)
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", refuse_stale)
+    instance = wrapper("org/model")
+    load.assert_called_once()
+    assert stale.is_dir()
+    del instance
+
+
+def _no_hardlinks(monkeypatch):
+    def link(source, destination, *args, **kwargs):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", link)
+
+
+@pytest.mark.parametrize("hardlinks", [True, False])
+def test_a_staged_name_collision_is_refused_not_overwritten(
+    hub_wrapper, monkeypatch, hardlinks
+):
+    wrapper, lookup, load = hub_wrapper
+    if not hardlinks:
+        _no_hardlinks(monkeypatch)
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(("model.safetensors", 10), ("model.safetensors", 10)),
+    )
+    with pytest.raises(RequestParamsError, match="collide"):
+        wrapper("org/model")
+    load.assert_not_called()
+
+
+def _staged_files(load):
+    staged = Path(load.call_args.args[0])
+    return staged, {
+        path.relative_to(staged).as_posix(): path
+        for path in staged.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_staged_files_are_hardlinks_to_the_resolved_hub_blobs(hub_wrapper):
+    wrapper, lookup, load = hub_wrapper
+    lookup.return_value = SimpleNamespace(
+        id="org/model",
+        sha="abc",
+        siblings=listing(
+            ("modules.json", 300),
+            ("model.safetensors", 10),
+            ("1_Pooling/config.json", 10),
+        ),
+    )
+    instance = wrapper("org/model")
+    snapshot = wrapper.snapshot("org/model", "abc")
+    assert os.readlink(snapshot / "model.safetensors").startswith("../../blobs/")
+    assert os.readlink(snapshot / "1_Pooling" / "config.json").startswith(
+        "../../../blobs/"
+    )
+    staged, files = _staged_files(load)
+    assert set(files) == {"modules.json", "model.safetensors", "1_Pooling/config.json"}
+    for name, path in files.items():
+        assert not path.is_symlink()
+        assert os.path.samefile(path, snapshot / name)
+    blob = (snapshot / "model.safetensors").resolve()
+    del instance
+    gc.collect()
+    assert not staged.exists()
+    assert blob.is_file() and (snapshot / "model.safetensors").is_symlink()
+
+
+def test_staged_files_are_copied_where_hardlinks_are_unsupported(
+    hub_wrapper, monkeypatch
+):
+    wrapper, lookup, load = hub_wrapper
+    _no_hardlinks(monkeypatch)
+    wrapper.contents["model.safetensors"] = "weights"
+    lookup.return_value = SimpleNamespace(
+        id="org/model", sha="abc", siblings=listing(("model.safetensors", 7))
+    )
+    instance = wrapper("org/model")
+    snapshot = wrapper.snapshot("org/model", "abc")
+    staged, files = _staged_files(load)
+    copy = files["model.safetensors"]
+    assert not copy.is_symlink()
+    assert not os.path.samefile(copy, snapshot / "model.safetensors")
+    assert copy.read_text() == "weights"
+    blob = (snapshot / "model.safetensors").resolve()
+    del instance
+    gc.collect()
+    assert not staged.exists()
+    assert blob.read_text() == "weights"
