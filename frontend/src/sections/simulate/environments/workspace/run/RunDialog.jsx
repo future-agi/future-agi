@@ -15,6 +15,7 @@ import CustomTooltip from "src/components/tooltip";
 import {
   VERSION_PIECES,
   isVersioningDisabled,
+  currentLockedVersion,
   useDrafts,
   useEnvironmentVersions,
   useRunPlan,
@@ -58,6 +59,8 @@ const offered = (piece, version) =>
 
 // The one red line, kept for what stops the run.
 const STOP_SX = { typography: "s3", color: "error.main" };
+const SPLITS = ["train", "test"];
+const ALL = "all";
 
 const optionLabel = (version) =>
   version.isDefault ? `${named(version)} (${COPY.default})` : named(version);
@@ -65,7 +68,8 @@ const optionLabel = (version) =>
 /**
  * Pick the agent, environment and scenario versions a run uses, see what to
  * watch out for, and start it with the versions shown here. While the server
- * offers Fix, what isn't ready can be sent to the builder chat from here.
+ * offers Fix, what isn't ready can be sent to the builder chat from here. When
+ * the picked pair is locked, the run can take its train or test split.
  */
 export default function RunDialog({
   open,
@@ -95,9 +99,17 @@ export default function RunDialog({
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && Boolean(env?.versioning?.enabled),
   });
-  const [overrides, setOverrides] = useState(() => ({
-    ...(initialPicks || {}),
-  }));
+  const [overrides, setOverrides] = useState(() =>
+    Object.fromEntries(
+      PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
+        piece,
+        initialPicks[piece],
+      ]),
+    ),
+  );
+  // The split the user wants; it applies only while the picked pair is locked.
+  const [split, setSplit] = useState(() => initialPicks?.split || null);
+  const [splitTouched, setSplitTouched] = useState(false);
   // A re-run's versions stay picked once their plan resolves: "checking" until
   // then, "fellBack" to the defaults when they can't run now.
   const [rerun, setRerun] = useState(() =>
@@ -140,10 +152,18 @@ export default function RunDialog({
 
   const suite = options.suite.find((one) => one.id === selected.suite);
   const runAll = scenarioIds === undefined;
-  // Run-all names no scenarios: the server runs the picked suite whole. With versioning on that is a saved version,
-  // whose scenarios say how many run.
+  const lockedVersion = currentLockedVersion(
+    data?.lockedVersions,
+    selected.environment,
+    selected.suite,
+  );
+  const runSplit = lockedVersion ? split : null;
+  // Run-all names no scenarios: the server runs the picked suite whole, or the
+  // split's scenarios of it. With versioning on that is a saved version, whose
+  // scenarios say how many run.
   const needsMembers =
     runAll &&
+    !runSplit &&
     Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
   const membersWanted = Boolean(selected.suite) && (!runAll || needsMembers);
   const members = useSuiteMembers(env?.id, selected.suite, {
@@ -162,6 +182,7 @@ export default function RunDialog({
   const plan = useRunPlan(env?.id, picks, {
     enabled: open && versionsReady,
     scenarioKeys: runIds ?? null,
+    split: runSplit,
   });
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
@@ -170,12 +191,19 @@ export default function RunDialog({
   const warnings = allWarnings.filter(
     (one) => one.code !== CHANGED_SINCE_PROVED,
   );
+  // A whole split runs the scenarios its plan names: the lock's, less those the
+  // run can't play now.
+  const splitKeys =
+    runAll && runSplit ? plan.data?.scenario_keys ?? null : null;
   // What readiness holds back for these picks and scenarios, and how many run.
-  const selectionKeys = runIds ?? null;
+  const selectionKeys = runIds ?? splitKeys;
   // A selection is asked about only once settled: the suite's scenarios loaded and at least one picked, else the
-  // server refuses the keys.
-  const selectionSettled =
-    runAll || (!(membersWanted && !memberKeys) && selectionKeys.length > 0);
+  // server refuses the keys. A split waits for its plan.
+  let selectionSettled = runAll;
+  if (runAll && runSplit) selectionSettled = Boolean(splitKeys?.length);
+  else if (!runAll)
+    selectionSettled =
+      !(membersWanted && !memberKeys) && selectionKeys.length > 0;
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
     trials,
@@ -219,6 +247,7 @@ export default function RunDialog({
       setAgentFellBack(true);
     } else if (stale.length || refusedPlan) {
       setOverrides({});
+      setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
     } else if (plan.data || plan.isError) {
@@ -238,7 +267,9 @@ export default function RunDialog({
   ]);
 
   let blocked = null;
-  if (needsMembers && memberKeys?.length === 0) {
+  if (runAll && runSplit && lockedVersion[runSplit] === 0) {
+    blocked = COPY.split.empty(runSplit);
+  } else if (needsMembers && memberKeys?.length === 0) {
     blocked = COPY.emptySuite(named(suite));
   } else if (!runAll && scenarioIds.length > 0 && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
@@ -328,7 +359,13 @@ export default function RunDialog({
     // An agent default can exist before the environment and suite are built.
     // Until both defaults exist, send only the user's explicit picks.
     const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
-    onSubmit?.(picks, runIds, canPinRuns ? selected : picks, seedValue);
+    onSubmit?.(
+      picks,
+      runIds,
+      canPinRuns ? selected : picks,
+      seedValue,
+      runSplit,
+    );
   };
 
   // Older picks of the pieces a fix saved new versions of.
@@ -357,6 +394,37 @@ export default function RunDialog({
     if (fixOffered && draftsFromFix) return RUN_PLAN_COPY.draftFix;
     return DRAFTS_COPY.notInRun;
   };
+  // A re-run's split that its versions can no longer take.
+  const splitDropped =
+    Boolean(initialPicks?.split) &&
+    !splitTouched &&
+    rerun !== "checking" &&
+    Boolean(data) &&
+    !runSplit;
+
+  const splitField = lockedVersion && (
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={COPY.split.label}
+      value={runSplit || ALL}
+      onChange={(e) => {
+        setSplit(e.target.value === ALL ? null : e.target.value);
+        setSplitTouched(true);
+        setDismissedError(error);
+      }}
+      disabled={submitting}
+      InputLabelProps={{ shrink: true }}
+    >
+      <MenuItem value={ALL}>{COPY.split.all}</MenuItem>
+      {SPLITS.map((one) => (
+        <MenuItem key={one} value={one}>
+          {COPY.split.option(one, lockedVersion[one])}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
 
   const pickerField = (piece) => (
     <Stack key={piece} direction="row" spacing={1.5} alignItems="flex-start">
@@ -407,6 +475,14 @@ export default function RunDialog({
     const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
     if (blocked) return null;
     if (!runAll) return `${COPY.selectedScenarios(runIds.length)}${repeats}`;
+    if (runSplit) {
+      const line = COPY.split.line(
+        runSplit,
+        splitKeys?.length ?? lockedVersion[runSplit],
+        lockedVersion.label,
+      );
+      return `${line}${repeats}`;
+    }
     if (!selected.suite) return null;
     if (!needsMembers)
       return `${COPY.allCurrentScenarios(named(suite))}${repeats}`;
@@ -460,7 +536,10 @@ export default function RunDialog({
     const line = scenarioLine();
     return (
       <>
-        <Stack spacing={1}>{PICKABLE.map(pickerField)}</Stack>
+        <Stack spacing={1}>
+          {PICKABLE.map(pickerField)}
+          {splitField}
+        </Stack>
         {switchTargets.map(({ piece, saved }) => (
           <SwitchPrompt
             key={piece}
@@ -495,6 +574,11 @@ export default function RunDialog({
           >
             {agentFellBack ? COPY.rerunAgentFallback : COPY.rerunFallback}
           </RunPlanNote>
+        )}
+        {splitDropped && (
+          <Alert severity="info" data-testid="rerun-split-fallback">
+            {COPY.split.rerunFallback}
+          </Alert>
         )}
         {line && (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -680,7 +764,8 @@ RunDialog.propTypes = {
   // Undefined runs every scenario.
   scenarioIds: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
-  // {agent, environment, suite} → version id, pre-selected (a re-run's versions).
+  // {agent, environment, suite} → version id and the split ("train" or
+  // "test"), pre-selected (a re-run's versions and split).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
   onClose: PropTypes.func,
@@ -690,7 +775,7 @@ RunDialog.propTypes = {
   onGoToChat: PropTypes.func,
   // Opens the review of the unsaved changes; absent where that can't open.
   onReviewChanges: PropTypes.func,
-  // (picks, scenarioIds, resolved version ids, seed or null)
+  // (picks, scenarioIds, resolved version ids, seed or null, split or null)
   onSubmit: PropTypes.func,
   submitting: PropTypes.bool,
   error: PropTypes.object,
