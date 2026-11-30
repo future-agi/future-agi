@@ -30,6 +30,7 @@ from simulate.models.hosted_harness import (
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.selectors.debug_failures import connected_call_count
 from simulate.services.run_results_v3_page import CALL_VALUE_FIELDS, group_call_values
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
@@ -2969,6 +2970,30 @@ class TestRunResultsV3Views:
         )
         assert metric["measured"] == 3
         assert metric["value"] == expected_drop_off
+
+    def test_voice_call_without_transcript_counts_as_connected(
+        self, auth_client, test_execution, scenario
+    ):
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            simulation_call_type=CallExecution.SimulationCallType.VOICE,
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=30,
+            message_count=0,
+            transcript_available=False,
+        )
+        response = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        dashboard = response.json()["dashboard"]
+        assert connected_call_count(test_execution) == 1
+        assert dashboard["run_health"]["connected"] == 1
+        rate = next(
+            row for row in dashboard["metrics"] if row["key"] == "connected_rate"
+        )
+        assert rate["value"] == 100
 
     def test_dashboard_prioritises_decision_metrics_and_shared_scenario_change(
         self,

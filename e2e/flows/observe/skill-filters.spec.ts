@@ -2,19 +2,20 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/skill-trace-scenario';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { OBSERVATION_TYPE, cohortObservationLine, isSkillCohortRequest } from '../../lib/skill-cohort-request';
+import { OBSERVATION_TYPE, cohortObservationLine, isSkillCohortRequest, stepObservationLine } from '../../lib/skill-cohort-request';
 
 const item = (field:string, value:string, group = 0) => ({ column_id:`skill.${field}`, group,
   filter_config:{ col_type:'SKILL', filter_type:'text', filter_op:'equals', filter_value:value } });
 
 /** Wait for the actual filtered response, not an empty grid during navigation. */
 async function list(page: Page, project:string, filters: ReturnType<typeof item>[]) {
+  // A named wait: a list that never answers fails here, not as an unexplained test timeout.
   const pending = page.waitForResponse(r => {
     if (!r.url().includes('/tracer/trace/list_traces_of_session/') || r.request().method() === 'OPTIONS') return false;
     const body = r.request().method() === 'POST' ? r.request().postDataJSON()?.filters : new URL(r.url()).searchParams.get('filters');
     const items = typeof body === 'string' ? JSON.parse(body) : body;
     return Array.isArray(items) && filters.every(f => items.some(i => i.column_id === f.column_id && i.filter_config?.filter_value === f.filter_config.filter_value));
-  });
+  }, {timeout: 60_000});
   await page.goto(`/dashboard/observe/${project}/llm-tracing?tab=traces&observeLinkFilter=${encodeURIComponent(JSON.stringify(filters))}`);
   const res = await pending;
   expect(res.status()).toBe(200);
@@ -27,7 +28,13 @@ test('OBS-E2E-069: F2 correlate the skill and agent within one load', { tag:['@f
   backendChecks:['The two SDK loads belong to different agents', 'The real list response rejects a cross-agent match but accepts the separate load group'],
 }) }, async ({ scenario:s, probe, page }) => {
   test.setTimeout(180000);
+  // Record how long each step took, so a slow step shows in the CI summary even on a timeout.
+  let mark = Date.now();
+  const timed = (step: string) => { const now = Date.now();
+    test.info().annotations.push({type: OBSERVATION_TYPE, description: stepObservationLine(step, now - mark)}); mark = now; };
+  timed('obs-069.setup');
   const t = s.emit('python', [s.agent('agent-a',[s.refund],false),s.agent('agent-b',[s.tone],false)])!;
+  timed('obs-069.emit');
   const rows = () => probe.ch<{ project_id:string; agent_name:string; skill_id:string }>(`
     SELECT project_id, argMax(if(attrs_string['gen_ai.agent.name'] != '',
              attrs_string['gen_ai.agent.name'], attrs_string['fi.context.name']), _version) AS agent_name,
@@ -38,10 +45,14 @@ test('OBS-E2E-069: F2 correlate the skill and agent within one load', { tag:['@f
        AND argMax(attrs_string['fi.skill.version_id'], _version) != ''
     ORDER BY agent_name`, {t});
   await expect.poll(async () => (await rows()).map(r => [r.agent_name,r.skill_id]), POLL.SPAN_VISIBLE).toEqual([['agent-a',s.refund.id],['agent-b',s.tone.id]]);
+  timed('obs-069.spans-visible');
   const p = (await rows())[0].project_id;
   expect(await list(page,p,[item('version_id',s.refund.version.id),item('agent','agent-a')])).toEqual([t]);
+  timed('obs-069.list-agent-a');
   expect(await list(page,p,[item('version_id',s.refund.version.id),item('agent','agent-b')])).toEqual([]);
+  timed('obs-069.list-agent-b');
   expect(await list(page,p,[item('version_id',s.refund.version.id),item('version_id',s.tone.version.id,1)])).toEqual([t]);
+  timed('obs-069.list-groups');
 });
 
 test('OBS-E2E-070: reconcile scoped spans and skill-version cohorts', { tag:['@flow'], annotation:flowAnnotation({

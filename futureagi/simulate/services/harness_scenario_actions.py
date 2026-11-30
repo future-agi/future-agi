@@ -345,6 +345,7 @@ def validate_scenarios(
                 environment_id=environment.id,
                 suite_version=suite_version,
                 environment_version=environment_version,
+                agent_version_id=agent.id,
                 state=HostedHarnessJob.State.COMPLETED,
                 payload__metadata__scenario_proving__in=["only", "with_certify"],
             )
@@ -352,12 +353,21 @@ def validate_scenarios(
             .first()
         )
         changed = _last_change(environment, suite_version, environment_version)
-        if newest is not None and (changed is None or newest.updated_at >= changed):
-            return ValidateAnswer(
-                state="ready",
-                job_id=str(newest.id),
-                finished_at=newest.updated_at.isoformat(),
-            ), 200
+        if (
+            newest is not None
+            and (changed is None or newest.updated_at >= changed)
+            and ((newest.payload or {}).get("metadata") or {}).get(
+                "scenario_proofs_recorded"
+            )
+            is True
+        ):
+            reached, total = _proof_progress(environment, newest, whole_suite=True)
+            if reached == total:
+                return ValidateAnswer(
+                    state="ready",
+                    job_id=str(newest.id),
+                    finished_at=newest.updated_at.isoformat(),
+                ), 200
     if keys is None and not body.get("reprove_all"):
         # Only what has no proof of its own yet: a check the window stopped carries on where it stopped.
         needed, live = _to_prove(environment, agent, environment_version, suite_version)
@@ -409,16 +419,18 @@ def _mark_asked(job: HostedHarnessJob, keys: list[str] | None) -> None:
     job.payload = {**job.payload, "metadata": {**metadata, PROVING_ASKED: True}}
 
 
-def _asked_progress(
-    environment: HostedHarnessJob, job: HostedHarnessJob
+def _proof_progress(
+    environment: HostedHarnessJob, job: HostedHarnessJob, *, whole_suite: bool = False
 ) -> tuple[int, int]:
-    """How many of the cases a scoped validation was asked to prove it has reached, of how many: its keys, else every
-    case of the pair not archived. A case counts once its proof for this job's agent version was made by this job."""
+    """Count cases reached by this job for its agent: its requested keys, or all non-archived suite members
+    when checking suite-wide freshness."""
     from simulate.models import HarnessSuiteValidation
     from simulate.services.harness_versioning.versions import OTHER_AGENTS, suite_cases
 
     metadata = (job.payload or {}).get("metadata") or {}
-    scope = list(dict.fromkeys(metadata.get("scenario_keys") or []))
+    scope = (
+        [] if whole_suite else list(dict.fromkeys(metadata.get("scenario_keys") or []))
+    )
     # A job with no suite version has no cases to count beyond any it names.
     if not scope and job.suite_version is not None:
         archived = set(
@@ -490,7 +502,7 @@ def validation_status(environment: HostedHarnessJob, job_id: Any) -> ValidationS
         else None
     )
     if counted is None and metadata.get(PROVING_ASKED):
-        counted = _asked_progress(environment, job)
+        counted = _proof_progress(environment, job)
     if counted is None:
         needed, total = cases_to_prove(
             environment,
