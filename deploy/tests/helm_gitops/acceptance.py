@@ -29,8 +29,10 @@ from pathlib import Path
 import yaml
 
 if __package__:
+    from .controller_diagnostics import capture as capture_controller
     from .witnesses import PROGRAM
 else:
+    from controller_diagnostics import capture as capture_controller
     from witnesses import PROGRAM
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -1229,6 +1231,14 @@ class Fixture:
         except Exception as exc:
             error = str(exc)
             print("FAIL " + error, flush=True)
+            if self.cluster_attempted:
+                try:
+                    capture_controller(self)
+                except (KeyError, TypeError, OSError, ValueError) as diagnostic_error:
+                    # Evidence collection must not mask the failure or prevent teardown.
+                    self.save(
+                        "controller-capture-error.json", type(diagnostic_error).__name__
+                    )
         finally:
             try:
                 self.cleanup()

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stdout, suppress
 from pathlib import Path
+from subprocess import CompletedProcess
 from types import ModuleType
 from unittest import mock
 
@@ -46,6 +47,145 @@ class GitOpsFailureTests(unittest.TestCase):
         ):
             stack.enter_context(mock.patch.object(fixture, name))
         return stack
+
+    def test_controller_failure_collects_only_targeted_details(self):
+        def status(name, ready):
+            return {
+                "name": name,
+                "ready": ready,
+                "restartCount": 0 if ready else 3,
+                "image": "fixture/image:tag",
+                "imageID": "fixture-image-id",
+                "state": {"running": {}}
+                if ready
+                else {"waiting": {"reason": "CrashLoopBackOff"}},
+            }
+
+        def pod(name, ready, regular, init):
+            return {
+                "metadata": {"name": name},
+                "spec": {
+                    "containers": [
+                        {"name": s["name"], "image": s["image"]} for s in regular
+                    ],
+                    "initContainers": [
+                        {"name": s["name"], "image": s["image"]} for s in init
+                    ],
+                },
+                "status": {
+                    "phase": "Running",
+                    "conditions": [{"type": "Ready", "status": str(ready)}],
+                    "containerStatuses": regular,
+                    "initContainerStatuses": init,
+                },
+            }
+
+        pods = {
+            "items": [
+                pod(
+                    "repo-server-pod",
+                    False,
+                    [status("server", False), status("sidecar", True)],
+                    [],
+                ),
+                pod(
+                    "redis-pod",
+                    False,
+                    [status("redis", False)],
+                    [status("secret-init", False)],
+                ),
+                pod("healthy-pod", True, [status("healthy", True)], []),
+            ]
+        }
+        for controller, namespace in (("argo", "argocd"), ("flux", "flux-system")):
+            with self.subTest(controller=controller):
+                fixture = self.fixture()
+                fixture.controller = controller
+                fixture.cluster_attempted = True
+                self.no_external_steps(fixture)
+                fixture.start.side_effect = RuntimeError("controller wait failed")
+                commands = []
+
+                def run(argv, commands=commands, namespace=namespace, **kwargs):
+                    output = ""
+                    if argv[0] == "kubectl":
+                        args = argv[3:]
+                        commands.append(args)
+                        if "get" in args:
+                            items = {"items": []}
+                            if namespace in args:
+                                if "pods" in args:
+                                    items = pods
+                                elif "events" in args:
+                                    items = {
+                                        "items": [
+                                            {
+                                                "reason": "FailedScheduling",
+                                                "type": "Warning",
+                                            }
+                                        ]
+                                    }
+                            output = json.dumps(items)
+                        elif "describe" in args:
+                            output = "Events:\n  Warning  Readiness probe failed secret-canary\n"
+                        elif "logs" in args:
+                            output = "permission denied secret-canary\n"
+                    return CompletedProcess(argv, 0, output, "")
+
+                with (
+                    mock.patch.object(fixture, "run", side_effect=run),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertFalse(fixture.exercise())
+                summary = json.loads((fixture.output / "summary.json").read_text())
+                self.assertEqual(summary["error"], "controller wait failed")
+                scoped = [cmd for cmd in commands if namespace in cmd]
+                for kind in ("pods", "events"):
+                    self.assertTrue(
+                        any(
+                            "get" in cmd and kind in cmd and "json" in cmd
+                            for cmd in scoped
+                        ),
+                        f"missing {namespace} {kind} inventory: {commands}",
+                    )
+                details = [cmd for cmd in scoped if "describe" in cmd or "logs" in cmd]
+                for name, container in (
+                    ("repo-server-pod", "server"),
+                    ("redis-pod", "secret-init"),
+                ):
+                    targeted = [
+                        cmd
+                        for cmd in details
+                        if any(arg.split("/")[-1] == name for arg in cmd)
+                    ]
+                    self.assertTrue(any("describe" in cmd for cmd in targeted), name)
+                    self.assertTrue(
+                        any(
+                            "logs" in cmd
+                            and container in cmd
+                            and "--tail 200" in " ".join(cmd).replace("=", " ")
+                            for cmd in targeted
+                        ),
+                        (name, container),
+                    )
+                self.assertFalse(
+                    any(
+                        token in " ".join(cmd)
+                        for cmd in details
+                        for token in ("healthy-pod", "sidecar")
+                    )
+                )
+                evidence = "\n".join(
+                    p.read_text() for p in fixture.output.rglob("*") if p.is_file()
+                )
+                for marker in (
+                    "CrashLoopBackOff",
+                    "FailedScheduling",
+                    "readiness probe failed",
+                    "permission denied",
+                ):
+                    self.assertIn(marker, evidence)
+                self.assertNotIn("secret-canary", evidence)
 
     def test_empty_exception_messages_cannot_publish_passed_summary(self):
         for error in (AssertionError(), TimeoutError(), RuntimeError("failed")):
