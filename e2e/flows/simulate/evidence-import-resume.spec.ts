@@ -47,6 +47,7 @@ test(
         'discard B and confirm',
       ],
       backendChecks: [
+        "right after seeding, A's one stored case keeps its minted name and first user turn",
         'the strip rows are exactly B then A, newest first, each "1 transcript · waiting to be drafted", and equal the list route\'s answer',
         'Resume sends no mutating /simulate/ request, puts import=<A> in the URL, and the review shows A\'s name',
         'from the confirm on, the only mutating /simulate/ request is DELETE on B, answered 204; B is deleted with its redaction and its case\'s stored transcript cleared, and A is untouched',
@@ -74,7 +75,7 @@ test(
     const a = await seed(names.a);
     const b = await seed(names.b);
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ environment, a, b, names }) });
-    // A's case as stored, after redaction: its name and first user turn are the minted ones.
+    // Check 0. A's case as stored, after redaction: its name and first user turn are the minted ones.
     const storedA = await probe.pg<{ transcript: string }>(
       `SELECT c.transcript::text AS transcript FROM simulate_evidence_import_case c
         WHERE c.evidence_import_id = $1`, [a]);
