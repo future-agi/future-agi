@@ -82,10 +82,15 @@ BATCH_SIZE = 500  # Number of cells to process in each batch for bulk operations
 
 
 def _invalid_embedding_config(embedding_config) -> bool:
-    embedding_config = embedding_config or {}
-    return not isinstance(embedding_config, dict) or (
-        embedding_config.get("type") in HUB_MODEL_PROVIDERS
-        and not is_hub_model_id(embedding_config.get("model", "all-mpnet-base-v2"))
+    if embedding_config is None:
+        return False
+    if not isinstance(embedding_config, dict):
+        return True
+    provider = embedding_config.get("type")
+    if provider is not None and not isinstance(provider, str):
+        return True
+    return provider in HUB_MODEL_PROVIDERS and not is_hub_model_id(
+        embedding_config.get("model", "all-mpnet-base-v2")
     )
 
 

@@ -997,6 +997,24 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         )
 
     @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_falsy_non_dict_embedding_config(self, mock_task):
+        column = self._vector_rerun_column()
+        for config in ([], "", 0, False):
+            with self.subTest(embedding_config=config):
+                self._assert_refused_vector_rerun(
+                    column, mock_task, config={"embedding_config": config}
+                )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_a_non_string_provider_type(self, mock_task):
+        embedding_config = {"type": ["huggingface"], "model": "owner/model"}
+        self._assert_refused_vector_rerun(
+            self._vector_rerun_column(),
+            mock_task,
+            config={"embedding_config": embedding_config},
+        )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
     def test_rerun_vector_db_accepts_a_hub_model_override(self, mock_task):
         column = self._vector_rerun_column()
         embedding_config = {"type": "huggingface", "model": "BAAI/bge-small-en-v1.5"}
@@ -1624,6 +1642,18 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
             response = self.client.post(url, data=data, format="json")
             assert response.status_code == status.HTTP_400_BAD_REQUEST, model
             assert "Hugging Face model id" in json.dumps(response.json())
+        assert not Column.objects.filter(
+            dataset=dataset, name="Vector Result", deleted=False
+        ).exists()
+        mock_task.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_refuses_an_empty_list_embedding_config(self, mock_task):
+        dataset, url, data = self._vector_db_request()
+        data["embedding_config"] = []
+        response = self.client.post(url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert b"Hugging Face model id" in response.content
         assert not Column.objects.filter(
             dataset=dataset, name="Vector Result", deleted=False
         ).exists()
