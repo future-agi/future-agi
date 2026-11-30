@@ -16,7 +16,7 @@ workflows are stopped.
 Skipping in test/CI:
 - If Temporal is unreachable (nothing listening on TEMPORAL_HOST) the step
   warns and passes through — environments without Temporal are unaffected.
-  Run the one-shot SERVICE_TYPE=temporal-search-attributes service once Temporal is up.
+  Run `python manage.py register_eval_task_search_attributes` there instead.
 - Set FI_SKIP_TEMPORAL_SA_MIGRATION=1 to skip explicitly.
 """
 
@@ -55,7 +55,7 @@ async def _connect():
             "Skipping search-attribute registration."
         )
         print(
-            "         Run the one-shot SERVICE_TYPE=temporal-search-attributes service "
+            "         Run `python manage.py register_eval_task_search_attributes` "
             "once Temporal is up."
         )
         return None
@@ -112,6 +112,7 @@ async def _deregister():
 
 
 class Migration(migrations.Migration):
+
     dependencies = [
         ("tracer", "0092_relax_external_eval_config_model_choices"),
     ]
