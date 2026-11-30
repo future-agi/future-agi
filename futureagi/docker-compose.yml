@@ -42,9 +42,9 @@ services:
     working_dir: /app/backend
     ports:
       - "${BACKEND_PORT:-8000}:80"
-      - "5555:5555"
-      - "8888:8888"
-      - "50051:50051"
+      - "127.0.0.1:5555:5555"
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:50051:50051"
     volumes:
       - ".:/app/backend"
       # Optional local EE source mount. Keep the distributable compose portable;
@@ -93,7 +93,7 @@ services:
       dockerfile: Dockerfile
     working_dir: /app/embedding
     ports:
-      - "${SERVING_PORT:-8080}:8080"
+      - "127.0.0.1:${SERVING_PORT:-8080}:8080"
     env_file:
       - .env
     environment:
@@ -143,7 +143,7 @@ services:
       context: ./code-executor
       dockerfile: Dockerfile
     ports:
-      - "8060:8060"
+      - "127.0.0.1:8060:8060"
     environment:
       CODE_EXECUTOR_NETWORK: ${CODE_EXECUTOR_NETWORK:-true}
     # Privileged needed for nsjail namespace creation
@@ -308,7 +308,7 @@ services:
       POSTGRES_USER: ${PG_USER:-user}
       POSTGRES_DB: ${PG_DB:-tfc}
     ports:
-      - "${PG_PORT:-5432}:5432"
+      - "127.0.0.1:${PG_PORT:-5432}:5432"
     volumes:
       - database-data:/var/lib/postgresql/data/
     healthcheck:
@@ -321,7 +321,7 @@ services:
     image: edoburu/pgbouncer:1.18.0
     container_name: pgbouncer
     ports:
-      - "6432:6432"
+      - "127.0.0.1:6432:6432"
     depends_on:
       db:
         condition: service_healthy
@@ -333,8 +333,8 @@ services:
     image: clickhouse/clickhouse-server:25.3.14.14-alpine
     container_name: clickhouse
     ports:
-      - "${CH_HTTP_PORT:-8123}:8123"
-      - "${CH_PORT:-9000}:9000"
+      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CH_PORT:-9000}:9000"
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ./config/clickhouse/config.xml:/etc/clickhouse-server/config.d/custom.xml:ro
@@ -378,8 +378,8 @@ services:
       FI_PG_READ: postgres://${PG_USER:-user}:${PG_PASSWORD:-password}@db:5432/${PG_DB:-tfc}
       FI_AUTH_REDIS_ADDR: redis:6379
     ports:
-      - "${FI_COLLECTOR_GRPC_PORT:-4317}:4317"
-      - "${FI_COLLECTOR_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${FI_COLLECTOR_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${FI_COLLECTOR_HTTP_PORT:-4318}:4318"
     volumes:
       - fi-dead-letter:/var/lib/fi-collector
     restart: unless-stopped
@@ -392,7 +392,7 @@ services:
     image: redis:7-alpine
     container_name: redis
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
@@ -407,8 +407,8 @@ services:
     image: rabbitmq:3-management
     container_name: rabbitmq
     ports:
-      - "${RABBITMQ_PORT:-5672}:5672"
-      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-user}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-password}
@@ -438,8 +438,8 @@ services:
     volumes:
       - ./minio_data:/data
     ports:
-      - "${MINIO_API_PORT:-9005}:9000"
-      - "${MINIO_CONSOLE_PORT:-9006}:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9005}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9006}:9001"
     command: server /data --console-address ":9001"
 
   # ===========================================
@@ -450,7 +450,7 @@ services:
     image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     container_name: temporal
     ports:
-      - "${TEMPORAL_PORT:-7233}:7233"
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     environment:
       - DB=postgres12
       - DB_PORT=${PG_PORT:-5432}
@@ -488,7 +488,7 @@ services:
     image: temporalio/ui:2.43.3
     container_name: temporal-ui
     ports:
-      - "${TEMPORAL_UI_PORT:-8085}:8080"
+      - "127.0.0.1:${TEMPORAL_UI_PORT:-8085}:8080"
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://localhost:3000,http://localhost:8000
@@ -805,7 +805,7 @@ services:
       PEERDB_FLOW_SERVER_ADDRESS: grpc://peerdb-flow-api:8112
       RUST_LOG: info
     ports:
-      - "${PEERDB_PORT:-9900}:9900"
+      - "127.0.0.1:${PEERDB_PORT:-9900}:9900"
     depends_on:
       peerdb-catalog:
         condition: service_healthy
@@ -815,7 +815,7 @@ services:
     container_name: peerdb-ui
     restart: unless-stopped
     ports:
-      - "${PEERDB_UI_PORT:-3001}:3000"
+      - "127.0.0.1:${PEERDB_UI_PORT:-3001}:3000"
     environment:
       <<: *peerdb-catalog-config
       PEERDB_FLOW_SERVER_HTTP: http://peerdb-flow-api:8113

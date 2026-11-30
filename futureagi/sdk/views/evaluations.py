@@ -208,8 +208,11 @@ class StandaloneEvalView(APIView):
                 SDKEvaluationDenialResponseSerializer,
             ),
             429: openapi.Response(
-                "Evaluation rate limit. No Retry-After is returned without a known "
-                "reset time. For partial batches, retry only from failed_index.",
+                "Evaluation rate limit. The response includes the blocking window, "
+                "limit and reset_at when known. Retry-After is sent only for a "
+                "verified wait of at most 60 seconds on a minute or hour limit, "
+                "without completed batch items. "
+                "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
             500: SDKErrorResponseSerializer,
@@ -385,8 +388,11 @@ class StandaloneEvalView_v2(APIView):
                 SDKEvaluationDenialResponseSerializer,
             ),
             429: openapi.Response(
-                "Evaluation rate limit. No Retry-After is returned without a known "
-                "reset time. For partial batches, retry only from failed_index.",
+                "Evaluation rate limit. The response includes the blocking window, "
+                "limit and reset_at when known. Retry-After is sent only for a "
+                "verified wait of at most 60 seconds on a minute or hour limit, "
+                "without completed batch items. "
+                "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
             500: SDKErrorResponseSerializer,

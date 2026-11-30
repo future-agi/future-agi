@@ -75731,7 +75731,9 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
       name: zod.string().min(1),
       use_case: zod.string(),
       origin: zod.enum(["base", "specialized", "custom"]),
-      trials: zod.array(zod.enum(["passed", "failed", "errored", "skipped"])),
+      trials: zod.array(
+        zod.enum(["passed", "failed", "errored", "skipped", "no_score"]),
+      ),
       pass_1: zod.number(),
       passed_all: zod.boolean(),
     }),

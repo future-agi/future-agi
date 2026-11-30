@@ -51,10 +51,11 @@ class HarnessRunReportScenarioSerializer(serializers.Serializer):
     name = serializers.CharField()
     use_case = serializers.CharField(allow_blank=True)
     origin = serializers.ChoiceField(choices=("base", "specialized", "custom"))
-    # One receipt status per trial index; null until that trial's receipt arrives.
+    # One graded outcome per trial index; null until that trial's receipt arrives.
     trials = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=("passed", "failed", "errored", "skipped"), allow_null=True
+            choices=("passed", "failed", "errored", "skipped", "no_score"),
+            allow_null=True,
         )
     )
     pass_1 = serializers.FloatField(allow_null=True)
