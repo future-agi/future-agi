@@ -1114,19 +1114,43 @@ def agent_identity(version: AgentVersion) -> AgentIdentity:
     )
 
 
+def with_result_links(runs: QuerySet[HostedHarnessJob]) -> QuerySet[HostedHarnessJob]:
+    """Check runs with the ids their results open by, as ``linked_run_test_id`` and
+    ``linked_test_execution_id``. A deleted run or execution keeps its row, but its
+    page no longer opens: the read names none of it, as for a fix's source run."""
+    run_live = Q(run_test__deleted=False)
+    return runs.annotate(
+        linked_run_test_id=Case(
+            When(run_live, then=F("run_test_id")),
+            default=None,
+            output_field=UUIDField(),
+        ),
+        linked_test_execution_id=Case(
+            When(
+                run_live & Q(test_execution__deleted=False),
+                then=F("test_execution_id"),
+            ),
+            default=None,
+            output_field=UUIDField(),
+        ),
+    )
+
+
 def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
     """Fixes with everything their read shows: spend, candidates, check runs, and the
     numbers and names the user knows the fix, its run and its agent by."""
-    check_runs = HostedHarnessJob.no_workspace_objects.only(
-        "id",
-        "fix_run_id",
-        "fix_label",
-        "state",
-        "run_test_id",
-        "test_execution_id",
-        "agent_version_id",
-        "created_at",
-    ).order_by("created_at")
+    check_runs = with_result_links(
+        HostedHarnessJob.no_workspace_objects.only(
+            "id",
+            "fix_run_id",
+            "fix_label",
+            "state",
+            "run_test_id",
+            "test_execution_id",
+            "agent_version_id",
+            "created_at",
+        ).order_by("created_at")
+    )
     number = (
         AgentFixRun.no_workspace_objects.filter(
             environment=OuterRef("environment"), created_at__lte=OuterRef("created_at")
@@ -1435,11 +1459,13 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     if not earlier:
         return runs
     labels = {run.fix_label for run in runs}
-    for run in HostedHarnessJob.no_workspace_objects.filter(
-        fix_run_id__in=earlier,
-        agent_version_id=base,
-        state=HostedHarnessJob.State.COMPLETED,
-        deleted=False,
+    for run in with_result_links(
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=earlier,
+            agent_version_id=base,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
     ).order_by("-created_at"):
         if run.fix_label not in labels:
             labels.add(run.fix_label)
@@ -1523,7 +1549,11 @@ def graded_check_runs(
     lacks a verdict (runs_lacking_verdicts)."""
     check_runs: list[HostedHarnessJob] | None = getattr(fix_run, "check_run_list", None)
     if check_runs is None:
-        check_runs = list(HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run))
+        check_runs = list(
+            with_result_links(
+                HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
+            )
+        )
         fix_run.check_run_list = check_runs
     own = [
         run
