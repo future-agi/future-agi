@@ -178368,6 +178368,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "tested_by_environment": {
+                    "title": "Tested by environment",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "environments": {
                     "type": "array",
                     "items": {
@@ -179257,6 +179262,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "tested_by_environment": {
+                    "title": "Tested by environment",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "observability_enabled": {
                     "title": "Observability enabled",
                     "type": "boolean",
@@ -179272,6 +179282,11 @@
                 },
                 "managed_by": {
                     "$ref": "#/definitions/RunEnvironmentRef"
+                },
+                "managed_by_environment": {
+                    "title": "Managed by environment",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "found_check": {
                     "$ref": "#/definitions/AgentFoundCheck"
@@ -180936,10 +180951,38 @@
             },
             "x-nullable": true
         },
+        "StoredModelSource": {
+            "required": [
+                "setting",
+                "path",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "setting": {
+                    "title": "Setting",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "StoredExtension": {
             "required": [
                 "framework",
-                "source"
+                "source",
+                "model_source"
             ],
             "type": "object",
             "properties": {
@@ -180948,6 +180991,9 @@
                 },
                 "source": {
                     "$ref": "#/definitions/StoredSourceEcho"
+                },
+                "model_source": {
+                    "$ref": "#/definitions/StoredModelSource"
                 }
             }
         },
