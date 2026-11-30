@@ -207,6 +207,8 @@ def values_to_warn_of(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     goes on whatever they are. Only the version's own values count: a job of a
     connected agent carries no other to it. A legacy row's values are an environment's
     refs, not its names, so it warns of none."""
+    if runtime is None:
+        return []
     missing = missing_required_names(runtime)
     return missing if missing and own_credential_set(runtime) else []
 
