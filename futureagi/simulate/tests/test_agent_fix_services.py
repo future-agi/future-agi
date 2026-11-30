@@ -1,11 +1,13 @@
 """Fix my agent: starting a fix, the engine's calls, closing it, and taking a candidate."""
 
+import hashlib
 import io
+import os
 import re
 import subprocess
 import tarfile
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -363,6 +365,54 @@ def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
         return engine.add_candidate(
             fix_run, attempt=attempt, summary=f"attempt {attempt}", tree=tree or _tree()
         )[0]
+
+
+@contextmanager
+def _legacy_objects(candidate, storage, *, missing_source=False):
+    """Re-create the objects left by the old writer, with no digest object to read.
+
+    The environment setup needs in-memory storage. Opt into local MinIO for the
+    subsequent reads/writes with AGENT_FIX_TEST_MINIO=1 and a test S3 endpoint.
+    """
+    from tfc.utils import storage_client
+
+    fix_run = candidate.fix_run
+    prefix = f"agent-fix/{fix_run.organization_id}/{fix_run.id}"
+    digest_key = candidate.patch_object_key
+    source_key = _source_object_key(
+        fix_run.organization_id,
+        _runtime(candidate.agent_version_id).source["archive_artifact_id"],
+    )
+    source = storage.objects.pop(source_key)
+    checked_patch = storage.objects.pop(digest_key)
+    assert checked_patch == PATCH
+    candidate.patch_object_key = f"{prefix}/candidate-{candidate.attempt}.patch"
+    candidate.save(update_fields=["patch_object_key"])
+
+    with ExitStack() as stack:
+        base_key = f"{prefix}/base-source.tar.gz"
+        if os.environ.get("AGENT_FIX_TEST_MINIO") == "1":
+            from urllib.parse import urlsplit
+
+            assert storage_client.STORAGE_BACKEND == "minio"
+            assert urlsplit(os.environ["S3_ENDPOINT"]).hostname in {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            }
+            stack.enter_context(patch.object(storage_client, "_client", None))
+            client = storage_client.get_storage_client()
+            for key in (base_key, source_key, candidate.patch_object_key, digest_key):
+                stack.callback(client.remove_object, engine.UPLOAD_BUCKET_NAME, key)
+        engine._put(base_key, _tree(BASE_AGENT), "application/gzip")
+        if not missing_source:
+            engine._put(source_key, source, "application/gzip")
+        engine._put(candidate.patch_object_key, checked_patch, "text/x-diff")
+        # A later writer's valid change on the same base, but not the checked tree.
+        other = engine._patch(BASE_AGENT, {"agent.py": b"PROMPT = 'thanks'\n"})
+        assert other != PATCH
+        engine._put(candidate.patch_object_key, other, "text/x-diff")
+        yield
 
 
 def _applied(directory, files, patch_body):
@@ -1247,10 +1297,13 @@ class TestAddCandidate:
         )
         scheduled.assert_not_called()
         # The same attempt again answers with the first candidate and its check status.
-        assert engine.add_candidate(fix_run, attempt=1, summary="", tree=b"") == (
-            candidate,
-            "passed",
-        )
+        with patch.object(engine, "source_archive", return_value=_tree(BASE_AGENT)):
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="", tree=_tree()
+            ) == (
+                candidate,
+                "passed",
+            )
         assert storage.objects[candidate.patch_object_key] == PATCH
         source = storage.objects[
             _source_object_key(
@@ -1259,15 +1312,63 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
-    def test_the_same_attempt_again_returns_the_first_candidate(self, source_run):
+    def test_candidate_binds_the_checked_patch_to_its_content(
+        self, source_run, storage
+    ):
         fix_run = _fix_run(source_run)
         first = _candidate(fix_run)
         versions = AgentVersion.no_workspace_objects.count()
-
-        again = _candidate(fix_run, tree=_tree({"other.py": b"x = 1\n"}))
-
-        assert again.id == first.id
+        key = first.patch_object_key
+        assert hashlib.sha256(PATCH).hexdigest() in key
+        assert _refusal(_candidate, fix_run, tree=_tree({"other.py": b"x = 1\n"})) == (
+            "fix_candidate_conflict",
+            409,
+        )
+        assert storage.objects[key] == PATCH
+        assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
+
+    def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
+        self, source_run, storage
+    ):
+        fix_run = _fix_run(source_run)
+        winner = _candidate(fix_run)
+        # Model a stale pre-lock read without timing-dependent worker threads.
+        manager = type(fix_run.candidates)
+        original = manager.filter
+        reads = 0
+
+        def filter_attempt(self, **kwargs):
+            nonlocal reads
+            rows = original(self, **kwargs)
+            reads += 1
+            return rows.none() if reads == 1 else rows
+
+        with patch.object(manager, "filter", filter_attempt):
+            refusal = _refusal(
+                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
+            )
+
+        assert refusal == ("fix_candidate_conflict", 409)
+        assert storage.objects[winner.patch_object_key] == PATCH
+        assert fix_run.candidates.get().id == winner.id
+
+    def test_legacy_replay_compares_with_the_checked_tree(self, source_run, storage):
+        fix_run = _fix_run(source_run)
+        candidate = _candidate(fix_run)
+        with _legacy_objects(candidate, storage):
+            # The mutable patch matches this second tree, not the stored version.
+            assert _refusal(
+                engine.add_candidate,
+                fix_run,
+                attempt=1,
+                summary="replay",
+                tree=_tree({"agent.py": b"PROMPT = 'thanks'\n"}),
+            ) == ("fix_candidate_conflict", 409)
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="replay", tree=_tree(AGENT)
+            ) == (candidate, "passed")
+        assert fix_run.candidates.get().id == candidate.id
 
     def test_refuses_a_change_to_a_locked_file(self, source_run):
         fix_run = _fix_run(source_run, locked_paths=["prompts/*"])
