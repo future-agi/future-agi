@@ -1311,6 +1311,27 @@ class TestFirstObservation:
         assert _observe(environment) == {str(environment.id): "seeded"}
         assert _push_rows(environment) == []
 
+    def test_explicit_commit_with_branch_ref_does_not_follow_branch(
+        self, settings, user, workspace, gh, gates, scheduled
+    ):
+        settings.HARNESS_PROVIDER = "hosted"
+        api = APIClient()
+        api.force_authenticate(user=user)
+        body = _body(values=VALUES)
+        body["source"].update(ref="main", commit_sha=HEAD_X, commit_sha_explicit=True)
+        environment = _job(_post(api, workspace, body))
+        a1 = environment.agent_version
+        assert _side(a1).source["commit_sha"] == HEAD_X
+        assert environment.payload["metadata"]["agent_source_explicit_commit"] is True
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {}
+        assert _push_rows(environment) == []
+        assert _defaults(environment) == [a1.id]
+
     @pytest.mark.parametrize("stamped", [True, False])
     def test_a_new_environments_build_is_its_starting_point_and_never_seeded(
         self, settings, user, workspace, gh, gates, scheduled, stamped
@@ -2310,3 +2331,29 @@ class TestDisconnectedInstallation:
 
         assert result == changes.HeadResult("ok", HEAD_X)
         head.assert_called_once()
+
+
+def test_drawer_scanned_commit_with_branch_ref_remains_watched(
+    settings, user, workspace, gh, gates, scheduled
+):
+    settings.HARNESS_PROVIDER = "hosted"
+    api = APIClient()
+    api.force_authenticate(user=user)
+    body = _body(values=VALUES)
+    body["source"].update(ref="main", commit_sha=HEAD_X)
+    environment = _job(_post(api, workspace, body))
+    assert "agent_source_explicit_commit" not in (
+        environment.payload.get("metadata") or {}
+    )
+    a1 = environment.agent_version
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    gh.heads[("acme/agent", "main")] = HEAD_Y
+
+    assert _observe(environment) == {str(environment.id): "created"}
+    [row] = _push_rows(environment)
+    assert row.source["commit_sha"] == HEAD_Y
+    assert _defaults(environment) == [a1.id]
+    assert _preflight(row.agent_version).status == "passed"
+    assert _defaults(environment) == [row.agent_version_id]

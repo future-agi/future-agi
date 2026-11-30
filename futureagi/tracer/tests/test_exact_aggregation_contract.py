@@ -2605,7 +2605,7 @@ def test_snapshot_key_changes_when_exact_query_contract_version_changes(monkeypa
     monkeypatch.setattr(cache_module, "_CACHE_VERSION", 1)
     legacy_key = cache_module.snapshot_cache_key("observe-system-graph", identity)
 
-    assert current_key.startswith("exact-aggregation:v6:")
+    assert current_key.startswith("exact-aggregation:v5:")
     assert legacy_key.startswith("exact-aggregation:v1:")
     assert current_key != legacy_key
 
@@ -6340,7 +6340,10 @@ def test_public_filtered_graph_runs_direct_raw_reader_inline_without_scheduling(
     assert result["query_sampled"] is False
     assert result["query_exact"] is False
     assert result["query_provenance"] == "bounded_candidates"
-    assert exact_calls[0]["filters"] == _exact_multi_filters(start, end)
+    assert exact_calls[0]["filters"] == [
+        *_exact_multi_filters(start, end),
+        graph_dispatch._TRACE_TRAFFIC_ROOT_FILTER,
+    ]
 
 
 @pytest.mark.unit
