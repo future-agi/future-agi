@@ -22,18 +22,25 @@ SNAPSHOT_FIELDS = '''id created_at updated_at deleted deleted_at call_execution 
     analysis_data evaluation_data eval_outputs tool_outputs provider_call_data monitor_call_data avg_agent_latency_ms
     user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio ai_interruption_count ai_interruption_rate
     avg_stop_time_after_interruption_ms conversation_metrics_data transcripts'''.split()
-COHORTS = ('eval_only:completed', 'call_and_eval:completed', 'call_and_eval:failed')
+COHORTS = ('eval_only:no_call_status', 'call_and_eval:completed', 'call_and_eval:failed')
 
 
 def call_snapshot_reference_plan(rows):
     cycles, tail = divmod(rows, 10)
     return dict(zip(COHORTS, (6 * cycles + sum(i % 5 >= 2 for i in range(tail)),
-        3 * cycles + sum(i and i % 5 < 2 for i in range(tail)), cycles + bool(tail))))
+        3 * cycles + sum(i != 0 and i % 5 < 2 for i in range(tail)), cycles + bool(tail))))
 
 
 ROWS = f'\nCHUNK_ROWS = {CHUNK_ROWS}\nTRIALS = {TRIALS}\n' + '''
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
+
+def exact_values(fields,values):
+    # Python considers JSON boolean true equal to the number 1. Compare the
+    # encoded JSON values instead, ignoring only irrelevant object key order.
+    return tuple(json.dumps(value,sort_keys=True,allow_nan=False) if f.get_internal_type()=='JSONField' else value
+        for f,value in zip(fields,values))
 namespace=uuid.uuid5(uuid.NAMESPACE_URL,'futureagi-qualification-call-snapshot:'+a['namespace'])
 run=uuid.uuid5(namespace,'run')
 scenario=uuid.uuid5(namespace,'scenario')
@@ -75,22 +82,29 @@ def payloads(start,stop):
                 start_time_ms=100,end_time_ms=1900,confidence_score=0.96),
             dict(speaker_role='assistant',content=f'Your delivery is scheduled for {9+ordinal%8}:00 local time. I can also help you reschedule.',
                 start_time_ms=1900+latency,end_time_ms=6400,confidence_score=None)]
+        score=None if failed else (75+ordinal%25)/100
+        evaluation=dict(overall_score=score,
+            eval_outputs={} if failed else {str(identity('eval',0)):{'score':score,'passed':score>=0.8}},
+            provider_call_data={'livekit':{'duration_seconds':duration}}, tool_outputs={})
         details=dict(status='failed' if failed else 'completed',service_provider_call_id='qual-'+call.hex,
             started_at=started,completed_at=ended,ended_at=ended,duration_seconds=duration,cost_cents=cost,
             call_type='outbound',call_summary=None if failed else 'Confirmed the delivery window and offered to reschedule.',
             ended_reason='connect_timeout' if failed else 'assistant_ended',message_count=len(turns),
             transcript_available=bool(turns),recording_available=bool(turns),
             recording_url=None if failed else 'https://recordings.example.invalid/'+call.hex+'.wav',
-            overall_score=None if failed else (75+ordinal%25)/100,
             response_time_ms=None if failed else latency,avg_agent_latency_ms=None if failed else latency,
             talk_ratio=None if failed else (40+ordinal%21)/100,
             user_interruption_count=None if failed else ordinal%3,
             conversation_metrics_data=None if failed else {'turns':len(turns),'avg_agent_latency_ms':latency})
-        rows['Call'].append(dict(base,**details,id=call,test_execution_id=identity('test',ordinal//TRIALS),
+        rows['Call'].append(dict(base,**details,**evaluation,id=call,test_execution_id=identity('test',ordinal//TRIALS),
             scenario_id=scenario,simulation_call_type='voice',call_metadata={'fixture_ordinal':ordinal},
             error_message='Simulator connection timed out' if failed else None))
-        rows['Snapshot'].append(dict(base,**details,id=identity('snapshot',ordinal),call_execution_id=call,
-            snapshot_timestamp=when,rerun_type=rerun,transcripts=turns))
+        # The released eval-only path stores evaluator data, not call history.
+        snapshot=dict(base,**evaluation,id=identity('snapshot',ordinal),call_execution_id=call,
+            snapshot_timestamp=when,rerun_type=rerun)
+        if rerun=='call_and_eval':
+            snapshot.update(details,transcripts=turns)
+        rows['Snapshot'].append(snapshot)
     return rows
 '''
 
@@ -102,17 +116,26 @@ models={kind:apps.get_model('simulate',name) for kind,name in dict(Run='RunTest'
     Test='TestExecution',Call='CallExecution',Snapshot='CallExecutionSnapshot').items()}
 def queryset(kind):
     return models[kind].all_objects.order_by()
+def value_fields(kind):
+    return [field for field in models[kind]._meta.concrete_fields if not field.primary_key]
+
 def matching(kind,objects,expected):
-    fields=[f.attname for f in models[kind]._meta.concrete_fields]
-    actual={row[0]:row[1:] for row in queryset(kind).filter(pk__in=[o.pk for o in objects]).values_list('pk',*fields)}
+    fields=value_fields(kind)
+    stored=queryset(kind).filter(pk__in=[o.pk for o in objects]).values_list('pk',*(f.attname for f in fields))
+    actual={row[0]:exact_values(fields,row[1:]) for row in stored}
     assert actual==expected, 'call_snapshot_reference: incompatible existing '+kind
 
 def instances(rows):
     return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
-    fields=[f.attname for f in models[kind]._meta.concrete_fields]
-    return {o.pk:tuple(getattr(o,f) for f in fields) for o in objects}
+    fields=value_fields(kind)
+    return {o.pk:exact_values(fields,(getattr(o,f.attname) for f in fields)) for o in objects}
+
+def check_scenario_link():
+    # Check the relationship itself; the related manager can hide deleted rows.
+    links=models['Run'].scenarios.through._base_manager.filter(runtest_id=run).values_list('scenarios_id',flat=True)
+    assert list(links)==[scenario], 'call_snapshot_reference: scenario linkage drift'
 
 def write_chunk(rows):
     children=instances(rows)
@@ -179,7 +202,7 @@ with transaction.atomic():
     run_row=queryset('Run').get(pk=run)
     if not replay:
         run_row.scenarios.add(scenario)
-    assert list(run_row.scenarios.order_by().values_list('pk',flat=True))==[scenario], 'call_snapshot_reference: scenario linkage drift'
+    check_scenario_link()
 print(json.dumps(dict(ready=True)))
 '''
 
@@ -199,11 +222,12 @@ with transaction.atomic():
         assert tests.count()==(a['rows']+TRIALS-1)//TRIALS, 'call_snapshot_reference: execution count drift'
         for kind,objects in instances(roots()).items():
             matching(kind,objects,values(kind,objects))
-        assert list(queryset('Run').get(pk=run).scenarios.order_by().values_list('pk',flat=True))==[scenario], 'call_snapshot_reference: scenario linkage drift'
+        check_scenario_link()
     calls=queryset('Call').filter(test_execution_id__in=[o.pk for o in children['Test']])
     assert calls.count()==stop-start, 'call_snapshot_reference: call count drift'
     snapshots=queryset('Snapshot').filter(call_execution__in=calls)
-    counts={f'{rerun}:{status}':n for rerun,status,n in snapshots.values_list('rerun_type','status').annotate(total=Count('pk'))}
+    counts={f'{rerun}:{status if status is not None else "no_call_status"}':n
+        for rerun,status,n in snapshots.values_list('rerun_type','status').annotate(total=Count('pk'))}
 print(json.dumps(dict(cohorts=counts)))
 '''
 

@@ -57,21 +57,37 @@ class CallSnapshotReferenceTests(unittest.TestCase):
             parent = calls[snapshot['call_execution_id']]
             execution = tests[parent['test_execution_id']]
             self.assertEqual(execution['scenario_ids'], [str(parent['scenario_id'])])
-            self.assertEqual(snapshot['status'], parent['status'])
-            self.assertLess(snapshot['completed_at'], snapshot['snapshot_timestamp'])
-            self.assertGreater(snapshot['cost_cents'], 0)
-            self.assertEqual(bool(snapshot['transcripts']), snapshot['status'] == 'completed')
+            self.assertLess(parent['completed_at'], snapshot['snapshot_timestamp'])
+            self.assertEqual(snapshot['eval_outputs'], parent['eval_outputs'])
+            self.assertEqual(snapshot['provider_call_data'], parent['provider_call_data'])
+            if snapshot['rerun_type'] == 'eval_only':
+                for field in ('status', 'started_at', 'cost_cents', 'avg_agent_latency_ms', 'transcripts'):
+                    self.assertNotIn(field, snapshot)
+                self.assertTrue(snapshot['eval_outputs'])
+            else:
+                self.assertEqual(snapshot['status'], parent['status'])
+                self.assertGreater(snapshot['cost_cents'], 0)
+                self.assertEqual(bool(snapshot['transcripts']), snapshot['status'] == 'completed')
             fields = set(snapshot) - {'call_execution_id'} | {'call_execution'}
             self.assertLessEqual(fields, set(reference.SNAPSHOT_FIELDS))
-            cohort_counts[f"{snapshot['rerun_type']}:{snapshot['status']}"] += 1
+            cohort_counts[f"{snapshot['rerun_type']}:{snapshot.get('status', 'no_call_status')}"] += 1
         self.assertEqual(cohort_counts, reference.call_snapshot_reference_plan(2500))
-        self.assertGreater(len({row['cost_cents'] for row in rows['Snapshot']}), 10)
-        self.assertGreater(len({row['avg_agent_latency_ms'] for row in rows['Snapshot']}), 100)
+        self.assertGreater(len({row.get('cost_cents') for row in rows['Snapshot']}), 10)
+        self.assertGreater(len({row.get('avg_agent_latency_ms') for row in rows['Snapshot']}), 100)
         self.assertEqual(rows, namespace['payloads'](0, reference.CHUNK_ROWS))
         tail = namespace['payloads'](100000, 100002)
         self.assertEqual(tail['Test'][0]['trials'], 2)
         self.assertEqual(tail['Test'][0]['failed_calls'], 1)
         self.assertNotIn(tail['Snapshot'][0]['id'], {row['id'] for row in rows['Snapshot']})
+
+    def test_exact_json_comparison_preserves_boolean_and_numeric_types(self):
+        namespace = {'a': CONTEXT}
+        exec(reference.ROWS, namespace)
+        exact = namespace['exact_values']
+        fields = [SimpleNamespace(get_internal_type=lambda: 'JSONField')]
+        self.assertNotEqual(exact(fields, [{'ordinal': 1}]), exact(fields, [{'ordinal': True}]))
+        self.assertEqual(exact(fields, [{'ordinal': 1, 'enabled': False}]),
+            exact(fields, [{'enabled': False, 'ordinal': 1}]))
 
     def test_container_programs_compile_against_source_inventory(self):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
@@ -93,7 +109,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(driver.calls[-1][1], dict(CONTEXT, rows=100002, start=100000, stop=100002))
         operation, = driver.corpus['reference_seed_operations']
         self.assertEqual(operation['counts'], {'simulate_call_execution_snapshot': 100002})
-        self.assertEqual(operation['cohorts'], {'eval_only:completed': 60000, 'call_and_eval:completed': 30001,
+        self.assertEqual(operation['cohorts'], {'eval_only:no_call_status': 60000, 'call_and_eval:completed': 30001,
             'call_and_eval:failed': 10001})
         driver.calls.clear()
         self.seed(driver, 100002)
@@ -116,7 +132,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.seed(driver)
         self.assertEqual(len(driver.committed), 40)
         self.assertEqual(driver.corpus['reference_seed_operations'][0]['cohorts'],
-            {'eval_only:completed': 60000, 'call_and_eval:completed': 30000, 'call_and_eval:failed': 10000})
+            {'eval_only:no_call_status': 60000, 'call_and_eval:completed': 30000, 'call_and_eval:failed': 10000})
 
     def test_invalid_scale_or_context_leaves_database_untouched(self):
         driver = ReferenceTransport()
