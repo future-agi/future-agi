@@ -1,5 +1,5 @@
 import { useAgentImprovementFlag } from "src/sections/simulate-v2/_mock/featureFlags";
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Box,
   Checkbox,
@@ -103,10 +103,12 @@ const groupByProject = (rows) => {
   return [...groups].map(([project, items]) => ({ project, items }));
 };
 
-/* "{Project} · N issues" above the project's rows. */
-function ProjectGroupRow({ name, count, colSpan, onOpen }) {
+/* "{Project} · N issues" above the project's rows. The chevron, or a click
+   anywhere else on the row, folds the project to this row; the name still
+   opens the project. */
+function ProjectGroupRow({ name, count, colSpan, onOpen, open, onToggle }) {
   return (
-    <TableRow>
+    <TableRow onClick={onToggle} sx={{ cursor: "pointer" }}>
       <TableCell
         colSpan={colSpan}
         sx={{
@@ -123,6 +125,8 @@ function ProjectGroupRow({ name, count, colSpan, onOpen }) {
           noun={["issue", "issues"]}
           openHint="Open this project in Tracing"
           onOpen={onOpen}
+          open={open}
+          onToggle={onToggle}
         />
       </TableCell>
     </TableRow>
@@ -133,6 +137,8 @@ ProjectGroupRow.propTypes = {
   count: PropTypes.number,
   colSpan: PropTypes.number,
   onOpen: PropTypes.func,
+  open: PropTypes.bool,
+  onToggle: PropTypes.func,
 };
 
 function SortIcon({ active, dir }) {
@@ -282,6 +288,18 @@ export default function ErrorFeedTable({ selected, onSelect, onSelectAll }) {
   /* Grouped by project by default (Kartik's review, C10). One project
      filtered in still gets its group row — the name says where you are. */
   const groups = useMemo(() => groupByProject(rows), [rows]);
+  /* Projects the person folded; all open to start. */
+  const [closedGroups, setClosedGroups] = useState(() => new Set());
+  const toggleGroup = useCallback(
+    (project) =>
+      setClosedGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(project)) next.delete(project);
+        else next.add(project);
+        return next;
+      }),
+    [],
+  );
   /* The project's page in Tracing. The prototype's sample projects have no
      page there, so they open the Tracing list. */
   const openProject = useCallback(
@@ -407,8 +425,10 @@ export default function ErrorFeedTable({ selected, onSelect, onSelectAll }) {
                   count={items.length}
                   colSpan={columns.length + 2}
                   onOpen={() => openProject(project)}
+                  open={!closedGroups.has(project)}
+                  onToggle={() => toggleGroup(project)}
                 />,
-                ...items.map((row) => {
+                ...(closedGroups.has(project) ? [] : items).map((row) => {
                   const isSelected = selected.includes(row.cluster_id);
                   return (
                     <TableRow
