@@ -15,9 +15,10 @@ import {
 } from "../myEnvironments.constants";
 import CancelBuildControl from "../buildEnvironment/building/CancelBuildControl";
 import LivePill from "./LivePill";
+import EnvVersionPin from "./EnvVersionPin";
+import useWorkspaceTab from "./helpers/useWorkspaceTab";
 import RenameEnvironmentDialog from "./RenameEnvironmentDialog";
 import TrialsPicker from "./scenarios/TrialsPicker";
-import EnvVersionPin from "./EnvVersionPin";
 import { compositionSummary } from "./composition/composition.helpers";
 import ForkMenu from "./ForkMenu";
 import RunSimulationMenu from "./runFromCode/RunSimulationMenu";
@@ -43,6 +44,7 @@ export default function WorkspaceHeader({
   selectionActive = false,
   scenarioCount: serverScenarioCount,
 }) {
+  const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
   const { canEdit } = useSimulationAccess();
   const [renameOpen, setRenameOpen] = useState(false);
@@ -136,7 +138,10 @@ export default function WorkspaceHeader({
             </CustomTooltip>
           )}
           {/* The default environment version; hidden while versioning is off. */}
-          <EnvVersionPin env={env} />
+          <EnvVersionPin
+            env={env}
+            onHistory={() => setTab("versions", { kind: "environment" })}
+          />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
           {env.composition ? compositionSummary(env.composition) : env.tagline}

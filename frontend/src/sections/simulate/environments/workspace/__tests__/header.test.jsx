@@ -255,7 +255,7 @@ describe("EnvVersionPin", () => {
     expect(items[1]).toHaveTextContent("v1");
     expect(items[1]).not.toHaveTextContent(/\bdefault\b/);
     expect(
-      screen.getByText(/You can roll back to an earlier one/),
+      screen.getByText(/You can roll back to another one/),
     ).toBeInTheDocument();
   });
 
@@ -268,7 +268,46 @@ describe("EnvVersionPin", () => {
     await user.click(screen.getByRole("button", { name: "Roll back to v1" }));
   };
   const confirmButton = () =>
-    screen.getByRole("button", { name: /^Mak(e|ing) default/ });
+    screen.getByRole("button", {
+      name: /^(Roll back to env v1|Rolling back…)$/,
+    });
+
+  it("checks against the default shown when the roll back was opened", async () => {
+    const user = userEvent.setup();
+    versionsResponse.current = VERSIONS;
+    const { rerender } = render(<EnvVersionPin env={VERSIONED_ENV} />);
+    await user.click(screen.getByRole("button", { name: /env v2/i }));
+    await user.click(screen.getByRole("button", { name: "Roll back to v1" }));
+    // A refresh moves the default while the dialog is open.
+    versionsResponse.current = {
+      ...VERSIONS,
+      environment: [
+        item({ id: "e3", label: "v3", is_default: true }),
+        { ...VERSIONS.environment[0], is_default: false },
+        VERSIONS.environment[1],
+      ],
+    };
+    rerender(<EnvVersionPin env={VERSIONED_ENV} />);
+    await user.click(confirmButton());
+    expect(moveCalls).toEqual([
+      { piece: "environment", versionId: "e1", expectedDefaultId: "e2" },
+    ]);
+  });
+
+  it("opens the full history from the list", async () => {
+    const user = userEvent.setup();
+    versionsResponse.current = VERSIONS;
+    const onHistory = vi.fn();
+    render(<EnvVersionPin env={VERSIONED_ENV} onHistory={onHistory} />);
+    await user.click(screen.getByRole("button", { name: /env v2/i }));
+    await user.click(screen.getByRole("button", { name: "See full history" }));
+    expect(onHistory).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Environment versions" }),
+      ).toBeNull(),
+    );
+  });
 
   it("offers a move only on active versions that aren't the default", async () => {
     const user = userEvent.setup();
@@ -277,23 +316,21 @@ describe("EnvVersionPin", () => {
       environment: [
         item({ id: "e3", label: "v3" }),
         ...VERSIONS.environment,
-        item({ id: "e0", label: "v0", status: "discarded" }),
         item({ id: "e4", label: "v4", status: "draft" }),
       ],
     };
     await openPin(user);
 
     const items = screen.getAllByTestId("env-version-item");
-    // Newer than the default is a plain move; older is a roll back.
+    // Every version but the default reads as a roll back, as in the design.
     expect(
-      within(items[0]).getByRole("button", { name: "Make v3 the default" }),
+      within(items[0]).getByRole("button", { name: "Roll back to v3" }),
     ).toBeInTheDocument();
     expect(within(items[1]).queryByRole("button")).toBeNull();
     expect(
       within(items[2]).getByRole("button", { name: "Roll back to v1" }),
     ).toBeInTheDocument();
     expect(within(items[3]).queryByRole("button")).toBeNull();
-    expect(within(items[4]).queryByRole("button")).toBeNull();
   });
 
   it("asks first, then makes the version the default against the default shown", async () => {
@@ -311,7 +348,7 @@ describe("EnvVersionPin", () => {
     await rollBackToV1(user);
 
     const confirm = screen.getByRole("dialog", {
-      name: "Make v1 the default environment?",
+      name: "Roll back to environment v1?",
     });
     expect(confirm).toHaveTextContent(
       "New runs use it. If this combination hasn't run before, the next run prepares it first.",
@@ -326,7 +363,7 @@ describe("EnvVersionPin", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", {
-          name: "Make v1 the default environment?",
+          name: "Roll back to environment v1?",
         }),
       ).toBeNull(),
     );
@@ -347,7 +384,7 @@ describe("EnvVersionPin", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", {
-          name: "Make v1 the default environment?",
+          name: "Roll back to environment v1?",
         }),
       ).toBeNull(),
     );
@@ -362,13 +399,13 @@ describe("EnvVersionPin", () => {
     await user.click(confirmButton());
 
     expect(
-      screen.getByRole("dialog", { name: "Make v1 the default environment?" }),
+      screen.getByRole("dialog", { name: "Roll back to environment v1?" }),
     ).toBeInTheDocument();
-    expect(confirmButton()).toHaveTextContent("Making default…");
+    expect(confirmButton()).toHaveTextContent("Rolling back…");
     expect(confirmButton()).toBeDisabled();
     // Cancel and the close X are visibly off too, not just ignored.
     const dialog = screen.getByRole("dialog", {
-      name: "Make v1 the default environment?",
+      name: "Roll back to environment v1?",
     });
     const buttons = within(dialog).getAllByRole("button");
     expect(buttons).toHaveLength(3);
@@ -423,7 +460,7 @@ describe("EnvVersionPin", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", {
-          name: "Make v1 the default environment?",
+          name: "Roll back to environment v1?",
         }),
       ).toBeNull(),
     );
@@ -434,13 +471,14 @@ describe("EnvVersionPin", () => {
     );
   });
 
-  it("announces the list it opens and marks draft or discarded versions", async () => {
+  it("announces the list it opens, marks a draft and leaves out a discarded version", async () => {
     const user = userEvent.setup();
     versionsResponse.current = {
       ...VERSIONS,
       environment: [
         ...VERSIONS.environment,
-        item({ id: "e0", label: null, status: "discarded" }),
+        item({ id: "ed", label: null, status: "draft" }),
+        item({ id: "ex", label: "v9", status: "discarded" }),
       ],
     };
     render(<EnvVersionPin env={VERSIONED_ENV} />);
@@ -456,7 +494,8 @@ describe("EnvVersionPin", () => {
     ).toBeInTheDocument();
     const items = screen.getAllByTestId("env-version-item");
     expect(items[2]).toHaveTextContent("Unnumbered version");
-    expect(items[2]).toHaveTextContent("discarded");
+    expect(items[2]).toHaveTextContent("draft");
+    expect(items).toHaveLength(3);
   });
 });
 
@@ -685,12 +724,7 @@ describe("the versions' names", () => {
         item({ id: "e2", label: "v2", name: "Refunds", is_default: true }),
       ],
       suite: [
-        item({
-          id: "s3",
-          label: "v3",
-          name: "More refusals",
-          is_default: true,
-        }),
+        item({ id: "s3", label: "v3", name: "More refusals", is_default: true }),
       ],
     };
     render(<VersionBar env={VERSIONED_ENV} />);
@@ -711,10 +745,8 @@ describe("VersionBar", () => {
 
   it("states only the scenario count while versioning is off", () => {
     render(<VersionBar env={ENV} envState={{ scenarios: [1, 2, 3, 4] }} />);
-    expect(
-      screen.getByText("4 scenarios, shared across agent versions"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Default")).toBeNull();
+    expect(screen.getByText("4 scenarios")).toBeInTheDocument();
+    expect(screen.queryByText("×")).toBeNull();
   });
 
   it("follows agent checks while mounted, the drawer open or not", () => {
@@ -727,23 +759,46 @@ describe("VersionBar", () => {
 
   it("states the default agent, environment and scenario versions", () => {
     versionsResponse.current = VERSIONS;
-    render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1, 2] }} />);
+    const { container } = render(
+      <VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1, 2] }} />,
+    );
+    // Agent first, then the environment it runs against, as one line.
+    expect(container).toHaveTextContent(
+      "Agent v4×environment v2·scenarios v3·12 scenarios",
+    );
     expect(screen.getByText("v2")).toBeInTheDocument();
     expect(screen.getByText("v4")).toBeInTheDocument();
     expect(screen.getByText("v3")).toBeInTheDocument();
     // The count is the default suite's, not the client store's.
-    expect(
-      screen.getByText("12 scenarios, shared across agent versions"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("12 scenarios")).toBeInTheDocument();
+  });
+
+  it("opens the history of each version it names", async () => {
+    const user = userEvent.setup();
+    versionsResponse.current = VERSIONS;
+    const onHistory = vi.fn();
+    render(
+      <VersionBar
+        env={VERSIONED_ENV}
+        envState={{ scenarios: [1] }}
+        onHistory={onHistory}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Agent v4" }));
+    await user.click(screen.getByRole("button", { name: "environment v2" }));
+    await user.click(screen.getByRole("button", { name: "scenarios v3" }));
+    expect(onHistory.mock.calls).toEqual([
+      ["agent"],
+      ["environment"],
+      ["suite"],
+    ]);
   });
 
   it("says before versioning when the environment has no versions yet", () => {
     versionsResponse.current = { agent: [], environment: [], suite: [] };
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
     expect(screen.getAllByText("before versioning")).toHaveLength(1);
-    expect(
-      screen.getByText("1 scenario, shared across agent versions"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("1 scenario")).toBeInTheDocument();
   });
 
   it("says none, not before versioning, when there is no default agent", () => {
@@ -751,7 +806,7 @@ describe("VersionBar", () => {
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
     expect(screen.getByText("none")).toBeInTheDocument();
     expect(screen.queryByText("before versioning")).toBeNull();
-    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText("×")).toBeInTheDocument();
   });
 
   it("names an unnumbered default instead of printing null", () => {
@@ -767,10 +822,8 @@ describe("VersionBar", () => {
   it("drops the pairing when the server has switched versioning off", () => {
     versionsResponse.current = "disabled";
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1, 2] }} />);
-    expect(screen.queryByText("Default")).toBeNull();
-    expect(
-      screen.getByText("2 scenarios, shared across agent versions"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText("×")).toBeNull();
+    expect(screen.getByText("2 scenarios")).toBeInTheDocument();
   });
 
   it("calls the agent the environment's default, not the one runs test", async () => {
@@ -810,7 +863,7 @@ describe("VersionBar", () => {
   it("keeps the pairing when a refresh fails after an answer", () => {
     versionsResponse.current = { refreshFailed: VERSIONS };
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1, 2] }} />);
-    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText("×")).toBeInTheDocument();
     expect(screen.getByText("v4")).toBeInTheDocument();
   });
 
@@ -822,10 +875,8 @@ describe("VersionBar", () => {
         <VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1, 2] }} />,
       );
       expect(screen.queryByText("before versioning")).toBeNull();
-      expect(screen.queryByText("Default")).toBeNull();
-      expect(
-        screen.getByText("2 scenarios, shared across agent versions"),
-      ).toBeInTheDocument();
+      expect(screen.queryByText("×")).toBeNull();
+      expect(screen.getByText("2 scenarios")).toBeInTheDocument();
     },
   );
 
@@ -871,9 +922,7 @@ describe("VersionBar", () => {
         envState={{ scenarios: [1, 2, 3, 4] }}
       />,
     );
-    expect(
-      screen.getByText("42 scenarios, shared across agent versions"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("42 scenarios")).toBeInTheDocument();
   });
 
   it("leaves the agent out when no agent is connected yet", () => {
@@ -884,8 +933,6 @@ describe("VersionBar", () => {
       />,
     );
     expect(screen.queryByText("Test subject")).toBeNull();
-    expect(
-      screen.getByText("0 scenarios, shared across agent versions"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("0 scenarios")).toBeInTheDocument();
   });
 });
