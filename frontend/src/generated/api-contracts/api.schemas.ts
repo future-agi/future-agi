@@ -3972,6 +3972,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -24507,6 +24508,7 @@ export interface AgentDefinitionListResponseApi {
   readonly source?: string;
   readonly version_count?: number;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi;
 }
@@ -24999,10 +25001,12 @@ export interface AgentDefinitionDetailResponseApi {
   /** @minLength 1 */
   readonly source?: string;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
   observe_project?: ObserveProjectRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
+  readonly managed_by_environment?: boolean;
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
@@ -25621,9 +25625,17 @@ export interface StoredSourceEchoApi {
   subfolder?: string;
 }
 
+export type StoredModelSourceApi = {
+  /** @minLength 1 */
+  setting: string;
+  path: string | null;
+  line: number | null;
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
+  model_source: StoredModelSourceApi | null;
 }
 
 export interface StoredAgentApi {
