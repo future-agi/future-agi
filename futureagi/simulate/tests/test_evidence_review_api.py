@@ -150,6 +150,7 @@ class TestCreate:
                         "mode": "filter",
                         "source_type": "trace",
                         "project_id": str(project.id),
+                        "is_voice_call": True,
                     },
                 },
                 format="json",

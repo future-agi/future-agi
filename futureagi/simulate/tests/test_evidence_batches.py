@@ -32,6 +32,12 @@ PENDING = EvidenceImportCase.Status.PENDING
 BLOCKED = EvidenceImportCase.Status.BLOCKED
 
 
+@pytest.fixture(autouse=True)
+def callbacks(settings):
+    """Where a batch's sandbox calls back; a chained batch needs it."""
+    settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
+
+
 @pytest.fixture
 def large(cases):
     """An import of 45 read sources, none drafted yet."""
@@ -72,6 +78,16 @@ def _in_flight(evidence_import) -> list[str]:
 
 def _count(evidence_import, status) -> int:
     return evidence_import.cases.filter(status=status).count()
+
+
+def _end_badly(evidence_import):
+    """The running batch's turn failed: its cases are blocked."""
+    command = HostedHarnessConversationMessage.no_workspace_objects.get(
+        conversation__job_id=_fresh(evidence_import).drafting_job_id,
+        role="user",
+        payload___origin=evidence_drafts.ORIGIN,
+    )
+    evidence_drafts.turn_ended(str(command.conversation_id), str(command.id), "failure")
 
 
 def _settle(evidence_import):
@@ -154,9 +170,11 @@ def test_stop_returns_the_waiting_cases_and_keeps_the_running_batch(
     assert queued == first
     assert _count(large, PENDING) == 45 - DRAFT_BATCH
 
+    _end_badly(large)
     _settle(large)
 
     assert _fresh(large).drafting_job_id is None
+    assert _count(large, BLOCKED) == DRAFT_BATCH
 
     evidence_drafts.stop_batches(large)
 

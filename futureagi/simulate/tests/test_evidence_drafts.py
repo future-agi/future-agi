@@ -208,7 +208,8 @@ def test_a_save_before_the_turn_ends_is_refused(environment, cases, storage):
         _promote(conversation, command, key, digest, 10)
 
     assert refused.value.code == "evidence_draft_not_final"
-    assert [c.status for c in _refreshed(cases)] == ["pending", "pending"]
+    # Still in the batch drafting now: nothing landed.
+    assert [c.status for c in _refreshed(cases)] == ["queued", "queued"]
     assert drafts.open_draft(environment, "suite") is None
 
 

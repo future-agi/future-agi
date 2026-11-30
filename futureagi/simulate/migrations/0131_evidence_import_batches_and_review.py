@@ -1,5 +1,6 @@
 import uuid
 
+import django.core.serializers.json
 import django.db.models.deletion
 from django.db import migrations, models
 
@@ -62,7 +63,11 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="evidenceimport",
             name="selection",
-            field=models.JSONField(blank=True, null=True),
+            field=models.JSONField(
+                blank=True,
+                encoder=django.core.serializers.json.DjangoJSONEncoder,
+                null=True,
+            ),
         ),
         migrations.AddField(
             model_name="evidenceimport",

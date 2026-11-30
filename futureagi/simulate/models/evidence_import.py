@@ -1,6 +1,7 @@
 import uuid
 
 from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models, transaction
 
 from accounts.models import Organization
@@ -117,7 +118,7 @@ class EvidenceImport(BaseModel):
     tags = models.JSONField(default=list, db_default=[], blank=True)
     # An Observe select-all: the filter the person picked by (model_hub
     # SelectionSerializer), kept as the record of what it resolved to.
-    selection = models.JSONField(null=True, blank=True)
+    selection = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
     # Stop: no further batch starts; the batch drafting now keeps its drafts.
     drafting_stopped_at = models.DateTimeField(null=True, blank=True)
     # Batches settled since drafting last started from idle.
