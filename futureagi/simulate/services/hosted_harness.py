@@ -701,7 +701,7 @@ def create_selected_harness_run(
                 "environment_job_id": str(environment.id),
                 "simulation_only": True,
                 "execution_manifest": manifest,
-                "selected_scenario_keys": scenario_keys,
+                "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "scenario_edits": (
                     _scenario_edits(environment, registrations)
@@ -710,6 +710,9 @@ def create_selected_harness_run(
                 ),
             }
         )
+        child_metadata.pop("requested_scenario_keys", None)
+        if run_keys != list(scenario_keys):
+            child_metadata["requested_scenario_keys"] = list(scenario_keys)
         if planned is not None and planned.plan is not None:
             child_metadata["readiness_selection"] = _released_view(
                 planned.plan.view, planned.plan.held, released
@@ -758,7 +761,7 @@ def create_selected_harness_run(
             execution_metadata={
                 "environment_job_id": str(environment.id),
                 "harness_job_id": str(child.id),
-                "selected_scenario_keys": scenario_keys,
+                "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "harness_executions": manifest,
             },
@@ -785,7 +788,7 @@ def create_selected_harness_run(
             from simulate.services.harness_releases import freeze_run_manifest
 
             child_metadata["run_manifest"] = freeze_run_manifest(
-                environment, child, scenario_keys=scenario_keys, trials=trials
+                environment, child, scenario_keys=run_keys, trials=trials
             )
         child_payload["metadata"] = child_metadata
         child.payload = child_payload
@@ -1297,6 +1300,16 @@ def _evidence_revision(environment: HostedHarnessJob, resolved: ResolvedPins) ->
     )
 
 
+def requested_scenario_keys(metadata: dict) -> list[str]:
+    """The scenario keys a run was asked for. ``selected_scenario_keys`` holds the ones it
+    ran; a run that held some back keeps the original request in ``requested_scenario_keys``."""
+    return list(
+        metadata.get("requested_scenario_keys")
+        or metadata.get("selected_scenario_keys")
+        or []
+    )
+
+
 def all_run_keys(
     environment: HostedHarnessJob,
     *,
@@ -1684,7 +1697,7 @@ def _replayed_run(
     metadata = (existing.payload or {}).get("metadata") or {}
     if (
         existing.workspace_id != environment.workspace_id
-        or metadata.get("selected_scenario_keys") != scenario_keys
+        or requested_scenario_keys(metadata) != scenario_keys
         or metadata.get("trials") != trials
         or (seed is not None and existing.seed != seed)
     ):
