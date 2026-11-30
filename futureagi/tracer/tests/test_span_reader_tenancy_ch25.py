@@ -30,6 +30,8 @@ from tracer.services.clickhouse.v2.span_reader import (
     _ReadScope,
     _row_to_chspan,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
+from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
 
 pytestmark = pytest.mark.integration
 
@@ -39,7 +41,6 @@ FOREIGN = "99999999-9999-4999-8999-999999999999"
 SCOPE_ID = "22222222-2222-4222-8222-222222222222"
 ITEM_HASH = "c" * 32
 START = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-ENVELOPE = json.dumps({"v": 1, "in": {"f": "msg_array"}})
 
 
 class _ScratchClient:
@@ -77,13 +78,15 @@ def ch_tables():
 
 @pytest.fixture
 def tenancy(ch_tables):
-    """``(reader, insert_span, insert_item)`` over fresh scratch tables."""
+    """``(reader, insert_span)`` over fresh scratch tables."""
     suffix = uuid.uuid4().hex[:8]
     spans_table, items_table = f"tenancy_spans_{suffix}", f"tenancy_items_{suffix}"
     ch_tables.command(f"CREATE TABLE {spans_table} AS spans")
     ch_tables.command(f"CREATE TABLE {items_table} AS trajectory_items")
 
-    def insert_span(project_id, org_id, *, trace_id, span_id, preview, items_v1):
+    def insert_span(
+        project_id, org_id, *, trace_id, span_id, preview, stored_message=None
+    ):
         row = {
             "project_id": uuid.UUID(project_id),
             "org_id": uuid.UUID(org_id),
@@ -99,28 +102,27 @@ def tenancy(ch_tables):
             "is_deleted": 0,
             "_version": 1,
         }
-        if items_v1:
+        if stored_message is not None:
             row.update(
                 {
                     "input_item_hashes": [ITEM_HASH],
                     "item_scope_id": SCOPE_ID,
-                    "payload_encoding": "items_v1",
-                    "payload_envelope": ENVELOPE,
+                    "payload_encoding": ENCODING_ITEMS_V1,
+                    "payload_envelope": single_message_envelope(stored_message),
                 }
             )
         ch_tables.insert(spans_table, [list(row.values())], column_names=list(row))
-
-    def insert_item(project_id, content):
-        ch_tables.insert(
-            items_table,
-            [[uuid.UUID(project_id), SCOPE_ID, ITEM_HASH, content]],
-            column_names=["project_id", "scope_id", "item_hash", "content"],
-        )
+        if stored_message is not None:
+            ch_tables.insert(
+                items_table,
+                [[uuid.UUID(project_id), SCOPE_ID, ITEM_HASH, stored_message]],
+                column_names=["project_id", "scope_id", "item_hash", "content"],
+            )
 
     reader = CHSpanReader.__new__(CHSpanReader)
     reader._client = _ScratchClient(ch_tables, spans_table, items_table)
     try:
-        yield reader, insert_span, insert_item
+        yield reader, insert_span
     finally:
         ch_tables.command(f"DROP TABLE IF EXISTS {spans_table}")
         ch_tables.command(f"DROP TABLE IF EXISTS {items_table}")
@@ -130,14 +132,14 @@ def _message(text):
     return json.dumps({"role": "user", "content": text})
 
 
-def _seed_shared_trace(insert_span, insert_item, own_project, trace_id, *, items_v1):
+def _seed_shared_trace(insert_span, own_project, trace_id, *, items_v1):
     insert_span(
         own_project,
         OWN_ORG,
         trace_id=trace_id,
         span_id="shared-span",
         preview="own preview" if items_v1 else _message("own inline question"),
-        items_v1=items_v1,
+        stored_message=_message("own question") if items_v1 else None,
     )
     insert_span(
         FOREIGN,
@@ -145,19 +147,16 @@ def _seed_shared_trace(insert_span, insert_item, own_project, trace_id, *, items
         trace_id=trace_id,
         span_id="shared-span",
         preview="foreign preview" if items_v1 else _message("foreign secret"),
-        items_v1=items_v1,
+        stored_message=_message("foreign secret") if items_v1 else None,
     )
-    if items_v1:
-        insert_item(own_project, _message("own question"))
-        insert_item(FOREIGN, _message("foreign secret"))
 
 
 @override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=True)
 def test_shared_trace_id_two_projects_hydrates_only_caller_project(tenancy):
-    reader, insert_span, insert_item = tenancy
+    reader, insert_span = tenancy
     own = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, insert_item, own, trace_id, items_v1=True)
+    _seed_shared_trace(insert_span, own, trace_id, items_v1=True)
     own_content = [{"role": "user", "content": "own question"}]
 
     spans = reader.list_by_trace(trace_id, project_id=own)
@@ -204,10 +203,10 @@ def test_hydration_guard_leaves_a_row_outside_the_scope_unfilled(tenancy):
     """Defence in depth on live ``trajectory_items``: handed both tenants'
     rows under one tenant's scope, the hydrator fills only that tenant's row;
     the other keeps its stored preview and none of its items are read."""
-    reader, insert_span, insert_item = tenancy
+    reader, insert_span = tenancy
     own = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, insert_item, own, trace_id, items_v1=True)
+    _seed_shared_trace(insert_span, own, trace_id, items_v1=True)
     own_content = [{"role": "user", "content": "own question"}]
     scope = _ReadScope.of(project_id=own)
 
@@ -242,10 +241,10 @@ def test_hydration_guard_leaves_a_row_outside_the_scope_unfilled(tenancy):
 def test_shared_trace_id_inline_read_returns_only_caller_project(tenancy):
     """With the trajectory store off (every deployment today), the project
     predicate alone keeps the other tenant's inline content out."""
-    reader, insert_span, insert_item = tenancy
+    reader, insert_span = tenancy
     own = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, insert_item, own, trace_id, items_v1=False)
+    _seed_shared_trace(insert_span, own, trace_id, items_v1=False)
 
     spans = reader.list_by_trace(trace_id, project_id=own)
     assert [(s.project_id, s.input) for s in spans] == [
@@ -270,7 +269,7 @@ def test_foreign_org_span_with_same_trace_id_not_returned(
     from ai_tools.registry import registry
     from tracer.models.trace import Trace
 
-    reader, insert_span, insert_item = tenancy
+    reader, insert_span = tenancy
     trace = Trace.objects.create(project=project, name="shared id")
     trace_id = str(trace.id)
     insert_span(
@@ -279,18 +278,16 @@ def test_foreign_org_span_with_same_trace_id_not_returned(
         trace_id=trace_id,
         span_id="own-span",
         preview="own preview",
-        items_v1=True,
+        stored_message=_message("own question"),
     )
-    insert_item(str(project.id), _message("own question"))
     insert_span(
         FOREIGN,
         FOREIGN_ORG,
         trace_id=trace_id,
         span_id="foreign-span",
         preview="foreign preview",
-        items_v1=True,
+        stored_message=_message("foreign secret"),
     )
-    insert_item(FOREIGN, _message("foreign secret"))
 
     @contextmanager
     def _reader():
