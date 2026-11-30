@@ -428,6 +428,23 @@ class TestGetSecretKeysPagination:
         assert _metadata(via_alias)["page_number"] == 1
         assert _rows(via_alias) == _rows(via_legacy)
 
+    @pytest.mark.parametrize("sort_order", ["asc", "desc"])
+    def test_tied_sort_values_have_stable_order_across_pages(
+        self, auth_client, seeded_keys, sort_order
+    ):
+        """Equal sort values use the key ID to determine the page boundary."""
+        expected_ids = sorted(str(key.id) for key in seeded_keys)
+        actual_ids = []
+        for page in range(2):
+            response = auth_client.get(
+                f"{SECRET_KEYS_URL}?search=-key&sort_field=type"
+                f"&sort_order={sort_order}&page_size=2&page_number={page}"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            actual_ids.extend(str(row["id"]) for row in _rows(response))
+
+        assert actual_ids == expected_ids
+
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
         response = auth_client.get(f"{SECRET_KEYS_URL}?search=no-such-key-name-12345")
