@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from channels.db import database_sync_to_async
 from django.db import close_old_connections
@@ -142,7 +144,7 @@ async def generate_prompt_async(
                 from ee.usage.utils.event_properties import llm_usage_properties
             except ImportError:
 
-                def llm_usage_properties(obj: object) -> dict[str, int]:
+                def llm_usage_properties(obj: Any) -> dict[str, int]:
                     return {}
 
             actual_cost = 0

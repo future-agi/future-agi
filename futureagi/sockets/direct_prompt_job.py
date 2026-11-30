@@ -86,7 +86,7 @@ class DirectPromptJob:
                 self._checked = now
                 self._frames = 0
                 return True
-            if self.denied:
+            if bool(self.denied):  # May have changed during the awaited renewal.
                 return False
             self.denied = True
             self.denial_source = asyncio.current_task()
