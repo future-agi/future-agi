@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0126_hostedharnessjob_split_locked_version"),
+        ("simulate", "0129_hostedharnessjob_split_locked_version"),
     ]
 
     operations = [
