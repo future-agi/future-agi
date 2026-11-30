@@ -288,7 +288,11 @@ type Files map[string][]byte
 // extracted side does not reconstruct to the dedup-off bytes.
 func Generate() (Files, error) {
 	ctx := context.Background()
-	on := chexp.ConvertOptions{Trajectory: trajectory.Config{Mode: trajectory.ModeOn}.Normalize()}
+	// Model a ready deployment only for the dedup-on fixture path.
+	on := chexp.ConvertOptions{
+		Trajectory: trajectory.Config{Mode: trajectory.ModeOn}.Normalize(),
+		Gate:       trajectory.FixedGate(true),
+	}
 	var payloads, spans, items bytes.Buffer
 	seenItems := make(map[trajectory.ItemKey]struct{})
 	for i, c := range Corpus() {
