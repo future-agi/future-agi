@@ -131618,6 +131618,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        commit_sha_explicit: {
+          title: "Commit sha explicit",
+          type: "boolean",
+          default: false,
+        },
         installation_id: {
           title: "Installation id",
           type: "string",

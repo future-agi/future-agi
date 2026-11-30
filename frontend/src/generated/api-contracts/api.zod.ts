@@ -79144,6 +79144,8 @@ export const simulateApiHarnessJobsCreateBodySourceRefRegExp = new RegExp(
 export const simulateApiHarnessJobsCreateBodySourceCommitShaRegExp = new RegExp(
   "^[0-9a-fA-F]{40}$",
 );
+export const simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsCreateBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
@@ -79263,6 +79265,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsCreateBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
@@ -79508,6 +79515,8 @@ export const simulateApiHarnessJobsPreflightBodySourceRefRegExp = new RegExp(
 
 export const simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp =
   new RegExp("^[0-9a-fA-F]{40}$");
+export const simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsPreflightBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderMax = 512;
@@ -79628,6 +79637,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
