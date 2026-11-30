@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
@@ -7,6 +8,15 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    """Each test starts with empty limiter and throttle counters, so the
+    registration and token limits only trip where a test sets them up."""
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture

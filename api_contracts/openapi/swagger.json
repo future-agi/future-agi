@@ -14966,8 +14966,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "summary": "Public deployment-mode probe used by the frontend to gate UI.",
-                "description": "Returns ``{\"mode\": \"oss\"|\"ee\"|\"cloud\"}``. No auth — public config.",
+                "description": "Public deployment mode and host update status capability for the frontend.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -119071,6 +119070,18 @@
                 }
             }
         },
+        "HostedRunLimits": {
+            "required": [
+                "max_executions_per_run"
+            ],
+            "type": "object",
+            "properties": {
+                "max_executions_per_run": {
+                    "title": "Max executions per run",
+                    "type": "integer"
+                }
+            }
+        },
         "CapabilityFeature": {
             "required": [
                 "display_name",
@@ -119197,6 +119208,9 @@
             ],
             "type": "object",
             "properties": {
+                "run_limits": {
+                    "$ref": "#/definitions/HostedRunLimits"
+                },
                 "deployment_flavor": {
                     "title": "Deployment flavor",
                     "type": "string",
@@ -119260,7 +119274,8 @@
         },
         "DeploymentInfoResult": {
             "required": [
-                "mode"
+                "mode",
+                "host_update_status"
             ],
             "type": "object",
             "properties": {
@@ -119272,6 +119287,10 @@
                         "ee",
                         "cloud"
                     ]
+                },
+                "host_update_status": {
+                    "title": "Host update status",
+                    "type": "boolean"
                 }
             }
         },
@@ -200553,6 +200572,11 @@
                     "pattern": "^[0-9a-fA-F]{40}$",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "commit_sha_explicit": {
+                    "title": "Commit sha explicit",
+                    "type": "boolean",
+                    "default": false
                 },
                 "installation_id": {
                     "title": "Installation id",
