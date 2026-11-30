@@ -546,8 +546,9 @@ def test_other_services_cannot_register_search_attributes(monkeypatch, service):
     if service == "bootstrap":
         monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
     monkeypatch.setattr(sys, "argv", ["manage.py", _SEARCH_COMMAND])
-    with pytest.raises(RuntimeError, match=f"^{_SEARCH_COMMAND} is disabled"):
+    with pytest.raises(RuntimeError, match=f"^{_SEARCH_COMMAND} is disabled") as exc:
         ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
+    assert f"SERVICE_TYPE={_SEARCH_REGISTRAR}" in str(exc.value)
 
 
 @pytest.mark.parametrize(

@@ -307,6 +307,12 @@ class ModelHubConfig(AppConfig):
         startup_db_mutations_disabled()
         if command := guarded_management_command(sys.argv):
             if not explicit_management_mutation_authorized(sys.argv):
+                if command == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND:
+                    raise RuntimeError(
+                        f"{command} is disabled during mutation-free startup. "
+                        f"Run the one-shot SERVICE_TYPE={SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE} "
+                        "service without command-line options."
+                    )
                 raise RuntimeError(
                     f"{command} is disabled during mutation-free startup. "
                     f"Only {sorted(OPERATOR_STARTUP_MUTATION_COMMANDS)} may run "
