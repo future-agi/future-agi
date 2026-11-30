@@ -460,6 +460,41 @@ class TestAgentPicks:
         # Read once, before the environment was locked; never under the lock.
         assert read == [a3.id]
 
+    def test_names_are_not_read_under_the_lock_for_versions_that_just_appeared(
+        self, user, workspace, storage, scheduled
+    ):
+        from django.db import connection
+
+        from simulate.services import hosted_harness
+
+        environment, _, a3 = self._two(user, workspace, storage, "ar-appeared")
+        _ready(environment, a3.id, *_pair(environment))
+        real = hosted_harness.resolve_run_pins
+        outside = len(connection.savepoint_ids)
+        under_lock = []
+
+        def only_under_the_lock(*args, **kwargs):
+            if len(connection.savepoint_ids) == outside:
+                return None
+            under_lock.append(True)
+            return real(*args, **kwargs)
+
+        with (
+            patch.object(
+                hosted_harness, "resolve_run_pins", side_effect=only_under_the_lock
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                return_value=set(),
+            ) as names,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _run(environment)
+
+        assert under_lock
+        assert refused.value.code == "environment_not_ready"
+        names.assert_not_called()
+
     def test_calls_are_not_run_again_with_a_value_the_environment_makes(
         self, user, workspace, storage, scheduled
     ):
