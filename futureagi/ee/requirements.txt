@@ -271,7 +271,7 @@ distro==1.9.0
     #   openai
     #   posthog
     #   retell-sdk
-django==5.1.15
+django==5.2.19
     # via
     #   channels
     #   core-backend
