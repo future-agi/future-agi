@@ -4,6 +4,10 @@ import numpy as np
 import pytest
 from app.servable_models.external_models import HuggingFaceEmbeddingModel
 
+# These download public models from the Hub, so CI leaves them out with
+# `-m "not network"`.
+pytestmark = pytest.mark.network
+
 
 @pytest.mark.parametrize(
     ("model_id", "dimension"),
