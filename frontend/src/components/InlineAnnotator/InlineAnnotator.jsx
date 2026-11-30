@@ -23,22 +23,22 @@ import { useScoresForSource, useBulkCreateScores } from "src/api/scores/scores";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { useGetOrCreateDefaultQueue } from "src/api/annotation-queues/annotation-queues";
+import ContentSkeleton from "src/components/content-skeleton";
 
 // ---------------------------------------------------------------------------
 // Score value display (read-only chip for existing scores)
 // ---------------------------------------------------------------------------
 ScoreValueChip.propTypes = {
-  label: PropTypes.object.isRequired,
   score: PropTypes.object.isRequired,
 };
 
-function ScoreValueChip({ label, score }) {
-  const { type } = label;
+function ScoreValueChip({ score }) {
+  const { label_type: type, label_settings: settings } = score;
   const val = score.value;
 
   let display = "—";
   if (type === "star" && val?.rating != null) {
-    display = `${"★".repeat(val.rating)}${"☆".repeat((label.settings?.no_of_stars || 5) - val.rating)}`;
+    display = `${"★".repeat(val.rating)}${"☆".repeat(Math.max(0, (settings?.no_of_stars || 5) - val.rating))}`;
   } else if (type === "categorical" && val?.selected) {
     display = Array.isArray(val.selected)
       ? val.selected.join(", ")
@@ -163,12 +163,12 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   }, []);
 
   const handleSubmit = useCallback(() => {
-    const scores = Object.entries(values)
-      .filter(([_, v]) => v !== null && v !== undefined)
-      .map(([labelId, value]) => ({
-        label_id: labelId,
-        value,
-        notes: labelNotes[labelId] || "",
+    const scores = labels
+      .filter(({ id }) => values[id] != null)
+      .map(({ id }) => ({
+        label_id: id,
+        value: values[id],
+        notes: labelNotes[id] || "",
       }));
 
     if (scores.length === 0) return;
@@ -194,7 +194,15 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
         },
       },
     );
-  }, [values, labelNotes, sourceType, sourceId, bulkCreate, onScoresChanged]);
+  }, [
+    labels,
+    values,
+    labelNotes,
+    sourceType,
+    sourceId,
+    bulkCreate,
+    onScoresChanged,
+  ]);
 
   const handleCancel = () => {
     setEditing(false);
@@ -202,21 +210,22 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     setLabelNotes({});
   };
 
-  const hasValues = Object.values(values).some(
-    (v) => v !== null && v !== undefined && v !== "",
+  const hasValues = labels.some(
+    ({ id }) => values[id] != null && values[id] !== "",
   );
+  const hasScores = Boolean(existingScores?.length);
 
   // Loading state
   if (scoresLoading) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
-        <CircularProgress size={20} />
+        <ContentSkeleton variant="panel" />
       </Box>
     );
   }
 
   // No labels configured
-  if (labels.length === 0) {
+  if (labels.length === 0 && !hasScores) {
     return (
       <Box sx={{ textAlign: "center", py: 3 }}>
         <Typography variant="body2" color="text.secondary">
@@ -227,7 +236,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
               onClick={() => setAddLabelDrawerOpen(true)}
               sx={{ mt: 1 }}
             >
@@ -249,7 +258,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   }
 
   // ── Read mode: show existing scores ──────────────────────────────────
-  if (!editing) {
+  if (!editing || labels.length === 0) {
     return (
       <Box>
         {/* Header */}
@@ -267,62 +276,60 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() => setAddLabelDrawerOpen(true)}
               >
                 Add Label
               </Button>
             )}
-            <Button
-              size="small"
-              variant="outlined"
-              data-inline-annotator-edit
-              startIcon={<Iconify icon="eva:edit-2-fill" width={14} />}
-              onClick={() => setEditing(true)}
-            >
-              {Object.keys(scoresByLabel).length > 0 ? "Edit" : "Annotate"}
-            </Button>
+            {labels.length > 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                data-inline-annotator-edit
+                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+                onClick={() => setEditing(true)}
+              >
+                {hasScores ? "Edit" : "Annotate"}
+              </Button>
+            )}
           </Stack>
         </Stack>
 
-        {Object.keys(scoresByLabel).length > 0 ? (
+        {hasScores ? (
           <Stack spacing={1}>
-            {labels.map((label) => {
-              const score = scoresByLabel[label.id];
-              if (!score) return null;
-              return (
+            {existingScores.map((score) => (
+              <Stack
+                key={score.id}
+                spacing={0.5}
+                sx={{
+                  px: 1.5,
+                  py: 0.75,
+                  borderRadius: "4px",
+                  bgcolor: "background.neutral",
+                }}
+              >
                 <Stack
-                  key={label.id}
-                  spacing={0.5}
-                  sx={{
-                    px: 1.5,
-                    py: 0.75,
-                    borderRadius: 0.75,
-                    bgcolor: "background.neutral",
-                  }}
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
                 >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    justifyContent="space-between"
-                  >
-                    <Typography variant="caption" fontWeight={600}>
-                      {label.name}
-                    </Typography>
-                    <ScoreValueChip label={label} score={score} />
-                  </Stack>
-                  {score?.notes && (
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
-                    >
-                      {score?.notes}
-                    </Typography>
-                  )}
+                  <Typography variant="caption" fontWeight={600}>
+                    {score.label_name}
+                  </Typography>
+                  <ScoreValueChip score={score} />
                 </Stack>
-              );
-            })}
+                {score.notes && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+                  >
+                    {score.notes}
+                  </Typography>
+                )}
+              </Stack>
+            ))}
           </Stack>
         ) : (
           <Box
@@ -366,7 +373,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
           Annotate
         </Typography>
         <IconButton size="small" onClick={handleCancel}>
-          <Iconify icon="mingcute:close-line" width={18} />
+          <Iconify icon="solar:close-linear" width={20} />
         </IconButton>
       </Stack>
 

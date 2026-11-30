@@ -217,6 +217,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
         "organization",
         "type",
         "enabled",
+        "expires_at",
         "user",
         "workspace",
         "created_at",
@@ -229,7 +230,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
-        ("Status", {"fields": ("enabled",)}),
+        ("Status", {"fields": ("enabled", "expires_at")}),
         ("Keys", {"fields": ("api_key", "secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
@@ -276,7 +277,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
     KEY_PREFIXES = [
         # IP blocking (authentication.py - login/signup/token endpoints)
         ("blocked_ip_", "Blocked IP (Login/Signup)"),
-        ("ip_requests_", "IP Request Log (Login/Signup)"),
+        ("ip_requests_", "IP Request Log (legacy)"),
+        ("sign_in_failures_", "Failed Sign-ins (per IP)"),
+        ("signup_requests_", "Sign-up Request Log (per IP)"),
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
@@ -498,9 +501,8 @@ class SOSLoginAdmin(admin.ModelAdmin):
     """Custom admin view to start an SOS (support impersonation) session.
 
     Search for an active user and mint them a token pair, then hand off to the
-    frontend's /sos route which stores the tokens and flips on SOS Mode. Same
-    effect as the Appsmith-facing SOSLoginView, but gated on the operator's own
-    admin session instead of the shared API_KEY, so the operator is identifiable
+    frontend's /sos route which stores the tokens and flips on SOS Mode. It is
+    gated on the operator's own admin session, so the operator is identifiable
     and the handoff is audit-logged.
 
     Access requires an active staff account (`is_staff`) — see `has_sos_access`.

@@ -6,6 +6,7 @@ import AgentGraph from "src/sections/projects/LLMTracing/GraphSection/AgentGraph
 import TraceTreeV2 from "./TraceTreeV2";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import { buildTraceGraph } from "./buildTraceGraph";
+import { withoutTimingSpans } from "./timingSpans";
 
 // Memoized agent graph from span tree — uses buildTraceGraph for grouping.
 // Click cycles through spans belonging to the clicked node.
@@ -70,6 +71,7 @@ TraceAgentGraph.propTypes = {
 
 // Left panel with vertical resizable split: Tree/Timeline (top) + Agent Graph (bottom).
 const LeftPanelSplit = ({
+  stacked = false,
   leftPanelWidth,
   viewMode,
   spans,
@@ -80,6 +82,8 @@ const LeftPanelSplit = ({
   showAgentGraph,
   onRefresh,
 }) => {
+  const [showTimingSpans, setShowTimingSpans] = useState(false);
+  const graphSpans = useMemo(() => showTimingSpans ? spans : withoutTimingSpans(spans || []), [spans, showTimingSpans]);
   const [topPercent, setTopPercent] = useState(showAgentGraph ? 50 : 100);
   const containerRef = useRef(null);
 
@@ -113,11 +117,12 @@ const LeftPanelSplit = ({
     <Box
       ref={containerRef}
       sx={{
-        width: leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        width: !stacked && leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        ...(stacked && { flexBasis: "40%", minHeight: 0 }),
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        borderRight: "1px solid",
+        [stacked ? "borderBottom" : "borderRight"]: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
       }}
@@ -151,6 +156,8 @@ const LeftPanelSplit = ({
                 : undefined
             }
             onRefresh={onRefresh}
+            showTimingSpans={showTimingSpans}
+            onTimingVisibilityChange={setShowTimingSpans}
           />
         ) : (
           <SpanTreeTimeline
@@ -179,7 +186,7 @@ const LeftPanelSplit = ({
           }}
         >
           <Iconify
-            icon="mdi:dots-horizontal"
+            icon="solar:menu-dots-linear"
             width={16}
             color="text.disabled"
           />
@@ -195,7 +202,7 @@ const LeftPanelSplit = ({
             flexShrink: 0,
           }}
         >
-          <TraceAgentGraph spans={spans} onSelectSpan={onSelectSpan} />
+          <TraceAgentGraph spans={graphSpans} onSelectSpan={onSelectSpan} />
         </Box>
       )}
     </Box>
@@ -203,6 +210,7 @@ const LeftPanelSplit = ({
 };
 
 LeftPanelSplit.propTypes = {
+  stacked: PropTypes.bool,
   leftPanelWidth: PropTypes.number,
   viewMode: PropTypes.string,
   spans: PropTypes.array,
