@@ -179,8 +179,10 @@ export default function ScenariosStep({
       listFilters: state ? { ...rest, lifecycle: state.value } : rest,
     };
   }, [filters]);
-  // The Observe and Datasets shortcuts land with `?add=`, the drawer open.
-  const [adding, setAdding] = useState(() => searchParams.has(ADD_PARAM));
+  const [adding, setAdding] = useState(false);
+  // The Observe and Datasets shortcuts land with `?add=`: the drawer opens on
+  // it for anyone who may add scenarios here, as the button would.
+  const addOpen = (adding || searchParams.has(ADD_PARAM)) && !editLocked;
   // Resume on an import still drafting opens its progress in the drawer.
   const [resumeId, setResumeId] = useState(null);
   const resumeImport = (id, state) => {
@@ -188,13 +190,16 @@ export default function ScenariosStep({
     setResumeId(id);
     setAdding(true);
   };
-  const closeAdding = () => {
+  // Closing the drawer ends the hand-off; one URL write, so a review opened
+  // in the same moment keeps its `?import=`.
+  const closeAdding = (reviewId) => {
     setAdding(false);
     setResumeId(null);
-    if (!HANDOFF_PARAMS.some((key) => searchParams.has(key))) return;
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
-    setSearchParams(next, { replace: true });
+    if (reviewId) next.set(IMPORT_PARAM, reviewId);
+    if (next.toString() !== searchParams.toString())
+      setSearchParams(next, { replace: !reviewId });
   };
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
@@ -491,7 +496,7 @@ export default function ScenariosStep({
     !!openRow ||
     !!editing ||
     !!pendingDelete ||
-    adding ||
+    addOpen ||
     !!importId;
   const clearSelection = sel.clear;
   const hasSelection = sel.count > 0;
@@ -874,10 +879,10 @@ export default function ScenariosStep({
         />
       ) : null}
       <AddScenariosDrawer
-        open={adding}
-        onClose={closeAdding}
+        open={addOpen}
+        onClose={() => closeAdding()}
         env={env}
-        onImported={openImport}
+        onImported={closeAdding}
         resumeImportId={resumeId}
       />
       <ScenarioDrawer
