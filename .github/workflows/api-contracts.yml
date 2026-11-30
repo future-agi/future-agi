@@ -97,10 +97,31 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Resolve landed base
+        id: landed
+        if: github.event_name == 'merge_group'
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            // merge_group.base_sha is the entry ahead in the queue, which may itself carry
+            // unlanded contract changes; relevance is decided against what has landed.
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            return landedBase;
       - name: Select contract checks
         id: filter
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |

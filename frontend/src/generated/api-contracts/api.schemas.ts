@@ -3912,6 +3912,10 @@ export type CapabilitiesResponseApiFeatures = {
   [key: string]: CapabilityFeatureApi;
 };
 
+export interface HostedRunLimitsApi {
+  max_executions_per_run: number;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -3946,6 +3950,7 @@ export interface LicenseDetailsApi {
 }
 
 export interface CapabilitiesResponseApi {
+  run_limits?: HostedRunLimitsApi;
   deployment_flavor: CapabilitiesResponseApiDeploymentFlavor;
   display_mode: CapabilitiesResponseApiDisplayMode;
   license_state: CapabilitiesResponseApiLicenseState;
@@ -3967,6 +3972,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -24502,6 +24508,7 @@ export interface AgentDefinitionListResponseApi {
   readonly source?: string;
   readonly version_count?: number;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi;
 }
@@ -24994,10 +25001,12 @@ export interface AgentDefinitionDetailResponseApi {
   /** @minLength 1 */
   readonly source?: string;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
   observe_project?: ObserveProjectRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
+  readonly managed_by_environment?: boolean;
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
@@ -33888,6 +33897,7 @@ export interface HarnessSourceApi {
    * @pattern ^[0-9a-fA-F]{40}$
    */
   commit_sha?: string;
+  commit_sha_explicit?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
