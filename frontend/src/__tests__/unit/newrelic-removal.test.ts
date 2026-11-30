@@ -12,7 +12,9 @@ describe("browser agent cleanup", () => {
   });
   it("retains Sentry, PostHog and the existing callback entry", () => {
     expect(read("src/main.jsx")).toContain("Sentry.init({");
-    expect(read("src/main.jsx")).toContain("initPostHog();");
+    expect(read("src/main.jsx")).toContain(
+      "initPostHog({ routes: analyticsStartupRoutes() });",
+    );
     expect(read("src/entry.js")).toContain("!window.__authHandoffScrubFailed");
   });
 });
