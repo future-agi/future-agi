@@ -324,6 +324,48 @@ def test_large_current_mirror_is_healthy_when_whole_scans_are_refused(
 
 
 @pytest.mark.integration
+def test_spent_deadline_failure_reports_each_sub_check_timing(
+    configure, large_mirror, statements, small_budget, monkeypatch
+):
+    """A check that runs out of its shared deadline says where the time went.
+
+    A stall after the part inventory, as on a loaded runner, leaves the lag
+    sample no time. The failure must name each timed-out sub-check with the
+    elapsed time and remaining deadline of every statement it ran.
+    """
+    from tracer.services.clickhouse import consistency
+
+    admin, database, _ = large_mirror
+    _sync_now(admin)
+    read = consistency.ConsistencyChecker._read
+    stalled = []
+
+    def stall_after_part_inventory(self, probe, query, *args, **kwargs):
+        rows = read(self, probe, query, *args, **kwargs)
+        if "FROM system.parts" in query and not stalled:
+            stalled.append(query)
+            time.sleep(max(0.0, kwargs["deadline"] - time.monotonic()) + 0.05)
+        return rows
+
+    monkeypatch.setattr(
+        consistency.ConsistencyChecker, "_read", stall_after_part_inventory
+    )
+    checker = configure(_probe_client(admin, database))
+    with capture_logs() as events, pytest.raises(AssertionError) as failed:
+        _assert_large_unverified_and_healthy(checker, statements, events)
+
+    message = str(failed.value)
+    print(message)
+    assert stalled, "precondition: the part inventory never ran"
+    for key in ("legacy.trace_session", "legacy.tracer_eval_logger"):
+        block = re.search(
+            rf"^  {re.escape(key)}: timeout\n((?:    .+\n?)+)", message, re.M
+        )
+        assert block, message
+        assert re.search(r"elapsed \d+ ms.*deadline left -?\d+ ms", block[1]), message
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("profile", NO_PART_METADATA)
 def test_role_without_part_metadata_never_scans_a_large_mirror(
     configure, large_mirror, statements, small_budget, profile
