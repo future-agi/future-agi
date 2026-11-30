@@ -260,6 +260,29 @@ def get_harness_provider():
     return HostedHarnessProvider()
 
 
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse to continue a parked copy while its paused gateway workflow is still exiting:
+    starting that workflow id again would attach to it instead of launching the copy."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "customization_still_stopping",
+            "This copy is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+
+
 def _usage_limit_response(exc: Exception) -> Response | None:
     """Translate EE metering refusals into the standard structured 402 response."""
     try:
@@ -1831,6 +1854,7 @@ class HostedHarnessProvider:
         from simulate.services.harness_releases import (
             continue_customization,
             customization_of,
+            resuming_customization,
         )
         from simulate.services.harness_usage import require_harness_authoring
         from simulate.services.hosted_harness import HostedHarnessError
@@ -1852,11 +1876,15 @@ class HostedHarnessProvider:
                     return response
                 raise
         try:
+            if job.state == HostedHarnessJob.State.PARKED:
+                _refuse_while_workflow_exits(job)
             job, queued = continue_customization(job)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        if not queued:
+        if not queued and not resuming_customization(job):
             return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        # Starting again is idempotent, so pressing Continue on a copy already queued to resume
+        # starts it if an earlier start found nothing to run it.
         return self._dispatch(request, job)
 
     def _submit(

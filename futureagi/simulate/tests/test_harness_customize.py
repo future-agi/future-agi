@@ -38,6 +38,12 @@ def submit(auth_client, retail, monkeypatch):
         "start_hosted_harness_gateway_workflow",
         lambda job_id, *args: started.append(job_id),
     )
+    # The gateway workflow of a paused copy has exited unless a test says otherwise.
+    monkeypatch.setattr(
+        client,
+        "hosted_harness_gateway_workflow_running",
+        lambda job_id: send.workflow_running(job_id),
+    )
 
     def send(**changed):
         return auth_client.post(
@@ -53,6 +59,7 @@ def submit(auth_client, retail, monkeypatch):
         )
 
     send.started = started
+    send.workflow_running = lambda job_id: False
     return send
 
 
@@ -622,14 +629,77 @@ class TestParkedCopy:
         job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
         return harness_releases.park_customization(job, _checkpoint())
 
-    def test_only_a_parked_copy_continues(self, parked, auth_client, submit):
+    def test_continuing_again_is_idempotent(self, parked, auth_client, submit):
         first = auth_client.post(f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json")
+        queued = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
         again = auth_client.post(f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json")
 
         assert first.status_code == 202, first.content
-        # Already continuing: answered as it is, and not started twice.
+        # Already continuing: the copy is left as it is, and only its start is asked again.
         assert again.status_code == 202, again.content
-        assert len(submit.started) == 2
+        job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.payload == queued.payload
+        assert job.current_attempt_number == queued.current_attempt_number
+        assert [str(started) for started in submit.started] == [str(parked.id)] * 3
+
+    def test_continue_waits_for_the_paused_workflow_to_exit(
+        self, parked, auth_client, submit
+    ):
+        submit.workflow_running = lambda job_id: job_id == str(parked.id)
+
+        early = auth_client.post(f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json")
+
+        assert early.status_code == 409, early.content
+        assert early.json()["error"] == "customization_still_stopping"
+        job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert harness_releases.parked_checkpoint(job) is not None
+        assert len(submit.started) == 1
+
+        submit.workflow_running = lambda job_id: False
+        later = auth_client.post(f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json")
+
+        assert later.status_code == 202, later.content
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert [str(started) for started in submit.started] == [str(parked.id)] * 2
+
+    def test_continue_without_the_scheduler_leaves_the_copy_parked(
+        self, parked, auth_client, submit
+    ):
+        def unavailable(job_id):
+            raise RuntimeError("temporal down")
+
+        submit.workflow_running = unavailable
+
+        response = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+
+        assert response.status_code == 503, response.content
+        assert response.json()["error"] == "scheduler_unavailable"
+        job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
+        assert job.state == HostedHarnessJob.State.PARKED
+        assert len(submit.started) == 1
+
+    def test_a_copy_left_queued_starts_on_the_next_continue(
+        self, parked, auth_client, submit
+    ):
+        # An earlier Continue queued the copy, but its start attached to the exiting workflow.
+        harness_releases.continue_customization(parked)
+        assert len(submit.started) == 1
+        # The paused workflow is still exiting: the queued copy is not refused, only started.
+        submit.workflow_running = lambda job_id: True
+
+        response = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+
+        assert response.status_code == 202, response.content
+        assert [str(started) for started in submit.started] == [str(parked.id)] * 2
+        job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
+        assert job.state == HostedHarnessJob.State.QUEUED
 
     def test_an_ended_copy_cant_continue(self, parked, auth_client):
         parked.state = HostedHarnessJob.State.FAILED

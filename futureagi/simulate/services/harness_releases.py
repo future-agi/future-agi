@@ -2231,6 +2231,14 @@ def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
     ).exists()
 
 
+def resuming_customization(job: HostedHarnessJob) -> bool:
+    """Whether a copy was continued and is queued or running again from its stored workspace."""
+    if job.state == HostedHarnessJob.State.PARKED or job.state in _TERMINAL_STATES:
+        return False
+    design = ((job.payload or {}).get("metadata") or {}).get("design") or {}
+    return bool(design.get("resume_from"))
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Queue a parked copy to start again from its stored workspace, and say whether it was
     queued now. A copy already continuing is left as it is; an ended one can't continue."""
