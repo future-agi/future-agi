@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
@@ -633,6 +634,104 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 			props.RawBytes, billed, props.StoredBytes, props.DedupSavedBytes)
 	}
 }
+
+func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
+	ch := &fakeTrajectoryCH{}
+	f := newTrajFixture(t, trajectory.Config{}, ch, true)
+	const orgID = "99999999-9999-4999-8999-999999999999"
+	if err := f.rdb.SetEx(context.Background(), "tracing_billing_mode:"+orgID, "storage", 5*time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	usage := auth.NewBufferedUsageEmitter(f.rdb, nil, slog.Default(), 4096)
+	f.srv.usage = usage
+	t.Cleanup(usage.Close)
+
+	// Hold the worker on the first healthy XADD so the server drain must fill
+	// and then wait for the 1,024-entry queue. On the old nonblocking path it
+	// finishes early and counts the excess dedup usage as drops.
+	started, release := make(chan struct{}), make(chan struct{})
+	var first, releaseOnce sync.Once
+	releaseWorker := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseWorker)
+	f.mr.Server().SetPreHook(func(_ *redisserver.Peer, cmd string, _ ...string) bool {
+		if strings.EqualFold(cmd, "xadd") {
+			first.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		return false
+	})
+
+	const count = 2*authUsageQueueSize + 1
+	f.srv.pendMu.Lock()
+	f.srv.pend = []map[string]any{{"trace_id": "11111111-1111-4111-8111-111111111111"}}
+	f.srv.bufferedRows = len(f.srv.pend)
+	f.srv.pendUsage = make([]*pendingUsage, count)
+	for i := range f.srv.pendUsage {
+		f.srv.pendUsage[i] = &pendingUsage{
+			orgID: orgID, traceCount: 1, spanCount: 1, rawBytes: 100,
+			dedupKey: fmt.Sprintf("drain-%d", i),
+			report:   trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+		}
+	}
+	f.srv.pendMu.Unlock()
+
+	drainDone := make(chan struct{})
+	go func() { f.srv.drainNow(context.Background()); close(drainDone) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("healthy Redis worker did not begin the first XADD")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for usage.UsageSnapshot().Queued < authUsageQueueSize && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := usage.UsageSnapshot().Queued; got != authUsageQueueSize {
+		t.Fatal("usage queue did not fill; drain pressure was not exercised")
+	}
+
+	// An unrelated inline-ingest emission must not need the exclusive lock held
+	// by the parked drain. It may be dropped because the queue is full, but it
+	// must return promptly while the dedup drain remains blocked on capacity.
+	inlineDone := make(chan struct{})
+	go func() {
+		usage.EmitIngestion(orgID, 1, 1, 100, "inline")
+		close(inlineDone)
+	}()
+	select {
+	case <-inlineDone:
+	case <-time.After(200 * time.Millisecond):
+		releaseWorker()
+		select {
+		case <-drainDone:
+		case <-time.After(10 * time.Second):
+		}
+		t.Fatal("inline usage emission blocked behind a parked dedup drain")
+	}
+	select {
+	case <-drainDone:
+		releaseWorker()
+		t.Fatal("dedup drain finished while its worker pipeline remained blocked")
+	default:
+	}
+	releaseWorker()
+	select {
+	case <-drainDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("server drain did not finish after healthy Redis resumed")
+	}
+	usage.Close()
+	if got := usage.UsageSnapshot(); got.Dropped != 1 || got.Failed != 0 || got.Written != count {
+		t.Fatalf("usage snapshot=%+v, want written=%d failed=0 and only the inline overflow dropped", got, count)
+	}
+	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count {
+		t.Fatalf("stream length=%d err=%v, want %d", got, err, count)
+	}
+}
+
+const authUsageQueueSize = 8 * 128
 
 // lockedBuffer is a goroutine-safe log sink.
 type lockedBuffer struct {
