@@ -545,7 +545,7 @@ class LLM:
         return kwargs
 
     async def _try_gateway_completion_async(
-        self, payload: dict, tools: Optional[list] = None, direct_job=None
+        self, payload: dict, tools: list | None = None, direct_job=None
     ) -> Optional[Any]:
         """Async version: attempt completion via Agentcc gateway."""
         if direct_job is not None and self._requires_managed_transport(

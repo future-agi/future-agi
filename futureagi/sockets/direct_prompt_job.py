@@ -5,6 +5,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from time import monotonic
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
 
 @dataclass
 class DirectPromptJob:
@@ -65,6 +69,9 @@ class DirectPromptJob:
                 try:
                     allowed = await self.renew()
                 except Exception:
+                    logger.exception(
+                        "direct_prompt_workspace_check_failed", job_id=self.job_id
+                    )
                     allowed = False
                 if self.denied:
                     return False

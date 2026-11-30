@@ -78,7 +78,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             await self.channel_layer.group_add(group, self.channel_name)
             self._user_group = group
         except Exception:
-            logger.warning("prompt_membership_group_unavailable")
+            logger.exception("prompt_membership_group_unavailable")
         await self.accept()
 
     async def send_json(self, content, close=False):
@@ -130,7 +130,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                     self._user_group, self.channel_name
                 )
             except Exception:
-                logger.warning("prompt_membership_group_discard_failed")
+                logger.exception("prompt_membership_group_discard_failed")
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )

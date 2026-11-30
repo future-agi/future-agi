@@ -5,6 +5,10 @@ import inspect
 import json
 import math
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
 
 def check_live(job):
     if job is not None and (job.stop_requested or job.denied or job.outcome):
@@ -19,6 +23,7 @@ def _count(text):
 
         return count_text_tokens(text)
     except Exception:
+        logger.exception("direct_prompt_usage_evidence_unavailable")
         return None
 
 
@@ -31,7 +36,7 @@ def _rates(model):
         if not all(math.isfinite(rate) and rate >= 0 for rate in rates):
             return None, None
         return rates[0] / 1_000_000, rates[1] / 1_000_000
-    except Exception:
+    except (KeyError, TypeError, ValueError, ArithmeticError):
         # Missing evidence is not a pricing failure to retry at the provider.
         return None, None
 
@@ -64,6 +69,7 @@ def _actual(model, response):
                 cost = reported
         return cost if cost is not None and math.isfinite(cost) and cost >= 0 else None
     except Exception:
+        logger.exception("direct_prompt_usage_evidence_unavailable")
         return None
 
 
