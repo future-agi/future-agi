@@ -1,0 +1,33 @@
+# Throwaway: does a step cut off by its timeout keep the outputs it wrote?
+name: timeout-output-proof
+on:
+  push:
+    branches: [test/TH-10965-timeout-output-proof]
+permissions: {}
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      db: ${{ steps.db.outputs.db }}
+    steps:
+      - id: db
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          echo 'db={"a":{"key":"k","found":false}}' >> "$GITHUB_OUTPUT"
+          sleep 300
+          echo 'db=late' >> "$GITHUB_OUTPUT"
+      - if: steps.db.outputs.db == ''
+        run: echo "lost" && exit 1
+  read:
+    needs: cut
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          KEY: ${{ fromJSON(needs.cut.outputs.db || '{}')['a'].key }}
+          OUTCOME: ${{ needs.cut.result }}
+        run: |
+          echo "plan job: $OUTCOME; key read by the leg: '$KEY'"
+          [[ $OUTCOME == success && $KEY == k ]]
