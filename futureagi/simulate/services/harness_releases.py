@@ -49,7 +49,6 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
-from simulate.services.harness_storage import open_private, put_private
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
@@ -208,9 +207,6 @@ def _archive(directory: Path) -> bytes:
 
 
 def _upload(object_key: str, body: bytes) -> None:
-    if not object_key.startswith("harness-releases/system/"):
-        put_private(object_key, body, "application/gzip")
-        return
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -225,11 +221,7 @@ def _upload(object_key: str, body: bytes) -> None:
 def _download(object_key: str) -> bytes:
     response = None
     try:
-        response = (
-            get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
-            if object_key.startswith("harness-releases/system/")
-            else open_private(object_key, legacy_archive=True)
-        )
+        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
         return response.read()
     except S3Error as exc:
         if exc.code != "NoSuchKey":

@@ -129,7 +129,7 @@ def _put_private(key: str, body: bytes) -> None:
 
 
 def _get_private(key: str) -> bytes:
-    return read_private(key, legacy_archive=key.startswith(f"{SNAPSHOT_PREFIX}/"))
+    return read_private(key)
 
 
 def _schedule_staging_expiry(key: str) -> None:
@@ -417,7 +417,7 @@ def capture_documents(
     captured = []
     for document in staged:
         try:
-            original = raw = read_private(document.object_key, legacy_archive=True)
+            original = raw = read_private(document.object_key)
             if (
                 len(raw) != document.size
                 or hashlib.sha256(raw).hexdigest() != document.sha256

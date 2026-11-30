@@ -1192,9 +1192,6 @@ class _Storage:
     def make_bucket(self, _bucket):
         pass
 
-    def get_bucket_policy(self, _bucket):
-        return "{}"
-
     def set_bucket_policy(self, _bucket, _policy):
         pass
 
@@ -1940,7 +1937,8 @@ def test_chat_on_run_whose_saved_files_are_gone_fails_at_once(
         raise _storage_error(storage_code)
 
     monkeypatch.setattr(
-        "simulate.services.harness_storage.get_storage_client",
+        gateway_module,
+        "get_storage_client",
         lambda: SimpleNamespace(get_object=get_object),
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -1987,7 +1985,8 @@ def test_missing_checkpoint_object_falls_back_instead_of_retiring(
             raise _storage_error(code)
 
         monkeypatch.setattr(
-            "simulate.services.harness_storage.get_storage_client",
+            conv_module,
+            "get_storage_client",
             lambda: SimpleNamespace(get_object=get_object),
         )
 

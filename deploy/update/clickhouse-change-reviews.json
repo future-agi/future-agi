@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
-      "after_sha256": "63d87a8a221a84f1afadc55fd2a6fc4aa519077e0f791abfc23ffa3fc2b4ecf5",
+      "before_sha256": "fbf8c6a36f72adba275ad3c7f11a9bda2095ee424730dc3567a8b4badedd76b3",
+      "after_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,16 +725,16 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No ClickHouse change: every ClickHouse statement and step in the file is byte-identical; the table roster is the one those unchanged steps already touch. Adds one step before migrate_and_seed: when STORAGE_BACKEND=minio, run the provision_harness_private_bucket management command, which creates and verifies the dedicated private harness source bucket on bundled MinIO (idempotent; no database, table or existing object is written). A failure stops bootstrap before migrations. Rollback: older code ignores the bucket; delete it by hand if unwanted.",
-        "review": "PENDING-human-review-on-PR-4421",
-        "reviewer": "PENDING",
+        "mitigation": "Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped.",
+        "review": "https://github.com/future-agi/future-agi/pull/4309#discussion_r4657946974",
+        "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "46ca8571505b08339bc91588b5001bcfc48ff7539ca50232eb3d97fb1c307652",
-      "after_sha256": "a16e9023a1b18090aa4305e3d2b64a2751616ef97df5ddc9967ab887998ac9de",
+      "before_sha256": "1f6504e06ce50f8f2e9feab146b2d6252fc73977489e906ced4a4a2b28ecc080",
+      "after_sha256": "46ca8571505b08339bc91588b5001bcfc48ff7539ca50232eb3d97fb1c307652",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -762,9 +762,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No ClickHouse change: every ClickHouse statement and step in the file is byte-identical; the table roster is the one those unchanged steps already touch. Adds an opt-in --provision-harness-bucket flag: after migrate_and_seed it runs the provision_harness_private_bucket management command, which creates and verifies the dedicated private harness source bucket on bundled MinIO (idempotent; refuses non-MinIO storage; no database, table or existing object is written). Without the flag nothing changes. Rollback: older code ignores the bucket; delete it by hand if unwanted.",
-        "review": "PENDING-human-review-on-PR-4421",
-        "reviewer": "PENDING",
+        "mitigation": "Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped.",
+        "review": "https://github.com/future-agi/future-agi/pull/4309#discussion_r4657946974",
+        "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },

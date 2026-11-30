@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.conf import settings
 from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -18,7 +19,6 @@ from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from simulate.services import harness_source_reviews as reviews
 from simulate.services import harness_sources
 from simulate.services.harness_designs import store_design_document
-from simulate.services.harness_storage import private_bucket
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.tests.test_harness_versioning_backfill import (
     storage as _storage_fixture,  # noqa: F401
@@ -398,7 +398,7 @@ def test_one_private_receipt_for_a_mixed_batch(
     assert {binding["source_sha256"] for binding in receipt["bindings"]} == {
         "sha256:" + hashlib.sha256(_SECRET.encode()).hexdigest()
     }
-    assert set(writes) == {private_bucket()}
+    assert set(writes) == {settings.UPLOAD_BUCKET_NAME}
     other = Workspace.no_workspace_objects.create(
         organization=user.organization,
         name="Other",

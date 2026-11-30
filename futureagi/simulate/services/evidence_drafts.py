@@ -732,8 +732,9 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
     the checkpoints, the chat's rows (messages, events, transcripts, lease) and the
     job. Deferred callers pass the job ID they observed so a retry cannot touch a
     later draft on the same import."""
-    from simulate.services.harness_storage import remove_customer_prefix
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import get_storage_client
 
     # A deleted import too: its environment's deletion leaves its drafting here.
     imports = EvidenceImport._base_manager.filter(id=evidence_import_id)
@@ -771,10 +772,14 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
                     status_code=503,
                     retryable=True,
                 )
+        client = get_storage_client()
         prefix = (
             f"harness-conversations/{conversation.organization_id}/{conversation.id}/"
         )
-        remove_customer_prefix(prefix)
+        for stored in client.list_objects(
+            UPLOAD_BUCKET_NAME, prefix=prefix, recursive=True
+        ):
+            client.remove_object(UPLOAD_BUCKET_NAME, stored.object_name)
         with transaction.atomic():
             environment = HostedHarnessJob._base_manager.select_for_update().get(
                 id=evidence_import.environment_id

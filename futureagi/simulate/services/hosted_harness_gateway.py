@@ -72,7 +72,6 @@ from simulate.services.harness_credentials import (
     ANY_WORKSPACE,
     staged_file_in_workspace,
 )
-from simulate.services.harness_storage import open_private, put_private
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -6395,7 +6394,7 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     if object_key:
         response = None
         try:
-            response = open_private(object_key, legacy_archive=True)
+            response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
             return response.read()
         except S3Error as exc:
             if exc.code != "NoSuchKey":
@@ -7762,9 +7761,10 @@ def rewrite_authoring_scenarios(
     object_key = str(metadata.get("authoring_object_key") or "").strip()
     if not object_key:
         return None
+    client = get_storage_client()
     response = None
     try:
-        response = open_private(object_key, legacy_archive=True)
+        response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
         body = response.read()
     except Exception as exc:  # noqa: BLE001 - an archive we cannot read cannot take the edit
         logger.exception("could not read authoring archive for amend job=%s", job.id)
@@ -7840,6 +7840,7 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             latest_workspace_object_key__isnull=False,
         )
     )
+    client = get_storage_client()
     rewritten_count = 0
     for conversation in conversations:
         object_key = conversation.latest_workspace_object_key
@@ -7847,7 +7848,7 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             continue
         response = None
         try:
-            response = open_private(object_key, legacy_archive=True)
+            response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
             body = response.read()
             rewritten = _rewritten_authoring_archive(body, suite)
             if rewritten is None:
@@ -7892,7 +7893,15 @@ def replace_conversation_workspace(
         f"harness-conversations/{conversation.organization_id}/"
         f"{conversation.id}/{digest}.tar.gz"
     )
-    put_private(key, body, "application/gzip")
+    client = get_storage_client()
+    ensure_bucket(client, UPLOAD_BUCKET_NAME)
+    client.put_object(
+        bucket_name=UPLOAD_BUCKET_NAME,
+        object_name=key,
+        data=io.BytesIO(body),
+        length=len(body),
+        content_type="application/gzip",
+    )
     return HostedHarnessConversation.no_workspace_objects.filter(
         id=conversation.id,
         latest_workspace_object_key=expected_key,
@@ -8122,7 +8131,15 @@ def store_authoring_archive(
     object_key = (
         f"harness-authoring/{job.organization_id}/{job.id}/{source_dir}{digest}.tar.gz"
     )
-    put_private(object_key, body, "application/gzip")
+    client = get_storage_client()
+    ensure_bucket(client, UPLOAD_BUCKET_NAME)
+    client.put_object(
+        bucket_name=UPLOAD_BUCKET_NAME,
+        object_name=object_key,
+        data=io.BytesIO(body),
+        length=len(body),
+        content_type="application/gzip",
+    )
     stage_outputs = (
         authoring_stage_outputs_from_archive(body, scenario_limit=job.scenario_count)
         if advance_lifecycle

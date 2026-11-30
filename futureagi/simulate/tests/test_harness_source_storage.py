@@ -1,71 +1,67 @@
-import hashlib
-import io
+import inspect
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from django.core.management.base import CommandError
-from minio.error import S3Error
 
-from simulate.management.commands.migrate_harness_source_storage import _copy_verified
-from simulate.services import harness_storage
+from simulate.services import (
+    harness_designs,
+    harness_releases,
+    harness_source_reviews,
+    harness_sources,
+    harness_storage,
+    hosted_harness_conversation,
+    hosted_harness_gateway,
+)
+from simulate.services.harness_versioning import archives
+from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+_ORG = SimpleNamespace(id="org", organization_id="org", workspace_id=None)
+# Every key the harness writes for a customer, built by the code that writes it.
+WRITTEN_KEYS = (
+    archives.environment_key("org", "job", b"x"),
+    archives.suite_key("org", "job", b"x"),
+    archives.sealed_key("org", "job", b"x"),
+    archives.pair_key("org", "job", b"x"),
+    harness_releases._key(_ORG, "suite", "sha256:" + "0" * 64),
+    harness_sources._snapshot_key(_ORG, "0" * 64),
+    harness_source_reviews._staging_key(
+        SimpleNamespace(organization_id="org", owner_id="owner", staged_digest="0")
+    ),
+    hosted_harness_conversation._workspace_object_key(
+        SimpleNamespace(organization_id="org", id="chat"), "0"
+    ),
+)
+# Keys written inline, read from the source so a new prefix fails here.
+_INLINE = re.compile(r'f"(harness-[a-z-]+/)\{')
 
 
-def test_verified_copy_retains_conflicting_objects_and_can_resume():
-    objects = {("public", "uploads/one"): b"data"}
+@pytest.mark.parametrize("key", WRITTEN_KEYS)
+def test_harness_keys_are_never_served_anonymously(key):
+    assert key.startswith(PRIVATE_PREFIXES)
+
+
+@pytest.mark.parametrize(
+    "module", [harness_designs, hosted_harness_gateway, hosted_harness_conversation]
+)
+def test_inline_harness_key_prefixes_are_private(module):
+    prefixes = set(_INLINE.findall(inspect.getsource(module)))
+    assert prefixes
+    assert all(prefix.startswith(PRIVATE_PREFIXES) for prefix in prefixes)
+
+
+def test_private_objects_go_to_the_upload_bucket(settings, monkeypatch):
+    settings.UPLOAD_BUCKET_NAME = "uploads"
     client = Mock()
-
-    def stat(bucket, key):
-        if (bucket, key) not in objects:
-            raise S3Error(None, "NoSuchKey", "missing", key, "req", "host")
-        data = objects[bucket, key]
-        return SimpleNamespace(
-            size=len(data),
-            etag=hashlib.sha256(data).hexdigest(),
-            content_type="text/plain",
-        )
-
-    def get(bucket, key):
-        stream = io.BytesIO(objects[bucket, key])
-        stream.release_conn = lambda: None
-        return stream
-
-    def put(bucket, key, stream, size, content_type):
-        objects[bucket, key] = stream.read(size)
-
-    client.stat_object.side_effect = stat
-    client.get_object.side_effect = get
-    client.put_object.side_effect = put
-    client.remove_object.side_effect = lambda bucket, key: objects.pop((bucket, key))
-    _copy_verified(client, "public", "private", "uploads/one", False)
-    assert objects["private", "uploads/one"] == objects["public", "uploads/one"]
-    objects["private", "uploads/one"] = b"mismatch"
-    with pytest.raises(CommandError, match="retained"):
-        _copy_verified(client, "public", "private", "uploads/one", True)
-    assert ("public", "uploads/one") in objects
-    objects["private", "uploads/one"] = b"data"
-    _copy_verified(client, "public", "private", "uploads/one", True)
-    assert objects == {("private", "uploads/one"): b"data"}
-
-
-def test_forget_deletes_only_the_conversation_prefix_in_both_buckets(
-    settings, monkeypatch
-):
-    settings.HARNESS_PRIVATE_BUCKET = "private"
-    settings.UPLOAD_BUCKET_NAME = "public"
-    prefix = "harness-conversations/org/chat/"
-    keys = {
-        (bucket, key)
-        for bucket in ("private", "public")
-        for key in (prefix + "data", "other/data")
-    }
-    client = Mock()
-    client.list_objects.side_effect = lambda bucket, prefix, recursive: [
-        SimpleNamespace(object_name=key)
-        for store, key in keys
-        if store == bucket and key.startswith(prefix)
-    ]
-    client.remove_object.side_effect = lambda bucket, key: keys.remove((bucket, key))
     monkeypatch.setattr(harness_storage, "get_storage_client", lambda: client)
-    harness_storage.remove_customer_prefix(prefix)
-    assert keys == {("private", "other/data"), ("public", "other/data")}
+    monkeypatch.setattr(harness_storage, "ensure_bucket", Mock())
+    harness_storage.put_private(
+        "harness-design-documents/org/doc.md", b"x", "text/plain"
+    )
+    assert client.put_object.call_args.args[:2] == (
+        "uploads",
+        "harness-design-documents/org/doc.md",
+    )
+    with pytest.raises(ValueError):
+        harness_storage.put_private("uploads/doc.md", b"x", "text/plain")
