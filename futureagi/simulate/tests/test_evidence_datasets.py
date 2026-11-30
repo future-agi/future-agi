@@ -710,3 +710,100 @@ class TestStored:
         assert "-- expected outcome: present" in text
         assert f"[expected outcome]: {EXPECTED}" in text
         assert EMAIL not in text
+
+
+class TestRoles:
+    """The drawer's column roles: the caller's request, the expected outcome, and
+    the account, persona and record facts the scenario starts from."""
+
+    def _roles(self, columns, **extra):
+        return {
+            "roles": {
+                str(columns["chat"].id): "request",
+                str(columns["expected"].id): "expected",
+                **{str(columns[name].id): role for name, role in extra.items()},
+            }
+        }
+
+    def test_a_typed_request_is_one_caller_turn(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: "I was charged twice for order 42"})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        [case] = body["cases"]
+        assert case["transcript"]["status"] == "present"
+        assert [(t["role"], t["text"]) for t in case["transcript"]["turns"]] == [
+            ("user", "I was charged twice for order 42")
+        ]
+
+    def test_broken_json_messages_stay_unreadable(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: '[{"role": "user", "content": '})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        assert body["cases"][0]["transcript"]["status"] == "unreadable"
+
+    def test_the_older_column_shape_still_reads(
+        self, client, environment, dataset, rows, columns
+    ):
+        response = _create(client, environment, dataset, rows, columns)
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        stored = EvidenceImport.no_workspace_objects.get(id=response.data["id"])
+        assert stored.dataset_columns["labels"] == [
+            str(columns["intent"].id),
+            str(columns["resolved"].id),
+        ]
+
+    def test_fact_columns_reach_the_builders_document_as_labels(
+        self, client, environment, dataset, rows, columns
+    ):
+        made = _create(
+            client,
+            environment,
+            dataset,
+            rows,
+            columns,
+            self._roles(columns, intent="account", resolved="persona"),
+        ).json()
+        stored = EvidenceImport.no_workspace_objects.get(id=made["id"])
+
+        labels = made["cases"][0]["labels"]["labels"]
+        text = evidence_document(stored, [made["cases"][0]["id"]])
+
+        assert [(label["name"], label["value"]) for label in labels] == [
+            ("intent", "refund"),
+            ("resolved", "false"),
+        ]
+        assert "caller's account" in labels[0]["notes"]
+        assert "[label 1] intent on the row: refund" in text
+        assert "[label 2] resolved on the row: false" in text
+
+    def test_select_all_takes_every_row_but_the_unticked(
+        self, client, environment, dataset, rows, columns
+    ):
+        extra = _row(dataset, 2, {columns["chat"]: CHAT})
+
+        response = _post(
+            client,
+            environment,
+            dataset,
+            [rows[1].id],
+            columns,
+            self._roles(columns),
+            selected_all_rows=True,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert [case["source_id"] for case in response.data["cases"]] == [
+            str(rows[0].id),
+            str(extra.id),
+        ]
