@@ -213,9 +213,19 @@ const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
   HarnessLockPreview: ["refusal"],
   HarnessLockRefusal: [],
 };
+// An environment with no Fix run reads null; a readiness row or worker with nothing to
+// repair has no fix, and a fix with nothing to recheck or no category sends null.
+const HARNESS_READINESS_NULLABLE_REFS = {
+  HarnessReadinessFixResponse: ["fix"],
+  HarnessCapabilityRow: ["fix"],
+  HarnessCapabilitySelectionRow: ["fix"],
+  WorkerBoundary: ["fix"],
+  HarnessCapabilityFix: ["recheck"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
+  ...HARNESS_READINESS_NULLABLE_REFS,
 };
 
 function hasNullableFields(name) {

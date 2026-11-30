@@ -2581,6 +2581,7 @@ class HostedHarnessProvider:
             HostedHarnessError,
             VersionPicks,
             create_selected_harness_run,
+            requested_scenario_keys,
         )
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2619,7 +2620,7 @@ class HostedHarnessProvider:
 
         environment = job.environment or job
         prior_metadata = (job.payload or {}).get("metadata") or {}
-        scenario_keys = list(prior_metadata.get("selected_scenario_keys") or [])
+        scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
             scenario_keys = list(
                 environment.scenario_registrations.order_by(
