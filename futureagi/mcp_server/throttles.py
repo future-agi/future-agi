@@ -25,6 +25,7 @@ from mcp_server.constants import (
 )
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.rate_limiter import check_sliding_window
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 logger = structlog.get_logger(__name__)
 
@@ -52,6 +53,10 @@ def request_data_value(request: Request, key: str) -> str:
 
 def client_ident(request: Request) -> str:
     """Return a consistent client IP identifier across throttles, lockouts, and logs."""
+    # With AUTH_TRUSTED_PROXY_CIDRS set, the shared resolver reads
+    # X-Forwarded-For through the listed proxies only.
+    if trusted_proxies_configured():
+        return str(get_client_ip(request)[0])
     # DRF trusts the full X-Forwarded-For header when NUM_PROXIES is unset.
     # Use forwarded addresses only when deployment config explicitly declares
     # the trusted proxy depth; otherwise callers could choose their identity.
