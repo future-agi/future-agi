@@ -210,6 +210,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     environment_count = serializers.IntegerField(
         source="_environment_count", read_only=True
     )
+    tested_by_environment = serializers.BooleanField(
+        source="_tested_by_environment", read_only=True
+    )
     environments = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
         read_only=True,
@@ -252,6 +255,7 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             "source",
             "version_count",
             "environment_count",
+            "tested_by_environment",
             "environments",
             "observe_project",
         ]
@@ -271,6 +275,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
 
         return observe_project(obj, getattr(obj, "_agent_kind", None))
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
     def get_latest_version(self, obj):
         """Get the latest version number for the agent."""
         if hasattr(obj, "_latest_version"):
@@ -278,6 +285,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
         version = obj.latest_version
         return version.version_number if version else None
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.UUIDField(allow_null=True)
+    )
     def get_latest_version_id(self, obj):
         """Get the latest version id for the agent."""
         if hasattr(obj, "_latest_version_id"):
@@ -309,10 +319,12 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     agent_kind = serializers.CharField(read_only=True, allow_null=True)
     source = serializers.CharField(read_only=True, allow_null=True)
     environment_count = serializers.IntegerField(read_only=True)
+    tested_by_environment = serializers.BooleanField(read_only=True)
     observability_enabled = serializers.BooleanField(read_only=True)
     observe_project = ObserveProjectRefSerializer(read_only=True, allow_null=True)
     connected = serializers.BooleanField(read_only=True)
     managed_by = RunEnvironmentRefSerializer(read_only=True, allow_null=True)
+    managed_by_environment = serializers.BooleanField(read_only=True)
     found_check = AgentFoundCheckSerializer(read_only=True)
     source_checked_at = serializers.DateTimeField(read_only=True, allow_null=True)
     source_check_interval_seconds = serializers.IntegerField(
@@ -328,10 +340,12 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "agent_kind",
             "source",
             "environment_count",
+            "tested_by_environment",
             "observability_enabled",
             "observe_project",
             "connected",
             "managed_by",
+            "managed_by_environment",
             "found_check",
             "source_checked_at",
             "source_check_interval_seconds",

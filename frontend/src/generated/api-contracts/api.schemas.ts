@@ -3912,6 +3912,10 @@ export type CapabilitiesResponseApiFeatures = {
   [key: string]: CapabilityFeatureApi;
 };
 
+export interface HostedRunLimitsApi {
+  max_executions_per_run: number;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -3946,6 +3950,7 @@ export interface LicenseDetailsApi {
 }
 
 export interface CapabilitiesResponseApi {
+  run_limits?: HostedRunLimitsApi;
   deployment_flavor: CapabilitiesResponseApiDeploymentFlavor;
   display_mode: CapabilitiesResponseApiDisplayMode;
   license_state: CapabilitiesResponseApiLicenseState;
@@ -3967,6 +3972,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -5329,12 +5335,14 @@ export interface SpanAttributeValuesResponseApi {
   query_window_end: string;
 }
 
-export interface CallWebsocketRequestApi {
-  /** @minLength 1 */
-  message: string;
-  send_to_uuid?: boolean;
-  uuid?: string;
-}
+export type CallWebsocketRequestApiMessage = { [key: string]: JsonValueApi };
+
+export type CallWebsocketRequestApi = {
+  message: string | CallWebsocketRequestApiMessage;
+} & (
+  | { send_to_uuid: true; uuid: string }
+  | { send_to_uuid?: false; uuid?: string | null }
+);
 
 export interface CallWebsocketResponseApi {
   status?: boolean;
@@ -11385,6 +11393,8 @@ export interface SDKEvaluationDenialResponseApi {
   completed_results?: SDKEvaluationDenialResponseApiCompletedResultsItem[];
   /** @minimum 0 */
   failed_index?: number;
+  window?: string;
+  reset_at?: string;
 }
 
 export interface EvalPlayGroundFeedbackApi {
@@ -24333,82 +24343,6 @@ export const AgentDefinitionListResponseApiAgentType = {
   text: "text",
 } as const;
 
-/**
- * Language of the agent
- */
-export type AgentDefinitionListResponseApiLanguage =
-  (typeof AgentDefinitionListResponseApiLanguage)[keyof typeof AgentDefinitionListResponseApiLanguage];
-
-export const AgentDefinitionListResponseApiLanguage = {
-  ar: "ar",
-  bg: "bg",
-  zh: "zh",
-  cs: "cs",
-  da: "da",
-  nl: "nl",
-  en: "en",
-  fi: "fi",
-  fr: "fr",
-  de: "de",
-  el: "el",
-  hi: "hi",
-  hu: "hu",
-  id: "id",
-  it: "it",
-  ja: "ja",
-  ko: "ko",
-  ms: "ms",
-  no: "no",
-  pl: "pl",
-  pt: "pt",
-  ro: "ro",
-  ru: "ru",
-  sk: "sk",
-  es: "es",
-  sv: "sv",
-  tr: "tr",
-  uk: "uk",
-  vi: "vi",
-} as const;
-
-/**
- * Language of the agent
- */
-export type AgentDefinitionListResponseApiLanguagesItem =
-  (typeof AgentDefinitionListResponseApiLanguagesItem)[keyof typeof AgentDefinitionListResponseApiLanguagesItem];
-
-export const AgentDefinitionListResponseApiLanguagesItem = {
-  ar: "ar",
-  bg: "bg",
-  zh: "zh",
-  cs: "cs",
-  da: "da",
-  nl: "nl",
-  en: "en",
-  fi: "fi",
-  fr: "fr",
-  de: "de",
-  el: "el",
-  hi: "hi",
-  hu: "hu",
-  id: "id",
-  it: "it",
-  ja: "ja",
-  ko: "ko",
-  ms: "ms",
-  no: "no",
-  pl: "pl",
-  pt: "pt",
-  ro: "ro",
-  ru: "ru",
-  sk: "sk",
-  es: "es",
-  sv: "sv",
-  tr: "tr",
-  uk: "uk",
-  vi: "vi",
-} as const;
-
 export interface RunEnvironmentRefApi {
   id: string;
   /** @minLength 1 */
@@ -24421,19 +24355,13 @@ export interface ObserveProjectRefApi {
   name: string;
 }
 
-/**
- * Headers to be sent to the websocket server
- */
 export type AgentDefinitionListResponseApiWebsocketHeaders = {
   [key: string]: unknown;
-};
+} | null;
 
-/**
- * Details of the model
- */
 export type AgentDefinitionListResponseApiModelDetails = {
   [key: string]: unknown;
-};
+} | null;
 
 export interface AgentDefinitionListResponseApi {
   readonly id?: string;
@@ -24443,71 +24371,106 @@ export interface AgentDefinitionListResponseApi {
    */
   readonly agent_name?: string;
   readonly agent_type?: AgentDefinitionListResponseApiAgentType;
-  /**
-   * Phone number associated with the AI agent
-   * @minLength 1
-   */
-  readonly contact_number?: string;
+  contact_number?: string | null;
   /** Whether the agent handles inbound calls */
   readonly inbound?: boolean;
-  /** Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation). */
-  readonly target_speaks_first?: boolean;
+  target_speaks_first?: boolean | null;
   /**
    * Detailed description of the AI agent's purpose and capabilities
    * @minLength 1
    */
   readonly description?: string;
-  /**
-   * External identifier for the assistant
-   * @minLength 1
-   */
-  readonly assistant_id?: string;
-  /**
-   * Provider of the AI agent
-   * @minLength 1
-   */
-  readonly provider?: string;
-  /** Language of the agent */
-  readonly language?: AgentDefinitionListResponseApiLanguage;
-  readonly languages?: readonly AgentDefinitionListResponseApiLanguagesItem[];
-  /**
-   * WebSocket URL for real-time communication with the agent
-   * @minLength 1
-   */
-  readonly websocket_url?: string;
-  /** Headers to be sent to the websocket server */
-  readonly websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
-  readonly workspace?: string;
-  readonly knowledge_base?: string;
+  assistant_id?: string | null;
+  provider?: string | null;
+  language?:
+    | "ar"
+    | "bg"
+    | "zh"
+    | "cs"
+    | "da"
+    | "nl"
+    | "en"
+    | "fi"
+    | "fr"
+    | "de"
+    | "el"
+    | "hi"
+    | "hu"
+    | "id"
+    | "it"
+    | "ja"
+    | "ko"
+    | "ms"
+    | "no"
+    | "pl"
+    | "pt"
+    | "ro"
+    | "ru"
+    | "sk"
+    | "es"
+    | "sv"
+    | "tr"
+    | "uk"
+    | "vi"
+    | null;
+  languages?:
+    | readonly (
+        | "ar"
+        | "bg"
+        | "zh"
+        | "cs"
+        | "da"
+        | "nl"
+        | "en"
+        | "fi"
+        | "fr"
+        | "de"
+        | "el"
+        | "hi"
+        | "hu"
+        | "id"
+        | "it"
+        | "ja"
+        | "ko"
+        | "ms"
+        | "no"
+        | "pl"
+        | "pt"
+        | "ro"
+        | "ru"
+        | "sk"
+        | "es"
+        | "sv"
+        | "tr"
+        | "uk"
+        | "vi"
+      )[]
+    | null;
+  websocket_url?: string | null;
+  websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
+  workspace?: string | null;
+  knowledge_base?: string | null;
   /** Organization this agent definition belongs to */
   readonly organization?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-  readonly latest_version?: string;
-  readonly latest_version_id?: string;
-  /** Details of the model */
-  readonly model_details?: AgentDefinitionListResponseApiModelDetails;
-  /**
-   * Model of the agent
-   * @minLength 1
-   */
-  readonly model?: string;
-  /** @minLength 1 */
-  readonly agent_kind?: string;
-  /** @minLength 1 */
-  readonly source?: string;
+  latest_version?: number | null;
+  latest_version_id?: string | null;
+  model_details?: AgentDefinitionListResponseApiModelDetails;
+  model?: string | null;
+  agent_kind?: string | null;
+  source?: string | null;
   readonly version_count?: number;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
-  observe_project?: ObserveProjectRefApi;
+  observe_project?: ObserveProjectRefApi | null;
 }
 
 export interface AgentDefinitionListPaginatedResponseApi {
   count: number;
-  /** @minLength 1 */
-  next: string;
-  /** @minLength 1 */
-  previous: string;
+  next: string | null;
+  previous: string | null;
   total_pages: number;
   current_page: number;
   results: AgentDefinitionListResponseApi[];
@@ -25001,10 +24964,12 @@ export interface AgentDefinitionDetailResponseApi {
   /** @minLength 1 */
   readonly source?: string;
   readonly environment_count?: number;
+  readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
   observe_project?: ObserveProjectRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
+  readonly managed_by_environment?: boolean;
   found_check?: AgentFoundCheckApi;
   readonly source_checked_at?: string;
   readonly source_check_interval_seconds?: number;
@@ -26196,12 +26161,12 @@ export interface AgentConnectRequestApi {
   commit_sha?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
@@ -33102,6 +33067,7 @@ export const HarnessRunReportScenarioApiTrialsItem = {
   failed: "failed",
   errored: "errored",
   skipped: "skipped",
+  no_score: "no_score",
 } as const;
 
 export interface HarnessRunReportScenarioApi {
@@ -33894,6 +33860,7 @@ export interface HarnessSourceApi {
    * @pattern ^[0-9a-fA-F]{40}$
    */
   commit_sha?: string;
+  commit_sha_explicit?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -33901,7 +33868,7 @@ export interface HarnessSourceApi {
   installation_id?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
   archive_artifact_id?: string;

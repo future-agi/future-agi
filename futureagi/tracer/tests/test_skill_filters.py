@@ -2223,3 +2223,83 @@ def test_scope_eval_row_selection(bounded_scope_corpus, run_type):
     assert sorted(selected.matched_ids) == sorted(row["id"] for row in spans[::2])
     if run_type == "continuous":
         assert sorted(selected.candidate_ids) == sorted(row["id"] for row in spans)
+
+
+def _cohort_load_seeds(normalized):
+    start = "SELECT DISTINCT project_id, trace_id, id FROM spans "
+    seeds = [start + sql.split(" LIMIT ", 1)[0] for sql in normalized.split(start)[1:]]
+    assert seeds
+    return seeds
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("filter_count", [1, 3])
+def test_cohort_summary_bounds_the_physical_load_seed(filter_count):
+    from tracer.benchmarks import skills_cohort_summary_benchmark as bench
+
+    sql, params = bench.statement(PROJECT, 1, filter_count)
+    normalized = " ".join(sql.split())
+    # A date check only on the elected load returns the same answer, but scans
+    # all historical partitions to build the key set. Pin it before the cap.
+    start, end = params["skill_window_start_us"], params["skill_window_end_us"]
+    assert end - start == 3_600_000_000
+    for seed in _cohort_load_seeds(normalized):
+        # Residual skill predicates namespace their binds; check the values.
+        bound = seed % params
+        assert f"start_time >= fromUnixTimestamp64Micro({start})" in bound
+        assert f"start_time < fromUnixTimestamp64Micro({end})" in bound
+        assert "name = 'skill.load'" in seed
+    # The SELECT computes nested windowed witnesses. Only clipping the outer
+    # FROM would lose whole-trace metrics (including roots before the load).
+    winners = normalized.split("winners AS (", 1)[1].split("), per_trace", 1)[0]
+    source = winners.split(" AS state ", 1)[1]
+    assert "skill_window_" not in source
+    membership = "(project_id, trace_id) IN (SELECT project_id, trace_id FROM members)"
+    assert membership in source
+
+
+def _scan_indexes(node):
+    yield from node.get("Indexes", [])
+    for child in node.get("Plans", []):
+        yield from _scan_indexes(child)
+
+
+@pytest.mark.integration
+def test_cohort_summary_read_cost_gate(unmerged_skill_client, monkeypatch):
+    from conftest import _ch_test_native_client
+    from tracer.benchmarks import skills_cohort_summary_benchmark as bench
+
+    # Keep the CI corpus small without benchmarking an empty cohort. Distinct
+    # parts make pruning deterministic, independent of background merge timing.
+    monkeypatch.setattr(bench, "SKILLS", 2)
+    target = str(uuid4())
+    with _ch_test_native_client(database=unmerged_skill_client.database) as client:
+        noise_rows = bench.seed(client, str(uuid4()), 32_768)
+        target_rows = bench.seed(client, target, 1024)
+        case = bench.measure(client, target, 1024, hours=24, filter_count=3, repeats=1)
+        # Explain the actual nomination reads: the outer plan doesn't report
+        # the indexes used to construct its IN sets. Both projects span both
+        # days, in separate parts, so date and project each have work to prune.
+        sql, params = bench.statement(target, 24, 3)
+        normalized = " ".join(sql.split())
+        catalog = normalized.split(", members AS (", 1)[0]
+        for seed in _cohort_load_seeds(normalized):
+            rows = client.execute(f"EXPLAIN indexes=1, json=1 {catalog} {seed}", params)
+            plan = json.loads("\n".join(line for (line,) in rows))[0]["Plan"]
+            indexes = list(_scan_indexes(plan))
+            assert any(
+                i["Type"] in {"MinMax", "Partition"}
+                and i["Selected Parts"] < i["Initial Parts"]
+                for i in indexes
+            ), plan
+            assert any(
+                i["Type"] == "PrimaryKey"
+                and i["Selected Granules"] < i["Initial Granules"]
+                for i in indexes
+            ), plan
+    assert noise_rows >= 32_768 and target_rows > 1024  # includes revisions
+    assert case["matched_traces"] == bench.expected_traces(1024, 24, 3) == 8
+    assert case["selectivity"] == 0.5
+    assert case["replay_keys"] == 32 <= case["replay_key_limit"]
+    assert case["active_parts_at_start"] > 0
+    assert 0 < case["read_rows"]["p95"] < noise_rows, case

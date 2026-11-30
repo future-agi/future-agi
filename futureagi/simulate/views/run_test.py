@@ -5788,12 +5788,14 @@ class RunTestExecutionsView(APIView):
                 scenario_filtered_ids = []
                 if matching_scenario_ids:
                     # Only iterate over executions if we have matching scenarios
-                    for execution in test_executions.only("id", "scenario_ids"):
-                        if execution.scenario_ids and any(
+                    for execution_id, scenario_ids in test_executions.values_list(
+                        "id", "scenario_ids"
+                    ):
+                        if scenario_ids and any(
                             str(scenario_id) in matching_scenario_ids
-                            for scenario_id in execution.scenario_ids
+                            for scenario_id in scenario_ids
                         ):
-                            scenario_filtered_ids.append(execution.id)
+                            scenario_filtered_ids.append(execution_id)
 
                 # Combine both filter results
                 combined_ids = list(

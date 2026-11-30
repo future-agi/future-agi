@@ -4,7 +4,6 @@ from .agent_definition import (
     AgentDefinitionDeleteResponseSerializer,
     AgentDefinitionDetailResponseSerializer,
     AgentDefinitionEditResponseSerializer,
-    AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
     AgentDefinitionResponseSerializer,
     FetchAssistantResponseSerializer,

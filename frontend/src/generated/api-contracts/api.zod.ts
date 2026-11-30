@@ -9348,6 +9348,11 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
+  run_limits: zod
+    .object({
+      max_executions_per_run: zod.number(),
+    })
+    .optional(),
   deployment_flavor: zod.enum([
     "oss_image",
     "self_hosted_ee_image",
@@ -9422,8 +9427,7 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Returns ``{"mode": "oss"|"ee"|"cloud"}``. No auth — public config.
- * @summary Public deployment-mode probe used by the frontend to gate UI.
+ * Public deployment mode and host update status capability for the frontend.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9431,6 +9435,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
   status: zod.boolean().default(apiDeploymentInfoListResponseStatusDefault),
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
+    host_update_status: zod.boolean(),
   }),
 });
 
@@ -11450,13 +11455,37 @@ export const ApiTracesSpanAttributeValuesListResponse = zod.object({
   query_window_end: zod.string().datetime({ offset: true }),
 });
 
+/**
+ * Internal relay. Requires the organization's system API key pair and a signed request.
+ */
 export const callWebsocketCreateBodySendToUuidDefault = false;
 
-export const CallWebsocketCreateBody = zod.object({
-  message: zod.string().min(1),
-  send_to_uuid: zod.boolean().default(callWebsocketCreateBodySendToUuidDefault),
-  uuid: zod.string().optional(),
-});
+export const callWebsocketCreateBodyUuidRegExp = new RegExp(
+  "^(?:(?:generate|improve)_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])",
+);
+
+export const CallWebsocketCreateBody = zod
+  .object({
+    message: zod.union([
+      zod.string(),
+      zod.record(zod.string(), jsonValueSchema),
+    ]),
+    send_to_uuid: zod
+      .boolean()
+      .default(callWebsocketCreateBodySendToUuidDefault),
+    uuid: zod
+      .string()
+      .min(1)
+      .regex(callWebsocketCreateBodyUuidRegExp)
+      .nullish()
+      .describe(
+        "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted delivery; omit or use null for broadcasts.",
+      ),
+  })
+  .refine((value) => !value.send_to_uuid || value.uuid != null, {
+    path: ["uuid"],
+    message: "A UUID is required for targeted delivery.",
+  });
 
 export const callWebsocketCreateResponseStatusDefault = true;
 
@@ -54477,8 +54506,8 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
 
 export const SimulateAgentDefinitionsListResponse = zod.object({
   count: zod.number(),
-  next: zod.string().url().min(1),
-  previous: zod.string().url().min(1),
+  next: zod.union([zod.string().url().min(1), zod.null()]),
+  previous: zod.union([zod.string().url().min(1), zod.null()]),
   total_pages: zod.number(),
   current_page: zod.number(),
   results: zod.array(
@@ -54491,20 +54520,28 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
         .describe("Name of the AI agent"),
       agent_type: zod.enum(["voice", "text"]).optional(),
       contact_number: zod
-        .string()
-        .min(1)
-        .optional()
-        .describe("Phone number associated with the AI agent"),
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe("Phone number associated with the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
       inbound: zod
         .boolean()
         .optional()
         .describe("Whether the agent handles inbound calls"),
       target_speaks_first: zod
-        .boolean()
-        .optional()
-        .describe(
-          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-        ),
+        .union([
+          zod
+            .boolean()
+            .describe(
+              "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       description: zod
         .string()
         .min(1)
@@ -54513,51 +54550,19 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
           "Detailed description of the AI agent's purpose and capabilities",
         ),
       assistant_id: zod
-        .string()
-        .min(1)
-        .optional()
-        .describe("External identifier for the assistant"),
-      provider: zod
-        .string()
-        .min(1)
-        .optional()
-        .describe("Provider of the AI agent"),
-      language: zod
-        .enum([
-          "ar",
-          "bg",
-          "zh",
-          "cs",
-          "da",
-          "nl",
-          "en",
-          "fi",
-          "fr",
-          "de",
-          "el",
-          "hi",
-          "hu",
-          "id",
-          "it",
-          "ja",
-          "ko",
-          "ms",
-          "no",
-          "pl",
-          "pt",
-          "ro",
-          "ru",
-          "sk",
-          "es",
-          "sv",
-          "tr",
-          "uk",
-          "vi",
+        .union([
+          zod.string().min(1).describe("External identifier for the assistant"),
+          zod.null(),
         ])
-        .optional()
-        .describe("Language of the agent"),
-      languages: zod
-        .array(
+        .optional(),
+      provider: zod
+        .union([
+          zod.string().min(1).describe("Provider of the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
+      language: zod
+        .union([
           zod
             .enum([
               "ar",
@@ -54591,21 +54596,72 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
               "vi",
             ])
             .describe("Language of the agent"),
-        )
+          zod.null(),
+        ])
+        .optional(),
+      languages: zod
+        .union([
+          zod.array(
+            zod
+              .enum([
+                "ar",
+                "bg",
+                "zh",
+                "cs",
+                "da",
+                "nl",
+                "en",
+                "fi",
+                "fr",
+                "de",
+                "el",
+                "hi",
+                "hu",
+                "id",
+                "it",
+                "ja",
+                "ko",
+                "ms",
+                "no",
+                "pl",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "es",
+                "sv",
+                "tr",
+                "uk",
+                "vi",
+              ])
+              .describe("Language of the agent"),
+          ),
+          zod.null(),
+        ])
         .optional(),
       websocket_url: zod
-        .string()
-        .url()
-        .min(1)
-        .optional()
-        .describe("WebSocket URL for real-time communication with the agent"),
+        .union([
+          zod
+            .string()
+            .url()
+            .min(1)
+            .describe(
+              "WebSocket URL for real-time communication with the agent",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       websocket_headers: zod
-        .object({})
-        .passthrough()
-        .optional()
-        .describe("Headers to be sent to the websocket server"),
-      workspace: zod.string().uuid().optional(),
-      knowledge_base: zod.string().uuid().optional(),
+        .union([
+          zod
+            .object({})
+            .passthrough()
+            .describe("Headers to be sent to the websocket server"),
+          zod.null(),
+        ])
+        .optional(),
+      workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      knowledge_base: zod.union([zod.string().uuid(), zod.null()]).optional(),
       organization: zod
         .string()
         .uuid()
@@ -54613,18 +54669,35 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
         .describe("Organization this agent definition belongs to"),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
-      latest_version: zod.string().optional(),
-      latest_version_id: zod.string().optional(),
+      latest_version: zod
+        .union([
+          zod.number().describe("Get the latest version number for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      latest_version_id: zod
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Get the latest version id for the agent."),
+          zod.null(),
+        ])
+        .optional(),
       model_details: zod
-        .object({})
-        .passthrough()
-        .optional()
-        .describe("Details of the model"),
-      model: zod.string().min(1).optional().describe("Model of the agent"),
-      agent_kind: zod.string().min(1).optional(),
-      source: zod.string().min(1).optional(),
+        .union([
+          zod.object({}).passthrough().describe("Details of the model"),
+          zod.null(),
+        ])
+        .optional(),
+      model: zod
+        .union([zod.string().min(1).describe("Model of the agent"), zod.null()])
+        .optional(),
+      agent_kind: zod.union([zod.string().min(1), zod.null()]).optional(),
+      source: zod.union([zod.string().min(1), zod.null()]).optional(),
       version_count: zod.number().optional(),
       environment_count: zod.number().optional(),
+      tested_by_environment: zod.boolean().optional(),
       environments: zod
         .array(
           zod.object({
@@ -54634,10 +54707,13 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
         )
         .optional(),
       observe_project: zod
-        .object({
-          id: zod.string().uuid(),
-          name: zod.string().min(1),
-        })
+        .union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+          zod.null(),
+        ])
         .optional(),
     }),
   ),
@@ -54873,6 +54949,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
   agent_kind: zod.string().min(1).optional(),
   source: zod.string().min(1).optional(),
   environment_count: zod.number().optional(),
+  tested_by_environment: zod.boolean().optional(),
   observability_enabled: zod.boolean().optional(),
   observe_project: zod
     .object({
@@ -54887,6 +54964,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
       name: zod.string().min(1),
     })
     .optional(),
+  managed_by_environment: zod.boolean().optional(),
   found_check: zod
     .object({
       required: zod.boolean(),
@@ -56925,12 +57003,12 @@ export const simulateAgentsConnectCreateBodyCommitShaRegExp = new RegExp(
 export const simulateAgentsConnectCreateBodySubfolderMax = 512;
 
 export const simulateAgentsConnectCreateBodySubfolderRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 export const simulateAgentsConnectCreateBodyEntryMax = 512;
 
 export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
@@ -75721,7 +75799,9 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
       name: zod.string().min(1),
       use_case: zod.string(),
       origin: zod.enum(["base", "specialized", "custom"]),
-      trials: zod.array(zod.enum(["passed", "failed", "errored", "skipped"])),
+      trials: zod.array(
+        zod.enum(["passed", "failed", "errored", "skipped", "no_score"]),
+      ),
       pass_1: zod.number(),
       passed_all: zod.boolean(),
     }),
@@ -79127,12 +79207,14 @@ export const simulateApiHarnessJobsCreateBodySourceRefRegExp = new RegExp(
 export const simulateApiHarnessJobsCreateBodySourceCommitShaRegExp = new RegExp(
   "^[0-9a-fA-F]{40}$",
 );
+export const simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsCreateBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderRegExp = new RegExp(
-  "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
@@ -79246,6 +79328,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsCreateBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
@@ -79491,13 +79578,15 @@ export const simulateApiHarnessJobsPreflightBodySourceRefRegExp = new RegExp(
 
 export const simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp =
   new RegExp("^[0-9a-fA-F]{40}$");
+export const simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsPreflightBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderMax = 512;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderRegExp =
   new RegExp(
-    "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+    "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
   );
 
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;
@@ -79611,6 +79700,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
