@@ -23,11 +23,11 @@ interface StoredAgentResponse {
 }
 
 test(
-  'AGENT-E2E-005: an agent that reads its model from a setting shows the setting, where it is read and its default, never the default as the model',
+  'AGENT-E2E-006: an agent that reads its model from a setting shows the setting, where it is read and its default, never the default as the model',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-005',
+      id: 'AGENT-E2E-006',
       area: 'agents',
       userGoal: 'A developer whose agent reads its model from a setting sees which setting sets it, where the code reads it and its default, and an agent with no setting keeps its plain Model row',
       steps: [
