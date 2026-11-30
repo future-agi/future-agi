@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -79,7 +80,10 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		headers:   cfg.Headers,
 	}
 
-	if vertexAI && (cfg.CredentialsFile != "" || cfg.ServiceAccountJSON != "") {
+	// Operator-configured Vertex AI without a bearer key uses ambient
+	// Workload Identity when no service-account file/JSON is supplied.
+	ambient := cfg.AllowAmbientGoogleAuth && cfg.APIKey == "" && googleVertexEndpoint(baseURL)
+	if vertexAI && (ambient || cfg.CredentialsFile != "" || cfg.ServiceAccountJSON != "") {
 		var tp *gauth.TokenProvider
 		var err error
 		if cfg.ServiceAccountJSON != "" {
@@ -88,12 +92,26 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			tp, err = gauth.NewTokenProvider(cfg.CredentialsFile, gauth.ScopeCloudPlatform)
 		}
 		if err != nil {
+			if cfg.CredentialsFile == "" && cfg.ServiceAccountJSON == "" {
+				slog.Warn("Vertex ambient credentials unavailable; provider starting without a bearer token", "provider", id)
+				return p, nil
+			}
 			return nil, fmt.Errorf("gemini: vertex ai credentials: %w", err)
 		}
 		p.tokenProvider = tp
 	}
 
 	return p, nil
+}
+
+// Only official HTTPS Vertex endpoints may receive ambient operator credentials.
+func googleVertexEndpoint(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")
 }
 
 func (p *Provider) ID() string { return p.id }

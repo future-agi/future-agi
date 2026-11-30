@@ -265,6 +265,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             from accounts.models.organization_membership import (
                 OrganizationMembership as _OrgMembership,
             )
+            from accounts.services.token_service import accept_pending_invites
+
+            # Signing in is the accept. Run it before the membership check so
+            # a user whose only membership is a pending invite gets into it.
+            accept_pending_invites(user)
 
             _first_active_membership = (
                 _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
