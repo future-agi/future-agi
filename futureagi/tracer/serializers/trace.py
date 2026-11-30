@@ -409,6 +409,70 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_source = serializers.CharField(required=False, allow_null=True)
 
 
+class _ExtraSessionCellsMixin:
+    """Validate and preserve tenant-defined session table cells."""
+
+    def to_internal_value(self, data):
+        validated = super().to_internal_value(data)
+        dynamic_cell = JsonValueField(allow_null=True)
+        for key, value in data.items():
+            if key not in self.fields:
+                validated[key] = dynamic_cell.run_validation(value)
+        return validated
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if isinstance(instance, dict):
+            dynamic_cell = JsonValueField(allow_null=True)
+            for key, value in instance.items():
+                if key not in self.fields:
+                    representation[key] = dynamic_cell.to_representation(value)
+        return representation
+
+
+def _optional_char():
+    return serializers.CharField(required=False, allow_null=True, allow_blank=True)
+
+
+class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
+    """Typed core cells for one ``list_traces_of_session`` row.
+
+    Eval, annotation, metadata and attribute columns are tenant-defined and
+    pass through unchanged as JSON.
+    """
+
+    trace_id = _optional_char()
+    project_id = _optional_char()
+    trace_name = _optional_char()
+    start_time = serializers.DateTimeField(required=False, allow_null=True)
+    created_at = _optional_char()
+    latency = serializers.FloatField(required=False, allow_null=True)
+    status = _optional_char()
+    node_type = _optional_char()
+    model = _optional_char()
+    provider = _optional_char()
+    user_id = _optional_char()
+    cost = serializers.FloatField(required=False, allow_null=True)
+    total_tokens = serializers.IntegerField(required=False, allow_null=True)
+    prompt_tokens = serializers.IntegerField(required=False, allow_null=True)
+    completion_tokens = serializers.IntegerField(required=False, allow_null=True)
+    tags = serializers.ListField(
+        child=serializers.CharField(allow_null=True, allow_blank=True),
+        required=False,
+        allow_null=True,
+    )
+    input = JsonValueField(required=False, allow_null=True)
+    output = JsonValueField(required=False, allow_null=True)
+
+    class Meta:
+        swagger_schema_fields = {
+            "additionalProperties": {
+                **JSON_VALUE_SCHEMA,
+                "x-nullable": True,
+            }
+        }
+
+
 class TraceObserveListResultSerializer(serializers.Serializer):
     # The dynamic table must retain arbitrary eval/attribute columns. A typed,
     # page-bounded sidecar gives generators a stable coverage contract without
@@ -424,8 +488,8 @@ class TraceObserveListResultSerializer(serializers.Serializer):
     )
     metadata = TraceObserveListMetadataSerializer()
     # allow_null: real rows carry null cells (cost, latency on error traces).
-    table = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+    table = TraceListTableRowSerializer(
+        many=True,
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
             "a detail eval_rollup separately selects the latest completed row per span."
@@ -452,27 +516,6 @@ class TraceNavigationResponseSerializer(serializers.Serializer):
 class TracePropertiesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.CharField())
-
-
-class _ExtraSessionCellsMixin:
-    """Validate and preserve tenant-defined session table cells."""
-
-    def to_internal_value(self, data):
-        validated = super().to_internal_value(data)
-        dynamic_cell = JsonValueField(allow_null=True)
-        for key, value in data.items():
-            if key not in self.fields:
-                validated[key] = dynamic_cell.run_validation(value)
-        return validated
-
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if isinstance(instance, dict):
-            dynamic_cell = JsonValueField(allow_null=True)
-            for key, value in instance.items():
-                if key not in self.fields:
-                    representation[key] = dynamic_cell.to_representation(value)
-        return representation
 
 
 class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
@@ -621,6 +664,39 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         )
 
 
+class TraceVoiceCallRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
+    """Typed core cells for one voice-call list row.
+
+    Rows are assembled in ``TraceView._list_voice_calls_clickhouse`` from the
+    provider call log plus eval, annotation and span-attribute columns, which
+    pass through unchanged as JSON.
+    """
+
+    id = _optional_char()
+    trace_id = _optional_char()
+    project_id = _optional_char()
+    call_id = _optional_char()
+    phone_number = _optional_char()
+    customer_name = _optional_char()
+    status = _optional_char()
+    call_type = _optional_char()
+    ended_reason = _optional_char()
+    call_summary = _optional_char()
+    started_at = _optional_char()
+    created_at = _optional_char()
+    ended_at = _optional_char()
+    duration_seconds = serializers.FloatField(required=False, allow_null=True)
+    cost_cents = serializers.FloatField(required=False, allow_null=True)
+
+    class Meta:
+        swagger_schema_fields = {
+            "additionalProperties": {
+                **JSON_VALUE_SCHEMA,
+                "x-nullable": True,
+            }
+        }
+
+
 class TraceVoiceCallListResponseSerializer(serializers.Serializer):
     count = serializers.IntegerField(min_value=0)
     count_is_lower_bound = serializers.BooleanField()
@@ -628,9 +704,7 @@ class TraceVoiceCallListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField(min_value=1)
     next = serializers.IntegerField(min_value=1, allow_null=True)
     previous = serializers.IntegerField(min_value=1, allow_null=True)
-    results = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
+    results = TraceVoiceCallRowSerializer(many=True)
     config = TraceObserveColumnConfigSerializer(many=True)
     has_more = serializers.BooleanField()
     next_cursor = serializers.CharField(required=False, allow_null=True)
