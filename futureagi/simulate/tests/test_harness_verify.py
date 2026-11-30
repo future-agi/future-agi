@@ -656,6 +656,50 @@ class TestVerifyApi:
 
         assert posted.status_code == 400
 
+    def test_a_coding_agent_may_not_run_a_split(self, api_client, environment, keys):
+        posted = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"split": "test", "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-split",
+        )
+
+        assert posted.status_code == 422, posted.content
+        assert posted.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            posted.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment, split__isnull=False
+        ).exists()
+
+    @pytest.mark.parametrize("scenario_keys", [None, "first", "last"])
+    def test_a_coding_agent_may_not_plan_a_split(
+        self, api_client, environment, keys, scenario_keys
+    ):
+        # One refusal for every selection: none of them says which split a case is in.
+        query = {"split": "test"}
+        if scenario_keys is not None:
+            suite = _suite_keys(environment)
+            query["scenario_keys"] = suite[0] if scenario_keys == "first" else suite[-1]
+
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            query,
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+
+        assert plan.status_code == 422, plan.content
+        assert plan.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            plan.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
+
 
 class TestVerifyRunsStayOutOfTheUsersRuns:
     @pytest.fixture
@@ -1444,3 +1488,121 @@ class TestActorRoutesRefuseACodingAgent:
         assert coder.status_code == 403, coder.content
         assert coder.json()["code"] == "coding_agent_route_refused"
         assert hidden not in coder.content.decode()
+
+
+JOBS = "/simulate/api/harness-jobs"
+
+
+class TestGenericJobReadOfAVerifyRun:
+    """The generic job read gives a verify run as its counts only, as the
+    environment's verify read does; a coding agent key does not find it."""
+
+    def test_a_person_reads_only_the_counts(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 200, read.content
+        body = read.json()
+        assert set(body) == VERIFY_FIELDS
+        text = json.dumps(body)
+        for hidden in _suite_keys(environment):
+            assert hidden not in text
+
+    def test_a_coding_agent_key_does_not_find_it(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 404
+
+    def test_an_ordinary_run_reads_as_before(self, api_client, environment, keys):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{run.id}/")
+
+        assert read.status_code == 200, read.content
+        assert read.json()["job"]["job_id"] == str(run.id)
+
+
+PER_CASE_ROUTES = [
+    "conversation/history/?kind=messages&before=1000",
+    "conversation/history/?kind=events&before=1000",
+    "scenarios/",
+    "scenarios/coverage/",
+]
+
+
+class TestPerCaseReadsOfAVerifyRun:
+    """Reads that show a run's cases (builder chat history, scenarios, coverage) do
+    not find a verify run, for a person or a coding agent key."""
+
+    @staticmethod
+    def _with_conversation(job):
+        from simulate.models import HostedHarnessConversation
+
+        # A run may already have its conversation; make sure one exists.
+        HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={"organization": job.organization, "workspace": job.workspace},
+        )
+        return job
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_verify_run_is_not_found_by_a_person(
+        self, api_client, environment, keys, route
+    ):
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 404, read.content
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_coding_agent_key_is_refused_the_route(
+        self, api_client, environment, keys, route
+    ):
+        # These routes are closed to a coding agent's key for every job (the key's
+        # route table lists only the job read), so a verify run is never reached.
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 403, read.content
+        assert read.json().get("code") == "coding_agent_route_refused"
+
+    def test_an_ordinary_run_s_chat_history_reads_as_before(
+        self, api_client, environment, keys
+    ):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+        self._with_conversation(run)
+
+        read = _as(
+            api_client,
+            keys.user,
+            "get",
+            f"{JOBS}/{run.id}/conversation/history/?kind=messages&before=1000",
+        )
+
+        assert read.status_code == 200, read.content
+
+    def test_the_environment_s_scenarios_read_as_before(
+        self, api_client, environment, keys
+    ):
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
+
+        assert read.status_code == 200, read.content

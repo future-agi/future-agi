@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import hashlib
 import io
 import json
@@ -16,7 +15,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -31,6 +30,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     HostedHarnessStageOutput,
+    TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.selectors.runs import user_environment_runs
@@ -40,6 +40,7 @@ from simulate.services.hosted_harness import (
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.run_results_v3_page import run_outcome_summaries
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -640,10 +641,15 @@ def enqueue_message(
                 id=job.id
             )
         conversation = (
-            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            HostedHarnessConversation._base_manager.select_for_update()
             .filter(job=job)
             .first()
         )
+        if conversation is not None and conversation.deleted:
+            # Cleanup still owns this job's one chat; never replace or wake it.
+            raise HostedHarnessError(
+                "conversation_closed", "This conversation has ended.", status_code=409
+            )
         if conversation is None:
             conversation = HostedHarnessConversation.no_workspace_objects.create(
                 job=job,
@@ -777,11 +783,12 @@ def issue_conversation_capability(
     runtime_digest: str = "",
     agent_version: Any = None,
     claim_ref: str | None = None,
+    start_fence: str | None = None,
 ) -> ConversationCapability | None:
     """With ``claim_ref``, only that start's claim is taken over; ``None`` when it was
     given up meanwhile."""
     token = secrets.token_urlsafe(32)
-    fence = secrets.token_urlsafe(32)
+    fence = start_fence or secrets.token_urlsafe(32)
     expires_at = timezone.now() + timedelta(seconds=ttl_seconds)
     defaults = {
         "attempt": attempt,
@@ -912,6 +919,21 @@ def build_turn_context(conversation: HostedHarnessConversation) -> dict[str, Any
     }
 
 
+def _transcript_archive_key(
+    project_key: str, provider_session_id: str, subpath: str
+) -> dict[str, str]:
+    # Empty project keys are not valid public keys. Keep segment ordinals in
+    # that private namespace, never in the caller's (possibly full-length) path.
+    if not project_key:
+        raise HostedHarnessError(
+            "validation_error", "A transcript project key is required"
+        )
+    digest = hashlib.sha256(
+        json.dumps([project_key, provider_session_id, subpath]).encode()
+    ).hexdigest()
+    return {"project_key": "", "provider_session_id": digest}
+
+
 def load_provider_transcript(
     conversation: HostedHarnessConversation,
     *,
@@ -919,30 +941,40 @@ def load_provider_transcript(
     provider_session_id: str,
     subpath: str,
 ) -> dict[str, Any]:
-    transcript = (
-        HostedHarnessConversationTranscript.no_workspace_objects.filter(
-            conversation=conversation,
-            project_key=project_key,
-            provider_session_id=provider_session_id,
-            subpath=subpath,
-        )
-        .only("entries")
-        .first()
+    rows = HostedHarnessConversationTranscript.no_workspace_objects.filter(
+        conversation=conversation
     )
-    subkeys = list(
-        HostedHarnessConversationTranscript.no_workspace_objects.filter(
-            conversation=conversation,
-            project_key=project_key,
-            provider_session_id=provider_session_id,
-        )
-        .exclude(subpath="")
-        .order_by("subpath")
-        .values_list("subpath", flat=True)
+    public = Q(project_key=project_key, provider_session_id=provider_session_id)
+    archive = _transcript_archive_key(project_key, provider_session_id, subpath)
+    # Read sealed segments and the mutable public tail in one DB snapshot.
+    segments = (
+        rows.filter((public & Q(subpath=subpath)) | Q(**archive))
+        .alias(is_tail=public)
+        .order_by("is_tail", "subpath")
+        .values_list("entries", flat=True)
     )
+    combined: list[dict[str, Any]] | None = None
+    for segment in segments.iterator(chunk_size=1):
+        if combined is None:
+            combined = []
+        combined.extend(segment)
     return {
-        "entries": copy.deepcopy(transcript.entries) if transcript else None,
-        "subkeys": subkeys,
+        "entries": combined,
+        "subkeys": list(
+            rows.filter(public)
+            .exclude(subpath="")
+            .order_by("subpath")
+            .values_list("subpath", flat=True)
+        ),
     }
+
+
+def _transcript_size(value: Any) -> int:
+    return len(
+        json.dumps(
+            value, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode()
+    )
 
 
 def append_provider_transcript(
@@ -957,55 +989,78 @@ def append_provider_transcript(
     validate_jsonb_strings(
         [project_key, provider_session_id, subpath], field="transcript key"
     )
+    archive = _transcript_archive_key(project_key, provider_session_id, subpath)
     with transaction.atomic():
         HostedHarnessConversation.no_workspace_objects.select_for_update().only(
             "id"
         ).get(id=conversation.id)
-        transcript, _ = (
-            HostedHarnessConversationTranscript.no_workspace_objects.get_or_create(
-                conversation=conversation,
-                project_key=project_key,
-                provider_session_id=provider_session_id,
-                subpath=subpath,
-                defaults={"entries": []},
-            )
+        rows = HostedHarnessConversationTranscript.no_workspace_objects
+        transcript, _ = rows.get_or_create(
+            conversation=conversation,
+            project_key=project_key,
+            provider_session_id=provider_session_id,
+            subpath=subpath,
+            defaults={"entries": []},
         )
-        transcript = HostedHarnessConversationTranscript.no_workspace_objects.select_for_update().get(
-            id=transcript.id
-        )
-        stored = list(transcript.entries or [])
+        stored = transcript.entries
         seen = {
             str(entry["uuid"])
             for entry in stored
             if isinstance(entry, dict) and entry.get("uuid")
         }
+        archives = rows.filter(conversation=conversation, **archive)
+        requested = {
+            str(entry["uuid"]) for entry in entries if entry.get("uuid")
+        } - seen
+        if requested:
+            # Fetch UUIDs, not the archived payloads. Only retain replay hits.
+            archived_ids = archives.values_list(
+                Func(
+                    "entries",
+                    Value("$[*].uuid"),
+                    function="jsonb_path_query_array",
+                    output_field=JSONField(),
+                ),
+                flat=True,
+            )
+            for ids in archived_ids.iterator(chunk_size=1):
+                seen.update(requested.intersection(str(key) for key in ids if key))
+        size = _transcript_size(stored)
+        ordinal = None
         appended = 0
         for entry in entries:
-            entry_uuid = str(entry.get("uuid") or "")
-            if entry_uuid and entry_uuid in seen:
+            key = str(entry.get("uuid") or "")
+            if key and key in seen:
                 continue
-            stored.append(copy.deepcopy(entry))
+            entry_size = _transcript_size(entry)
+            if entry_size + 2 > TRANSCRIPT_BYTES_LIMIT:
+                raise HostedHarnessError(
+                    "conversation_transcript_too_large",
+                    "Reduce the oversized transcript entry before resubmitting it.",
+                    status_code=413,
+                    retryable=False,
+                    details={"recovery_action": "reduce_entry_size"},
+                )
+            if (
+                len(stored) >= TRANSCRIPT_ENTRY_LIMIT
+                or size + bool(stored) + entry_size > TRANSCRIPT_BYTES_LIMIT
+            ):
+                if ordinal is None:
+                    ordinal = archives.count()
+                rows.create(
+                    conversation=conversation,
+                    **archive,
+                    subpath=f"{ordinal:020d}",
+                    entries=stored,
+                )
+                ordinal += 1
+                stored = []
+                size = 2
+            size += bool(stored) + entry_size
+            stored.append(entry)
             appended += 1
-            if entry_uuid:
-                seen.add(entry_uuid)
-        encoded_size = len(
-            json.dumps(
-                stored,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-                allow_nan=False,
-            ).encode()
-        )
-        if (
-            len(stored) > TRANSCRIPT_ENTRY_LIMIT
-            or encoded_size > TRANSCRIPT_BYTES_LIMIT
-        ):
-            raise HostedHarnessError(
-                "conversation_transcript_too_large",
-                "The hosted model transcript exceeded its bounded retention window",
-                status_code=413,
-            )
+            if key:
+                seen.add(key)
         if appended:
             transcript.entries = stored
             transcript.save(update_fields=["entries", "updated_at"])
@@ -1252,6 +1307,19 @@ def _ingest_event(
                 event.get("payload") or {},
                 event["sequence"],
                 event["emitted_at"],
+            )
+        )
+    from simulate.services.harness_readiness import fix_driver
+
+    if event["kind"] in fix_driver.EVENT_KINDS:
+        transaction.on_commit(
+            partial(
+                fix_driver.on_conversation_event,
+                str(conversation.id),
+                event["kind"],
+                event.get("payload") or {},
+                event["sequence"],
+                event.get("message_id"),
             )
         )
     if chat_only and event["kind"] == "turn_completed":
@@ -2047,6 +2115,15 @@ def conversation_runs(
     environment = job.environment or job
     runs = user_environment_runs(environment)
     if not run_id:
+        page = list(runs.order_by("-created_at")[: max(1, min(limit, 50))])
+        # completed/failed count harness verdicts; pass_rate is the graded one.
+        graded = run_outcome_summaries(
+            list(
+                TestExecution.no_workspace_objects.filter(
+                    id__in=[run.test_execution_id for run in page]
+                )
+            )
+        )
         return {
             "runs": [
                 {
@@ -2057,16 +2134,18 @@ def conversation_runs(
                     "calls": run.scenario_count,
                     "completed": run.completed_count,
                     "failed": run.failed_count,
+                    "pass_rate": graded.get(run.test_execution_id, {}).get("pass_rate"),
+                    "measured": graded.get(run.test_execution_id, {}).get("measured"),
                     "failure": run.failure or None,
                 }
-                for run in runs.order_by("-created_at")[: max(1, min(limit, 50))]
+                for run in page
             ]
         }
     run = runs.filter(id=run_id).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=run).select_related(
-        "scenario"
+        "scenario", "execution"
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
@@ -2077,7 +2156,9 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
-                "trial": body.get("scenario_attempt") or receipt.attempt_number,
+                "trial": receipt.execution.trial_index if receipt.execution else 1,
+                "scenario_attempt": body.get("scenario_attempt"),
+                "attempt_number": receipt.attempt_number,
                 "turns": call.get("turns"),
                 "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
                 "stop_reason": call.get("stop_reason"),
@@ -2209,7 +2290,8 @@ def promote_turn_checkpoint(
     ).first()
     if turn is None:
         return None
-    from simulate.services.harness_versioning import rebuild
+    from simulate.services.harness_readiness import fix_driver
+    from simulate.services.harness_versioning import drafts, rebuild
 
     command = HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation=conversation,
@@ -2217,6 +2299,8 @@ def promote_turn_checkpoint(
         role=HostedHarnessConversationMessage.Role.USER,
     ).first()
     nudge = rebuild.nudge_for_command(command)
+    fix = fix_driver.run_for_command(command)
+    refs_before = drafts.draft_refs(conversation.job) if fix else None
     checkpoints = HostedHarnessConversationEvent.no_workspace_objects.filter(
         conversation=conversation,
         kind="checkpoint_committed",
@@ -2232,6 +2316,8 @@ def promote_turn_checkpoint(
     if committed is None:
         if nudge is not None:
             rebuild.land_nudge_result(nudge, checkpoint_key=None, turn_event=turn)
+        if fix:
+            fix_driver.on_published(fix, turn, wrote=False)
         return None
     sequence, payload = committed
     digest = str(payload["digest"])
@@ -2251,12 +2337,18 @@ def promote_turn_checkpoint(
             command=command,
         )
     except HostedHarnessError as exc:
+        if fix and not exc.retryable:
+            fix_driver.on_publish_refused(fix, exc, turn)
         if nudge is None or exc.retryable:
             raise
         rebuild.fail_landing(nudge, exc, turn_event=turn)
         return None
     if nudge is not None:
         rebuild.land_nudge_result(nudge, checkpoint_key=object_key, turn_event=turn)
+    if fix and environment is not None:
+        fix_driver.on_published(
+            fix, turn, wrote=drafts.draft_refs(conversation.job) != refs_before
+        )
     return environment
 
 
@@ -2329,15 +2421,22 @@ class _DraftCommand:
 
 
 def _draft_command(
-    command: HostedHarnessConversationMessage | None, environment: HostedHarnessJob
+    command: HostedHarnessConversationMessage | None,
+    environment: HostedHarnessJob,
+    sequence: int | None = None,
 ) -> _DraftCommand | None:
-    """``None`` drops the save: it is a rebuild's, and that rebuild is over."""
+    """``None`` drops the save (event ``sequence``): it is a rebuild's, and that
+    rebuild is over, or a fix's whose run ended or whose command settled, or it came
+    from a sandbox a fix gave up."""
+    from simulate.services.harness_readiness import fix_driver
     from simulate.services.harness_versioning.drafts import command_author
     from simulate.services.harness_versioning.rebuild import draft_command
 
     payload = (command.payload or {}) if command is not None else {}
     rebuild = draft_command(command)
     if rebuild is None:
+        return None
+    if rebuild == ("", {}) and fix_driver.draft_command(command, sequence) is None:
         return None
     origin, draft_kwargs = rebuild
     return _DraftCommand(
@@ -2499,7 +2598,7 @@ def promote_conversation_checkpoint(
 
         basis = checkpoint_basis or expected_revision
         if basis != current_revision and not rebuild.only_agent_moved(
-            command, environment
+            command, environment, basis
         ):
             stale_revision = current_revision
         elif drafts.drafts_apply(environment):
@@ -2508,7 +2607,7 @@ def promote_conversation_checkpoint(
             # An outdated working copy: a newer one holds the drafts, so it is not
             # recomposed.
             outdated = expected is None
-            draft_command = _draft_command(command, environment)
+            draft_command = _draft_command(command, environment, sequence)
             if draft_command is None:
                 return environment
             try:

@@ -740,6 +740,22 @@ sealed environment and a suite proved against it. It recomputes both digests
 
 Re-registering identical releases returns the existing rows.
 
+The ready environments are registered the same way, as system releases, on every
+deploy. `futureagi/simulate/ready_environments.json` pins the list an
+agent-learning-kit release publishes: each environment's archive
+(`ready-environment-<name>.tar.gz`, holding `environment/` and `suite/`), its
+SHA-256 and size, and both release digests, with the URL the archives are attached
+under. The release workflow opens the pull request that updates it. The bootstrap
+runs `python manage.py seed_ready_environments` after `seed_system_evals`
+(`bootstrap_install`, the Standalone bootstrap and `entrypoint.sh` with
+`SERVICE_TYPE=bootstrap`). For each listed environment whose two releases are not
+registered yet, it downloads the archive, refuses it unless its size and SHA-256
+are the listed ones, unpacks only regular files under `environment/` and `suite/`,
+registers it as above, and refuses it unless the registered digests are the listed
+ones. One already registered (a deleted one too, so one an operator took off the
+shelf stays off it) is skipped without a download. A failure is logged and leaves
+that environment off the shelf until the next deploy; it never stops the bootstrap.
+
 ### 7.3 Compositions
 
 A composition (the UI's "adapted environment") is a completed
@@ -946,11 +962,12 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 
 - `manifest.binding_proof` is absent when the binding is not `tool_routed` (§2.5).
 - `run_mode` is the binding's mode; `origin` comes from the suite manifest.
-- A trial is a scenario's receipt per trial index. `errored` trials are
+- A trial is the graded result of the call at that trial index, or `null` until its
+  sealed receipt arrives. A call with no deciding verdict is `no_score`, not a pass. `errored` trials are
   environment faults: counted in `environment_faults` and excluded from rates.
 - `pass_1` is passed over passed plus failed trials. `pass_k` is the share of
   scenarios whose `k` = `selection.trials` trials all passed; a scenario with an
-  environment fault is left out of `pass_k`.
+  environment fault or a `no_score` trial is left out of `pass_k`.
 - `comparability` is `null` without `baseline`. `differing` applies §5 to the
   two runs' manifests (`environment`, `suite`, `simulator`, `scorer`,
   `runtime`, `selection.scenario_keys`); `comparable` is true when it is empty.

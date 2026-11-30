@@ -279,18 +279,31 @@ async ({ scenario:s, page, probe }) => {
   const [project] = await probe.pg<{id:string}>('SELECT id FROM tracer_project WHERE name=$1',[s.project]);
   await page.goto(`/dashboard/observe/${project.id}/llm-tracing?tab=traces`);
   const row = page.locator(`.ag-row[row-id="${trace}"]:visible`).first();
+  // Let the list settle first: it adds the default Skills column once it reports skill loads.
+  await expect(row).toBeVisible({timeout: 30_000});
   await page.getByRole('button',{name:'Display',exact:true}).click();
   await page.getByText('Add custom columns',{exact:true}).click();
   const chooser = page.getByRole('dialog');
-  await chooser.getByRole('checkbox',{name:'Agent',exact:true}).check();
-  await chooser.getByRole('button',{name:'Apply',exact:true}).click();
+  const agentColumn = chooser.getByRole('checkbox',{name:'Agent',exact:true});
+  await expect(agentColumn).toBeVisible();
+  if (await agentColumn.isChecked()) {
+    // Already shown (a saved choice): Apply stays disabled without a change, so close instead.
+    await chooser.getByRole('button',{name:'Cancel',exact:true}).click();
+  } else {
+    await agentColumn.check();
+    const apply = chooser.getByRole('button',{name:'Apply',exact:true});
+    await expect(apply).toBeEnabled();
+    await apply.click();
+  }
   await expect(chooser).toBeHidden();
   await expect(page.getByText('View columns',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByText('View columns',{exact:true})).toBeHidden();
   const scroll = page.locator('.ag-body-horizontal-scroll-viewport:visible').first();
   await scroll.evaluate(el => { el.scrollLeft = el.scrollWidth; });
-  await row.getByRole('button',{name:'billing',exact:true}).click();
+  const agentCell = row.getByRole('button',{name:'billing',exact:true});
+  await expect(agentCell).toBeVisible();
+  await agentCell.click();
   await check();
   await scroll.evaluate(el => { el.scrollLeft=0; });
   await row.locator('[col-id="trace_name"]').click();
