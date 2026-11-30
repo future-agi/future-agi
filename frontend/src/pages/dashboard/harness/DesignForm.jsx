@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogContent,
   DialogTitle,
   FormControlLabel,
@@ -25,6 +24,7 @@ import {
   createHarnessDesign,
   useHarnessReleases,
 } from "src/api/harness/releases";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
@@ -312,14 +312,14 @@ DesignForm.propTypes = {
 
 export function DesignDialog({ open, onClose, template }) {
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Customize {template?.name}</DialogTitle>
       <DialogContent>
         <Box sx={{ pt: 1 }}>
           <DesignForm template={template} onCancel={onClose} />
         </Box>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

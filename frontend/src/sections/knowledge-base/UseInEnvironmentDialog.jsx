@@ -3,7 +3,6 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   ListItemText,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { paths } from "src/routes/paths";
 
@@ -48,7 +48,7 @@ export default function UseInEnvironmentDialog({ open, onClose, selection }) {
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth>
+    <ClosableDialog open={open} onClose={onClose} fullWidth>
       <DialogTitle>Use in Environment</DialogTitle>
       <DialogContent dividers>
         {isLoading && <Typography>Loading Environments…</Typography>}
@@ -85,7 +85,7 @@ export default function UseInEnvironmentDialog({ open, onClose, selection }) {
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
