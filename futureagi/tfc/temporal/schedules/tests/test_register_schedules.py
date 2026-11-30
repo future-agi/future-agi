@@ -282,6 +282,10 @@ def schedule_inventory(monkeypatch):
 
     async def create(schedule_id, schedule, *, trigger_immediately):
         assert schedule_id not in stored
+        # Temporal's create_schedule rejects inconsistent action limits.
+        assert schedule.state.limited_actions == bool(
+            schedule.state.remaining_actions
+        ), "limited_actions must match whether there are remaining actions"
         assert trigger_immediately is False
         stored[schedule_id] = schedule
 
@@ -437,6 +441,65 @@ def test_failed_workflow_task_recreate_keeps_operator_pause_note_and_tz_on_alrea
     _assert_recreated_with_operator_state(client, handle, config)
 
 
+@pytest.mark.parametrize("live_note", ["temporary action budget", None])
+def test_failed_workflow_task_recreate_exhausted_limited_schedule_stays_paused(
+    schedule_inventory, live_note
+):
+    client, (config, _), _, stored, _, _ = schedule_inventory
+    live = stored[config.schedule_id]
+    live.state = ScheduleState(
+        paused=False, note=live_note, limited_actions=True, remaining_actions=0
+    )
+    live.spec.time_zone_name = "Asia/Kolkata"
+    handle = client.get_schedule_handle(config.schedule_id)
+    handle.update.side_effect = _failed_workflow_task()
+
+    def before_delete(event, **fields):
+        if event == "schedule_failed_workflow_task":
+            handle.delete.assert_not_awaited()
+
+    with patch(
+        "tfc.temporal.schedules.manager.logger.warning", side_effect=before_delete
+    ) as warning:
+        asyncio.run(a_register_schedules(client, [config]))
+
+    reason = "paused by schedule registration: its action limit was used up"
+    expected_note = f"{live_note} ({reason})" if live_note else reason
+    handle.delete.assert_awaited_once_with()
+    client.create_schedule.assert_awaited_once()
+    schedule_id, created = client.create_schedule.await_args.args
+    assert schedule_id == config.schedule_id
+    assert stored[schedule_id] is created
+    assert created.state.paused is True
+    assert created.state.note == expected_note
+    assert created.state.limited_actions is False
+    assert created.state.remaining_actions == 0
+    [fields] = [
+        c.kwargs
+        for c in warning.call_args_list
+        if c.args == ("schedule_failed_workflow_task",)
+    ]
+    assert fields["schedule_id"] == schedule_id
+    assert fields["note"] == expected_note
+    assert fields["time_zone_name"] == "Asia/Kolkata"
+    assert fields["normalized_exhausted_limit"] is True
+
+
+def test_failed_workflow_task_recreate_keeps_live_unpaused_over_config_paused(
+    schedule_inventory,
+):
+    client, (config, _), _, stored, _, _ = schedule_inventory
+    config = dataclasses.replace(config, paused=True)
+    stored[config.schedule_id].state = ScheduleState(paused=False)
+    handle = client.get_schedule_handle(config.schedule_id)
+    handle.update.side_effect = _failed_workflow_task()
+
+    asyncio.run(a_register_schedules(client, [config]))
+
+    client.create_schedule.assert_awaited_once()
+    assert stored[config.schedule_id].state.paused is False
+
+
 def test_failed_workflow_task_recreate_without_live_schedule_uses_config(
     schedule_inventory,
 ):
@@ -577,6 +640,85 @@ def test_failed_workflow_task_describe_and_listing_fail_does_not_delete(
     assert exc.value is original
     handle.delete.assert_not_awaited()
     client.create_schedule.assert_not_awaited()
+
+
+def test_failed_workflow_task_listing_error_mid_iteration_does_not_delete(
+    schedule_inventory,
+):
+    client, (config, _), _, _, _, _ = schedule_inventory
+    handle = client.get_schedule_handle(config.schedule_id)
+    original = _failed_workflow_task()
+    handle.describe.side_effect = original
+    listing_error = RuntimeError("next visibility page unavailable")
+
+    async def pages():
+        yield SimpleNamespace(id=config.schedule_id + "-old")
+        raise listing_error
+
+    client.list_schedules = AsyncMock(return_value=pages())
+    with (
+        patch(
+            "tfc.temporal.schedules.manager.a_create_or_update_schedule",
+            side_effect=_failed_workflow_task(),
+        ),
+        patch("tfc.temporal.schedules.manager.logger.warning") as warning,
+        pytest.raises(RPCError) as exc,
+    ):
+        asyncio.run(a_register_schedules(client, [config]))
+
+    handle.delete.assert_not_awaited()
+    client.create_schedule.assert_not_awaited()
+    assert exc.value is original
+    assert exc.value.__cause__ is not listing_error
+    assert any(
+        c.kwargs.get("schedule_id") == config.schedule_id
+        and c.kwargs.get("error") == str(listing_error)
+        for c in warning.call_args_list
+    )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED],
+    ids=["unavailable", "deadline-exceeded"],
+)
+def test_registration_stops_at_first_unavailable_error(schedule_inventory, status):
+    client, (first, later), _, _, _, _ = schedule_inventory
+    first_handle = client.get_schedule_handle(first.schedule_id)
+    later_handle = client.get_schedule_handle(later.schedule_id)
+    original = RPCError("Temporal offline", status, b"")
+    first_handle.update.side_effect = original
+
+    with pytest.raises(RPCError) as exc:
+        asyncio.run(a_register_schedules(client, [first, later]))
+
+    assert exc.value is original
+    later_handle.describe.assert_not_called()
+    later_handle.update.assert_not_called()
+    later_handle.delete.assert_not_called()
+    client.create_schedule.assert_not_called()
+
+
+def test_registration_logs_prior_error_and_raises_unavailable_error(schedule_inventory):
+    client, (first, offline), _, stored, _, _ = schedule_inventory
+    earlier = RuntimeError("invalid schedule definition")
+    unavailable = RPCError("Temporal offline", RPCStatusCode.UNAVAILABLE, b"")
+    stored[offline.schedule_id] = _build_schedule_for_config(offline)
+    client.get_schedule_handle(first.schedule_id).update.side_effect = earlier
+    client.get_schedule_handle(offline.schedule_id).update.side_effect = unavailable
+    with (
+        patch("tfc.temporal.schedules.manager.logger.error") as log_error,
+        pytest.raises(RPCError) as exc,
+    ):
+        asyncio.run(a_register_schedules(client, [first, offline]))
+
+    assert exc.value is unavailable
+    for config, error in [(first, earlier), (offline, unavailable)]:
+        log_error.assert_any_call(
+            "schedule_registration_failed",
+            schedule_id=config.schedule_id,
+            error=str(error),
+        )
 
 
 def test_fail_closed_registers_later_sibling_before_raising_first_error(

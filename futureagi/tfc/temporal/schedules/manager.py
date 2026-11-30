@@ -383,7 +383,12 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
             try:
                 listed = await _listed_schedule(client, schedule_id)
             except Exception as listing_error:
-                raise exc from listing_error
+                logger.warning(
+                    "schedule_visibility_lookup_failed",
+                    schedule_id=schedule_id,
+                    error=str(listing_error),
+                )
+                listed = None
             if listed is None:
                 # A missing/incomplete visibility entry isn't proof that deletion is safe.
                 raise
@@ -398,12 +403,24 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
         if live.spec:
             schedule.spec.time_zone_name = live.spec.time_zone_name
 
+    state = schedule.state
+    normalized_exhausted_limit = state.limited_actions and state.remaining_actions == 0
+    if normalized_exhausted_limit:
+        # The SDK cannot create a spent limit. Keep it non-firing after recreation.
+        state.limited_actions = False
+        state.paused = True
+        reason = "paused by schedule registration: its action limit was used up"
+        state.note = f"{state.note} ({reason})" if state.note else reason
+
     logger.warning(
         "schedule_failed_workflow_task",
         schedule_id=schedule_id,
         action="recreating",
         source=source,
-        preserved_paused=schedule.state.paused if source != "config" else None,
+        preserved_paused=state.paused if source != "config" else None,
+        note=state.note,
+        time_zone_name=schedule.spec.time_zone_name,
+        normalized_exhausted_limit=normalized_exhausted_limit,
     )
     if source != "config":
         await a_delete_schedule(client, schedule_id)
@@ -455,11 +472,18 @@ async def a_register_schedules(
         await a_cleanup_orphaned_schedules(client, valid_schedule_ids)
 
     errors = []
+    outage = None
     for config in schedules:
         try:
             await _register_schedule(client, config)
-        except Exception as exc:  # noqa: BLE001 - finish registering siblings, then log and re-raise
+        except Exception as exc:  # noqa: BLE001 - report per-schedule failures together
             errors.append((config.schedule_id, exc))
+            if isinstance(exc, RPCError) and exc.status in (
+                RPCStatusCode.UNAVAILABLE,
+                RPCStatusCode.DEADLINE_EXCEEDED,
+            ):
+                outage = exc
+                break
 
     if errors:
         for schedule_id, error in errors:
@@ -468,7 +492,7 @@ async def a_register_schedules(
                 schedule_id=schedule_id,
                 error=str(error),
             )
-        raise errors[0][1]
+        raise outage or errors[0][1]
 
     logger.info("all_schedules_registered")
 
