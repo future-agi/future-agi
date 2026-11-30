@@ -53,6 +53,7 @@ from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
     annotate_for_list,
+    environment_name,
     environment_row,
     run_summaries,
 )
@@ -1763,7 +1764,7 @@ class TestUserApi:
         # Newest environment first, whatever the page, filter or environment asked for.
         assert menu == [
             (str(second.id), "Billing line", "chat"),
-            (str(environment.id), environment.name, "chat"),
+            (str(environment.id), environment_name(environment), "chat"),
         ]
         assert offered(limit=1)["environments"] == everything["environments"]
         assert offered(state="stopped")["environments"] == everything["environments"]
