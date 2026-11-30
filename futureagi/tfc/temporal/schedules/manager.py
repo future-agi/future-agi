@@ -458,7 +458,7 @@ async def a_register_schedules(
     for config in schedules:
         try:
             await _register_schedule(client, config)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - finish registering siblings, then log and re-raise
             errors.append((config.schedule_id, exc))
 
     if errors:
