@@ -2182,9 +2182,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace_id=str(kwargs.get("pk") or ""),
                 outcome="not_found",
                 scope=(
-                    hint
-                    if hint in ("scope_empty", "scope_searched")
-                    else "unspecified"
+                    hint if hint in ("scope_empty", "scope_searched") else "unspecified"
                 ),
                 project_pinned=bool(query.get("project_id")),
                 run_scoped=bool(
