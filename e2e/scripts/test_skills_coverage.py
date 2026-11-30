@@ -184,6 +184,16 @@ class FailureSummaryTests(unittest.TestCase):
                          'Error: locator.fill: token [redacted]')
         self.assertEqual(coverage['safe_detail']('Error: request to https://x?key=abc failed'), '')
 
+    def test_detail_names_a_driver_assertion_code_but_not_tokens(self):
+        detail = coverage['safe_detail']
+        self.assertEqual(detail('j5_public_api_503'), 'j5_public_api_503')
+        self.assertEqual(detail('AssertionError [ERR_ASSERTION]: candidate_review_subject_mismatch\n+ actual'),
+                         'candidate_review_subject_mismatch')
+        self.assertEqual(detail('AssertionError: binding_order'), 'binding_order')
+        for unsafe in ('0123456789abcdef0123456789abcdef', 'sk' + '_live_' + '0a1b2c3d' * 4, 'sk' + '_live_' + 'Mixed9Case' * 2,
+                       'abc_0123456789abcdef0123456789abcdef', 'Expected values to be strictly equal:', 'plainword'):
+            self.assertEqual(detail(unsafe), '', unsafe)
+
     def test_observations_print_only_allowlisted_status_lines_pass_or_fail(self):
         note = lambda text: {'type': 'skills-observation', 'description': text}
         report = {'suites': [{'specs': [
@@ -197,6 +207,16 @@ class FailureSummaryTests(unittest.TestCase):
         self.assertEqual(coverage['observations'](report), [
             'OBS-E2E-070 | cohort status=200 code=none elapsed_ms=842',
             'OBS-E2E-069 | cohort status=503 code=skills_unavailable elapsed_ms=30001'])
+
+    def test_step_timings_are_allowlisted_too(self):
+        note = lambda text: {'type': 'skills-observation', 'description': text}
+        report = {'suites': [{'specs': [{'title': 'OBS-E2E-069: correlate', 'file': 'f.ts', 'tests': [{
+            'status': 'unexpected', 'results': [{'status': 'timedOut', 'annotations': [
+                note('step obs-069.emit elapsed_ms=4210'), note('step obs-069.list-agent-a elapsed_ms=61000'),
+                note('step Bearer sk-live-x elapsed_ms=1'), note('step obs-069.emit elapsed_ms=abc')]}]}]}]}]}
+        self.assertEqual(coverage['observations'](report), [
+            'OBS-E2E-069 | step obs-069.emit elapsed_ms=4210',
+            'OBS-E2E-069 | step obs-069.list-agent-a elapsed_ms=61000'])
 
 if __name__ == '__main__':
     unittest.main()

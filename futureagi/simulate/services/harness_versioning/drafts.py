@@ -908,10 +908,8 @@ def actor_ids(environment_files: Mapping[str, bytes]) -> set[str]:
     }
 
 
-def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, bytes]:
-    """The files of a case's scenario folder from the newest saved suite version that has
-    it, so a restored case comes back with its setup and checks, not only its document."""
-    from simulate.models import HarnessSuiteVersion
+def scenario_folder_files(files: Mapping[str, bytes], key: str) -> dict[str, bytes]:
+    """The matching scenario's whole folder, including nested companion files."""
     from simulate.services.harness_starting_records import scenario_token
     from simulate.services.hosted_harness_gateway import (
         _archive_parts,
@@ -919,6 +917,29 @@ def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, 
     )
 
     token = scenario_token(key)
+    for path, data in files.items():
+        parts = _archive_parts(path)
+        if len(parts) != 3 or parts[0] != "scenarios" or parts[2] != "scenario.json":
+            continue
+        try:
+            document = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if token in _document_tokens(parts[1], document):
+            prefix = ("scenarios", parts[1])
+            return {
+                name: body
+                for name, body in files.items()
+                if _archive_parts(name)[:2] == prefix
+            }
+    return {}
+
+
+def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, bytes]:
+    """The files of a case's scenario folder from the newest saved suite version that has
+    it, so a restored case comes back with its setup and checks, not only its document."""
+    from simulate.models import HarnessSuiteVersion
+
     versions = HarnessSuiteVersion._base_manager.filter(
         job_id=environment.id,
         deleted=False,
@@ -926,25 +947,8 @@ def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, 
     ).order_by("-version_number")
     for version in versions[:5]:
         files = piece_files(environment, "suite", version)
-        for path, data in files.items():
-            parts = _archive_parts(path)
-            if (
-                len(parts) != 3
-                or parts[0] != "scenarios"
-                or parts[2] != "scenario.json"
-            ):
-                continue
-            try:
-                document = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                continue
-            if token in _document_tokens(parts[1], document):
-                prefix = ("scenarios", parts[1])
-                return {
-                    name: body
-                    for name, body in files.items()
-                    if _archive_parts(name)[:2] == prefix
-                }
+        if folder := scenario_folder_files(files, key):
+            return folder
     return {}
 
 

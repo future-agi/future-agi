@@ -4,9 +4,8 @@ import { test, expect } from '../../lib/fixtures';
 import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished epoch. Stub only the Epoch responses here, as FEED-E2E-001 and
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished epoch. Stub only the Epoch responses here, as FEED-E2E-001 and
 // SIM-E2E-007 do; the epoch page, its ending, the decision drawer, the launch
 // form, the request it sends and the navigation are the product's own. The
 // verdict numbers' path through the platform is covered by
@@ -177,7 +176,9 @@ async function stubEpochApi(page: Page, ids: { ended: string; next: string; sour
   const seen = { launchSourceRunIds: [] as string[], launchBodies: [] as Json[] };
   let next: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
+  // The real capabilities, with fix_my_agent pinned on. A self-hosted stack already
+  // allows it (it needs a licence but is not oss_locked: tfc/capabilities/registry.py,
+  // service.py); the pin keeps this flow independent of that.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
     const response = await fetchRoute(route);
     const json = await response.json();
