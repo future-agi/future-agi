@@ -6662,7 +6662,8 @@ class TestEvalMetricsQueryBuilderExtended:
         assert "tracer_eval_logger" in query
         assert "avgIf(" in query
         assert "output_bool IS NOT NULL" in query
-        assert "countIf(output_bool IS NOT NULL) AS primary_traffic" in query
+        assert "count() AS primary_traffic" in query
+        assert "countIf(output_bool IS NOT NULL) AS primary_traffic" not in query
         assert "CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END" not in query
 
     def test_choices_query_with_choices(self):

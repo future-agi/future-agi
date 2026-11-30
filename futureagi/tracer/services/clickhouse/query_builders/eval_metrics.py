@@ -13,16 +13,17 @@ Strategy:
 Supports three eval output types:
 - **float (SCORE):** ``avg(output_float) * 100`` per time bucket.
 - **bool (PASS_FAIL):** ``avgIf(if(output_bool = 1, 100, 0), output_bool IS NOT NULL)``
-  per time bucket (pass rate as a percentage).
+  per time bucket (pass rate as a percentage); traffic still counts every row.
 - **str_list (CHOICES):** For each choice, counts how often the choice
   appears in ``output_str_list``, expressed as a percentage of total evals.
 """
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder, _parse_dt
 
 # Eval output type constants (mirrors EvalOutputType from Django models)
 SCORE = "SCORE"
@@ -309,7 +310,7 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
                 NULL
             )
                 AS value,
-            countIf(output_bool IS NOT NULL) AS primary_traffic
+            count() AS primary_traffic
         FROM {raw_table} AS raw_eval_logger FINAL
         WHERE {live_predicate}
           AND custom_eval_config_id = toUUID(%(eval_config_id)s)
@@ -391,12 +392,42 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
             end_date=self.end_date,
             value_keys=["value"],
         )
+        if self.eval_output_type == PASS_FAIL and "value" in columns:
+            self._restore_pass_fail_gaps(rows, columns, data_points)
 
         return {
             "name": self.eval_name,
             "data": data_points,
             "id": str(self.custom_eval_config_id),
         }
+
+    def _restore_pass_fail_gaps(
+        self,
+        rows: Iterable[tuple | dict[str, Any]],
+        columns: list[str],
+        data_points: list[dict[str, Any]],
+    ) -> None:
+        """Restore explicit NULL values without changing zero-filled buckets."""
+        value_index = columns.index("value")
+        null_buckets: set[str] = set()
+        for row in rows:
+            if isinstance(row, dict):
+                timestamp, value = row.get(columns[0]), row.get("value", 0)
+            else:
+                timestamp = row[0]
+                value = row[value_index] if len(row) > value_index else 0
+            if isinstance(timestamp, str):
+                timestamp = _parse_dt(timestamp)
+            if timestamp is None:
+                continue
+            bucket = self._normalize_timestamp(timestamp, self.interval).isoformat()
+            if value is None:
+                null_buckets.add(bucket)
+            else:
+                null_buckets.discard(bucket)
+        for point in data_points:
+            if point["timestamp"] in null_buckets:
+                point["value"] = None
 
     def _format_choices_result(
         self,
