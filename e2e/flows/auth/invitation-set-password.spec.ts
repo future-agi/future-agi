@@ -5,10 +5,10 @@ import { provisionActor } from '../../lib/provisioning';
 
 const UI_READY = 60_000;
 
-test('AUTH-E2E-020: an invited member sets a password and signs in', {
+test('AUTH-E2E-021: an invited member sets a password and signs in', {
   tag: '@flow',
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-020', area: 'auth',
+    id: 'AUTH-E2E-021', area: 'auth',
     userGoal: 'Join the inviting organization using a password that meets the displayed requirements.',
     steps: ['open a new member invitation signed out', 'enter and confirm a password with a slash but no digit',
       'submit the form and reach organization setup'],
