@@ -11,12 +11,13 @@ import (
 )
 
 type ibmAdapter struct {
-	apiKey     string
-	endpoint   string
-	projectID  string
-	modelID    string
-	criteriaID string
-	version    string
+	apiKey       string
+	endpoint     string
+	projectID    string
+	modelID      string
+	criteriaID   string
+	version      string
+	maxNewTokens int
 }
 
 // ibmChatRequest matches the watsonx.ai /ml/v1/text/chat endpoint used with Granite Guardian.
@@ -45,18 +46,20 @@ type ibmChatResponse struct {
 }
 
 type ibmChoice struct {
-	Index   int        `json:"index"`
-	Message ibmMessage `json:"message"`
+	Index        int        `json:"index"`
+	Message      ibmMessage `json:"message"`
+	FinishReason string     `json:"finish_reason"`
 }
 
 func newIbmAdapter(cfg map[string]interface{}) *ibmAdapter {
 	return &ibmAdapter{
-		apiKey:     getStringConfig(cfg, "api_key", ""),
-		endpoint:   getStringConfig(cfg, "endpoint", "https://us-south.ml.cloud.ibm.com/ml/v1/text/chat"),
-		projectID:  getStringConfig(cfg, "project_id", ""),
-		modelID:    getStringConfig(cfg, "model_id", "ibm/granite-guardian-3-8b"),
-		criteriaID: getStringConfig(cfg, "criteria_id", "harm"),
-		version:    getStringConfig(cfg, "version", "2024-03-14"),
+		apiKey:       getStringConfig(cfg, "api_key", ""),
+		endpoint:     getStringConfig(cfg, "endpoint", "https://us-south.ml.cloud.ibm.com/ml/v1/text/chat"),
+		projectID:    getStringConfig(cfg, "project_id", ""),
+		modelID:      getStringConfig(cfg, "model_id", "ibm/granite-guardian-3-8b"),
+		criteriaID:   getStringConfig(cfg, "criteria_id", "harm"),
+		maxNewTokens: getIntConfig(cfg, "max_new_tokens", 20),
+		version:      getStringConfig(cfg, "version", "2024-03-14"),
 	}
 }
 
@@ -70,7 +73,7 @@ func (a *ibmAdapter) buildRequest(ctx context.Context, text string) (*http.Reque
 			{Role: "user", Content: guardianPrompt},
 		},
 		Parameters: ibmChatParams{
-			MaxNewTokens: 20,
+			MaxNewTokens: a.maxNewTokens,
 			Temperature:  0.0,
 		},
 	}
@@ -99,15 +102,21 @@ func (a *ibmAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	}
 
 	if len(resp.Choices) == 0 {
-		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: "ibm granite guardian: empty response"}
+		return guardrails.ExecutionFailure("ibm granite guardian: empty response")
 	}
 
-	answer := strings.TrimSpace(strings.ToLower(resp.Choices[0].Message.Content))
-
-	isRisky := strings.HasPrefix(answer, "yes")
-
-	if !isRisky {
+	words := strings.Fields(resp.Choices[0].Message.Content)
+	if len(words) == 0 {
+		return guardrails.ExecutionFailure("ibm granite guardian: empty classification")
+	}
+	first := strings.ToLower(words[0])
+	switch {
+	case first == "no":
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: "content is safe"}
+	case flagWord(first) == "yes":
+		// A positive classification flags the content.
+	default:
+		return guardrails.ExecutionFailure("ibm granite guardian: expected Yes or No")
 	}
 
 	return &guardrails.CheckResult{

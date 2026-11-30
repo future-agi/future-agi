@@ -19108,8 +19108,7 @@ export const getApiDeploymentInfoListUrl = () => {
 };
 
 /**
- * Returns ``{"mode": "oss"|"ee"|"cloud"}``. No auth — public config.
- * @summary Public deployment-mode probe used by the frontend to gate UI.
+ * Public deployment mode and host update status capability for the frontend.
  */
 export const apiDeploymentInfoList = async (
   options?: RequestInit,
