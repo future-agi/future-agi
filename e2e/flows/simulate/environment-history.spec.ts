@@ -23,10 +23,10 @@ interface Version { id: string; label: string; is_default: boolean }
 interface Versions { environment: Version[]; suite: Version[]; agent: Version[] }
 interface Diff { diff: { contract: { rules: { added: string[]; removed: string[] } } } }
 
-test('SIM-E2E-040: a person reads an environment\'s history, compares two versions and rolls back without losing the newer ones', {
+test('SIM-E2E-049: a person reads an environment\'s history, compares two versions and rolls back without losing the newer ones', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-040', area: 'simulate',
+    id: 'SIM-E2E-049', area: 'simulate',
     userGoal: 'A developer sees how their environment changed from version to version, compares two versions, and '
       + 'rolls back to an earlier one while the newer ones stay in the history',
     steps: ['seed an environment with three environment versions and one scenario version (lib/environment-seed.ts)',
@@ -46,7 +46,7 @@ test('SIM-E2E-040: a person reads an environment\'s history, compares two versio
 }, async ({ page, actor, probe }, testInfo) => {
   // Seeding (60 s) + nine UI_READY browser steps + headroom for the API and storage reads.
   test.setTimeout(660_000);
-  const name = `e2e-sim40-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const name = `e2e-sim49-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const seed = seedEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId, name,
     environmentVersions: 3 });
   await testInfo.attach('seeded', { contentType: 'application/json',

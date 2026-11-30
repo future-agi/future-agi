@@ -115,8 +115,7 @@ export default function VersionDetail({ envId, piece, version, siblings }) {
       one.id !== version.id && one.id !== parent?.id && !isDiscarded(one),
   );
   const optionLabel = (one) =>
-    one.label ||
-    (one.status === "draft" ? detail.unsavedDraft : VERSIONS_COPY.unlabelled);
+    one.label || one.status !== "draft" ? named(one) : detail.unsavedDraft;
   // A compared version that a refresh removed falls back to the previous one.
   const against = others.some((one) => one.id === picked) ? picked : "";
   const first = !against && isFirst(version, siblings);

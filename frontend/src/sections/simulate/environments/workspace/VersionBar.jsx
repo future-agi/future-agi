@@ -1,18 +1,28 @@
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Typography, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
   isVersioningDisabled,
   useEnvironmentVersions,
   useRefreshWhenChecked,
 } from "src/api/simulate-environments/versions";
-import { VERSIONS_COPY, WORKSPACE_COPY } from "./workspace.constants";
+import { named } from "./agents/agentVersionStatus";
+import { WORKSPACE_COPY } from "./workspace.constants";
 
+// A version label; a long version name is cut off.
+const strongSx = {
+  display: "inline-block",
+  maxWidth: 240,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  verticalAlign: "bottom",
+  color: "text.primary",
+  fontWeight: "fontWeightSemiBold",
+};
 const Strong = ({ children }) => (
-  <Box
-    component="span"
-    sx={{ color: "text.primary", fontWeight: "fontWeightSemiBold" }}
-  >
+  <Box component="span" sx={strongSx}>
     {children}
   </Box>
 );
@@ -88,7 +98,6 @@ export default function VersionBar({ env, envState, onHistory }) {
   const agentV = data?.defaults?.agent;
   const suiteV = data?.defaults?.suite;
   const versioned = Boolean(envV || agentV || suiteV);
-  const named = (version) => version.label || VERSIONS_COPY.unlabelled;
   const envLabel = envV ? named(envV) : versionBar.beforeVersioning;
   const agentLabel = agentV ? named(agentV) : versionBar.noAgent;
   const fromSuite = showPairing && suiteV?.scenarioCount != null;
@@ -165,7 +174,12 @@ export default function VersionBar({ env, envState, onHistory }) {
               <Dot />
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 <HistoryLink kind="suite" onHistory={onHistory}>
-                  {versionBar.suitePrefix} <Strong>{named(suiteV)}</Strong>
+                  {versionBar.suitePrefix}{" "}
+                  <OverflowTooltip title={named(suiteV)}>
+                    <Box component="span" sx={strongSx}>
+                      {named(suiteV)}
+                    </Box>
+                  </OverflowTooltip>
                 </HistoryLink>
               </Typography>
             </>

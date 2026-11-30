@@ -1630,6 +1630,30 @@ class TestRunTestExecutionsView:
             TestExecution.ExecutionStatus.COMPLETED.lower()
         )
 
+    def test_search_by_scenario_name_returns_only_matching_executions(
+        self, auth_client, run_test_with_v10_scenario, scenario_with_prompt_version
+    ):
+        matching = TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[str(scenario_with_prompt_version.id)],
+        )
+        TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[],
+        )
+
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test_with_v10_scenario.id}/executions/",
+            {"search": scenario_with_prompt_version.name.upper(), "summary": "false"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        body = response.json()
+        assert body["count"] == 1
+        assert [row["id"] for row in body["results"]] == [str(matching.id)]
+
     def test_get_run_test_executions_counts_covered_scenarios_over_every_page(
         self, auth_client, run_test_with_v10_scenario
     ):
@@ -1870,9 +1894,9 @@ class TestRunTestExecutionsView:
         )
         assert row["calls"] == 5
         assert row["total_calls"] == 5
-        # Receipts by status, as dev counted them: the no-score call's passed receipt is a pass, and
+        # Receipts by status: the no-score call's passed receipt is counted as no score, never a pass, and
         # outcome_failed is failed plus errored.
-        assert row["outcome_passed"] == 2
+        assert row["outcome_passed"] == 1
         assert row["outcome_failed"] == 2
         assert row["outcome_errored"] == 1
         assert row["outcome_skipped"] == 1

@@ -9,6 +9,7 @@ import {
   Popover,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { fDateTime } from "src/utils/format-time";
 import {
   canMakeDefault,
@@ -17,6 +18,7 @@ import {
   useEnvironmentVersions,
   useMoveDefault,
 } from "src/api/simulate-environments/versions";
+import { named } from "./agents/agentVersionStatus";
 import { VERSIONS_COPY, WORKSPACE_COPY } from "./workspace.constants";
 import { refusalText } from "./evals/refusalText";
 import MakeDefaultConfirm from "./versions/MakeDefaultConfirm";
@@ -46,7 +48,7 @@ export default function EnvVersionPin({ env, onHistory }) {
   if (!enabled || !data || isVersioningDisabled(error) || !current) {
     return null;
   }
-  const currentLabel = current.label || VERSIONS_COPY.unlabelled;
+  const currentLabel = named(current);
 
   const open = (e) => setAnchor(e.currentTarget);
   const close = () => {
@@ -97,9 +99,14 @@ export default function EnvVersionPin({ env, onHistory }) {
         }}
       >
         <Iconify icon="solar:code-linear" width={11} sx={{ opacity: 0.75 }} />
-        <Typography sx={{ typography: "s3", fontWeight: 500 }}>
-          {pin.prefix} {currentLabel}
-        </Typography>
+        <OverflowTooltip title={`${pin.prefix} ${currentLabel}`}>
+          <Typography
+            noWrap
+            sx={{ typography: "s3", fontWeight: 500, maxWidth: 240 }}
+          >
+            {pin.prefix} {currentLabel}
+          </Typography>
+        </OverflowTooltip>
         <Iconify
           data-testid="env-version-chevron"
           icon="solar:alt-arrow-down-linear"
@@ -188,13 +195,18 @@ export default function EnvVersionPin({ env, onHistory }) {
                   }}
                 >
                   {v.label || VERSIONS_COPY.unlabelled}
+                  {v.name && (
+                    <Box component="span" sx={{ fontFamily: "fontFamily" }}>
+                      {` · ${v.name}`}
+                    </Box>
+                  )}
                 </Typography>
                 {v.isDefault && <VersionBadge label={pin.default} />}
                 {VERSIONS_COPY.status[v.status] && (
                   <VersionBadge label={VERSIONS_COPY.status[v.status]} />
                 )}
               </Stack>
-              {v.summary && (
+              {v.summary && v.summary !== v.name && (
                 <Typography
                   sx={{ typography: "s3", color: "text.secondary", mt: 0.375 }}
                 >
@@ -236,7 +248,7 @@ export default function EnvVersionPin({ env, onHistory }) {
                     }
                     sx={{ mt: 0.75 }}
                   >
-                    {pin.rollBack(v.label || VERSIONS_COPY.unlabelled)}
+                    {pin.rollBack(named(v))}
                   </Button>
                 </ViewerLock>
               )}
