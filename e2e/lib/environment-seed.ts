@@ -32,6 +32,8 @@ export interface EnvironmentSeed {
   /** Every environment version, oldest first. */
   environmentVersionIds: string[];
   suiteVersionId: string;
+  /** The code agent that owns the environment, when seeded with `owner`; else null. */
+  owner: { agentDefinitionId: string; name: string } | null;
 }
 
 const SEED_SCRIPT = `
@@ -124,6 +126,48 @@ def authoring(rules):
     return archives.pack_archive({path: text.encode() for path, text in files.items()})
 
 
+def own(environment, organization, workspace, suffix):
+    # With SEED_OWNER_PROJECT_ID, a code agent linked to that Observe project owns the
+    # environment: its stored setup says "source", and the environment's test is its
+    # (simulate/selectors/agent_environments.py::owned_by reads run_test.agent_definition).
+    project_id = os.environ.get("SEED_OWNER_PROJECT_ID")
+    if not project_id:
+        return None
+    from simulate.models import AgentDefinition, AgentVersion, RunTest
+    from simulate.models.agent_setup import AgentVersionSetup
+    from tracer.models.project import Project
+
+    project = Project.no_workspace_objects.get(id=project_id, organization=organization)
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-env-owner-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e seed: the code agent that owns a seeded environment",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        production_project=project,
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        description=f"e2e seed owner version {suffix}",
+        commit_message="e2e seed owner",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    AgentVersionSetup.all_objects.create(
+        agent_version=version, status=AgentVersionSetup.Status.STORED,
+        agent_kind="source", agent_type="chat", name=agent.agent_name,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-env-owner-run-{suffix}", agent_definition=agent,
+        organization=organization, workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(run_test=run_test)
+    return {"agentDefinitionId": str(agent.id), "name": agent.agent_name}
+
+
 def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
@@ -172,7 +216,10 @@ def main():
         )
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(stage_outputs=list(pinned.values()))
 
+    owner = own(environment, organization, workspace, suffix)
+
     print(json.dumps({
+        "owner": owner,
         "environmentId": str(environment.id),
         "name": name,
         "scenarioNames": list(SCENARIOS),
@@ -192,6 +239,11 @@ export function seedEnvironment(opts: {
   name: string;
   /** How many environment versions; each after the first adds the rule "rule added in v<n>". */
   environmentVersions?: number;
+  /**
+   * A code agent linked to this Observe project owns the environment, so Observe's
+   * "Create environment test" and the drawer's "From production" find it.
+   */
+  owner?: { projectId: string };
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
@@ -206,6 +258,7 @@ export function seedEnvironment(opts: {
       '-e', `SEED_SUFFIX=${suffix}`,
       '-e', `SEED_NAME=${opts.name}`,
       '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
+      '-e', `SEED_OWNER_PROJECT_ID=${opts.owner?.projectId ?? ''}`,
       container, 'sh', '-c',
       `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
     ], { encoding: 'utf-8' });
