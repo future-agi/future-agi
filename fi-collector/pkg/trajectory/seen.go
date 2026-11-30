@@ -397,22 +397,16 @@ type SeenStore struct {
 // [SeenMinReuseAge, SeenMaxReuseAge] (so the old 7-day project default becomes
 // 48h). rdb may be nil (local-only mode).
 func NewSeenStore(rdb *redis.Client, lruCap int, sessionTTL, projectTTL time.Duration) *SeenStore {
-	return Config{LRUSize: lruCap, SessionTTL: sessionTTL, ProjectTTL: projectTTL}.NewSeenStore(rdb)
-}
-
-// NewSeenStore constructs the pod's seen store from collector configuration.
-func (c Config) NewSeenStore(rdb *redis.Client) *SeenStore {
-	if c.SessionTTL <= 0 {
-		c.SessionTTL = DefaultSessionTTL
+	if sessionTTL <= 0 {
+		sessionTTL = DefaultSessionTTL
 	}
-	if c.ProjectTTL <= 0 {
-		c.ProjectTTL = DefaultProjectTTL
+	if projectTTL <= 0 {
+		projectTTL = DefaultProjectTTL
 	}
 	return NewSeenStoreWithOptions(rdb, SeenOptions{
-		LRUSize:            c.LRUSize,
-		MaxReuseAge:        c.SessionTTL,
-		ProjectMaxReuseAge: c.ProjectTTL,
-		RedisMaxBytes:      int64(c.SeenRedisMaxMB) << 20,
+		LRUSize: lruCap,
+		MaxReuseAge: sessionTTL,
+		ProjectMaxReuseAge: projectTTL,
 	})
 }
 

@@ -1,10 +1,15 @@
 """Shared SQL expression helpers for ClickHouse query builders."""
 
-from typing import Optional
+from tracer.services.clickhouse.v2.id_remap_sql import NIL_UUID
+
+
+def nullable_score_project_expr(stamp: str) -> str:
+    """For fallback readers only: normalize UUID's missing stamp to Nullable(UUID)'s NULL."""
+    return f"nullIf({stamp}, toUUID('{NIL_UUID}'))"
 
 
 def annotation_numeric_value_expr(
-    alias: Optional[str] = None, nullable: bool = False
+    alias: str | None = None, nullable: bool = False
 ) -> str:
     """Return the ClickHouse expression for a numeric annotation value.
 

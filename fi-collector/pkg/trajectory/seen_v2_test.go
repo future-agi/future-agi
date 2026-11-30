@@ -809,7 +809,7 @@ func TestSeenStoreConfiguredSharedRedisBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			env := newSeenV2Env(t)
-			pod := cfg.NewSeenStore(env.rdb)
+			pod := NewSeenStoreFor(cfg, env.rdb)
 			pod.nowFn = env.clock.now
 			pod.memProbe = func(context.Context) (int64, int64, error) { return 4 << 30, 0, nil }
 			ctx := context.Background()
@@ -818,7 +818,7 @@ func TestSeenStoreConfiguredSharedRedisBudget(t *testing.T) {
 			seenV2WantAll(t, "first request", first, SeenNew)
 			pod.CommitChecked(ctx, first, SeenStamp{Committer: seenV2TokA})
 			seenV2WantAll(t, "same pod", pod.Check(ctx, items, seenV2TokB), SeenReuseOther)
-			other := cfg.NewSeenStore(env.rdb)
+			other := NewSeenStoreFor(cfg, env.rdb)
 			other.nowFn = env.clock.now
 			seenV2WantAll(t, "second pod", other.Check(ctx, items, seenV2TokB), tc.remote)
 		})

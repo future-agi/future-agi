@@ -115,7 +115,7 @@ services:
       PEERDB_FLOW_SERVER_ADDRESS: grpc://peerdb-flow-api:8112
       RUST_LOG: info
     ports:
-      - "${PEERDB_PORT:-9900}:9900"
+      - "127.0.0.1:${PEERDB_PORT:-9900}:9900"
     depends_on:
       peerdb-catalog:
         condition: service_healthy
@@ -125,7 +125,7 @@ services:
     image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9
     restart: unless-stopped
     ports:
-      - "${PEERDB_UI_PORT:-3001}:3000"
+      - "127.0.0.1:${PEERDB_UI_PORT:-3001}:3000"
     environment:
       <<: *peerdb-catalog-config
       PEERDB_FLOW_SERVER_HTTP: http://peerdb-flow-api:8113
