@@ -17,6 +17,10 @@ import Iconify from "src/components/iconify";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import {
+  fetchProjectDetail,
+  projectDetailQueryKey,
+} from "src/api/project/project-detail";
 import { enqueueSnackbar } from "notistack";
 
 // ── Tag colors ──
@@ -41,12 +45,26 @@ function getTagColor(tag) {
 
 // ── API ──
 
-const fetchProjectTags = async (projectId) => {
-  const { data } = await axios.get(
-    apiPath("/tracer/project/{id}/", { id: projectId }),
-  );
-  const result = data?.result || data;
-  return result?.tags || [];
+// Tags come from the project detail response, read through the shared
+// project detail query so the page and this editor send one request.
+const projectFromResponse = (response) =>
+  response?.data?.result || response?.data;
+
+const selectProjectTags = (response) =>
+  projectFromResponse(response)?.tags || [];
+
+const withProjectTags = (response, tags) => {
+  if (!response?.data) return response;
+  if (response.data.result) {
+    return {
+      ...response,
+      data: {
+        ...response.data,
+        result: { ...response.data.result, tags },
+      },
+    };
+  }
+  return { ...response, data: { ...response.data, tags } };
 };
 
 const updateProjectTags = async (projectId, tags) => {
@@ -72,10 +90,13 @@ const TagEditor = ({ projectId, variant = "grid" }) => {
   const [newTagInput, setNewTagInput] = useState("");
   const queryClient = useQueryClient();
 
+  const projectQueryKey = projectDetailQueryKey(projectId);
+
   // ── Fetch this project's tags ──
   const { data: tags = [] } = useQuery({
-    queryKey: ["project-tags", projectId],
-    queryFn: () => fetchProjectTags(projectId),
+    queryKey: projectQueryKey,
+    queryFn: () => fetchProjectDetail(projectId),
+    select: selectProjectTags,
     enabled: !!projectId,
     staleTime: 30_000,
   });
@@ -100,22 +121,28 @@ const TagEditor = ({ projectId, variant = "grid" }) => {
     onMutate: async (newTags) => {
       // Cancel outgoing refetches
       await queryClient.cancelQueries({
-        queryKey: ["project-tags", projectId],
+        queryKey: projectQueryKey,
+        exact: true,
       });
       // Snapshot previous
-      const prev = queryClient.getQueryData(["project-tags", projectId]);
-      // Optimistically set new tags
-      queryClient.setQueryData(["project-tags", projectId], newTags);
+      const prev = queryClient.getQueryData(projectQueryKey);
+      // Optimistically set new tags on the cached project detail
+      queryClient.setQueryData(projectQueryKey, (current) =>
+        withProjectTags(current, newTags),
+      );
       return { prev };
     },
     onError: (_err, _newTags, context) => {
       // Revert on error
-      queryClient.setQueryData(["project-tags", projectId], context?.prev);
+      queryClient.setQueryData(projectQueryKey, context?.prev);
       enqueueSnackbar("Failed to update tags", { variant: "error" });
     },
     onSettled: () => {
       // Refetch to ensure server state
-      queryClient.invalidateQueries({ queryKey: ["project-tags", projectId] });
+      queryClient.invalidateQueries({
+        queryKey: projectQueryKey,
+        exact: true,
+      });
       queryClient.invalidateQueries({ queryKey: ["observe-projects"] });
       queryClient.invalidateQueries({ queryKey: ["all-known-tags"] });
     },
