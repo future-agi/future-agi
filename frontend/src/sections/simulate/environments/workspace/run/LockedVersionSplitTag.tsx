@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { VersionBadge as VersionBadgeJs } from "../EnvVersionPin";
+import { VersionBadge as VersionBadgeJs } from "../versions/VersionBadge";
 import { lockedVersionSplitLabel as lockedVersionSplitLabelJs } from "../workspace.constants";
 
 // The locked version a run of a split ran under, as the run reads return it.

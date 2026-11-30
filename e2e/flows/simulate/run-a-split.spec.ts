@@ -155,7 +155,14 @@ test(
 
     // Check 2.
     expect(sent.map((s) => `${s.method} ${s.path}`)).toEqual([`POST ${RUN(env)}`]);
-    expect(sent[0].body).toEqual({ trials: 1, split: 'test' });
+    // The dialog pins the versions it showed, so the run can't drift onto moved defaults.
+    expect(sent[0].body).toEqual({
+      trials: 1,
+      split: 'test',
+      agent_version_id: seed.agentVersionId,
+      environment_version_id: seed.environmentVersionId,
+      suite_version_id: seed.suiteVersionId,
+    });
     expect(created).toMatchObject({ environment_id: env, trials: 1 });
     expect(created.versions).toMatchObject({
       agent: { id: seed.agentVersionId },
