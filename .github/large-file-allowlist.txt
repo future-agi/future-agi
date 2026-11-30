@@ -1,0 +1,2 @@
+# Reviewed exceptions only. Each entry is: repository-relative path<TAB>reason
+# The target branch supplies this file; candidate changes cannot grant exemptions.
