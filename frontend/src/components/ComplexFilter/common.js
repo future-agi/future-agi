@@ -9,7 +9,7 @@ import {
   STRUCTURED_SPAN_ATTRIBUTE_ALLOWED_OPS,
 } from "src/api/contracts/filter-contract.generated";
 import { FilterTypeMapper } from "src/utils/constants";
-import { formatISOCustom } from "src/utils/utils";
+import { formatISOCustom } from "src/utils/formatISOCustom";
 import { z } from "zod";
 
 const AllowedOperators = Array.from(
@@ -396,16 +396,7 @@ export const isEmptyFilter = (filter) => {
   });
 };
 
-export const handleNumericInput = (v) => {
-  // Allow digits 0-9 and decimal point
-  const value = v.replace(/[^0-9.]/g, "");
-  // Ensure only one decimal point
-  const parts = value.split(".");
-  if (parts.length > 2) {
-    return parts[0] + "." + parts.slice(1).join("");
-  }
-  return value;
-};
+export { handleNumericInput } from "./numeric-input";
 
 export const avoidDuplicateFilterSet = (prev, filter) => {
   let filterAdded = false;

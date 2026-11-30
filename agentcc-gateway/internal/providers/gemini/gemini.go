@@ -5,15 +5,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 )
 
@@ -69,14 +72,18 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		apiKey:   cfg.APIKey,
 		vertexAI: vertexAI,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			Timeout:       timeout,
+			CheckRedirect: keepCredentialInOrigin,
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 		headers:   cfg.Headers,
 	}
 
-	if vertexAI && (cfg.CredentialsFile != "" || cfg.ServiceAccountJSON != "") {
+	// Operator-configured Vertex AI without a bearer key uses ambient
+	// Workload Identity when no service-account file/JSON is supplied.
+	ambient := cfg.AllowAmbientGoogleAuth && cfg.APIKey == "" && googleVertexEndpoint(baseURL)
+	if vertexAI && (ambient || cfg.CredentialsFile != "" || cfg.ServiceAccountJSON != "") {
 		var tp *gauth.TokenProvider
 		var err error
 		if cfg.ServiceAccountJSON != "" {
@@ -85,6 +92,10 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			tp, err = gauth.NewTokenProvider(cfg.CredentialsFile, gauth.ScopeCloudPlatform)
 		}
 		if err != nil {
+			if cfg.CredentialsFile == "" && cfg.ServiceAccountJSON == "" {
+				slog.Warn("Vertex ambient credentials unavailable; provider starting without a bearer token", "provider", id)
+				return p, nil
+			}
 			return nil, fmt.Errorf("gemini: vertex ai credentials: %w", err)
 		}
 		p.tokenProvider = tp
@@ -93,7 +104,36 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	return p, nil
 }
 
+// Only official HTTPS Vertex endpoints may receive ambient operator credentials.
+func googleVertexEndpoint(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")
+}
+
 func (p *Provider) ID() string { return p.id }
+
+// PriceTableName is "vertex_ai" on Vertex AI and "gemini" on the Gemini API,
+// the names the price table keys each one's models under.
+func (p *Provider) PriceTableName() string {
+	return priceTableName(p.vertexAI)
+}
+
+// PriceTableNameFor is the PriceTableName a provider built on baseURL states,
+// without building one.
+func PriceTableNameFor(baseURL string) string {
+	return priceTableName(isVertexAI(baseURL))
+}
+
+func priceTableName(vertexAI bool) string {
+	if vertexAI {
+		return "vertex_ai"
+	}
+	return "gemini"
+}
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
 // the whole exchange, a streamed body included, so it is a hard ceiling on any
@@ -112,6 +152,59 @@ func sentToken(req *http.Request) string {
 	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 }
 
+// maxRedirects is what net/http's own default policy allows.
+const maxRedirects = 10
+
+// keepCredentialInOrigin decides what happens to this provider's credential
+// when the upstream redirects.
+//
+// Go carries a custom header through every redirect and only strips the ones
+// it knows, Authorization and Cookie among them. Putting the key in
+// x-goog-api-key therefore made it follow a redirect anywhere the upstream
+// pointed, including to plaintext. A downgrade is refused outright; a move
+// away from the configured origin keeps going without the credential, so the
+// request fails on authentication rather than handing the key to whoever
+// answered.
+//
+// Every hop is judged against via[0], the origin the operator configured and
+// trusted with the key — not against the hop before it. Go rebuilds each
+// redirected request from the original, so a header dropped on one hop comes
+// back on the next: comparing neighbours let A -> B -> B restore the
+// credential at B, because the second hop looked like it stayed put.
+func keepCredentialInOrigin(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	origin := via[0].URL
+	if origin.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from https to %s: it would send the provider credential in plaintext", req.URL.Scheme)
+	}
+	if req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+		req.Header.Del("x-goog-api-key")
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// setAPIKey puts this provider's credential on the request.
+//
+// The key goes in a header, never in the URL. A failed call surfaces as a
+// *url.Error carrying the whole URL, and that error reaches the client's 502
+// body and the request log — so a key in the query string is a key published
+// to anyone who can read either. The native pass-through path has always used
+// this header; everything else used to append ?key= and leak it.
+func (p *Provider) setAPIKey(req *http.Request) {
+	if p.vertexAI {
+		if tok := p.bearerToken(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return
+	}
+	if p.apiKey != "" {
+		req.Header.Set("x-goog-api-key", p.apiKey)
+	}
+}
+
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	select {
 	case p.semaphore <- struct{}{}:
@@ -125,8 +218,50 @@ func (p *Provider) releaseSemaphore() {
 	<-p.semaphore
 }
 
+// ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
+func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	drops := models.GeminiOmittedParams(req)
+	if len(drops) == 0 || rejectUnsupportedTools(req.Tools, false) != nil || validateToolPolicy(req) != nil {
+		return models.RouteGemini, nil
+	}
+	return models.RouteGemini, drops
+}
+
+func logToolPolicyDrops(req *models.ChatCompletionRequest) {
+	if drops, names := models.GeminiToolPolicyWarning(req); len(drops) != 0 {
+		slog.Warn("gemini drops unenforceable tool settings", "parameters", drops, "tool_names", names)
+	}
+}
+
+func validateToolPolicy(req *models.ChatCompletionRequest) error {
+	// Non-function tools retain their raw payload; the drop ruling applies
+	// only to function declarations that we translate ourselves.
+	for _, tool := range req.Tools {
+		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
+			return models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+		}
+	}
+	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
+	if err != nil {
+		return models.ErrBadRequest("invalid_tool_choice", err.Error())
+	}
+	if allowed != nil {
+		if _, err := allowed.Filter(req.Tools); err != nil {
+			return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		}
+	}
+	return nil
+}
+
 // ChatCompletion sends a non-streaming request to Gemini.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	if err := RejectUnsupportedTools(req.Tools); err != nil {
+		return nil, err
+	}
+
+	if err := validateToolPolicy(req); err != nil {
+		return nil, err
+	}
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, models.ErrGatewayTimeout("gemini: concurrency limit reached")
 	}
@@ -140,9 +275,6 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	url := buildURL(p.baseURL, model, false)
-	if !p.vertexAI && p.apiKey != "" {
-		url += "?key=" + p.apiKey
-	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
@@ -150,18 +282,15 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if p.vertexAI {
-		if tok := p.bearerToken(); tok != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+tok)
-		}
-	}
+	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
 
+	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("gemini: request timed out")
 		}
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %v", err))
@@ -170,7 +299,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: reading response: %v", err))
+		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -196,6 +325,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+		if err := validateToolPolicy(req); err != nil {
+			errs <- err
+			return
+		}
+
+		if err := RejectUnsupportedTools(req.Tools); err != nil {
+			errs <- err
+			return
+		}
 
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- models.ErrGatewayTimeout("gemini: concurrency limit reached")
@@ -212,10 +350,6 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		url := buildURL(p.baseURL, model, true)
-		if !p.vertexAI && p.apiKey != "" {
-			// streamGenerateContent already has ?alt=sse, append key.
-			url += "&key=" + p.apiKey
-		}
 
 		upstreamCtx, cancelUpstream := context.WithCancel(ctx)
 		defer cancelUpstream()
@@ -227,18 +361,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "text/event-stream")
-		if p.vertexAI {
-			if tok := p.bearerToken(); tok != "" {
-				httpReq.Header.Set("Authorization", "Bearer "+tok)
-			}
-		}
+		p.setAPIKey(httpReq)
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
 
+		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)
 		if err != nil {
-			if ctx.Err() != nil {
+			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
 				return
 			}
@@ -277,6 +408,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
+				var apiErr *models.APIError
+				if errors.As(err, &apiErr) {
+					errs <- apiErr
+					return
+				}
 				slog.Warn("gemini: error parsing stream data",
 					"error", err,
 					"provider", p.id,
@@ -309,7 +445,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if err := scanner.Err(); err != nil {
 			if ctx.Err() == nil {
-				errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read error: %v", err))
+				errs <- common.ReadError(err, 0, "gemini: stream read")
 			}
 		}
 	}()
@@ -360,7 +496,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: streaming request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: streaming request failed: %v", err))
@@ -394,7 +530,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %v", err))
@@ -403,7 +539,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: reading native response: %v", err))
+		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "gemini: reading native response")
 	}
 
 	return respBody, resp.StatusCode, nil
