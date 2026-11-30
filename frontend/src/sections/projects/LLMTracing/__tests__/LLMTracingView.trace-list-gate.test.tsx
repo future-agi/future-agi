@@ -1,0 +1,409 @@
+import React from "react";
+import { render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import LLMTracingView from "../LLMTracingView";
+
+// The trace list waits for the project's source because simulator projects
+// list voice calls instead. A source this browser read for the project before
+// lets the list start alongside the project detail read. These tests pin that
+// the list request inputs are the same either way, for every source.
+
+type Props = Record<string, any>;
+
+const harness = vi.hoisted(() => ({
+  emptyFilters: [] as unknown[],
+  observeHeader: {
+    activeViewConfig: null,
+    registerGetViewConfig: vi.fn(),
+    setActiveViewConfig: vi.fn(),
+    setHeaderConfig: vi.fn(),
+  },
+  params: { observeId: "project-1" } as Record<string, string>,
+  projectDetail: undefined as { source?: string } | undefined,
+  traceGridProps: [] as Record<string, any>[],
+  spanGridProps: [] as Record<string, any>[],
+  callLogsGridProps: [] as Record<string, any>[],
+  replayState: {
+    openReplaySessionDrawer: {},
+    setIsReplayDrawerCollapsed: vi.fn(),
+    setCreatedReplay: vi.fn(),
+    setReplayType: vi.fn(),
+    setOpenReplaySessionDrawer: vi.fn(),
+  },
+  testDetailState: { setTestDetailDrawerOpen: vi.fn() },
+}));
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: "Admin" }),
+}));
+
+vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
+
+vi.mock("react-router", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useNavigate: () => vi.fn(),
+  useParams: () => harness.params,
+}));
+
+vi.mock("src/routes/hooks/use-url-state", async () => {
+  const ReactModule = await import("react");
+  return {
+    useUrlState: (key: string, defaultValue: unknown) =>
+      ReactModule.useState(key === "selectedTab" ? "trace" : defaultValue),
+  };
+});
+
+vi.mock("src/sections/project/context/ObserveHeaderContext", () => ({
+  useObserveHeader: () => harness.observeHeader,
+}));
+
+vi.mock("src/api/project/project-detail", () => ({
+  useGetProjectDetails: () => ({
+    data: harness.projectDetail,
+    isPlaceholderData: false,
+  }),
+}));
+
+vi.mock("../useLLMTracingFilters", async () => {
+  const ReactModule = await import("react");
+  return {
+    useLLMTracingFilters: (
+      defaultFilters: unknown,
+      defaultDateFilter: unknown,
+    ) => {
+      const [filters, setFilters] = ReactModule.useState(defaultFilters);
+      const [dateFilter, setDateFilter] =
+        ReactModule.useState(defaultDateFilter);
+      return {
+        filters,
+        setFilters,
+        validatedFilters: harness.emptyFilters,
+        dateFilter,
+        setDateFilter,
+      };
+    },
+  };
+});
+
+vi.mock("../states", async () => {
+  const ReactModule = await import("react");
+  const llmState = {
+    resetStates: vi.fn(),
+    viewMode: "graph",
+    setViewMode: vi.fn(),
+  };
+  const gridState = {
+    toggledNodes: [],
+    selectAll: false,
+    totalRowCount: 0,
+    totalRowCountLowerBound: 0,
+    totalRowCountIsLowerBound: false,
+  };
+  const subscribe = () => () => {};
+  const getSnapshot = () => gridState;
+  const useGrid = (selector: (state: typeof gridState) => unknown) =>
+    selector(
+      ReactModule.useSyncExternalStore(subscribe, getSnapshot, getSnapshot),
+    );
+  return {
+    resetSpanGridStore: vi.fn(),
+    resetTraceGridStore: vi.fn(),
+    useLLMTracingStoreShallow: (selector: (state: Props) => unknown) =>
+      selector(llmState),
+    useTraceGridStoreShallow: useGrid,
+    useSpanGridStoreShallow: useGrid,
+  };
+});
+
+vi.mock("../TraceGrid", async () => {
+  const ReactModule = await import("react");
+  return {
+    default: ReactModule.forwardRef((props: Props, _ref) => {
+      harness.traceGridProps.push(props);
+      return null;
+    }),
+  };
+});
+
+vi.mock("../SpanGrid", async () => {
+  const ReactModule = await import("react");
+  return {
+    default: ReactModule.forwardRef((props: Props, _ref) => {
+      harness.spanGridProps.push(props);
+      return null;
+    }),
+  };
+});
+
+vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
+  const ReactModule = await import("react");
+  return {
+    default: ReactModule.forwardRef((props: Props, _ref) => {
+      harness.callLogsGridProps.push(props);
+      return null;
+    }),
+  };
+});
+
+vi.mock("../ObserveToolbar", () => ({ default: () => null }));
+
+vi.mock("src/api/annotation-queues/annotation-queues", () => ({
+  useAnnotationQueuesList: () => ({ data: { results: [] }, isLoading: false }),
+  useAddQueueItems: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("src/sections/annotations/queues/create-queue-drawer", () => ({
+  default: () => null,
+}));
+
+vi.mock("src/sections/test-detail/states", () => ({
+  useTestDetailSideDrawerStoreShallow: (selector: (state: Props) => unknown) =>
+    selector(harness.testDetailState),
+}));
+
+vi.mock("src/sections/projects/UsersView/useProjectFilterField", () => ({
+  default: () => null,
+}));
+
+vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useDashboardFilterValues: () => ({ data: [] }),
+}));
+
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "workspace-1" }),
+}));
+
+vi.mock("src/api/project/agent-graph", () => ({
+  useAgentGraph: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    pollingPaused: false,
+  }),
+}));
+
+vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
+  useReplaySessionsStoreShallow: (selector: (state: Props) => unknown) =>
+    selector(harness.replayState),
+  useSessionsGridStore: { getState: () => ({ setToggledNodes: vi.fn() }) },
+}));
+
+vi.mock("src/api/project/replay-sessions", () => ({
+  useCreateReplaySessions: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("src/api/project/saved-views", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useCreateSavedView: () => ({ mutate: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: vi.fn() }),
+  useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
+  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+  readQuery: vi.fn(),
+  endpoints: {
+    dashboard: { metrics: "/tracer/dashboard/metrics/" },
+    project: {
+      addAnnotationValuesForSpan: () => "/annotations/values/",
+      getSpanGraphData: () => "/spans/graph/",
+      getTrace: () => "/traces/detail/",
+      getTraceGraphData: () => "/traces/graph/",
+      spanAttributeKeys: () => "/traces/span-attribute-keys/",
+      updateProjectColumnVisibility: () => "/projects/columns/",
+    },
+  },
+}));
+
+vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
+vi.mock("../GraphSection/AgentGraph", () => ({ default: () => null }));
+vi.mock("../GraphSection/AgentPath", () => ({ default: () => null }));
+vi.mock("../SelectAllBanner", () => ({ default: () => null }));
+vi.mock("../FilterChips", () => ({ default: () => null }));
+vi.mock("../TracingControls", () => ({ default: () => null }));
+vi.mock("../CustomColumnDialog", () => ({ default: () => null }));
+vi.mock("src/components/custom-datepicker/DatePicker", () => ({
+  default: () => null,
+}));
+vi.mock("src/components/tooltip", () => ({
+  default: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
+  default: () => null,
+}));
+vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
+  default: () => null,
+}));
+vi.mock("src/components/traceDetailDrawer/AnnotateDrawer", () => ({
+  default: () => null,
+}));
+vi.mock(
+  "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown",
+  () => ({ default: () => null }),
+);
+
+const STORAGE_KEY = "observe-project-source-v1";
+const NON_SIMULATOR_SOURCES = [
+  "observe",
+  "prototype",
+  "demo",
+  "future-direct-write",
+];
+
+let queryClient: QueryClient;
+// A new element on every call, so a rerender re-reads the mocked project detail.
+const view = (viewProps: Props = {}) => (
+  <QueryClientProvider client={queryClient}>
+    <React.Suspense fallback={null}>
+      <LLMTracingView {...viewProps} />
+    </React.Suspense>
+  </QueryClientProvider>
+);
+
+const lastPrimaryTraceGrid = () =>
+  harness.traceGridProps
+    .filter((props) => props.compareType === "primary")
+    .at(-1);
+
+// Everything the primary trace grid turns into its list request.
+const requestInputs = (props: Props | undefined) =>
+  JSON.parse(
+    JSON.stringify({
+      enabled: props?.enabled,
+      projectId: props?.projectId,
+      filters: props?.filters,
+      extraFilters: props?.extraFilters,
+      metricFilters: props?.metricFilters,
+      hasEvalFilter: props?.hasEvalFilter,
+      runtimeLatencySort: props?.runtimeLatencySort,
+      showErrors: props?.showErrors,
+      columns: props?.columns,
+    }),
+  );
+
+const remember = (sources: Record<string, string>) =>
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sources));
+
+describe("LLMTracingView trace list gate", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    harness.params = { observeId: "project-1" };
+    harness.projectDetail = undefined;
+    harness.traceGridProps = [];
+    harness.spanGridProps = [];
+    harness.callLogsGridProps = [];
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+  });
+
+  it.each(NON_SIMULATOR_SOURCES)(
+    "starts the %s list before project detail with the same request inputs",
+    async (source) => {
+      remember({ "project-1": source });
+      const { rerender } = render(view());
+      await waitFor(() => expect(lastPrimaryTraceGrid()).toBeDefined());
+      const early = requestInputs(lastPrimaryTraceGrid());
+      expect(early.enabled).toBe(true);
+
+      harness.projectDetail = { source };
+      rerender(view());
+      await waitFor(() =>
+        expect(requestInputs(lastPrimaryTraceGrid())).toEqual(early),
+      );
+      // A project detail read always refreshes the remembered source.
+      expect(
+        JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
+      ).toEqual({ "project-1": source });
+    },
+  );
+
+  it.each(NON_SIMULATOR_SOURCES)(
+    "sends the same %s list request inputs with or without a remembered source",
+    async (source) => {
+      harness.projectDetail = { source };
+      const first = render(view());
+      await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+      const withoutHint = requestInputs(lastPrimaryTraceGrid());
+      first.unmount();
+
+      harness.traceGridProps = [];
+      remember({ "project-1": source });
+      render(view());
+      await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+      expect(requestInputs(lastPrimaryTraceGrid())).toEqual(withoutHint);
+    },
+  );
+
+  it("waits for project detail when nothing is remembered for the project", async () => {
+    remember({ "project-2": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()).toBeDefined());
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+    expect(harness.spanGridProps.some((props) => props.enabled)).toBe(false);
+
+    harness.projectDetail = { source: "observe" };
+    rerender(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
+    ).toMatchObject({ "project-1": "observe", "project-2": "observe" });
+  });
+
+  it("never starts the trace list for a remembered simulator project", async () => {
+    remember({ "project-1": "simulator" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()).toBeDefined());
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+    // The voice-call grids mount from the resolved source only.
+    expect(harness.callLogsGridProps).toHaveLength(0);
+
+    harness.projectDetail = { source: "simulator" };
+    rerender(view());
+    await waitFor(() =>
+      expect(harness.callLogsGridProps.some((props) => props.enabled)).toBe(
+        true,
+      ),
+    );
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+  });
+
+  it("lets project detail overrule a remembered source that changed", async () => {
+    remember({ "project-1": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+
+    harness.projectDetail = { source: "simulator" };
+    rerender(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(false));
+    await waitFor(() =>
+      expect(harness.callLogsGridProps.some((props) => props.enabled)).toBe(
+        true,
+      ),
+    );
+    expect(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
+    ).toEqual({ "project-1": "simulator" });
+  });
+
+  it("does not mount the voice-call grids for other projects", async () => {
+    harness.projectDetail = { source: "observe" };
+    render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(harness.callLogsGridProps).toHaveLength(0);
+  });
+
+  it("keeps user mode on its org-scoped list without remembered sources", async () => {
+    harness.params = { userId: "user-1" };
+    remember({ "user-1": "simulator" });
+    render(view({ mode: "user", userIdForUserMode: "user-1" }));
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(lastPrimaryTraceGrid()?.projectId).toBeNull();
+    expect(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
+    ).toEqual({ "user-1": "simulator" });
+  });
+});

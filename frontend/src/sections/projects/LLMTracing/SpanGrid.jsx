@@ -33,7 +33,7 @@ import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingSpanDetailDrawer from "./LLMTracingSpanDetailDrawer";
+import { LazySpanDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useSpanGridStore } from "./states";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
@@ -359,9 +359,19 @@ const SpanGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const { observeId } = useParams();
     const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
-    const { setSpanDetailDrawerOpen } = useLLMTracingStoreShallow((state) => ({
-      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-    }));
+    const { spanDetailDrawerOpen, setSpanDetailDrawerOpen } =
+      useLLMTracingStoreShallow((state) => ({
+        spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+        setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+      }));
+    // Mount the detail drawer the first time a span opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(spanDetailDrawerOpen),
+    );
+    if (spanDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [readState, setReadState] = useState("complete");
@@ -1047,6 +1057,8 @@ const SpanGrid = React.forwardRef(
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazySpanDetailDrawer.preload}
+        onFocusCapture={LazySpanDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1157,8 +1169,10 @@ const SpanGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {!hideDetailDrawer && (
-          <LLMTracingSpanDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazySpanDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}

@@ -29,7 +29,7 @@ import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingTraceDetailDrawer from "./LLMTracingTraceDetailDrawer";
+import { LazyTraceDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useTraceGridStore } from "./states";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useReplaySessionsStoreShallow } from "../SessionsView/ReplaySessions/store";
@@ -181,6 +181,14 @@ const TraceGrid = React.forwardRef(
     }));
     const activeTraceId = traceDetailDrawerOpen?.traceId || null;
     const activeTraceProjectId = traceDetailDrawerOpen?.projectId || null;
+    // Mount the detail drawer the first time a trace opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(traceDetailDrawerOpen),
+    );
+    if (traceDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [usageSort, setUsageSort] = useState([]);
@@ -1055,6 +1063,8 @@ const TraceGrid = React.forwardRef(
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazyTraceDetailDrawer.preload}
+        onFocusCapture={LazyTraceDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1203,8 +1213,10 @@ const TraceGrid = React.forwardRef(
             <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
         )}
-        {!hideDetailDrawer && (
-          <LLMTracingTraceDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazyTraceDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}

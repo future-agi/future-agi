@@ -152,6 +152,10 @@ import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
 import { isTraceListProjectReady } from "./projectSourceMode";
+import {
+  readRememberedProjectSource,
+  rememberProjectSource,
+} from "./projectSourceHint";
 import { canonicalObserveViewMode } from "./viewMode";
 import {
   generateObserveTraceFilterDefinition,
@@ -255,7 +259,7 @@ import {
   REPLAY_TYPES,
 } from "../SessionsView/ReplaySessions/constants";
 import { withoutReplayForRestrictedOrgs } from "../SessionsView/ReplaySessions/replayAccess";
-import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import {
   EVIDENCE_ACTION_ID,
   EVIDENCE_COPY,
@@ -374,6 +378,12 @@ CompareAgentGraph.propTypes = {
 };
 
 // Lazy load conditionally rendered components (modals, drawers)
+const CreateEnvironmentTestDialog = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog"
+    ),
+);
 const CallLogsGrid = lazy(
   () => import("src/sections/agents/CallLogs/CallLogsGrid"),
 );
@@ -1228,16 +1238,37 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   // keepPrevious: hold `source` across refetch so projectSource doesn't flicker
   // undefined mid-switch (would drop the voice saved-view custom columns).
-  const { data: projectDetail } = useGetProjectDetails(
-    observeId,
-    !isUserMode,
-    true,
-  );
+  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
+    useGetProjectDetails(observeId, !isUserMode, true);
   // User mode: behave like an OBSERVE project so the many projectSource
   // checks stay on the happy path.
   const projectSource = isUserMode
     ? PROJECT_SOURCE.OBSERVE
     : projectDetail?.source;
+  // The source this browser last read for the project. It only gates the
+  // trace/span lists until project detail resolves (see projectSourceHint).
+  const rememberedProjectSource = useMemo(
+    () => (isUserMode ? null : readRememberedProjectSource(observeId)),
+    [isUserMode, observeId],
+  );
+  useEffect(() => {
+    if (isUserMode || projectDetailIsPlaceholder) return;
+    rememberProjectSource(observeId, projectDetail?.source);
+  }, [
+    isUserMode,
+    observeId,
+    projectDetail?.source,
+    projectDetailIsPlaceholder,
+  ]);
+
+  // The voice-call grids only show for simulator projects. Mount them once the
+  // source resolves as simulator, then keep them mounted as before.
+  const [voiceCallGridsMounted, setVoiceCallGridsMounted] = useState(
+    projectSource === PROJECT_SOURCE.SIMULATOR,
+  );
+  if (projectSource === PROJECT_SOURCE.SIMULATOR && !voiceCallGridsMounted) {
+    setVoiceCallGridsMounted(true);
+  }
 
   useEffect(() => {
     if (projectSource !== PROJECT_SOURCE.SIMULATOR) return undefined;
@@ -1275,7 +1306,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   );
   const traceListProjectReady = isTraceListProjectReady({
     projectId: observeId,
-    projectSource,
+    projectSource: projectSource ?? rememberedProjectSource,
     allowOrgScope: isUserMode,
   });
   // The Voice screen lists voice calls (list_voice_calls), so its trace graph
@@ -5210,13 +5241,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               />
             </Suspense>
             {evidenceOpen ? (
-              <CreateEnvironmentTestDialog
-                open
-                onClose={() => setEvidenceOpen(false)}
-                projectId={observeId}
-                sourceKind="call"
-                ids={(selectedCallIds || []).filter(Boolean)}
-              />
+              <Suspense fallback={null}>
+                <CreateEnvironmentTestDialog
+                  open
+                  onClose={() => setEvidenceOpen(false)}
+                  projectId={observeId}
+                  sourceKind="call"
+                  ids={(selectedCallIds || []).filter(Boolean)}
+                />
+              </Suspense>
             ) : null}
             <Suspense fallback={null}>
               <AddToQueueDialog
@@ -5659,40 +5692,42 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               totalMatchingIsLowerBound={simCallMeta.totalMatchingIsLowerBound}
               onSelectAll={() => setSimCallFilterSelectionMode(true)}
             />
-            <Suspense fallback={<ComponentLoader />}>
-              <CallLogsGrid
-                ref={primaryCallLogsGridRef}
-                module="project"
-                id={observeId}
-                enabled={
-                  projectSource === PROJECT_SOURCE.SIMULATOR &&
-                  selectedGraph === "primary"
-                }
-                cellHeight={cellHeight}
-                setExtraFilters={setExtraFilters}
-                columnVisibility={columns["primary-trace"]}
-                onColumnsChange={(next) =>
-                  setColumns((prev) => ({ ...prev, "primary-trace": next }))
-                }
-                showErrors={showErrors}
-                params={{
-                  project_id: observeId,
-                  remove_simulation_calls: excludeSimulationCalls,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...primaryCombinedFilters,
-                      ...(extraFilters || []),
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
-                }}
-                onRowClicked={handleRowClicked}
-                onConfigLoaded={handleSimulatorConfigLoaded}
-                onSelectionChanged={(ids) => setSelectedCallIds(ids)}
-                onSelectionMeta={setSimCallMeta}
-              />
-            </Suspense>
+            {voiceCallGridsMounted && (
+              <Suspense fallback={<ComponentLoader />}>
+                <CallLogsGrid
+                  ref={primaryCallLogsGridRef}
+                  module="project"
+                  id={observeId}
+                  enabled={
+                    projectSource === PROJECT_SOURCE.SIMULATOR &&
+                    selectedGraph === "primary"
+                  }
+                  cellHeight={cellHeight}
+                  setExtraFilters={setExtraFilters}
+                  columnVisibility={columns["primary-trace"]}
+                  onColumnsChange={(next) =>
+                    setColumns((prev) => ({ ...prev, "primary-trace": next }))
+                  }
+                  showErrors={showErrors}
+                  params={{
+                    project_id: observeId,
+                    remove_simulation_calls: excludeSimulationCalls,
+                    filters: JSON.stringify(
+                      toBackendFilters([
+                        ...primaryCombinedFilters,
+                        ...(extraFilters || []),
+                        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+                        ...(metricFilters || []),
+                      ]),
+                    ),
+                  }}
+                  onRowClicked={handleRowClicked}
+                  onConfigLoaded={handleSimulatorConfigLoaded}
+                  onSelectionChanged={(ids) => setSelectedCallIds(ids)}
+                  onSelectionMeta={setSimCallMeta}
+                />
+              </Suspense>
+            )}
           </Box>
           <Box
             sx={{
@@ -5703,40 +5738,42 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   : "none",
             }}
           >
-            <Suspense fallback={<ComponentLoader />}>
-              <CallLogsGrid
-                ref={compareCallLogsGridRef}
-                module="project"
-                id={observeId}
-                enabled={
-                  projectSource === PROJECT_SOURCE.SIMULATOR &&
-                  selectedGraph === "compare"
-                }
-                setExtraFilters={setCompareExtraFilters}
-                cellHeight={cellHeight}
-                columnVisibility={columns["compare-trace"]}
-                onColumnsChange={(next) =>
-                  setColumns((prev) => ({ ...prev, "compare-trace": next }))
-                }
-                showErrors={showErrors}
-                hideDrawer
-                params={{
-                  project_id: observeId,
-                  remove_simulation_calls: excludeSimulationCalls,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...compareCombinedFilters,
-                      ...(compareExtraFilters || []),
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
-                }}
-                onRowClicked={handleRowClicked}
-                onConfigLoaded={handleSimulatorConfigLoaded}
-                renderDrawer={false}
-              />
-            </Suspense>
+            {voiceCallGridsMounted && (
+              <Suspense fallback={<ComponentLoader />}>
+                <CallLogsGrid
+                  ref={compareCallLogsGridRef}
+                  module="project"
+                  id={observeId}
+                  enabled={
+                    projectSource === PROJECT_SOURCE.SIMULATOR &&
+                    selectedGraph === "compare"
+                  }
+                  setExtraFilters={setCompareExtraFilters}
+                  cellHeight={cellHeight}
+                  columnVisibility={columns["compare-trace"]}
+                  onColumnsChange={(next) =>
+                    setColumns((prev) => ({ ...prev, "compare-trace": next }))
+                  }
+                  showErrors={showErrors}
+                  hideDrawer
+                  params={{
+                    project_id: observeId,
+                    remove_simulation_calls: excludeSimulationCalls,
+                    filters: JSON.stringify(
+                      toBackendFilters([
+                        ...compareCombinedFilters,
+                        ...(compareExtraFilters || []),
+                        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+                        ...(metricFilters || []),
+                      ]),
+                    ),
+                  }}
+                  onRowClicked={handleRowClicked}
+                  onConfigLoaded={handleSimulatorConfigLoaded}
+                  renderDrawer={false}
+                />
+              </Suspense>
+            )}
           </Box>
         </Box>
       </Box>
