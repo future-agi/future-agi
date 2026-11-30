@@ -6,9 +6,11 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from simulate.models.harness_versioning import TaskSplit
 from simulate.pydantic_schemas.agent_fix import (
     ALLOWED_MODELS_MAX,
     BUDGET_CREDITS_MAX,
+    HELD_BACK_VERIFIED_MIN,
     MARGIN_PCT_DEFAULT,
     MARGIN_PCT_MAX,
     MAX_MINUTES_MAX,
@@ -307,8 +309,11 @@ class AgentFixCheckRunSerializer(serializers.Serializer):
     the environment's run list; its results open by ``run_id`` and ``test_execution_id``,
     the environment's run and this execution of it."""
 
-    run_id = serializers.UUIDField(source="run_test_id", allow_null=True)
-    test_execution_id = serializers.UUIDField(allow_null=True)
+    # Null once that run or execution is deleted (with_result_links).
+    run_id = serializers.UUIDField(source="linked_run_test_id", allow_null=True)
+    test_execution_id = serializers.UUIDField(
+        source="linked_test_execution_id", allow_null=True
+    )
     # The engine's name for the run ("baseline", "c2-target"), for display.
     label = serializers.CharField(source="fix_label")
     state = serializers.CharField()
@@ -484,6 +489,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     # Some cases held back, but too few to call the fix verified, whatever its verdict
     # says. With none held back it is proven on the targets only, and this is false.
     limited_validation = serializers.SerializerMethodField()
+    held_back_verified_min = serializers.SerializerMethodField()
     # The Error Feed issue it was run from; null for an epoch run from a run, or once
     # its issue is gone.
     issue = serializers.SerializerMethodField()
@@ -541,6 +547,10 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
     def get_limited_validation(self, fix_run: AgentFixRun) -> bool:
         return limited_validation(fix_run)
+
+    @swagger_serializer_method(serializer_or_field=serializers.IntegerField())
+    def get_held_back_verified_min(self, _fix_run: AgentFixRun) -> int:
+        return HELD_BACK_VERIFIED_MIN
 
     @swagger_serializer_method(
         serializer_or_field=serializers.ChoiceField(
@@ -604,6 +614,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "attempt_of_id",
             "counted",
             "limited_validation",
+            "held_back_verified_min",
             "issue",
             "from_issue",
             "check_runs",
@@ -813,6 +824,13 @@ class AgentFixLaunchScenarioSerializer(serializers.Serializer):
         help_text="The evidence import that added this scenario to the suite; null for "
         "any other scenario. A failing one offers Run Epoch from that evidence.",
     )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.values,
+        allow_null=True,
+        help_text="Its split in the run's locked version; null off a locked version, or "
+        "when it can't be scored. A test-split case is never must-pass, and a failing one is "
+        "held back.",
+    )
 
 
 class AgentFixLaunchSuggestedSerializer(serializers.Serializer):
@@ -878,11 +896,21 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         child=serializers.CharField(),
         allow_null=True,
         help_text="The suggested targets the Epoch holds back to prove its fix, picked as"
-        " launch picks them: empty when too few fail to hold any back, null when the"
-        " Epoch first writes variations, since they are picked with the variations.",
+        " launch picks them: on a locked version, the failing ones in its test split;"
+        " otherwise empty when too few fail to hold any back, null when the Epoch first"
+        " writes variations, since they are picked with the variations.",
     )
     ship = AgentFixShipReadinessSerializer(
         allow_null=True, help_text="Null for an agent Epoch can't change."
+    )
+    held_back_from = serializers.ChoiceField(
+        choices=["locked_version", "sample"],
+        help_text="What chooses the held-back cases: the run's locked version's test "
+        "split, or a sample of the run's failing cases.",
+    )
+    locked_version_label = serializers.CharField(
+        allow_null=True,
+        help_text="The label of the run's locked version; null off a locked version.",
     )
 
 

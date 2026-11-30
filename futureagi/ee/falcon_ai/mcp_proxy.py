@@ -8,6 +8,7 @@ import structlog
 from django.utils import timezone
 
 from agentcc.services.credential_manager import decrypt_token
+from ee.falcon_ai import outbound
 
 logger = structlog.get_logger(__name__)
 
@@ -92,14 +93,15 @@ class MCPConnectorProxy:
         Raises on HTTP errors or non-JSON responses.
         """
         timeout = timeout or self.TIMEOUT
-        response = httpx.post(url, json=payload, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        return self._parse_response(response)
+        with outbound.client(timeout) as client:
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return self._parse_response(response)
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
         """Async version of _post_jsonrpc."""
         timeout = timeout or self.TIMEOUT
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             return self._parse_response(response)
@@ -121,19 +123,20 @@ class MCPConnectorProxy:
                 "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
             },
         }
-        response = httpx.post(url, json=init_payload, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        session_id = response.headers.get("mcp-session-id")
+        with outbound.client(timeout) as client:
+            response = client.post(url, json=init_payload, headers=headers)
+            response.raise_for_status()
+            session_id = response.headers.get("mcp-session-id")
 
-        # Send initialized notification (no id = notification)
-        notif_payload = {
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized",
-        }
-        notif_headers = {**headers}
-        if session_id:
-            notif_headers["Mcp-Session-Id"] = session_id
-        httpx.post(url, json=notif_payload, headers=notif_headers, timeout=timeout)
+            # Send initialized notification (no id = notification)
+            notif_payload = {
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+            }
+            notif_headers = {**headers}
+            if session_id:
+                notif_headers["Mcp-Session-Id"] = session_id
+            client.post(url, json=notif_payload, headers=notif_headers)
 
         return session_id
 
@@ -150,7 +153,7 @@ class MCPConnectorProxy:
                 "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
             },
         }
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=init_payload, headers=headers)
             response.raise_for_status()
             session_id = response.headers.get("mcp-session-id")
@@ -325,8 +328,9 @@ class MCPConnectorProxy:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_error)(connector, str(e))
-            return {"success": False, "error": str(e)}
+            message = outbound.failure_message(e)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
@@ -346,8 +350,9 @@ class MCPConnectorProxy:
             return {"success": True, "tools": tools, "count": len(tools)}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
-            self._save_error(connector, str(e))
-            return {"success": False, "error": str(e)}
+            message = outbound.failure_message(e)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
 
     async def execute_tool(self, connector, tool_name, params):
         """Execute a tool on an external MCP server.
@@ -409,7 +414,10 @@ class MCPConnectorProxy:
                 error=str(e),
             )
             return {
-                "content": f"Error calling {connector.name}.{tool_name}: {str(e)}",
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{outbound.failure_message(e)}"
+                ),
                 "is_error": True,
             }
 
@@ -466,7 +474,10 @@ class MCPConnectorProxy:
                 error=str(e),
             )
             return {
-                "content": f"Error calling {connector.name}.{tool_name}: {str(e)}",
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{outbound.failure_message(e)}"
+                ),
                 "is_error": True,
             }
 
@@ -486,7 +497,10 @@ class MCPConnectorProxy:
             )
             return {"success": True, "status_code": 200}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            logger.info(
+                "mcp_test_connection_failed", connector=connector.name, error=str(e)
+            )
+            return {"success": False, "error": outbound.failure_message(e)}
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
@@ -495,9 +509,12 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type == "api_key":
-            headers[connector.auth_header_name] = decrypt_token(
-                connector.auth_header_value
-            )
+            if outbound.header_name_allowed(connector.auth_header_name):
+                headers[connector.auth_header_name] = decrypt_token(
+                    connector.auth_header_value
+                )
+            else:
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
         elif connector.auth_type == "bearer":
             headers["Authorization"] = (
                 f"Bearer {decrypt_token(connector.auth_header_value)}"

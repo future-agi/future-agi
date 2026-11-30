@@ -1,14 +1,9 @@
 import React from "react";
-import { Helmet } from "react-helmet-async";
-import ApiKeysLandingPage from "./api-keys/ApiKeysLandingPage";
+import { Navigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
 
+// The old settings address for API keys opens the Keys page, where keys are
+// created, copied once and revoked, so a saved link shows the same keys UI.
 export default function ApiKeys() {
-  return (
-    <>
-      <Helmet>
-        <title>API Keys</title>
-      </Helmet>
-      <ApiKeysLandingPage />
-    </>
-  );
+  return <Navigate to={paths.dashboard.keys} replace />;
 }

@@ -28,9 +28,15 @@ from simulate.models import (
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
+    RunTest,
 )
 from simulate.models import TestExecution as Execution
-from simulate.pydantic_schemas.agent_fix import MAX_MINUTES_MAX, EngineBrief, Surface
+from simulate.pydantic_schemas.agent_fix import (
+    HELD_BACK_VERIFIED_MIN,
+    MAX_MINUTES_MAX,
+    EngineBrief,
+    Surface,
+)
 from simulate.selectors.agent_fix import (
     LOST_MODELS_SKIPPED_FOR,
     default_max_minutes,
@@ -69,6 +75,7 @@ from simulate.tests.test_agent_fix_services import (
     _check,
     _executions,
     _fix_run,
+    _legacy_objects,
     _measured_by_the_sandbox,
     _receipt,
     _receipts,
@@ -1802,13 +1809,7 @@ class TestUserApi:
 
     def test_a_candidates_patch_downloads(self, auth_client, source_run, storage):
         fix_run = _fix_run(source_run)
-        candidate = AgentFixCandidate.no_workspace_objects.create(
-            fix_run=fix_run,
-            attempt=3,
-            agent_version_id=fix_run.base_agent_version_id,
-            patch_object_key="agent-fix/candidate-3.patch",
-        )
-        storage.objects[candidate.patch_object_key] = PATCH
+        candidate = _candidate(fix_run, attempt=3)
 
         response = auth_client.get(
             f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
@@ -1864,6 +1865,59 @@ class TestUserApi:
         assert [(run["run_id"], run["label"]) for run in body["check_runs"]] == [
             (str(baseline.run_test_id), "baseline")
         ]
+
+    @pytest.mark.parametrize("deleted", ["run", "execution"])
+    def test_check_runs_of_a_deleted_run_open_no_results(
+        self, auth_client, source_run, deleted
+    ):
+        failed = _fix_run(source_run)
+        reused = _check(failed, label="baseline")
+        HostedHarnessJob.no_workspace_objects.filter(id=reused.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=failed.id).update(
+            state=AgentFixRun.State.FAILED
+        )
+        fix_run = _fix_run(source_run, retried_from=failed)
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run, label="c1-target", version_id=candidate.agent_version_id
+        )
+        # Every check run belongs to the environment's run, each with its execution.
+        assert screen.run_test_id and screen.run_test_id == reused.run_test_id
+        assert screen.test_execution_id and reused.test_execution_id
+        if deleted == "run":
+            RunTest.no_workspace_objects.filter(id=screen.run_test_id).update(
+                deleted=True
+            )
+        else:
+            Execution.no_workspace_objects.filter(id=screen.test_execution_id).update(
+                deleted=True
+            )
+
+        body = auth_client.get(f"{BASE}/{fix_run.id}/").json()
+
+        # Its results page would not open, so the read leads to none of it: the
+        # base's reused run, read from the earlier fix, and the candidate's own.
+        [base_run] = body["check_runs"]
+        [shown] = body["candidates"]
+        [screen_run] = shown["check_runs"]
+        if deleted == "run":
+            assert (base_run["run_id"], base_run["test_execution_id"]) == (None, None)
+            assert (screen_run["run_id"], screen_run["test_execution_id"]) == (
+                None,
+                None,
+            )
+        else:
+            assert (base_run["run_id"], base_run["test_execution_id"]) == (
+                str(reused.run_test_id),
+                str(reused.test_execution_id),
+            )
+            assert (screen_run["run_id"], screen_run["test_execution_id"]) == (
+                str(screen.run_test_id),
+                None,
+            )
+        assert (base_run["label"], screen_run["label"]) == ("baseline", "c1-target")
 
     def test_http_patch_is_not_an_action_of_a_fix(self, auth_client, source_run):
         fix_run = _fix_run(source_run)
@@ -2013,6 +2067,69 @@ class TestUserApi:
                 format="json",
             )
         return response, calls
+
+    @pytest.mark.parametrize("action", ["download", "ship"])
+    def test_legacy_patch_comes_from_checked_source(
+        self, auth_client, source_run, storage, github, action
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        with _legacy_objects(candidate, storage):
+            if action == "download":
+                response = auth_client.get(
+                    f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+                )
+                assert response.status_code == 200, response.content
+                assert response.content == PATCH
+            else:
+                with patch.object(
+                    agent_fix_github, "_push", wraps=agent_fix_github._push
+                ) as push:
+                    response, _ = self._ship(
+                        auth_client,
+                        fix_run,
+                        candidate,
+                        [(201, {"html_url": self.PULL})],
+                    )
+                assert response.status_code == 200, response.content
+                assert push.call_args.args[3] == PATCH
+                branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
+                assert (
+                    _git(github.bare, "show", f"{branch}:agent.py")
+                    == "PROMPT = 'refund first'"
+                )
+
+    def test_legacy_patch_without_checked_source_is_refused(
+        self, auth_client, source_run, storage, github
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        with _legacy_objects(candidate, storage, missing_source=True):
+            download = auth_client.get(
+                f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+            )
+            shipped, calls = self._ship(auth_client, fix_run, candidate, [])
+        for response in (download, shipped):
+            assert response.status_code == 409, response.content
+            assert response.json()["error"] == "fix_patch_unverified"
+            assert "source" in response.json()["message"].lower()
+        assert calls == []
+
+    def test_digest_mismatch_is_not_downloaded_or_shipped(
+        self, auth_client, source_run, storage, github
+    ):
+        fix_run, candidate = self._proven(source_run, "github")
+        storage.objects[candidate.patch_object_key] = b""
+
+        download = auth_client.get(
+            f"{BASE}/{fix_run.id}/candidates/{candidate.id}/patch/"
+        )
+        shipped, calls = self._ship(auth_client, fix_run, candidate, [])
+
+        for response in (download, shipped):
+            assert (response.status_code, response.json()["error"]) == (
+                409,
+                "fix_patch_unverified",
+            )
+        assert calls == []
 
     def test_a_github_winner_ships_as_one_pull_request(
         self, auth_client, source_run, github
@@ -2978,7 +3095,13 @@ def test_a_plan_refusal_names_the_feature_epoch():
 
 
 @pytest.mark.parametrize(
-    "held_back, limited", [(0, False), (3, True), (4, False), (6, False)]
+    "held_back, limited",
+    [
+        (0, False),
+        (HELD_BACK_VERIFIED_MIN - 1, True),
+        (HELD_BACK_VERIFIED_MIN, False),
+        (HELD_BACK_VERIFIED_MIN + 2, False),
+    ],
 )
 def test_too_few_held_back_cases_limit_a_fix_s_validation(
     auth_client, environment, source_run, held_back, limited
@@ -2994,8 +3117,9 @@ def test_too_few_held_back_cases_limit_a_fix_s_validation(
     read = auth_client.get(f"{BASE}/{fix_run.id}/").json()
     listed = auth_client.get(f"{BASE}/", {"environment_id": str(environment.id)}).json()
 
-    assert read["limited_validation"] is limited
-    assert listed["results"][0]["limited_validation"] is limited
+    for epoch in (read, listed["results"][0]):
+        assert epoch["limited_validation"] is limited
+        assert epoch["held_back_verified_min"] == HELD_BACK_VERIFIED_MIN
 
 
 def _judged(run, config, *, passes=0, status="completed"):
