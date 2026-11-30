@@ -218,21 +218,29 @@ class TestCreate:
 
         stored = EvidenceImport.no_workspace_objects.get()
         assert (stored.dataset_id, stored.project_id) == (dataset.id, None)
-        assert stored.dataset_columns == _mapping(columns)
+        # The older shape is kept as sent; the fact roles are empty.
+        assert stored.dataset_columns == {
+            **_mapping(columns),
+            "account": [],
+            "persona": [],
+            "record": [],
+        }
         assert stored.redaction is None
         cases = list(stored.cases.all())
         assert [case.transcript for case in cases] == [None, None]
         assert all(len(case.digest) == 64 for case in cases)
 
-    def test_production_is_what_the_person_says(
-        self, client, environment, dataset, rows, columns
+    @pytest.mark.parametrize("tagged", [True, False])
+    def test_production_is_the_datasets_tag_not_the_request(
+        self, client, environment, dataset, rows, columns, tagged
     ):
+        Dataset.objects.filter(id=dataset.id).update(is_production=tagged)
+
         body = _create(
-            client, environment, dataset, rows, columns, production=True
+            client, environment, dataset, rows, columns, production=not tagged
         ).json()
 
-        assert (body["simulated"], body["production"]) == (False, True)
-        assert EvidenceImport.no_workspace_objects.get().declared_production is True
+        assert (body["simulated"], body["production"]) == (False, tagged)
 
     def test_without_an_expected_column_none_is_read(
         self, client, environment, dataset, rows, columns
@@ -612,7 +620,13 @@ class TestRefused:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "A dataset import needs it." in str(response.data)
+        # Rows are picked by ids, or by select-all with the ids as exclusions.
+        said = (
+            "Pick at least one row."
+            if missing == "ids"
+            else "A dataset import needs it."
+        )
+        assert said in str(response.data)
 
     def test_a_dataset_import_takes_no_project(
         self, client, environment, dataset, rows, columns, project
@@ -694,9 +708,8 @@ class TestStored:
     def test_the_builders_document_reads_the_rows_redacted(
         self, client, environment, dataset, rows, columns, production, says
     ):
-        made = _create(
-            client, environment, dataset, rows, columns, production=production
-        ).json()
+        Dataset.objects.filter(id=dataset.id).update(is_production=production)
+        made = _create(client, environment, dataset, rows, columns).json()
         stored = EvidenceImport.no_workspace_objects.get(id=made["id"])
 
         text = evidence_document(stored, [made["cases"][0]["id"]])

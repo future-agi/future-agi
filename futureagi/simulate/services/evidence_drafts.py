@@ -356,9 +356,7 @@ def _settle(
     for case in cases:
         key = scenario_key_for(case)
         document = by_token.get(_token(key))
-        proposal, notes = (
-            _proposal(split.suite, document, key) if document else (None, None)
-        )
+        proposal = _proposal(split.suite, document, key) if document else None
         if document is None or proposal is None:
             _block([case], _with_reply(NO_SCENARIO, last_words), NO_SCENARIO)
             continue
@@ -374,7 +372,7 @@ def _settle(
         case.proposal_object_key = object_key
         case.environment_hash = basis.hash
         case.new_sub_goals = [one for one in added if one.get("name") in named]
-        case.draft_notes = notes
+        case.draft_notes = _draft_notes(split.suite, document)
         case.reason_code = ""
         case.save(
             update_fields=[
@@ -466,43 +464,46 @@ def _token(value: object) -> str:
     return _scenario_token(value)
 
 
-def _proposal(
-    suite: dict[str, bytes], document: dict, key: str
-) -> tuple[bytes | None, dict | None]:
-    """The case's scenario folder under its own key (suite files only, never the
-    environment's), and the builder's notes on it, taken out of the folder so
-    they never reach the suite."""
-    folder = PurePosixPath(
+def _folder(document: dict) -> str:
+    """Where the builder wrote a scenario: its suite folder's prefix."""
+    name = PurePosixPath(
         str(
             document.get("folder")
             or document.get("scenario_key")
             or document.get("name")
         )
     ).name
-    prefix = f"scenarios/{folder}/"
+    return f"scenarios/{name}/"
+
+
+def _proposal(suite: dict[str, bytes], document: dict, key: str) -> bytes | None:
+    """The case's scenario folder under its own key: suite files only, never the
+    environment's, and never the builder's notes (``_draft_notes``)."""
+    prefix = _folder(document)
     moved = {
         f"scenarios/{key}/{path.removeprefix(prefix)}": data
         for path, data in suite.items()
-        if path.startswith(prefix)
+        if path.startswith(prefix) and path != f"{prefix}{NOTES_FILE}"
     }
-    notes = _notes(moved.pop(f"scenarios/{key}/{NOTES_FILE}", None))
     scenario = moved.get(f"scenarios/{key}/scenario.json")
     if scenario is None:
-        return None, None
+        return None
     try:
         body = json.loads(scenario)
     except ValueError:
-        return None, None
+        return None
     if not isinstance(body, dict):
-        return None, None
+        return None
     moved[f"scenarios/{key}/scenario.json"] = json.dumps(
         {**body, "scenario_key": key}, indent=2
     ).encode()
-    return archives.pack_archive(moved), notes
+    return archives.pack_archive(moved)
 
 
-def _notes(data: bytes | None) -> dict | None:
-    """The builder's notes, as DraftNotes; None when it wrote none it could read."""
+def _draft_notes(suite: dict[str, bytes], document: dict) -> dict | None:
+    """The builder's notes on a draft (DraftNotes); None when it wrote none it
+    could read."""
+    data = suite.get(f"{_folder(document)}{NOTES_FILE}")
     if data is None:
         return None
     try:

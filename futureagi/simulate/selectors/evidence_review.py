@@ -334,7 +334,7 @@ def _draft(case: EvidenceImportCase, world: dict[str, Any]) -> dict[str, Any] | 
             {
                 "name": str(name),
                 "what": str(entry.get("what") or entry.get("description") or ""),
-                "critical": bool(entry.get("critical", True)),
+                "critical": bool(entry.get("critical", False)),
                 "new": str(name) in new,
             }
         )

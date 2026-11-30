@@ -4,6 +4,7 @@ and who may change an import."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from unittest.mock import patch
 
@@ -15,6 +16,9 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.services.bulk_selection import ResolveResult
 from simulate.models import EvidenceImport, EvidenceImportCase
 from simulate.selectors.evidence_import import DRAFT_BATCH
+from simulate.selectors.evidence_review import _draft
+from simulate.services import evidence_drafts
+from simulate.services.harness_versioning import archives
 from simulate.tests.test_agent_overview_api import _agent, _environment
 from simulate.tests.test_evidence_import_api import (
     ENVIRONMENTS,
@@ -26,6 +30,9 @@ from simulate.tests.test_evidence_import_api import (
 from simulate.tests.test_evidence_import_api import client as client
 from simulate.tests.test_evidence_import_api import environment as environment
 from simulate.tests.test_evidence_import_api import project as project
+from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
+    storage as storage,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -380,3 +387,58 @@ def test_the_backfill_marks_only_datasets_with_a_production_import_in_one_query(
     )
     assert marked == {production.id}
     assert untouched.id not in marked
+
+
+class TestDraft:
+    """What the review shows of a draft, and what never reaches the suite."""
+
+    def _document(self, key):
+        return {"name": key, "scenario_key": key, "sub_goals": ["refund_once"]}
+
+    def test_the_builders_notes_are_kept_apart_from_the_proposal(self):
+        key = "refund-twice"
+        suite = {
+            f"scenarios/{key}/scenario.json": json.dumps(self._document(key)).encode(),
+            f"scenarios/{key}/{evidence_drafts.NOTES_FILE}": json.dumps(
+                {"happened": "Refunded twice.", "assumptions": ["Order 42 exists"]}
+            ).encode(),
+        }
+
+        proposal = evidence_drafts._proposal(suite, self._document(key), key)
+        notes = evidence_drafts._draft_notes(suite, self._document(key))
+
+        files = archives.read_archive(proposal)
+        assert f"scenarios/{key}/scenario.json" in files
+        assert not any(path.endswith(evidence_drafts.NOTES_FILE) for path in files)
+        assert notes == {
+            "happened": "Refunded twice.",
+            "assumptions": ["Order 42 exists"],
+        }
+
+    def test_unreadable_notes_are_none(self):
+        key = "refund-twice"
+        suite = {f"scenarios/{key}/{evidence_drafts.NOTES_FILE}": b"not json"}
+
+        assert evidence_drafts._draft_notes(suite, self._document(key)) is None
+
+    def test_an_unmarked_sub_goal_is_not_critical(self, storage, organization):
+        key = "refund-twice"
+        body = archives.pack_archive(
+            {f"scenarios/{key}/scenario.json": json.dumps(self._document(key)).encode()}
+        )
+        object_key = f"harness-suites/{organization.id}/draft/{key}.tar.gz"
+        archives.put_archive(object_key, body)
+        case = EvidenceImportCase(
+            proposal_object_key=object_key,
+            scenario_key=key,
+            new_sub_goals=[{"name": "refund_once", "what": "One refund only"}],
+        )
+
+        [sub_goal] = _draft(case, {})["sub_goals"]
+
+        assert sub_goal == {
+            "name": "refund_once",
+            "what": "One refund only",
+            "critical": False,
+            "new": True,
+        }

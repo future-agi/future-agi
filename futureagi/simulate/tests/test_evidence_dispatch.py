@@ -18,6 +18,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from model_hub.models.develop_dataset import Dataset
 from simulate.models import (
     AgentDefinition,
     AgentFixIssueJob,
@@ -205,13 +206,17 @@ class TestStart:
 
         assert command.payload["_starting_scenarios"] == 1
 
-    def test_a_second_draft_while_one_runs_is_refused(self, cases, user, scheduled):
-        _start(cases[:1], user)
+    def test_a_second_draft_while_one_runs_waits_for_its_batch(
+        self, cases, user, scheduled
+    ):
+        first = _start(cases[:1], user)
 
-        with pytest.raises(HostedHarnessError) as refused:
-            _start(cases[1:], user)
+        assert _start(cases[1:], user) is None
 
-        assert refused.value.code == "evidence_drafting_busy"
+        evidence_import = EvidenceImport.objects.get(id=cases[0].evidence_import_id)
+        assert evidence_import.drafting_job_id == first.job_id
+        assert _command(first).payload["_case_ids"] == [str(cases[0].id)]
+        assert EvidenceImportCase.objects.get(id=cases[1].id).status == "queued"
 
     @pytest.mark.parametrize("state", ["blocked", "discarded"])
     def test_only_waiting_cases_can_be_drafted(self, cases, user, scheduled, state):
@@ -1178,6 +1183,8 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
     from simulate.pydantic_schemas.evidence_import import DatasetColumns
     from simulate.services.evidence_import import create_dataset_import
 
+    # Whether rows are production is the dataset's tag.
+    Dataset.objects.filter(id=dataset.id).update(is_production=production)
     made, _ = create_dataset_import(
         environment=environment,
         dataset=dataset,
@@ -1187,7 +1194,6 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
             expected=columns["expected"].id,
         ),
         row_ids=[str(rows[0].id)],
-        production=production,
         user=user,
     )
     [case] = made.cases.all()

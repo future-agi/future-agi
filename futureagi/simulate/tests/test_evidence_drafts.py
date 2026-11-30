@@ -94,12 +94,18 @@ def cases(environment, organization, workspace):
             position=i,
             source_id=str(uuid.uuid4()),
             digest="d" * 64,
+            # Read when the import was made.
+            parts={},
         )
         for i in range(2)
     ]
 
 
 def _command(environment, cases, sequence):
+    # The batch drafting now: its cases are queued, as start_next_batch leaves them.
+    EvidenceImportCase.objects.filter(id__in=[case.id for case in cases]).update(
+        status=EvidenceImportCase.Status.QUEUED
+    )
     conversation, command, _ = enqueue_message(
         environment,
         content="Draft a regression scenario for each case in /work/evidence/x.txt",
