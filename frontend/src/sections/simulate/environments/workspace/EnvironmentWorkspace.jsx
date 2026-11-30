@@ -285,7 +285,10 @@ export default function EnvironmentWorkspace() {
       env={env}
       scenarioIds={runDialog.ids}
       trials={runDialog.trials || 1}
-      evaluations={envState?.evals}
+      // The detail the Evaluations tab reads, so an evaluation added from the plan shows in it at once.
+      evaluations={
+        backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
+      }
       onScenarioIdsChange={setRunPlanKeys}
       onTrialsChange={(trials) =>
         setRunDialog((open) => open && { ...open, trials })

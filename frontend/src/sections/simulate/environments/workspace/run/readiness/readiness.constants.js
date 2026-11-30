@@ -167,6 +167,8 @@ export const RUN_PLAN_COPY = {
   selectNone: "Select none",
   noneSelected: "Pick at least one scenario to run.",
   evaluationsLabel: "Evaluations",
+  addEvaluation: "Add",
+  noEvaluations: "None added yet",
   participantsLabel: "Participants",
   limitsLabel: "Limits",
   // The environment's end conditions as one line; null when it sets none.
