@@ -2,9 +2,49 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import contextmanager
+
+from clickhouse_connect.driver.exceptions import DatabaseError
 from django.core.management.base import CommandError
+from urllib3.exceptions import HTTPError
 
 from .cluster_runtime import ClusterModeUnsupported, refuse_in_cluster_mode
+
+# Expected driver/transport failures only; programmer errors still surface.
+TRANSPORT_ERRORS = (DatabaseError, HTTPError, OSError)
+
+
+@contextmanager
+def quiet_driver_errors():
+    """CLI reports replace raw driver diagnostics that can contain credentials.
+
+    Scope suppression to the transport loggers and restore their previous state;
+    do not disable application logging or change persistent logging settings.
+    """
+    loggers = [logging.getLogger(name) for name in (
+        "clickhouse_connect.driver.httpclient",
+        "clickhouse_connect.driver.client",
+        "urllib3.connectionpool",
+    )]
+    previous = [logger.disabled for logger in loggers]
+    try:
+        for logger in loggers:
+            logger.disabled = True
+        yield
+    finally:
+        for logger, disabled in zip(loggers, previous):
+            logger.disabled = disabled
+
+
+def close_operator_client(client):
+    """Best-effort cleanup must not replace a sanitized failure with driver text."""
+    if client is not None:
+        try:
+            client.close()
+        except TRANSPORT_ERRORS:
+            pass
+
 
 # Commands that touch ClickHouse but must not run against a sharded cluster:
 # each would execute on one coordinator only, or against tables the cluster

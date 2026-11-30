@@ -209,7 +209,11 @@ func (s *ClickHouseSink) insertQuorum(ctx context.Context, table string) (string
 		EngineFull string  `json:"engine_full"`
 		Replicas   *uint64 `json:"replicas"`
 	}
-	engineQuery := `SELECT engine, engine_full FROM system.tables
+	fields := "engine"
+	if s.cfg.Cluster != "" {
+		fields = "engine, engine_full"
+	}
+	engineQuery := `SELECT ` + fields + ` FROM system.tables
  WHERE database = {catalog:String} AND name = {table:String} LIMIT 2 FORMAT JSONEachRow`
 	if err := s.catalogMetadata(ctx, table, engineQuery, &topology); err != nil {
 		return "", err

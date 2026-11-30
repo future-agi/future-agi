@@ -44,6 +44,15 @@ class SchemaTopologyError(ValueError):
     """The requested schema topology is incomplete or unsafe."""
 
 
+def validate_keeper_prefix(zk_prefix: str) -> None:
+    """Validate the literal path that will be used in replicated DDL."""
+    if not isinstance(zk_prefix, str) or not _ZK_PATH_PREFIX.fullmatch(zk_prefix):
+        raise SchemaTopologyError(
+            "--zk-table-path-prefix must be an absolute Keeper path with "
+            "literal safe path segments and no trailing slash or macros"
+        )
+
+
 @dataclass(frozen=True)
 class SchemaTopology:
     """Validated local or Keeper-replicated schema identity."""
@@ -91,11 +100,7 @@ class SchemaTopology:
             raise SchemaTopologyError(
                 "--cluster must contain only letters, digits, '.', '_', and '-'"
             )
-        if not _ZK_PATH_PREFIX.fullmatch(zk_prefix):
-            raise SchemaTopologyError(
-                "--zk-table-path-prefix must be an absolute Keeper path with "
-                "literal safe path segments and no trailing slash or macros"
-            )
+        validate_keeper_prefix(zk_prefix)
 
         return cls(
             replicated=True,

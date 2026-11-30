@@ -26,7 +26,12 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 
-from .cluster_runtime import DEFAULT_MAX_REPLICA_DELAY_S, read_consistency_settings
+from .cluster_runtime import (
+    ClusterModeError,
+    DEFAULT_MAX_REPLICA_DELAY_S,
+    read_consistency_settings,
+    validate_cluster_name,
+)
 
 OK, WARNING, CRITICAL, NOT_CHECKED = "ok", "warning", "critical", "not_checked"
 _RANK = {NOT_CHECKED: -1, OK: 0, WARNING: 1, CRITICAL: 2}
@@ -258,6 +263,10 @@ def _sql(cluster):
 
 
 def _error(exc):
+    from .cluster_commands import TRANSPORT_ERRORS
+
+    if isinstance(exc, TRANSPORT_ERRORS):
+        return "ClickHouse transport unavailable; check endpoint reachability and credentials"
     text = " ".join(str(exc).split())
     return f"{type(exc).__name__}: {text[:300]}"
 
@@ -270,13 +279,19 @@ def collect(
     sample_seconds: float = 0.0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Rows from every node (and the initiator). Never raises for a failed section.
+    """Rows from every node (and the initiator).
+
+    Initial inventory transport failure raises for the command's unavailable
+    initiator report. Other failed sections become sanitized critical findings.
 
     ``steps``: the packaged schema plan; when given, the live objects are
     verified against it and the receipt ledger is read (``schema_drift``).
     ``sample_seconds`` > 0 samples the insert delay/reject counters twice.
     """
-    cluster = _identifier(topology.cluster, "cluster")
+    try:
+        cluster = validate_cluster_name(topology.cluster)
+    except ClusterModeError as exc:
+        raise HealthError(str(exc)) from None
     database = _identifier(topology.database, "database")
     reader = ReadOnlyHealthClient(client)
     statements = _sql(cluster)
@@ -294,6 +309,10 @@ def collect(
         try:
             result = reader.query(statements[key or section], parameters)
         except Exception as exc:  # reported, never swallowed silently
+            from .cluster_commands import TRANSPORT_ERRORS
+
+            if section == "expected" and isinstance(exc, TRANSPORT_ERRORS):
+                raise
             snapshot["errors"][section] = _error(exc)
             return None
         return [list(row) for row in result.result_rows]
@@ -391,6 +410,22 @@ class Report:
             "errors": dict(self.errors),
             "thresholds": dict(self.thresholds),
         }
+
+
+def unavailable_initiator_report(topology, endpoint, thresholds) -> Report:
+    """A failed initiator transport is critical, not an empty successful check."""
+    detail = "initiator unavailable; node inventory and all other checks were NOT checked"
+    return Report(
+        cluster=topology.cluster,
+        database=topology.database,
+        conditions={
+            name: CRITICAL if name == "node_unreachable" else NOT_CHECKED
+            for name in CONDITIONS
+        },
+        findings=[Finding("node_unreachable", CRITICAL, f"initiator {endpoint}", detail)],
+        errors={"initiator": detail},
+        thresholds=asdict(thresholds),
+    )
 
 
 class _Findings:

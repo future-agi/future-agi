@@ -21,8 +21,8 @@ from .apply_schema_rewriter import (
     split_statements,
 )
 from .cluster_runtime import cluster_enabled as _runtime_cluster_enabled
-from .cluster_runtime import read_consistency_settings
-from .schema_topology import SchemaTopology
+from .cluster_runtime import read_consistency_settings, validate_cluster_name
+from .schema_topology import validate_keeper_prefix
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
 _CREATE = re.compile(
@@ -120,11 +120,8 @@ class ClusterTopology:
             raise ClusterSchemaError(
                 "cluster mode requires an explicit new non-default database"
             )
-        SchemaTopology.from_options(
-            replicated=True,
-            cluster=self.cluster,
-            zk_table_path_prefix=self.keeper_prefix,
-        )
+        validate_cluster_name(self.cluster)
+        validate_keeper_prefix(self.keeper_prefix)
         for value in (self.shards, self.replicas, self.insert_quorum):
             if type(value) is not int or value < 1:
                 raise ClusterSchemaError(
@@ -317,6 +314,12 @@ def compile_definitions(
             or (match["replace"] and match["if_missing"])
             or (
                 match["kind"].upper() != "VIEW"
+                and not (
+                    version == "028_reconcile_metadata_dictionaries"
+                    and match["kind"].upper() == "DICTIONARY"
+                    and match["name"] in {"trace_dict", "end_users_dict", "trace_sessions_dict"}
+                    and match["replace"]
+                )
                 and (match["replace"] or not match["if_missing"])
             )
         ):
@@ -337,7 +340,7 @@ def compile_definitions(
         # Keep replacement semantics; plain CREATE is made retryable. Existing
         # IF NOT EXISTS statements retain their exact historical checksums.
         header = (
-            f"CREATE OR REPLACE VIEW {qualified}"
+            f"CREATE OR REPLACE {kind} {qualified}"
             if match["replace"]
             else f"CREATE {kind} IF NOT EXISTS {qualified}"
         )
@@ -478,13 +481,39 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
             step.name for step in created if step.engine == "Distributed"
         )
         for sql in additions:
-            steps.extend(
-                compile_addition(
-                    sql, topology, version=path.stem, known_tables=known_tables
+            for action in _additive_actions(sql):
+                steps.extend(
+                    compile_addition(action, topology, version=path.stem, known_tables=known_tables)
                 )
-            )
         steps.extend(deferred_views)
     return steps
+
+
+def _additive_actions(sql):
+    """Split packaged multi-column ALTERs without splitting types or expressions.
+
+    Each action must independently pass compile_addition's closed grammar. Keep
+    the original bytes for single-action migrations (immutable receipt hashes).
+    """
+    sql = _clean(sql)
+    head = re.match(r"ALTER TABLE [\w.]+\s+", sql)
+    if head is None:
+        raise ClusterSchemaError("invalid packaged ALTER TABLE")
+    prefix = sql[:head.end()].rstrip() + " "
+    start, depth = head.end(), 0
+    for token in _TOKEN.finditer(sql, head.end()):
+        if token[0] in ("(", "["):
+            depth += 1
+        elif token[0] in (")", "]"):
+            depth -= 1
+            if depth < 0:
+                raise ClusterSchemaError("unbalanced packaged ALTER")
+        elif token[0] == "," and not depth:
+            yield prefix + sql[start:token.start()].strip()
+            start = token.end()
+    if depth:
+        raise ClusterSchemaError("unbalanced packaged ALTER")
+    yield sql if start == head.end() else prefix + sql[start:].strip()
 
 
 def compile_addition(sql, topology, *, version, known_tables):

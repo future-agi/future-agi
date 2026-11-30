@@ -82,13 +82,18 @@ def insert_quorum(env=None) -> int:
     return quorum
 
 
-def cluster_name(env=None) -> str:
-    name = _env(env).get("CH_CLUSTER_NAME", "")
-    if not _IDENTIFIER.fullmatch(name):
+def validate_cluster_name(name) -> str:
+    """One contract for cluster planning, health and maintenance identifiers."""
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
         raise ClusterModeError(
-            "CH_CLUSTER_NAME must be a plain identifier in cluster mode"
+            "CH_CLUSTER_NAME / cluster must be a plain identifier: 1..128 ASCII "
+            "letters, digits or underscores, starting with a letter or underscore"
         )
     return name
+
+
+def cluster_name(env=None) -> str:
+    return validate_cluster_name(_env(env).get("CH_CLUSTER_NAME", ""))
 
 
 def _database(database) -> str:
@@ -149,6 +154,13 @@ def write_settings(settings=None, *, env=None) -> dict:
     for key in _STRICT:
         if key not in required:
             continue
+        if key == "insert_quorum" and key in merged:
+            # A caller can require more copies than the deployment minimum,
+            # but cannot lower it or request a quorum larger than the shard.
+            quorum = str(merged[key])
+            if quorum.isascii() and quorum.isdecimal() and required[key] <= int(quorum) <= _positive_int(env, "CH_CLUSTER_REPLICAS", 2):
+                merged[key] = int(quorum)
+                continue
         if key in merged and str(merged[key]) != str(required[key]):
             raise ClusterModeError(
                 f"write setting {key}={merged[key]!r} conflicts with the cluster durability policy"

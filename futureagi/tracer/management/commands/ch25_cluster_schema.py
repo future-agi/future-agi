@@ -37,12 +37,12 @@ class Command(BaseCommand):
         try:
             topology = ClusterTopology.from_env(cfg["database"])
             steps = native_plan(topology)
+            collection = dictionary_collection()
         except ValueError as exc:
-            raise CommandError(str(exc)) from exc
+            raise CommandError(str(exc)) from None
         if not options["apply"]:
             # The executed form: dictionaries name the node-local credential
             # collection; the checksum covers the packaged step.
-            collection = dictionary_collection()
             for step in steps:
                 self.stdout.write(
                     f"-- {step.key} {step.checksum}\n{executed_sql(step, collection)};"

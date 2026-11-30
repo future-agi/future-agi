@@ -20,7 +20,7 @@ TOPOLOGY = schema.ClusterTopology("test_cluster_v1", "test_cluster", "/tests/clu
 
 
 def test_pinned_metrics_upgrades_compile_and_keep_prior_receipts(tmp_path):
-    baseline = schema.native_plan(TOPOLOGY)
+    baseline = schema.native_plan(TOPOLOGY, schema_dir=tmp_path)
     plan = schema.native_plan(TOPOLOGY, schema_dir=FIXTURES)
     assert plan[: len(baseline)] == baseline
     views = [s for s in plan if s.name == "derived_metrics"]

@@ -117,6 +117,16 @@ def test_cluster_insert_refuses_weaker_settings(cluster_mode, weaker):
     assert client.calls == []
 
 
+def test_bundled_quorum_is_a_floor_not_a_ceiling(monkeypatch, cluster_mode):
+    monkeypatch.setenv("CH_CLUSTER_INSERT_QUORUM", "1")
+    assert runtime.durability_settings()["insert_quorum"] == 1
+    assert runtime.write_settings({"insert_quorum": 2})["insert_quorum"] == 2
+    with pytest.raises(runtime.ClusterModeError):
+        runtime.write_settings({"insert_quorum": 3})
+    monkeypatch.setenv("CH_CLUSTER_REPLICAS", "3")
+    assert runtime.write_settings({"insert_quorum": 3})["insert_quorum"] == 3
+
+
 def test_quorum_timeout_may_be_tightened_and_other_settings_pass(cluster_mode):
     merged = runtime.write_settings(
         {"insert_quorum_timeout": 1000, "max_memory_usage": 5}
@@ -172,6 +182,19 @@ def test_trace_dual_write_routes_through_the_durable_helper(monkeypatch, cluster
     assert (
         table == "traces" and kwargs["settings"]["distributed_foreground_insert"] == 1
     )
+
+
+def test_distributed_quorum_cannot_bypass_direct_local_trace_intent(monkeypatch, cluster_mode, settings):
+    from tracer.services.clickhouse.v2 import trace_writer
+    from tracer.services.derived_metrics.base_list_current_source import SourceUnavailable
+
+    settings.FI_SESSIONS_SOURCE_INTENTS_ENABLED = True
+    settings.FI_SESSIONS_SOURCE_INTENT_LANE = "direct-local-mergetree-v1"
+    client = Recorder()
+    monkeypatch.setattr(trace_writer, "_get_client", lambda: client)
+    with pytest.raises(SourceUnavailable):
+        trace_writer.insert_trace_rows([["unfenced"]])
+    assert client.calls == []
 
 
 def test_outbox_apply_routes_upserts_and_tombstones_through_the_helper(
@@ -762,7 +785,8 @@ def test_native_plan_ddl_contains_no_secret(monkeypatch, topology):
     assert apply_plan(client, topology, plan) == len(plan)
     emitted = [sql for sql, _ in client.commands]
     dictionaries = [sql for sql in emitted if "DICTIONARY" in sql]
-    assert len(dictionaries) == 3
+    assert len(dictionaries) == 6  # three original steps plus the separate 028 repair
+    assert sum(sql.startswith("CREATE OR REPLACE DICTIONARY") for sql in dictionaries) == 3
     assert all("NAME futureagi_dictionary_source" in sql for sql in dictionaries)
     for sql, kwargs in client.commands:
         assert SECRET not in sql and SECRET not in repr(kwargs)

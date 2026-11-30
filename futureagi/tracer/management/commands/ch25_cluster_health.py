@@ -60,6 +60,12 @@ class Command(BaseCommand):
         parser.add_argument("--top", type=int, default=10)
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import quiet_driver_errors
+
+        with quiet_driver_errors():
+            return self._handle(*args, **opts)
+
+    def _handle(self, *args, **opts):
         from tracer.services.clickhouse.v2 import cluster_health as health
         from tracer.services.clickhouse.v2 import get_v2_config
         from tracer.services.clickhouse.v2.cluster_runtime import cluster_enabled
@@ -85,15 +91,21 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
         import clickhouse_connect
 
-        client = clickhouse_connect.get_client(
-            host=cfg["host"],
-            port=cfg["http_port"],
-            username=cfg["user"],
-            password=cfg["password"] or "",
-            send_receive_timeout=330,
-            autogenerate_session_id=False,
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            TRANSPORT_ERRORS,
+            close_operator_client,
         )
+
+        client = None
         try:
+            client = clickhouse_connect.get_client(
+                host=cfg["host"],
+                port=cfg["http_port"],
+                username=cfg["user"],
+                password=cfg["password"] or "",
+                send_receive_timeout=330,
+                autogenerate_session_id=False,
+            )
             if opts["diagnose_skew"]:
                 return self._diagnose(health, client, topology, thresholds, opts)
             report = health.check_health(
@@ -105,8 +117,14 @@ class Command(BaseCommand):
             )
         except health.HealthError as exc:
             raise CommandError(str(exc)) from None
+        except TRANSPORT_ERRORS:
+            # No inventory was obtained: do not invent node identities or
+            # claim that the remaining conditions were evaluated.
+            report = health.unavailable_initiator_report(
+                topology, f"{cfg['host']}:{cfg['http_port']}", thresholds
+            )
         finally:
-            client.close()
+            close_operator_client(client)
         if opts["json"]:
             self.stdout.write(json.dumps(report.as_dict(), indent=2, sort_keys=True))
         else:

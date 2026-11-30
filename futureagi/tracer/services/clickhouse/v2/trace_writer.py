@@ -44,7 +44,7 @@ from tracer.services.clickhouse.v2.adapter import (
     _value_or_empty_json,
 )
 
-from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
+from tracer.services.clickhouse.v2.cluster_runtime import cluster_enabled, durable_insert
 
 log = structlog.get_logger("ch25.trace_writer")
 
@@ -215,7 +215,8 @@ def _source_intent_lane():
     )
 
     if (
-        getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is not True
+        cluster_enabled()
+        or getattr(settings, "FI_SESSIONS_SOURCE_INTENTS_ENABLED", False) is not True
         or getattr(settings, "FI_SESSIONS_SOURCE_INTENT_LANE", "")
         != "direct-local-mergetree-v1"
     ):

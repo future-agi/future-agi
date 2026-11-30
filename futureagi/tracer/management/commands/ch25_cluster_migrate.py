@@ -71,7 +71,18 @@ class Command(BaseCommand):
         parser.add_argument("--watermark", default=None)
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import quiet_driver_errors
+
+        with quiet_driver_errors():
+            return self._handle(*args, **opts)
+
+    def _handle(self, *args, **opts):
         import clickhouse_connect
+
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            TRANSPORT_ERRORS,
+            close_operator_client,
+        )
 
         from tracer.services.clickhouse.v2 import cluster_migrate as migrate
         from tracer.services.clickhouse.v2 import get_v2_config
@@ -102,7 +113,7 @@ class Command(BaseCommand):
                 )
         if mode in {"backfill", "cutover_check"} and not opts["checkpoint"]:
             raise CommandError(f"--{mode.replace('_', '-')} requires --checkpoint")
-        if mode == "cutover_check" and not opts["watermark"]:
+        if mode == "cutover_check" and opts["watermark"] is None:
             raise CommandError("--cutover-check requires --watermark")
         if mode == "cutover_check" and not cluster_enabled():
             raise CommandError(
@@ -117,10 +128,22 @@ class Command(BaseCommand):
                 else ClusterTopology(cfg["database"], "staging_target", "/staging")
             )
             steps = native_plan(topology)
+            migrate.validate_plan_arguments(
+                steps=steps,
+                source_database=opts["source_database"],
+                target_database=cfg["database"],
+                window_hours=opts["window_hours"],
+                batch_rows=opts["batch_rows"],
+                since=opts["since"],
+                until=opts["until"],
+                tables=opts["table"] or None,
+            )
+            migrate.validate_timestamp(opts["watermark"], "watermark")
         except ValueError as exc:
-            raise CommandError(str(exc)) from exc
+            raise CommandError(str(exc)) from None
 
         source_raw = target = None
+        unavailable = f"source {opts['source_host']}:{opts['source_port']}"
         try:
             source_raw = clickhouse_connect.get_client(
                 host=opts["source_host"],
@@ -130,6 +153,7 @@ class Command(BaseCommand):
                 send_receive_timeout=600,
                 autogenerate_session_id=False,
             )
+            unavailable = f"target {cfg['host']}:{cfg['http_port']}"
             target = clickhouse_connect.get_client(
                 host=cfg["host"],
                 port=cfg["http_port"],
@@ -137,6 +161,10 @@ class Command(BaseCommand):
                 password=cfg["password"] or "",
                 send_receive_timeout=600,
                 autogenerate_session_id=False,
+            )
+            unavailable = (
+                f"source {opts['source_host']}:{opts['source_port']} or "
+                f"target {cfg['host']}:{cfg['http_port']}"
             )
             source = migrate.ReadOnlySource(source_raw)
             # Validate the source and resolve optional-table exclusions before
@@ -193,14 +221,19 @@ class Command(BaseCommand):
                 source_endpoint,
                 target_endpoint,
             )
+        except TRANSPORT_ERRORS:
+            raise CommandError(
+                f"{unavailable} unavailable; migration plan, reconciliation, "
+                "cutover and rollback safety were NOT checked. Check endpoint "
+                "reachability and credentials, then retry."
+            ) from None
         except migrate.MigrationError as exc:
             raise CommandError(str(exc)) from None
         except ValueError as exc:
             raise CommandError(str(exc)) from None
         finally:
             for client in (source_raw, target):
-                if client is not None:
-                    client.close()
+                close_operator_client(client)
 
     def _run(
         self,
