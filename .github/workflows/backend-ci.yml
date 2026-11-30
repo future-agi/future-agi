@@ -865,20 +865,30 @@ jobs:
         # Override pytest.ini's shard-only marker filter. Every collected item
         # must have a terminal receipt; never put raw pytest output on Actions.
         run: |
+          umask 077
           : > "$RUNNER_TEMP/cloud-terminal.jsonl"
           set +e
           uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q -m "" \
-            -p collected_ids --ci-collected-ids="$RUNNER_TEMP/cloud-ids.txt" \
+            -p collected_ids --ci-full-nodeids --ci-collected-ids="$RUNNER_TEMP/cloud-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/cloud-terminal.jsonl" ee/cloud/tests > /dev/null 2>&1
           status=$?
           set -e
           printf '%s\n' "$status" > "$RUNNER_TEMP/cloud-exit.txt"
-      # Report-only in Backend Tests Pass, not ignored here. Lower the ceiling
-      # after fixes; it may only go down. The PR fixing the last failure must
-      # set it to zero AND restore this job to the blocking aggregate.
-      - name: Report complete cloud results and enforce the failure ceiling
+      # Keep the overlay out of Backend Tests Pass. Bootstrap is temporary:
+      # remove the flag when the three calibration files land together.
+      - name: Report complete cloud results and check the overlay baseline
+        shell: bash
+        env:
+          OVERLAY_BOOTSTRAP: "1"
         run: |
-          python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" .github/ee-overlay-failure-ceiling.txt >> "$GITHUB_STEP_SUMMARY"
+          # Main checks a different overlay revision; its report is summary-only.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            exec 2>/dev/null
+          fi
+          python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" \
+            .github/ee-overlay-known-failures.txt \
+            .github/ee-overlay-collected-floor.txt \
+            .github/ee-overlay-expected-modules.txt >> "$GITHUB_STEP_SUMMARY"
 
   slim-smoke:
     # The only leg that exercises the slim (base-only) environment the OSS

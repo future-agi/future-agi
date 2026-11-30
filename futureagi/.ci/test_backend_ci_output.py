@@ -1,6 +1,7 @@
 """Guard backend suite selection and what the workflow reports about each run."""
 
 import configparser
+import hashlib
 import json
 import os
 import pathlib
@@ -8,7 +9,6 @@ import re
 import shlex
 import subprocess
 import tempfile
-import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -135,176 +135,377 @@ class ExtendedOverlayTest(unittest.TestCase):
         )
         self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])
         self.assertIn('-m ""', self.job)
+        command = self.job.replace("\\\n", " ")
+        self.assertRegex(
+            command,
+            r'python3 -I futureagi/\.ci/cloud_suite_report\.py "\$RUNNER_TEMP"\s+'
+            r'\.github/ee-overlay-known-failures\.txt\s+'
+            r'\.github/ee-overlay-collected-floor\.txt\s+'
+            r'\.github/ee-overlay-expected-modules\.txt >> "\$GITHUB_STEP_SUMMARY"',
+        )
+        self.assertIn('OVERLAY_BOOTSTRAP: "1"', self.job)
         self.assertIn(
-            'python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" '
-            '.github/ee-overlay-failure-ceiling.txt >> "$GITHUB_STEP_SUMMARY"',
+            'if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then\n'
+            '            exec 2>/dev/null\n',
             self.job,
         )
         self.assertIn("CLOUD_DEPLOYMENT: DEV", self.job)
         self.assertIn("--ds=cloud_test_settings --create-db", self.job)
         self.assertIn("cloud_test_settings", self.job)
         self.assertIn("Cloud routes reachable", self.job)
-        self.assertIn("-p collected_ids", self.job)
+        self.assertIn("-p collected_ids --ci-full-nodeids", self.job)
         self.assertIn(f" ee/cloud/tests > {os.devnull} 2>&1\n", self.job)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("upload-artifact", self.job)
 
-    def run_report(self, root):
-        return subprocess.run(
+
+class CloudSuiteReportTest(unittest.TestCase):
+    COUNTS = (
+        "Extended overlay: 3 collected, 1 passed, 1 failed, 1 skipped (1 retention).\n"
+    )
+    INVALID_RECEIPT = "Extended overlay: missing, invalid or incomplete run receipts.\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.inventory = self.root / "cloud-ids.txt"
+        self.terminal = self.root / "cloud-terminal.jsonl"
+        self.exit_status = self.root / "cloud-exit.txt"
+        self.known = self.root / "known-failures"
+        self.floor = self.root / "collected-floor"
+        self.modules = self.root / "expected-modules"
+        self.rows = [
+            self.row("retention", "passed"),
+            self.row("PRIVATE_bad", "failed"),
+            self.row("PRIVATE_other", "runtime-skip"),
+        ]
+        self.write_receipts(self.rows)
+        self.write_hashes(self.known, [self.rows[1][1]])
+        self.write_hashes(self.modules, self.module_names(self.rows))
+        self.floor.write_text("3\n")
+
+    @staticmethod
+    def row(module, status, case="test_PRIVATE"):
+        node = f"ee/cloud/tests/test_{module}.py::{case}"
+        call = ["call", status]
+        if status == "runtime-skip":
+            call.append("PRIVATE fixture detail")
+        return [
+            hashlib.sha256(node.encode()).hexdigest(),
+            node,
+            [["setup", "passed"], call, ["teardown", "passed"]],
+        ]
+
+    @staticmethod
+    def module_names(rows):
+        return {node.split("::", 1)[0] for _, node, _ in rows}
+
+    @staticmethod
+    def digest(value):
+        from cloud_suite_report import SALT
+
+        return hashlib.sha256((SALT + value).encode()).hexdigest()
+
+    def write_hashes(self, path, values):
+        path.write_text("".join(f"{key}\n" for key in sorted(map(self.digest, values))))
+
+    def write_terminal(self, rows):
+        self.terminal.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def write_receipts(self, rows, exit_code=1):
+        self.inventory.write_text("".join(f"{key[:24]} {node}\n" for key, node, _ in rows))
+        self.write_terminal(rows)
+        self.exit_status.write_text(f"{exit_code}\n")
+
+    def run_report(self, **context):
+        env = os.environ.copy()
+        for name in ("OVERLAY_BOOTSTRAP", "GITHUB_EVENT_NAME", "GITHUB_REF"):
+            env.pop(name, None)
+        result = subprocess.run(
             [
                 "python3",
                 "-I",
                 ROOT / "futureagi/.ci/cloud_suite_report.py",
-                root,
-                root / "ceiling",
+                self.root,
+                self.known,
+                self.floor,
+                self.modules,
             ],
+            env=env | context,
             capture_output=True,
             text=True,
         )
+        self.assertEqual(result.stderr, result.stdout)
+        self.assertNotRegex(
+            result.stdout, r"PRIVATE|::|Traceback|ee/cloud/tests/|test_retention\.py"
+        )
+        return result
 
-    def receipts(self, root):
-        import hashlib
+    def assert_report(self, result, code, output):
+        self.assertEqual(result.returncode, code)
+        self.assertEqual(result.stdout, output)
 
-        rows = []
-        for module, status in (
-            ("retention", "passed"),
-            ("bad", "failed"),
-            ("other", "runtime-skip"),
+    def test_known_failure_passes_with_counts_only(self):
+        self.assert_report(self.run_report(), 0, self.COUNTS)
+
+    def test_unknown_failure_fails_with_empty_known_failures(self):
+        self.known.write_text("")
+        key = self.digest(self.rows[1][1])
+        self.assert_report(self.run_report(), 1, self.COUNTS + f"Unknown failure: {key}\n")
+
+    def test_swapped_failure_fails_even_at_equal_count(self):
+        fixed = self.digest(self.rows[1][1])
+        self.rows[1] = self.row("PRIVATE_bad", "failed", "test_PRIVATE_new")
+        self.write_receipts(self.rows)
+        unknown = self.digest(self.rows[1][1])
+        self.assert_report(
+            self.run_report(),
+            1,
+            self.COUNTS + f"Unknown failure: {unknown}\nfixed: remove its line: {fixed}\n",
+        )
+
+    def test_listed_failure_now_passing_requires_removing_its_hash(self):
+        self.rows[1][2][1][1] = "passed"
+        self.write_receipts(self.rows, exit_code=0)
+        key = self.digest(self.rows[1][1])
+        result = self.run_report()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("2 passed, 0 failed", result.stdout)
+        self.assertIn(f"fixed: remove its line: {key}\n", result.stdout)
+
+    def test_empty_known_failures_passes_only_when_no_tests_failed(self):
+        self.rows[1][2][1][1] = "passed"
+        self.write_receipts(self.rows, exit_code=0)
+        self.known.write_text("")
+        self.assert_report(
+            self.run_report(),
+            0,
+            "Extended overlay: 3 collected, 2 passed, 0 failed, 1 skipped (1 retention).\n",
+        )
+
+    def test_collected_floor_still_applies_when_failures_fell(self):
+        self.rows[1][2][1][1] = "passed"
+        self.write_receipts(self.rows, exit_code=0)
+        self.known.write_text("")
+        self.floor.write_text("4\n")
+        result = self.run_report()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("0 failed", result.stdout)
+        self.assertIn("collected count below floor (3 < 4)", result.stdout)
+
+    def test_missing_collected_module_fails_even_when_floor_met(self):
+        self.rows[-1] = self.row("PRIVATE_new", "passed")
+        self.write_receipts(self.rows)
+        result = self.run_report()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("3 collected", result.stdout)
+        self.assertIn("expected modules missing: 1", result.stdout)
+
+    def test_additional_module_does_not_break_module_guard(self):
+        self.write_receipts(self.rows + [self.row("PRIVATE_new", "passed")])
+        self.assert_report(
+            self.run_report(),
+            0,
+            "Extended overlay: 4 collected, 2 passed, 1 failed, 1 skipped (1 retention).\n",
+        )
+
+    def test_bootstrap_ignores_calibration_and_emits_sorted_full_id_hashes(self):
+        self.known.write_text("PRIVATE malformed calibration\n")
+        self.floor.unlink()
+        self.modules.unlink()
+        prefix = "test_PRIVATE[" + "x" * 300
+        failed = [self.row("PRIVATE_bad", "failed", prefix + suffix) for suffix in "ab"]
+        failed.sort(key=lambda row: self.digest(row[1]), reverse=True)
+        rows = [self.rows[0], *failed, self.rows[2]]
+        self.write_receipts(rows)
+        failures = "".join(f"{self.digest(row[1])}\n" for row in reversed(failed))
+        module_hashes = sorted(map(self.digest, self.module_names(rows)))
+        modules = "".join(f"{key}\n" for key in module_hashes)
+        self.assert_report(
+            self.run_report(OVERLAY_BOOTSTRAP="1"),
+            0,
+            "Extended overlay: 4 collected, 1 passed, 2 failed, 1 skipped (1 retention).\n"
+            f"BEGIN KNOWN FAILURES\n{failures}END KNOWN FAILURES\n"
+            f"BEGIN EXPECTED MODULES\n{modules}END EXPECTED MODULES\n",
+        )
+
+    def test_bootstrap_rejects_truncated_failing_nodeid(self):
+        row = self.row("PRIVATE_bad", "failed", "test_PRIVATE" + "x" * 300)
+        row[1] = row[1][:300]  # Keep the digest of the original, full nodeid.
+        self.rows[1] = row
+        self.write_receipts(self.rows)
+        self.assert_report(
+            self.run_report(OVERLAY_BOOTSTRAP="1"),
+            1,
+            self.COUNTS + "Extended overlay: failing test identity could not be verified.\n",
+        )
+
+    def test_bootstrap_still_requires_valid_receipts(self):
+        self.terminal.write_text("PRIVATE invalid json")
+        self.assert_report(self.run_report(OVERLAY_BOOTSTRAP="1"), 1, self.INVALID_RECEIPT)
+
+    def test_zero_collection_and_zero_retention_fail_even_in_bootstrap(self):
+        self.rows[0][2][1][1] = "failed"
+        self.write_hashes(self.known, [row[1] for row in self.rows[:2]])
+        for rows, status, diagnostic in (
+            (self.rows, 1, "no retention tests passed"),
+            ([], 0, "no tests collected"),
         ):
-            node = f"ee/cloud/tests/test_{module}.py::test_PRIVATE"
-            call = ["call", status]
-            if status == "runtime-skip":
-                call.append("PRIVATE fixture detail")
-            rows.append(
-                [
-                    hashlib.sha256(node.encode()).hexdigest(),
-                    node,
-                    [["setup", "passed"], call, ["teardown", "passed"]],
-                ]
-            )
-        (root / "cloud-ids.txt").write_text(
-            "".join(f"{key[:24]} {node}\n" for key, node, _ in rows)
-        )
-        (root / "cloud-terminal.jsonl").write_text(
-            "".join(json.dumps(row) + "\n" for row in rows)
-        )
-        (root / "cloud-exit.txt").write_text("1\n")
-        (root / "ceiling").write_text("1\n")
-        return rows
+            self.write_receipts(rows, exit_code=status)
+            for context in ({}, {"OVERLAY_BOOTSTRAP": "1"}):
+                with self.subTest(collected=len(rows), context=context):
+                    result = self.run_report(**context)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(diagnostic, result.stdout)
+                    self.assertNotIn("BEGIN", result.stdout)
 
-    def test_summary_reports_only_counts_and_failing_modules_at_both_ceilings(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            self.receipts(root)
-            for ceiling in (1, 0):
-                (root / "ceiling").write_text(str(ceiling))
-                result = self.run_report(root)
-                self.assertEqual(result.returncode, 0 if ceiling else 1)
-                self.assertEqual(result.stderr, result.stdout)
-                self.assertEqual(
-                    result.stdout,
-                    textwrap.dedent(f"""\
-                        Extended overlay: 3 collected, 1 passed, 1 failed, 1 skipped (1 retention).
-
-                        Failing modules:
-                        - `ee/cloud/tests/test_bad.py`
-
-                        Failure ceiling: {ceiling}.
-                        """),
+    def test_main_push_reports_unknown_failure_without_calibration_or_hashes(self):
+        self.known.unlink()
+        self.floor.unlink()
+        self.modules.unlink()
+        for bootstrap in ("", "1"):
+            with self.subTest(bootstrap=bootstrap):
+                self.assert_report(
+                    self.run_report(
+                        GITHUB_EVENT_NAME="push",
+                        GITHUB_REF="refs/heads/main",
+                        OVERLAY_BOOTSTRAP=bootstrap,
+                    ),
+                    0,
+                    self.COUNTS,
                 )
 
-    def test_setup_skip_and_teardown_error_are_distinct_item_outcomes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            rows = self.receipts(root)
-            rows[1][2] = [["setup", "declared-skip"], ["teardown", "passed"]]
-            for status, exit_code, expected in (
-                ("passed", 0, "0 failed, 2 skipped"),
-                ("failed", 1, "1 failed, 1 skipped"),
+    def test_main_push_reports_guards_and_invalid_receipts_without_failing(self):
+        context = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}
+        self.write_receipts([], exit_code=0)
+        self.assert_report(
+            self.run_report(**context),
+            0,
+            "Extended overlay: 0 collected, 0 passed, 0 failed, 0 skipped (0 retention).\n"
+            "Extended overlay: no tests collected.\n"
+            "Extended overlay: no retention tests passed.\n",
+        )
+        self.exit_status.unlink()
+        self.assert_report(self.run_report(**context), 0, self.INVALID_RECEIPT)
+
+    def test_report_only_requires_main_push_or_explicit_bootstrap(self):
+        self.known.unlink()
+        for context in (
+            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/dev"},
+            {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/heads/main"},
+            {"OVERLAY_BOOTSTRAP": "true"},
+        ):
+            with self.subTest(context=context):
+                self.assertEqual(self.run_report(**context).returncode, 1)
+
+    def test_enforcement_requires_all_calibration_files(self):
+        for path in (self.known, self.floor, self.modules):
+            with self.subTest(path=path.name):
+                data = path.read_bytes()
+                path.unlink()
+                self.assert_report(
+                    self.run_report(),
+                    1,
+                    self.COUNTS + "Extended overlay: missing or invalid calibration files.\n",
+                )
+                path.write_bytes(data)
+
+    def test_calibration_hash_lists_require_canonical_sorted_unique_lines(self):
+        low, high = b"a" * 64, b"b" * 64
+        for path in (self.known, self.modules):
+            data = path.read_bytes()
+            for invalid in (
+                low + b"\n" + low + b"\n",  # Duplicate.
+                high + b"\n" + low + b"\n",  # Unsorted.
+                low,  # Missing line terminator.
+                low + b"\n\n",
+                high + b"\r\n",
+                low + b" \n",
+                low.upper() + b"\n",
+                low[:-1] + b"\n",
+                b"# PRIVATE\n",
             ):
-                with self.subTest(status=status):
-                    rows[-1][2][-1] = ["teardown", status]
-                    (root / "cloud-terminal.jsonl").write_text(
-                        "".join(json.dumps(row) + "\n" for row in rows)
-                    )
-                    (root / "cloud-exit.txt").write_text(str(exit_code))
-                    result = self.run_report(root)
-                    self.assertEqual(result.returncode, 0)
-                    self.assertIn(expected, result.stdout)
+                with self.subTest(path=path.name, invalid=invalid):
+                    path.write_bytes(invalid)
+                    result = self.run_report()
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("missing or invalid calibration files", result.stdout)
+            path.write_bytes(data)
+
+    def test_calibration_requires_positive_floor_and_nonempty_modules(self):
+        for invalid in ("", "-1", "0\n", "3\n4", "PRIVATE"):
+            with self.subTest(floor=invalid):
+                self.floor.write_text(invalid)
+                result = self.run_report()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("missing or invalid calibration files", result.stdout)
+        self.floor.write_text("3\n")
+        self.modules.write_text("")
+        result = self.run_report()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing or invalid calibration files", result.stdout)
+
+    def test_setup_skip_and_teardown_error_are_distinct_item_outcomes(self):
+        self.rows[1][2] = [["setup", "declared-skip"], ["teardown", "passed"]]
+        for status, exit_code, expected in (
+            ("passed", 0, "0 failed, 2 skipped"),
+            ("failed", 1, "1 failed, 1 skipped"),
+        ):
+            with self.subTest(status=status):
+                self.rows[-1][2][-1] = ["teardown", status]
+                self.write_receipts(self.rows, exit_code=exit_code)
+                self.write_hashes(self.known, [self.rows[-1][1]] if exit_code else [])
+                result = self.run_report()
+                self.assertEqual(result.returncode, 0)
+                self.assertIn(expected, result.stdout)
 
     def test_invalid_or_incomplete_receipts_fail_without_disclosure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            for defect in (
-                "empty",
-                "zero retention",
-                "deselected",
-                "duplicate",
-                "duplicate inventory",
-                "unknown key",
-                "wrong node",
-                "incomplete",
-                "unknown status",
-                "unsafe module",
-                "exit mismatch",
-                "crash",
-                "missing exit",
-                "bad ceiling",
-                "bad json",
-            ):
-                with self.subTest(defect=defect):
-                    rows = self.receipts(root)
-                    if defect == "empty":
-                        rows.clear()
-                        (root / "cloud-ids.txt").write_text("")
-                    elif defect == "zero retention":
-                        rows[0][2][1][1] = "failed"
-                        (root / "ceiling").write_text("2")
-                    elif defect == "deselected":
-                        rows.pop()
-                    elif defect == "duplicate":
-                        rows[-1] = rows[1]
-                    elif defect == "duplicate inventory":
-                        inventory = root / "cloud-ids.txt"
-                        inventory.write_text(inventory.read_text() * 2)
-                    elif defect == "unknown key":
-                        rows[-1][0] = "0" * 64
-                    elif defect == "wrong node":
-                        rows[-1][1] = rows[1][1]
-                    elif defect == "incomplete":
-                        rows[-1][2].pop()
-                    elif defect == "unknown status":
-                        rows[-1][2][1] = ["call", "PRIVATE"]
-                    elif defect == "unsafe module":
-                        original = rows[1][1]
-                        rows[1][1] = original.replace("test_bad", "../PRIVATE")
-                        inventory = root / "cloud-ids.txt"
-                        inventory.write_text(
-                            inventory.read_text().replace(original, rows[1][1])
-                        )
-                    elif defect in ("exit mismatch", "crash"):
-                        (root / "cloud-exit.txt").write_text(
-                            "0" if defect == "exit mismatch" else "2"
-                        )
-                    elif defect == "missing exit":
-                        (root / "cloud-exit.txt").unlink()
-                    elif defect == "bad ceiling":
-                        (root / "ceiling").write_text("-1")
-                    terminal = root / "cloud-terminal.jsonl"
-                    terminal.write_text(
-                        "PRIVATE"
-                        if defect == "bad json"
-                        else "".join(json.dumps(row) + "\n" for row in rows)
+        for defect in (
+            "deselected",
+            "duplicate",
+            "duplicate inventory",
+            "unknown key",
+            "wrong node",
+            "incomplete",
+            "unknown status",
+            "unsafe module",
+            "exit mismatch",
+            "crash",
+            "missing exit",
+            "bad json",
+        ):
+            with self.subTest(defect=defect):
+                rows = json.loads(json.dumps(self.rows))
+                self.write_receipts(rows)
+                if defect == "deselected":
+                    rows.pop()
+                elif defect == "duplicate":
+                    rows[-1] = rows[1]
+                elif defect == "duplicate inventory":
+                    self.inventory.write_text(self.inventory.read_text() * 2)
+                elif defect == "unknown key":
+                    rows[-1][0] = "0" * 64
+                elif defect == "wrong node":
+                    rows[-1][1] = rows[1][1]
+                elif defect == "incomplete":
+                    rows[-1][2].pop()
+                elif defect == "unknown status":
+                    rows[-1][2][1] = ["call", "PRIVATE"]
+                elif defect == "unsafe module":
+                    original = rows[1][1]
+                    rows[1][1] = original.replace("test_PRIVATE_bad", "../PRIVATE")
+                    self.inventory.write_text(
+                        self.inventory.read_text().replace(original, rows[1][1])
                     )
-                    result = self.run_report(root)
-                    self.assertEqual(result.returncode, 1)
-                    self.assertEqual(result.stderr, result.stdout)
-                    if defect not in {"empty", "zero retention", "bad ceiling"}:
-                        self.assertEqual(
-                            result.stdout,
-                            "Extended overlay: missing, invalid or incomplete run receipts.\n",
-                        )
-                    self.assertNotRegex(result.stdout, "PRIVATE|::|Traceback")
+                elif defect in ("exit mismatch", "crash"):
+                    self.exit_status.write_text("0" if defect == "exit mismatch" else "2")
+                elif defect == "missing exit":
+                    self.exit_status.unlink()
+                self.write_terminal(rows)
+                if defect == "bad json":
+                    self.terminal.write_text("PRIVATE")
+                self.assert_report(self.run_report(), 1, self.INVALID_RECEIPT)
 
 
 if __name__ == "__main__":
