@@ -44,18 +44,32 @@ class Command(BaseCommand):
         while True:
             try:
                 async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
-                    return await self._run()
-            except (TimeoutError, RPCError) as exc:
-                if isinstance(exc, RPCError) and exc.status not in (
-                    RPCStatusCode.UNAVAILABLE,
-                    RPCStatusCode.DEADLINE_EXCEEDED,
-                ):
-                    raise
+                    client = await get_client()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
                 if attempt == MAX_ATTEMPTS:
                     raise CommandError(
                         f"Temporal search attribute registration did not complete after "
                         f"{MAX_ATTEMPTS} attempts ({type(exc).__name__}: {exc})."
                     ) from exc
+            else:
+                try:
+                    async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
+                        return await register_search_attributes(
+                            client, TEMPORAL_NAMESPACE
+                        )
+                except (TimeoutError, RPCError) as exc:
+                    if isinstance(exc, RPCError) and exc.status not in (
+                        RPCStatusCode.UNAVAILABLE,
+                        RPCStatusCode.DEADLINE_EXCEEDED,
+                    ):
+                        raise
+                    if attempt == MAX_ATTEMPTS:
+                        raise CommandError(
+                            f"Temporal search attribute registration did not complete after "
+                            f"{MAX_ATTEMPTS} attempts ({type(exc).__name__}: {exc})."
+                        ) from exc
             await asyncio.sleep(RETRY_DELAY_SECONDS)
             attempt += 1
 

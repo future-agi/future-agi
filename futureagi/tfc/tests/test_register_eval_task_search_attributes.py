@@ -41,6 +41,30 @@ class OneShotRegistrationTests(TestCase):
         self.assertEqual(self.register.await_count, 2)
         self.assertEqual(self.sleep.await_count, 2)
 
+    def test_connect_runtime_error_twice_then_success(self):
+        client = object()
+        self.connect.side_effect = [
+            RuntimeError("Failed client connect"),
+            RuntimeError("Failed client connect"),
+            client,
+        ]
+        self.register.return_value = True
+
+        self.command.handle()
+
+        self.assertEqual(self.connect.await_count, 3)
+        self.assertEqual(self.sleep.await_count, 2)
+        self.register.assert_awaited_once_with(client, registrar.TEMPORAL_NAMESPACE)
+        self.assertIn("Registered search attributes:", self.output.getvalue())
+
+    def test_connect_runtime_error_exhausts_budget(self):
+        self.connect.side_effect = RuntimeError("Failed client connect")
+        with self.assertRaisesRegex(CommandError, f"{registrar.MAX_ATTEMPTS} attempts"):
+            self.command.handle()
+        self.assertEqual(self.connect.await_count, registrar.MAX_ATTEMPTS)
+        self.assertEqual(self.sleep.await_count, registrar.MAX_ATTEMPTS - 1)
+        self.register.assert_not_awaited()
+
     def test_unavailable_exhausts_budget(self):
         self.register.side_effect = rpc_error(RPCStatusCode.UNAVAILABLE)
         with self.assertRaisesRegex(CommandError, "12 attempts"):
@@ -75,14 +99,13 @@ class OneShotRegistrationTests(TestCase):
         self.assertEqual(self.register.await_count, 2)
         self.assertIn("already registered", self.output.getvalue())
 
-    def test_mismatch_after_transient_is_final(self):
-        self.register.side_effect = [
-            rpc_error(RPCStatusCode.UNAVAILABLE),
-            RuntimeError("expected Keyword, found Text"),
-        ]
+    def test_register_type_mismatch_is_final(self):
+        self.register.side_effect = RuntimeError("expected Keyword, found Text")
         with self.assertRaisesRegex(RuntimeError, "expected Keyword, found Text"):
             self.command.handle()
-        self.assertEqual(self.register.await_count, 2)
+        self.connect.assert_awaited_once()
+        self.register.assert_awaited_once()
+        self.sleep.assert_not_awaited()
 
     def test_refusal_after_transient_is_final(self):
         refusal = rpc_error(RPCStatusCode.PERMISSION_DENIED)
