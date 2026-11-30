@@ -84,7 +84,7 @@ export const WORKSPACE_COPY = {
   runHereHint: "Starts now — you watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
-    "The same run from Python, Node or your coding agent — copy the code with this environment and its repeats.",
+    "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
   runFromCodeUnsaved:
     "Available once the environment is saved in your workspace.",
   moreActions: "More actions",

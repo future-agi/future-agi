@@ -16,10 +16,6 @@ import { paths } from "src/routes/paths";
 import SideDrawer from "../../components/SideDrawer";
 import {
   RUN_FROM_CODE_COPY as COPY,
-  agentPrompt,
-  improveSteps,
-  nodeBlocks,
-  pythonBlocks,
   visibleTabs,
   type RunFromCodeBlock,
   type RunFromCodeInput,
@@ -103,6 +99,28 @@ function Steps({ steps }: { steps: RunFromCodeStep[] }) {
   );
 }
 
+function AgentPrompt({ prompt }: { prompt: string }) {
+  return (
+    <Stack spacing={1.5}>
+      <Section title={COPY.askAgent}>
+        <CodeBlock code={prompt} ariaLabel={COPY.copyPrompt} wrap />
+      </Section>
+      <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+        {COPY.mcpNote}{" "}
+        <Link
+          component={RouterLink}
+          to={paths.dashboard.settings.mcpServer}
+          underline="always"
+          sx={{ color: "inherit" }}
+        >
+          {COPY.mcpLink}
+        </Link>
+        .
+      </Typography>
+    </Stack>
+  );
+}
+
 // Run from code (opened from Run simulation ▾): the same run as Run here, from
 // the SDKs, the CLI's Epoch commands or a coding agent over MCP. Tabs whose
 // client is not there yet (CLI runs, CI, Environment release) are left out.
@@ -129,42 +147,27 @@ export default function RunFromCodeDrawer({
     epochs,
   };
 
-  let body: ReactNode = null;
-  if (current.id === "python") body = <Blocks blocks={pythonBlocks(input)} />;
-  else if (current.id === "node") body = <Blocks blocks={nodeBlocks(input)} />;
-  else if (current.id === "improve")
-    body = (
-      <Stack spacing={1.5}>
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {COPY.improveIntro}
-        </Typography>
-        <Steps steps={improveSteps(input)} />
-      </Stack>
-    );
-  else
-    body = (
-      <Stack spacing={1.5}>
-        <Section title={COPY.askAgent}>
-          <CodeBlock
-            code={agentPrompt(input)}
-            ariaLabel={COPY.copyPrompt}
-            wrap
-          />
-        </Section>
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {COPY.mcpNote}{" "}
-          <Link
-            component={RouterLink}
-            to={paths.dashboard.settings.mcpServer}
-            underline="always"
-            sx={{ color: "inherit" }}
-          >
-            {COPY.mcpLink}
-          </Link>
-          .
-        </Typography>
-      </Stack>
-    );
+  let body: ReactNode;
+  switch (current.kind) {
+    case "blocks":
+      body = <Blocks blocks={current.blocks(input)} />;
+      break;
+    case "steps":
+      body = (
+        <Stack spacing={1.5}>
+          {current.intro && (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {current.intro}
+            </Typography>
+          )}
+          <Steps steps={current.steps(input)} />
+        </Stack>
+      );
+      break;
+    case "prompt":
+      body = <AgentPrompt prompt={current.prompt(input)} />;
+      break;
+  }
 
   return (
     <SideDrawer open={open} onClose={close} width={640}>
@@ -221,7 +224,7 @@ export default function RunFromCodeDrawer({
                   {COPY.needs(current.needs)}
                 </Typography>
               )}
-              {(current.id === "improve" || current.id === "mcp") && (
+              {current.usesRunId && (
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                   {COPY.runId}
                 </Typography>

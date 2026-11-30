@@ -1,7 +1,12 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 import { paths } from "src/routes/paths";
 
@@ -20,16 +25,14 @@ const renderMenu = (
   props: Partial<Parameters<typeof RunSimulationMenu>[0]> = {},
 ) =>
   render(
-    <MemoryRouter>
-      <RunSimulationMenu
-        env={ENV}
-        canRun
-        backed
-        trials={3}
-        onRunHere={vi.fn()}
-        {...props}
-      />
-    </MemoryRouter>,
+    <RunSimulationMenu
+      env={ENV}
+      canRun
+      backed
+      trials={3}
+      onRunHere={vi.fn()}
+      {...props}
+    />,
   );
 
 const openPanel = async () => {
@@ -110,6 +113,10 @@ describe("Run from code", () => {
     ).toBeVisible();
     expect(within(panel).getByText(/run_plan\(env_id\)/)).toBeVisible();
     expect(within(panel).getByText(/epochs\.launch\(/)).toBeVisible();
+    // An Epoch starts only when the run has failing scenarios.
+    expect(
+      within(panel).getByText(/if targets:[\s\S]*epochs\.launch\(/),
+    ).toBeVisible();
   });
 
   it("puts the environment ID and repeats into the Node code", async () => {
