@@ -98,20 +98,30 @@ class EvidenceImport(BaseModel):
     # Transcripts only: what redaction replaced when the text was stored
     # (pydantic_schemas.evidence_import.StoredRedaction).
     redaction = models.JSONField(null=True, blank=True)
-    goal = models.CharField(max_length=16, choices=Goal.choices, default=Goal.REPRODUCE)
+    # db_default on the columns below: a build from before them inserts imports
+    # and cases without them, during a rollout and after a rollback.
+    goal = models.CharField(
+        max_length=16,
+        choices=Goal.choices,
+        default=Goal.REPRODUCE,
+        db_default=Goal.REPRODUCE,
+    )
     starting_data = models.CharField(
-        max_length=16, choices=StartingData.choices, default=StartingData.SYNTHETIC
+        max_length=16,
+        choices=StartingData.choices,
+        default=StartingData.SYNTHETIC,
+        db_default=StartingData.SYNTHETIC,
     )
     # Where the added scenarios go (HarnessScenarioLabel); blank for no suite.
-    suite = models.CharField(max_length=120, blank=True, default="")
-    tags = models.JSONField(default=list, blank=True)
+    suite = models.CharField(max_length=120, blank=True, default="", db_default="")
+    tags = models.JSONField(default=list, db_default=[], blank=True)
     # An Observe select-all: the filter the person picked by (model_hub
     # SelectionSerializer), kept as the record of what it resolved to.
     selection = models.JSONField(null=True, blank=True)
     # Stop: no further batch starts; the batch drafting now keeps its drafts.
     drafting_stopped_at = models.DateTimeField(null=True, blank=True)
     # Batches settled since drafting last started from idle.
-    drafting_batches_done = models.PositiveIntegerField(default=0)
+    drafting_batches_done = models.PositiveIntegerField(default=0, db_default=0)
     # The throwaway job whose builder chat is drafting cases now; it and its chat
     # are deleted once the turn settles.
     drafting_job = models.ForeignKey(
@@ -227,7 +237,7 @@ class EvidenceImportCase(BaseModel):
     source_id = models.CharField(max_length=64)
     # 0 for the source itself; 1 and 2 for the generated variants of a
     # ``variants`` import, each with ``variant_of`` its source's case.
-    variant = models.PositiveSmallIntegerField(default=0)
+    variant = models.PositiveSmallIntegerField(default=0, db_default=0)
     variant_of = models.ForeignKey(
         "self",
         null=True,
@@ -246,13 +256,17 @@ class EvidenceImportCase(BaseModel):
     )
     # What a person knows the source by: a transcript's own id, else its name,
     # redacted. Shown, never put in a builder prompt.
-    source_ref = models.CharField(max_length=255, blank=True, default="")
+    source_ref = models.CharField(max_length=255, blank=True, default="", db_default="")
     # What the record shows, as drafting was asked to treat it.
     shows = models.CharField(
-        max_length=16, choices=Shows.choices, blank=True, default=""
+        max_length=16, choices=Shows.choices, blank=True, default="", db_default=""
     )
     reason_code = models.CharField(
-        max_length=32, choices=ReasonCode.choices, blank=True, default=""
+        max_length=32,
+        choices=ReasonCode.choices,
+        blank=True,
+        default="",
+        db_default="",
     )
     # What each part of the source held when it was read, by part name
     # ({"transcript": {"status", "reason"}, ...}); null until it is read. A large

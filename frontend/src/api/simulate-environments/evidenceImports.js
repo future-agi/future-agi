@@ -176,10 +176,14 @@ const staleReviewCodes = new Set([
 ]);
 
 const isStaleReview = (error, status) =>
-  status === 409 && staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+  status === 409 &&
+  staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
 
 const refreshReview = (client, envId, importId) =>
-  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId), exact: true });
+  client.invalidateQueries({
+    queryKey: evidenceImportKey(envId, importId),
+    exact: true,
+  });
 
 export function useDraftEvidenceCases(envId, importId) {
   const queryClient = useQueryClient();
@@ -188,12 +192,14 @@ export function useDraftEvidenceCases(envId, importId) {
     mutationFn: (body) => draftEvidenceCases(envId, importId, body),
     onError: (error) => {
       const status = error?.statusCode ?? error?.response?.status;
-      if (status >= 400 && status < 500 && !isStaleReview(error, status)) return;
+      if (status >= 400 && status < 500 && !isStaleReview(error, status))
+        return;
       // The server may already be drafting. Read the review, not another POST.
       return refreshReview(queryClient, envId, importId);
     },
-    onSuccess: (data) => {
-      queryClient.setQueryData(evidenceImportKey(envId, importId), data);
+    // The answer is the light review shape, not this cache's full import: read it again.
+    onSuccess: () => {
+      refreshReview(queryClient, envId, importId);
       refreshImports(queryClient, envId);
     },
   });
@@ -232,7 +238,8 @@ export function useAddEvidenceCases(envId, importId) {
       const status = error?.statusCode ?? error?.response?.status;
       if (status >= 400 && status < 500) pending.current = null;
       if (error?.error === "draft_changed") refreshDrafts(queryClient, envId);
-      if (isStaleReview(error, status)) return refreshReview(queryClient, envId, importId);
+      if (isStaleReview(error, status))
+        return refreshReview(queryClient, envId, importId);
     },
   });
 }

@@ -21,8 +21,8 @@ from simulate.selectors.evidence_import import (
     MAX_IMPORT_CASES,
     MAX_SOURCES,
 )
-from simulate.serializers.agent_fix import AgentFixFailureSerializer
-from simulate.serializers.agent_fix_issue import (
+from simulate.serializers.agent_fix import (
+    AgentFixFailureSerializer,
     AgentFixIssueDefaultsSerializer,
     AgentFixIssueRunSerializer,
 )

@@ -27,12 +27,12 @@ from simulate.selectors.agent_fix_issue import (
     unpicked_blocker,
 )
 from simulate.selectors.evidence_import import evidence_project
+from simulate.serializers.agent_fix import AgentFixIssueRunSerializer
 from simulate.serializers.agent_fix_issue import (
     AgentFixIssueCreateSerializer,
     AgentFixIssueJobDetailSerializer,
     AgentFixIssuePlanQuerySerializer,
     AgentFixIssuePlanSerializer,
-    AgentFixIssueRunSerializer,
     AgentFixIssueStatusListSerializer,
     AgentFixIssueStatusQuerySerializer,
 )

@@ -2783,6 +2783,7 @@ class HostedHarnessProvider:
             group_counts,
             grouped,
             index_scenarios,
+            scenario_labels,
             scenario_row,
         )
         from simulate.services.harness_versioning.drafts import draft_rows
@@ -2855,10 +2856,15 @@ class HostedHarnessProvider:
         contract = working_contract(job)[0]
         targets = fault_targets(contract, rules, actor_cast)
         door = targets if door_reach(contract) else None
+        labels = scenario_labels(job)
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
-                one, targets=door, fault_targets=targets, actor_cast=actor_cast
+                one,
+                targets=door,
+                fault_targets=targets,
+                actor_cast=actor_cast,
+                label=labels.get(one.scenario_key),
             )
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},
@@ -2870,7 +2876,7 @@ class HostedHarnessProvider:
         response = paginator.get_paginated_response(rows)
         if drafted is not None:
             response.data["draft"] = drafted.draft
-        response.data["groups"] = group_counts(rows, queryset, group_by)
+        response.data["groups"] = group_counts(rows, queryset, group_by, labels)
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 

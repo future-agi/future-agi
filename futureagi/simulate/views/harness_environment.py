@@ -1521,6 +1521,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return self._review(job, identifier, status.HTTP_202_ACCEPTED)
 
     @validated_request(
+        request_serializer=EmptyRequestSerializer,
         responses={202: EvidenceImportReviewSerializer},
         operation_id="simulate_api_harness-environments_stop_evidence_drafting",
     )

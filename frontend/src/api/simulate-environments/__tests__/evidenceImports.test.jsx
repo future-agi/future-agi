@@ -227,45 +227,71 @@ describe("useDraftEvidenceCases", () => {
   it.each([
     ["a lost response", { transportCode: "ERR_NETWORK" }],
     ["a gateway timeout", { statusCode: 504 }],
-  ])("recovers the active review after %s without posting again", async (_, error) => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const other = "33333333-3333-3333-3333-333333333333";
-    for (const id of [IMPORT, other]) {
-      client.setQueryData(evidenceImportKey(ENV, id), bundle({ id }));
-    }
-    renderHook(() => useEvidenceImport(ENV, other), { wrapper });
-    const review = renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
-    const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
-    axios.post.mockRejectedValue(error);
-    axios.get
-      .mockResolvedValueOnce({ data: bundle({ drafting: true }) })
-      .mockResolvedValue({ data: bundle() });
+  ])(
+    "recovers the active review after %s without posting again",
+    async (_, error) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const other = "33333333-3333-3333-3333-333333333333";
+      for (const id of [IMPORT, other]) {
+        client.setQueryData(evidenceImportKey(ENV, id), bundle({ id }));
+      }
+      renderHook(() => useEvidenceImport(ENV, other), { wrapper });
+      const review = renderHook(() => useEvidenceImport(ENV, IMPORT), {
+        wrapper,
+      });
+      const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
+        wrapper,
+      });
+      axios.post.mockRejectedValue(error);
+      axios.get
+        .mockResolvedValueOnce({ data: bundle({ drafting: true }) })
+        .mockResolvedValue({ data: bundle() });
 
-    await act(async () => {
-      await expect(draft.result.current.mutateAsync(body)).rejects.toBe(error);
-    });
-    await waitFor(() => expect(review.result.current.data.drafting).toBe(true));
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    await waitFor(() => expect(review.result.current.data.drafting).toBe(false));
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
-    expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`], [`${BASE}${IMPORT}/`]]);
-    expect(axios.post).toHaveBeenCalledTimes(1);
-  });
+      await act(async () => {
+        await expect(draft.result.current.mutateAsync(body)).rejects.toBe(
+          error,
+        );
+      });
+      await waitFor(() =>
+        expect(review.result.current.data.drafting).toBe(true),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await waitFor(() =>
+        expect(review.result.current.data.drafting).toBe(false),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(axios.get.mock.calls).toEqual([
+        [`${BASE}${IMPORT}/`],
+        [`${BASE}${IMPORT}/`],
+      ]);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it.each(["evidence_case_not_pending", "evidence_drafting_busy", "draft_changed"])(
+  it.each([
+    "evidence_case_not_pending",
+    "evidence_drafting_busy",
+    "draft_changed",
+  ])(
     "refreshes this review after a %s conflict without resubmitting",
     async (code) => {
       client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
       renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
-      const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
+      const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
+        wrapper,
+      });
       const conflict = { statusCode: 409, error: code };
       const updated = bundle({ cases: [{ id: "c1", status: "drafted" }] });
       axios.post.mockRejectedValue(conflict);
       axios.get.mockResolvedValue({ data: updated });
       await act(async () => {
-        await expect(draft.result.current.mutateAsync(body)).rejects.toBe(conflict);
+        await expect(draft.result.current.mutateAsync(body)).rejects.toBe(
+          conflict,
+        );
       });
-      expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(updated);
+      expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(
+        updated,
+      );
       expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`]]);
       expect(axios.post).toHaveBeenCalledTimes(1);
     },
@@ -274,19 +300,27 @@ describe("useDraftEvidenceCases", () => {
   it("does not reread a review after a definite refusal", async () => {
     client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
     renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
-    const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
+    const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
+      wrapper,
+    });
     const refusal = { statusCode: 422 };
     axios.post.mockRejectedValue(refusal);
     await act(async () => {
-      await expect(draft.result.current.mutateAsync(body)).rejects.toBe(refusal);
+      await expect(draft.result.current.mutateAsync(body)).rejects.toBe(
+        refusal,
+      );
     });
     expect(axios.get).not.toHaveBeenCalled();
     expect(axios.post).toHaveBeenCalledTimes(1);
   });
 
-  it("sends what each record shows and keeps the answer", async () => {
+  it("sends what each record shows and reads the review again", async () => {
+    client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
+    renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
     const answer = bundle({ drafting: true });
-    axios.post.mockResolvedValue({ data: answer });
+    // The answer is the light review shape; the full import is read again.
+    axios.post.mockResolvedValue({ data: { progress: {} } });
+    axios.get.mockResolvedValue({ data: answer });
     const { result } = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
       wrapper,
     });
@@ -299,7 +333,12 @@ describe("useDraftEvidenceCases", () => {
       case_ids: ["c1"],
       shows: { c1: "success" },
     });
-    expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(answer);
+    await waitFor(() =>
+      expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(
+        answer,
+      ),
+    );
+    expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`]]);
   });
 });
 
@@ -354,9 +393,13 @@ describe("useAddEvidenceCases", () => {
     client.setQueryData(key, bundle());
     const conflict = { statusCode: 409, error: "draft_changed" };
     axios.post.mockRejectedValue(conflict);
-    const { result } = renderHook(() => useAddEvidenceCases(ENV, IMPORT), { wrapper });
+    const { result } = renderHook(() => useAddEvidenceCases(ENV, IMPORT), {
+      wrapper,
+    });
     await act(async () => {
-      await expect(result.current.mutateAsync({ caseIds: ["c1"], drafts })).rejects.toBe(conflict);
+      await expect(
+        result.current.mutateAsync({ caseIds: ["c1"], drafts }),
+      ).rejects.toBe(conflict);
     });
     expect(client.getQueryState(key).isInvalidated).toBe(true);
   });
