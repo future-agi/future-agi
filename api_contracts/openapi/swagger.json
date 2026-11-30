@@ -245895,7 +245895,8 @@
                     "type": "string",
                     "enum": [
                         "triggered",
-                        "healthy"
+                        "healthy",
+                        "needs_project"
                     ]
                 },
                 "no_of_alerts": {

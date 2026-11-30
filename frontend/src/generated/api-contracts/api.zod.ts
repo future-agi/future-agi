@@ -134053,7 +134053,7 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
         updated_at: zod.string().datetime({ offset: true }),
         metric_type: zod.string().min(1),
         filters: zod.object({}).passthrough(),
-        status: zod.enum(["triggered", "healthy"]),
+        status: zod.enum(["triggered", "healthy", "needs_project"]),
         no_of_alerts: zod
           .number()
           .min(

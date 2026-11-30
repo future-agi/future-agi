@@ -178568,7 +178568,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["triggered", "healthy"],
+          enum: ["triggered", "healthy", "needs_project"],
         },
         no_of_alerts: {
           title: "No of alerts",
