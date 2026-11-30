@@ -470,6 +470,37 @@ class TestVerdictOutputTypeQuery:
         assert result["verdict"] == "pass"
         assert result["gates"][0]["candidate"] == 80.0
 
+    def test_a_retired_template_cannot_make_a_failing_run_pass(
+        self, sdk_client, project, user
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from sdk.utils.cicd_verdict import run_sample_counts
+
+        # The retired template scored perfectly; the live one under the same name scores 20. Only the
+        # live results are scored, counted and type-checked, so the gate fails on 20.
+        shared = "verdict-retired-score"
+        retired = self._organization_template(project, shared, "score", 999109)
+        retired.save()
+        EvalTemplate.objects.filter(id=retired.id).update(deleted=True)
+        current = self._organization_template(project, shared, "score", 999110)
+        current.save()
+        run = _make_run(
+            project, "v2", _done(retired, 1.0, 1.0, 1.0) + _done(current, 0.2), user
+        )
+
+        assert run_sample_counts([run], [shared]) == {(run.id, shared): (1, 1)}
+        result = _result(
+            _post(
+                sdk_client,
+                project_name=project.name,
+                candidate_version="v2",
+                gates=[{"eval_template": shared, "min": 50}],
+            )
+        )
+        assert result["verdict"] == "fail"
+        assert result["gates"][0]["candidate"] == 20.0
+        assert result["gates"][0]["reason"] == "below_min"
+
     def test_same_named_live_templates_of_different_types_are_refused(
         self, sdk_client, project, user
     ):
