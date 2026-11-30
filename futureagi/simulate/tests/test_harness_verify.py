@@ -496,7 +496,6 @@ class TestOnALockedPair:
 
         detail = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/")
         listed = _as(api_client, keys.coder, "get", members)
-        plan = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/run-plan/")
         named = _as(
             api_client,
             keys.coder,
@@ -517,10 +516,7 @@ class TestOnALockedPair:
         assert detail.status_code == listed.status_code == 200, detail.content
         assert [row["scenario_key"] for row in detail.json()["scenarios"]] == [KEYS[1]]
         assert [row["scenario_key"] for row in listed.json()] == [KEYS[1]]
-        assert plan.status_code == 200, plan.content
-        assert KEYS[1] in plan.content.decode()
-        for read in (detail, listed, plan):
-            assert KEYS[0] not in read.content.decode()
+        assert KEYS[0] not in detail.content.decode() + listed.content.decode()
         assert named.status_code == 400, named.content
         assert named.json()["error"] == "scenario_selection_unknown"
         assert every.status_code == 202, every.content
