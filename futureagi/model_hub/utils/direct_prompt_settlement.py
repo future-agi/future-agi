@@ -255,8 +255,7 @@ async def run_direct(manager, generator_factory, workspace, input_text, **kwargs
     except Exception:
         logger.exception("direct_prompt_run_failed", job_id=job.job_id)
 
-    if job.outcome is not None:
-        return
+    # runner_started admits one terminal writer; stops only mark intent.
     # No await between observing the connection flags and reserving this result.
     # A stop accepted before this point wins, even after the last provider chunk.
     proposed = "stopped" if job.stop_requested else "denied" if job.denied else proposed

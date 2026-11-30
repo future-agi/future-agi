@@ -32,6 +32,8 @@ def _rates(model):
         from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 
         pricing = get_model_pricing(model)
+        if pricing is None:
+            return None, None
         rates = (pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"])
         if not all(math.isfinite(rate) and rate >= 0 for rate in rates):
             return None, None

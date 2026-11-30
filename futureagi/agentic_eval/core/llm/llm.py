@@ -1076,7 +1076,7 @@ class LLM:
                         {"model": self.model_name, "messages": messages},
                         self.llm_client_async.chat.completions.create,
                         model=self.model_name,
-                        messages=messages,  # type: ignore[arg-type]
+                        messages=messages,
                         max_tokens=self.max_tokens,
                         temperature=self.temperature,
                     )
@@ -1145,6 +1145,8 @@ class LLM:
                         retry_strategy=LITELLM_RETRY_STRATEGY,
                     )
                     if direct_stream:
+                        if not isinstance(response, str):
+                            raise ValueError("Prompt stream returned no text")
                         return response
                     if streaming and ws_manager:
                         response_content = ""

@@ -4,6 +4,7 @@ import asyncio
 import json
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4, uuid5
 
@@ -150,7 +151,7 @@ def test_no_spend_no_event(outcome, organization, monkeypatch):
 def test_direct_required_stage_cannot_publish_or_continue(kind, final, bad):
     manager = AsyncMock()
     manager.direct_job = job_for(kind)
-    generator = PromptGenerator.__new__(PromptGenerator)
+    generator: Any = PromptGenerator.__new__(PromptGenerator)
     if kind == "generate":
         generator._get_analysis_and_planning_async = AsyncMock(
             return_value="plan" if final else bad

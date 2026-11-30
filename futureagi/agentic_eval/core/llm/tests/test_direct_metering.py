@@ -67,7 +67,6 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
                             "view"
                         )  # received, but must not be sent or lost in the estimate
                         self.fail("stream drained after stop")
-                        yield chunk(final_usage=object())
                     finally:
                         closed = True
 

@@ -142,7 +142,7 @@ async def generate_prompt_async(
                 from ee.usage.utils.event_properties import llm_usage_properties
             except ImportError:
 
-                def llm_usage_properties(obj):
+                def llm_usage_properties(obj: object) -> dict[str, int]:
                     return {}
 
             actual_cost = 0

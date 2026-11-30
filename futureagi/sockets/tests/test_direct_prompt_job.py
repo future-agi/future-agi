@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
@@ -98,7 +99,8 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from sockets.prompt_stream_consumer import PromptStreamConsumer
 
-        self.consumer = consumer = PromptStreamConsumer()
+        consumer: Any = PromptStreamConsumer()
+        self.consumer: Any = consumer
         consumer.session_uuid = "session"
         consumer.user = SimpleNamespace(id="user")
         consumer.scope = {}
@@ -113,7 +115,7 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         consumer._require_improve_entitlement = AsyncMock()
         self.started = asyncio.Event()
         self.release = asyncio.Event()
-        self.manager = None
+        self.manager: Any = None
 
     async def start(self, kind):
         async def runner(ws_manager, **kwargs):
@@ -138,7 +140,7 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def long_run(self, kind):
         from sockets.direct_prompt_job import DirectPromptJob
 
-        ticks = asyncio.Queue()
+        ticks: asyncio.Queue[None] = asyncio.Queue()
         checked = asyncio.Event()
         now = [0]
         original_watch = DirectPromptJob.watch
@@ -200,7 +202,7 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_idle_detached_run_cancels_on_watchdog_denial(self):
         from sockets.direct_prompt_job import DirectPromptJob
 
-        ticks = asyncio.Queue()
+        ticks: asyncio.Queue[None] = asyncio.Queue()
         original_watch = DirectPromptJob.watch
         with patch.object(
             DirectPromptJob,

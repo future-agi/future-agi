@@ -442,6 +442,9 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             return
         if workspace is None:
             return
+        if self.session_uuid is None:
+            await self.close(code=1013)
+            return
         ws_id = workspace.id
         user_id = self.user.id
 
