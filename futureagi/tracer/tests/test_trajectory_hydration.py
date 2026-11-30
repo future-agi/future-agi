@@ -2322,6 +2322,9 @@ def test_dataset_chunk_rejects_only_the_unavailable_rows(
 
     monkeypatch.setattr(ch_v2, "get_reader", lambda: _TreeReader())
     monkeypatch.setattr(dataset_tasks, "_child_tree_spans_by_trace_ids", _child_tree)
+    # The task's own close_old_connections() would close the test
+    # transaction's connection (pytest-django runs the test inside atomic).
+    monkeypatch.setattr(dataset_tasks, "close_old_connections", lambda: None)
 
     dataset = Dataset.objects.create(
         id=uuid.uuid4(),

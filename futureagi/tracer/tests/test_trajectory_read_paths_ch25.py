@@ -254,6 +254,13 @@ def test_span_reader_items_query_carries_timeout_and_row_cap(ch):
     # cap is the distinct pairs + 1, never more than refs + 1.
     assert 2 <= int(max_rows) <= refs + 1
     assert float(max_time) == 10
+    if overflow == "":
+        # clickhouse-connect does not send a setting whose value already
+        # equals the server's, so a requested "throw" can be absent from
+        # query_log: the mode the server applied is then its own value.
+        ((overflow,),) = http.query(
+            "SELECT value FROM system.settings WHERE name = 'result_overflow_mode'"
+        ).result_rows
     assert overflow == "throw"
     assert threads == "1"
 
