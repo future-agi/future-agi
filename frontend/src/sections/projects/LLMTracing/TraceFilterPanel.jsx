@@ -1900,7 +1900,7 @@ export function shouldUseLegacyAttributeSearchFallback({
 // is counted from its loaded rows; a partial read can only use the server
 // total when that total covers the loaded rows and no local predicate has
 // removed some of them.
-export function getLegacyAttributeFallbackCount({
+function getLegacyAttributeFallbackCount({
   attributes,
   totalCount,
   hasNextPage,
