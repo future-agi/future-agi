@@ -191,7 +191,10 @@ jobs:
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \
-              TestClickHouseTrajectoryByteExactRoundTrip
+              TestClickHouseTrajectoryByteExactRoundTrip \
+              TestClickHouseTrajectoryAttrsMatchDedupOff \
+              TestClickHouseDeadLetterReplayNeedsNoItems \
+              TestClickHouseTrajectoryBackfillCatalogEqualsDedupOffTwin
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1
