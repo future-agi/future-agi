@@ -21,6 +21,7 @@ from simulate.constants.harness_environment import (
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
+from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
@@ -2765,6 +2766,12 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         allow_blank=True,
         help_text="The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        help_text="The split of the locked version the run would run; absent previews the scenarios "
+        "selected.",
+    )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
         keys = [key.strip() for key in value.split(",") if key.strip()]
@@ -2818,6 +2825,11 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     held_back = serializers.IntegerField(
         min_value=0,
         help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+    )
+    scenario_keys = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
     )
 
 

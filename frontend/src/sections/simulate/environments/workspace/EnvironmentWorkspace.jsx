@@ -166,11 +166,12 @@ export default function EnvironmentWorkspace() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed }) => {
+    mutationFn: async ({ ids, trials, picks, seed, split }) => {
       // Run-all names no scenarios, so a suite past 1,000 can start; a composition
-      // with unscorable cases names the rest instead.
+      // with unscorable cases names the rest instead. Run-all of a split sends no
+      // keys: the server runs the split's.
       const scenarioIds =
-        ids === undefined && unscorable.size
+        ids === undefined && !split && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
@@ -186,6 +187,7 @@ export default function EnvironmentWorkspace() {
         picks?.environment ?? null,
         picks?.suite ?? null,
         seed ?? null,
+        split ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -200,6 +202,7 @@ export default function EnvironmentWorkspace() {
         pendingSubmission.current.key,
         picks,
         seed,
+        split,
       );
     },
     onSuccess: (run) => {
@@ -305,13 +308,14 @@ export default function EnvironmentWorkspace() {
       onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
-      onSubmit={(_overrides, ids, resolved, seed) =>
+      onSubmit={(_overrides, ids, resolved, seed, split) =>
         runMutation.mutate({
           ids,
           trials: runDialog.trials,
           // Pin what the user reviewed, even if the server defaults move.
           picks: resolved,
           seed,
+          split,
         })
       }
       submitting={runMutation.isPending}
