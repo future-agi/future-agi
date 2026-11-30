@@ -145,17 +145,22 @@ class LiveEvals(dict[str, LiveEval]):
                 warn_invalid_eval_threshold(live.config, live.spec)
 
 
+def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[str, LiveEvals]:
+    by_test = {str(test_id): LiveEvals() for test_id in run_test_ids}
+    for config in SimulateEvalConfig.objects.filter(
+        run_test_id__in=by_test, deleted=False
+    ).select_related("eval_template"):
+        by_test[str(config.run_test_id)][str(config.id)] = LiveEval(
+            config, resolve_eval_scoring_spec(config)
+        )
+    return by_test
+
+
 def live_eval_specs(run_test_id: Any) -> LiveEvals:
-    return live_eval_specs_of([run_test_id])
-
-
-def live_eval_specs_of(run_test_ids: Iterable[Any]) -> LiveEvals:
-    """The live eval configs of several run tests in one read. Each config's id is its own, so a call is only ever
-    scored by the configs of its own run test."""
     return LiveEvals(
         (str(config.id), LiveEval(config, resolve_eval_scoring_spec(config)))
         for config in SimulateEvalConfig.objects.filter(
-            run_test_id__in=list(run_test_ids), deleted=False
+            run_test_id=run_test_id, deleted=False
         ).select_related("eval_template")
     )
 

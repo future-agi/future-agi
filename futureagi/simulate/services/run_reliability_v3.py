@@ -126,37 +126,31 @@ def trial_outcomes(queryset: QuerySet) -> tuple[dict[str, int], int]:
 
 
 def trial_passes(executions: Sequence[Any]) -> dict[Any, TrialPass]:
-    """Each listed run's trial pass, read from its calls as the run's own page reads them: one grouped count for
-    every listed run, whichever run tests they belong to, however many runs are listed."""
+    """Count all listed runs' trial verdicts in one grouped read across suites."""
     from django.db.models import Count
 
-    from simulate.services.run_results_v3_queries import run_calls_queryset
-    from simulate.services.run_results_v3_scoring import live_eval_specs_of
+    from simulate.services.run_results_v3_queries import trial_calls_queryset
 
+    if not executions:
+        return {}
+    run_ids_by_test: dict[Any, list[Any]] = defaultdict(list)
+    for execution in executions:
+        run_ids_by_test[execution.run_test_id].append(execution.id)
+    calls = trial_calls_queryset(run_ids_by_test)
     outcomes: dict[Any, dict[str, int]] = defaultdict(dict)
     excluded: dict[Any, int] = defaultdict(int)
-    if executions:
-        # One read of every run test's live evals: a config is keyed by its own id, so a call is only ever scored by
-        # the configs of its own run test, as when each run test's calls are read apart.
-        live_evals = live_eval_specs_of({run.run_test_id for run in executions})
-        # Read by its annotations (result_outcome), as every reader in this module reads a run's calls.
-        calls: QuerySet = run_calls_queryset(
-            executions[0], [run.id for run in executions], live_evals=live_evals
+    rows = (
+        calls.order_by()
+        .values_list("test_execution_id", "result_outcome")
+        .annotate(
+            comparable=Count("id", filter=~NOT_COMPARABLE),
+            left_out=Count("id", filter=NOT_COMPARABLE),
         )
-        rows = (
-            calls.order_by()
-            .values_list("test_execution_id", "result_outcome")
-            .annotate(
-                comparable=Count("id", filter=~NOT_COMPARABLE),
-                left_out=Count("id", filter=NOT_COMPARABLE),
-            )
-            .values_list(
-                "test_execution_id", "result_outcome", "comparable", "left_out"
-            )
-        )
-        for run_id, outcome, comparable, left_out in rows:
-            outcomes[run_id][outcome] = outcomes[run_id].get(outcome, 0) + comparable
-            excluded[run_id] += left_out
+        .values_list("test_execution_id", "result_outcome", "comparable", "left_out")
+    )
+    for run_id, outcome, comparable, left_out in rows:
+        outcomes[run_id][outcome] = comparable
+        excluded[run_id] += left_out
     return {
         execution.id: trial_pass_from(outcomes[execution.id], excluded[execution.id])
         for execution in executions
