@@ -395,37 +395,21 @@ def test_the_gate_refuses_a_value_the_environment_makes(agent, production):
     assert caught.value.details == {"names": ["AGENT_API_TOKEN"]}
 
 
-def test_the_gate_refuses_a_missing_required_value(agent, production):
-    runtime = _runtime(
-        production,
-        credential_names=["DB_URL"],
-        required_variable_names=["DB_URL", "KEY"],
-    )
-
-    with pytest.raises(HostedHarnessError) as caught:
-        values_gate(runtime)
-
-    assert caught.value.code == "required_values_missing"
-    assert caught.value.details == {"names": ["KEY"]}
-
-
-def test_a_run_gate_lets_a_missing_required_value_through_but_not_a_made_one(
+def test_the_gate_lets_a_missing_required_value_through_but_not_a_made_one(
     agent, production
 ):
-    # Until runs refuse it too, a run only warns of a missing required value (required=False).
     values_gate(
         _runtime(
             production,
             credential_names=["DB_URL"],
             required_variable_names=["DB_URL", "KEY"],
-        ),
-        required=False,
+        )
     )
     runtime = _runtime(production, credential_names=["AGENT_API_TOKEN", "DB_URL"])
 
     with patch(CONTRACT, return_value=LOCAL_AUTH):
         with pytest.raises(HostedHarnessError) as caught:
-            values_gate(runtime, required=False)
+            values_gate(runtime)
 
     assert caught.value.code == "value_made_by_environment"
 
@@ -708,40 +692,26 @@ def _build_with(auth_client, agent, workspace, key, *, source=None, **body):
     return response, start, usage
 
 
-@pytest.mark.parametrize("brought", ["nothing", "source", "request"])
-def test_a_build_counts_only_the_values_its_job_carries(
+@pytest.mark.parametrize("brought", ["nothing", "source", "request", "complete"])
+def test_a_build_goes_ahead_whatever_required_value_is_missing(
     auth_client, agent, production, workspace, brought
 ):
-    # Neither the request's values nor the source's reach a connected agent.
     _runtime(
-        production, credential_names=["DB_URL"], required_variable_names=["OPENAI_KEY"]
+        production,
+        credential_names=["DB_URL"],
+        required_variable_names=["DB_URL" if brought == "complete" else "OPENAI_KEY"],
     )
     body = {
-        "nothing": {},
         "source": {"source": {"environment_values": {"OPENAI_KEY": "k"}}},
         "request": {"credential_values": {"OPENAI_KEY": "k"}},
-    }[brought]
+    }.get(brought, {})
 
-    refused, start, usage = _build_with(
+    response, _, usage = _build_with(
         auth_client, agent, workspace, f"values-{brought}", **body
     )
 
-    assert refused.status_code == 422, refused.content
-    assert refused.json()["error"] == "required_values_missing"
-    start.assert_not_called()
-    usage.assert_not_called()
-
-
-def test_a_build_with_every_required_value_passes_the_gate(
-    auth_client, agent, production, workspace
-):
-    _runtime(
-        production, credential_names=["DB_URL"], required_variable_names=["DB_URL"]
-    )
-
-    response, _, usage = _build_with(auth_client, agent, workspace, "values-complete")
-
-    assert response.json().get("error") != "required_values_missing", response.content
+    assert "required_values_missing" not in response.content.decode()
+    # Past the gate, the next thing a build asks is whether it may spend.
     usage.assert_called_once()
 
 

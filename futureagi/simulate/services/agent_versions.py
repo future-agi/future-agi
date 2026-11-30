@@ -942,7 +942,10 @@ def build_preflight(
     """What a build from this agent would find: the version to build from, its
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
-    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_agent_versions import (
+        values_to_warn_of,
+        version_credential_names,
+    )
     from simulate.services.harness_versioning.archives import archive_exists
     from simulate.services.hosted_harness_gateway import _source_object_key
 
@@ -1003,6 +1006,19 @@ def build_preflight(
         True,
         f"{len(names)} credential name{'s' if len(names) != 1 else ''} come from the version",
     )
+    missing = values_to_warn_of(runtime)
+    if missing:
+        checks.append(
+            {
+                "name": "values",
+                "status": "warning",
+                "message": "This version has no value for "
+                + ", ".join(missing)
+                + ". You can ignore this if the agent's Compose file or the test "
+                + "environment supplies "
+                + ("it." if len(missing) == 1 else "them."),
+            }
+        )
     from simulate.services.agent_connect import found_check_required
 
     if found_check_required(definition):
@@ -1012,7 +1028,7 @@ def build_preflight(
             "check what we found about this agent first",
         )
     return {
-        "ok": all(one["status"] == "ok" for one in checks),
+        "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
     }

@@ -2841,6 +2841,14 @@ class HarnessNudgeSerializer(serializers.Serializer):
     target = serializers.ChoiceField(choices=HarnessNudge.Target.values)
     state = serializers.ChoiceField(choices=NUDGE_STATES)
     facts = HarnessNudgeFactsSerializer()
+    missing_values = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "Required names the version a rebuild would use has no value for, read"
+            " now; names only, and empty once the offer can't be answered."
+        ),
+    )
     trigger_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_environment_version = RunVersionLabelSerializer(allow_null=True)

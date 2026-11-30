@@ -175,7 +175,7 @@ def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
 
 def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     """Names the reading lists as required that the version has no value for. None
-    known (no reading's list) is none missing: not knowing is not a refusal."""
+    known (no reading's list) is none missing: not knowing is not a warning."""
     if runtime is None or runtime.required_variable_names is None:
         return []
     held = set(version_credential_names(runtime))
@@ -186,16 +186,12 @@ def values_gate(
     runtime: HarnessAgentVersionRuntime | None,
     *,
     generated: set[str] | None = None,
-    required: bool = True,
 ) -> None:
     """Before a build, rebuild or run spends anything: refuse a version with a value
-    under a name the test environment makes itself, or (with ``required``) one missing
-    a value the reading lists as required. Only the version's own values count: a job
-    of a connected agent carries no other to it. ``generated`` is the names the
-    environment makes, when the caller read them before taking a lock (else they are
-    read here). A run passes ``required=False``: a missing required value only warns
-    there (``variable_missing`` on the preview) until runs refuse it too. The kit's
-    own refusal stays behind this one."""
+    under a name the test environment makes itself. A missing required value is never
+    refused here: the person is warned of it and may go on (``values_to_warn_of``).
+    ``generated`` is the names the environment makes, when the caller read them before
+    taking a lock (else they are read here)."""
     if runtime is None:
         return
     values_made_by_environment(
@@ -204,23 +200,15 @@ def values_gate(
         if generated is not None
         else generated_value_names(runtime.agent_version_id),
     )
-    if not required:
-        return
-    if not own_credential_set(runtime):
-        # A legacy row's values are an environment's refs, not its names.
-        return
+
+
+def values_to_warn_of(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
+    """The missing required names a person is told of before a build or rebuild, which
+    goes on whatever they are. Only the version's own values count: a job of a
+    connected agent carries no other to it. A legacy row's values are an environment's
+    refs, not its names, so it warns of none."""
     missing = missing_required_names(runtime)
-    if missing:
-        raise HostedHarnessError(
-            "required_values_missing",
-            "The agent needs a value for "
-            + ", ".join(missing)
-            + ". Add "
-            + ("it" if len(missing) == 1 else "them")
-            + " in the agent's values first.",
-            status_code=422,
-            details={"names": missing},
-        )
+    return missing if missing and own_credential_set(runtime) else []
 
 
 # Whose required names a version holds: True, its parent's copy (the next writer replaces

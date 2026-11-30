@@ -517,7 +517,7 @@ def create_selected_harness_run(
                 generated = generated_value_names(gated)
             # Refused before any validation starts, as a failed or validating
             # pairing is.
-            values_gate(early.runtime, generated=generated, required=False)
+            values_gate(early.runtime, generated=generated)
             if planned is not None:
                 require_pair_runnable(environment, early)
         if planned is not None:
@@ -580,8 +580,7 @@ def create_selected_harness_run(
                     "environment changed while submitting this Run",
                     status_code=409,
                 )
-            # Until runs refuse a missing required value too, it only warns.
-            values_gate(runtime, generated=generated, required=False)
+            values_gate(runtime, generated=generated)
         if unreadable is not None:
             raise unreadable
         if resolved is not None:
@@ -2132,10 +2131,7 @@ def rerun_calls_in_run(
     ).first()
     if pinned is not None:
         # The re-run keeps its run's versions, so this needs no lock.
-        values_gate(
-            effective_runtime(pinned, _side_row(pinned.agent_version_id)),
-            required=False,
-        )
+        values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         execution = TestExecution.no_workspace_objects.select_for_update().get(

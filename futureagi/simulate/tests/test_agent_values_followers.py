@@ -815,21 +815,14 @@ def test_a_follower_that_is_not_left_behind_is_not_counted(world, left_out):
 # --- a rebuild and the environment's own panel ------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["missing", "source", "made", "complete"])
-def test_a_rebuild_is_gated_on_the_values_of_its_version(world, case):
+@pytest.mark.parametrize("case", ["missing", "made", "complete"])
+def test_a_rebuild_is_refused_only_for_a_value_the_environment_makes(world, case):
     code = world.code()
     [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
     required = ["DB_URL"] if case == "complete" else ["DB_URL", "KEY"]
     HarnessAgentVersionRuntime.objects.filter(agent_version_id=code).update(
         required_variable_names=[] if case == "made" else required
     )
-    if case == "source":
-        # These never reach the agent, so they don't count.
-        payload = copy.deepcopy(world.env.payload)
-        payload["source"]["environment_values"] = {"KEY": "k"}
-        HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
-            payload=payload
-        )
     made = {"DB_URL"} if case == "made" else set()
 
     with (
@@ -839,15 +832,60 @@ def test_a_rebuild_is_gated_on_the_values_of_its_version(world, case):
         response = _answer(world.client, world.env, card, "yes")
 
     card.refresh_from_db()
-    if case == "complete":
+    if case != "made":
         assert response.status_code == 200, response.content
         assert card.state == State.QUEUED
         return
     assert response.status_code == 422, response.content
-    assert response.json()["error"] == (
-        "value_made_by_environment" if case == "made" else "required_values_missing"
-    )
+    assert response.json()["error"] == "value_made_by_environment"
     assert card.state == State.PENDING
+
+
+def _listed(world, card):
+    [item] = [one for one in nudges.list_nudges(world.env) if one["id"] == str(card.id)]
+    return item["missing_values"]
+
+
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_a_rebuild_card_names_the_values_its_version_lacks_when_read(world, state):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    card.state = state
+    card.save(update_fields=["state"])
+    row = HarnessAgentVersionRuntime.objects.filter(agent_version_id=code)
+    row.update(required_variable_names=["DB_URL", "KEY", "OTHER"])
+    before = dict(card.facts)
+
+    assert _listed(world, card) == ["KEY", "OTHER"]
+    listed = world.client.get(
+        f"/simulate/api/harness-environments/{world.env.id}/nudges/"
+    ).json()
+    assert [one["missing_values"] for one in listed] == [["KEY", "OTHER"]]
+
+    # Nothing of it is stored with the offer, so a value added later clears it.
+    card.refresh_from_db()
+    assert card.facts == before
+    row.update(credential_names=["DB_URL", "KEY", "OTHER"])
+    assert _listed(world, card) == []
+
+
+@pytest.mark.parametrize("case", ["no_list", "none_missing", "legacy", "answered"])
+def test_a_rebuild_card_names_no_missing_value(world, case):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    fields = {"required_variable_names": ["DB_URL", "KEY"]}
+    if case == "no_list":
+        fields = {"required_variable_names": None}
+    if case == "none_missing":
+        fields = {"required_variable_names": ["DB_URL"]}
+    if case == "legacy":
+        fields["preflight_status"] = "legacy"
+    if case == "answered":
+        card.state = State.ANSWERED_NO
+        card.save(update_fields=["state"])
+    HarnessAgentVersionRuntime.objects.filter(agent_version_id=code).update(**fields)
+
+    assert _listed(world, card) == []
 
 
 def test_the_environments_panel_refuses_a_value_the_environment_makes(world):

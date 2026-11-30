@@ -1675,6 +1675,20 @@ def _queued_behind_input(nudge: HarnessNudge) -> bool:
     )
 
 
+def _missing_values(nudge: HarnessNudge) -> list[str]:
+    """The required names the version a rebuild would use has no value for, read now
+    and not as the offer was raised; none once it can't be answered."""
+    from simulate.services.harness_agent_versions import _side_row, values_to_warn_of
+
+    if (
+        nudge.target != Target.ENVIRONMENT
+        or nudge.state not in (State.PENDING, State.FAILED)
+        or nudge.trigger_agent_version_id is None
+    ):
+        return []
+    return values_to_warn_of(_side_row(nudge.trigger_agent_version_id))
+
+
 def nudge_item(
     nudge: HarnessNudge, *, replaced_by: HarnessNudge | None = None
 ) -> dict[str, Any]:
@@ -1687,6 +1701,7 @@ def nudge_item(
         "target": nudge.target,
         "state": nudge.state,
         "facts": _public_facts(nudge.facts),
+        "missing_values": _missing_values(nudge),
         "trigger_agent_version": ref(agent=nudge.trigger_agent_version),
         "base_agent_version": ref(agent=nudge.base_agent_version),
         "base_environment_version": ref(

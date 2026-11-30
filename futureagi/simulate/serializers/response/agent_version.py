@@ -432,7 +432,9 @@ class AgentVersionCompatibilityResponseSerializer(serializers.Serializer):
 
 class AgentBuildPreflightCheckSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
-    status = serializers.ChoiceField(choices=("ok", "blocked"), read_only=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "warning", "blocked"), read_only=True
+    )
     message = serializers.CharField(read_only=True)
 
 
