@@ -27511,6 +27511,9 @@ export interface AgentFixRunApi {
   readonly created_at?: string;
 }
 
+/**
+ * Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.
+ */
 export interface AgentFixListEnvironmentApi {
   id: string;
   /** @minLength 1 */

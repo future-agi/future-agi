@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -101,6 +101,14 @@ export default function EpochsPage() {
   const groupBy = params.get("group") === "none" ? "none" : "environment";
   const urlSearch = params.get("search") ?? "";
   const [typed, setTyped] = useState(urlSearch);
+  // The search this page last wrote to the URL: a different one is a change from
+  // outside (the navbar's Epochs link clears it), and the box follows it.
+  const written = useRef(urlSearch);
+  useEffect(() => {
+    if (urlSearch === written.current) return;
+    written.current = urlSearch;
+    setTyped(urlSearch);
+  }, [urlSearch]);
   const [creating, setCreating] = useState(false);
   const search = useDebounce(typed, SEARCH_DEBOUNCE_MS).trim();
   const option =
@@ -132,8 +140,14 @@ export default function EpochsPage() {
   // A search, once typed and settled, joins the URL and starts the list again from
   // its first page; the other filters do the same when chosen.
   useEffect(() => {
-    if (search !== urlSearch) change({ search: search || null, page: null });
-  }, [search, urlSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Not while the box and the settled search differ, or the URL has just changed
+    // from outside: a stale search would be written back over it.
+    if (urlSearch !== written.current || typed.trim() !== search) return;
+    if (search !== urlSearch) {
+      written.current = search;
+      change({ search: search || null, page: null });
+    }
+  }, [search, urlSearch, typed]); // eslint-disable-line react-hooks/exhaustive-deps
   // Epochs leave a status as they run, so a page can end up past the end: the
   // server refuses it, and the list steps back.
   useEffect(() => {

@@ -1711,9 +1711,10 @@ def epoch_environments(
     )
     return [
         environment_ref(job)
-        for job in with_version_contract(environments.filter(with_epochs)).order_by(
-            "-created_at", "-id"
-        )
+        for job in with_version_contract(environments.filter(with_epochs))
+        # What ``environment_ref`` reads, so a list call skips the rest of each row.
+        .only("id", "name", "payload", "stage_outputs")
+        .order_by("-created_at", "-id")
     ]
 
 

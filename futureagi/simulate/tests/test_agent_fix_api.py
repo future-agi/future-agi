@@ -1726,6 +1726,17 @@ class TestUserApi:
             {str(second.id): 2},
         )
         assert listed(search="Other workspace")[0] == 0
+        # An agent's name finds its epochs though no environment is named like it.
+        agent = first_fix.base_agent_version.agent_definition
+        agent.agent_name = "Zephyr concierge"
+        agent.save(update_fields=["agent_name"])
+        by_agent = AgentFixRun.no_workspace_objects.filter(
+            base_agent_version__agent_definition=agent
+        )
+        assert by_agent.exists()
+        found = listed(search="zephyr")
+        assert found[0] == by_agent.count()
+        assert set(found[1]) == {str(one.id) for one in by_agent}
 
     def test_the_list_offers_every_environment_with_epochs_and_only_listed_ones(
         self, auth_client, user, workspace, storage, environment, source_run

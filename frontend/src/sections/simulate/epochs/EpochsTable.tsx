@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box,
+  IconButton,
   Link,
   Skeleton,
   Stack,
@@ -94,15 +95,26 @@ function GroupHeaderRow({
         }}
       >
         <Stack direction="row" alignItems="center" spacing={0.75}>
-          <Iconify
-            icon={
-              open
-                ? "solar:alt-arrow-down-linear"
-                : "solar:alt-arrow-right-linear"
-            }
-            width={12}
-            sx={{ color: "text.tertiary", flexShrink: 0 }}
-          />
+          <IconButton
+            size="small"
+            aria-label={`${open ? "Collapse" : "Expand"} ${group.name}`}
+            aria-expanded={open}
+            onClick={(e: React.MouseEvent) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            sx={{ p: 0.25 }}
+          >
+            <Iconify
+              icon={
+                open
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
+              width={12}
+              sx={{ color: "text.tertiary", flexShrink: 0 }}
+            />
+          </IconButton>
           <Link
             component={RouterLink}
             href={paths.dashboard.simulate.environments.workspaceTab(

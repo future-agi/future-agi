@@ -29,9 +29,6 @@ export const STATE_LABEL = {
   too_few_cases: "Too few failing scenarios",
 };
 
-// The status filter the design's Epochs list has (ImprovementSourcesList), on an
-// environment's Epochs tab and the Epochs page: queued, running and stopping
-// read as one Running. Each option names the states the list asks the server for.
 // Where an epoch's page was opened from, as the opener's link states it
 // (`state={{ back: { path, search } }}`): the workspace Epochs page, with the
 // filters its URL holds. An epoch opened from an environment's tab, or from a
@@ -44,6 +41,9 @@ export function epochsBackHref(state) {
 
 export const ALL_STATUSES = "all";
 const LIVE_STATES = [...FIX_LIVE_STATES];
+// The status filter the design's Epochs list has (ImprovementSourcesList), on an
+// environment's Epochs tab and the Epochs page: queued, running and stopping
+// read as one Running. Each option names the states the list asks the server for.
 export const STATUS_OPTIONS = [
   { value: ALL_STATUSES, label: "All statuses", states: [] },
   { value: "live", label: "Running", states: LIVE_STATES },

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
+import { useNavigate } from "react-router-dom";
 
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
 import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
@@ -76,6 +77,12 @@ const PAGE = "/dashboard/simulate/improvements";
 
 // test-utils adds the router and theme; the page reads environments through
 // React Query.
+// A link from outside the page, as the navbar's Epochs item is.
+function NavbarEpochs() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(PAGE)}>Navbar Epochs</button>;
+}
+
 function show() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -85,6 +92,7 @@ function show() {
   );
   return render(
     <Providers>
+      <NavbarEpochs />
       <EpochsPage />
     </Providers>,
   );
@@ -245,6 +253,24 @@ describe("EpochsPage", () => {
 
     await waitFor(() => expect(asked.at(-1)?.search).toBe("booking"));
     expect(rowIds()).toEqual(["fix-b2", "fix-b1"]);
+  });
+
+  it("clears the search box when the URL's search is cleared from outside", async () => {
+    const user = userEvent.setup();
+    show();
+    const box = screen.getByRole("textbox", {
+      name: "Search by environment or agent",
+    });
+
+    await user.type(box, "booking");
+    await waitFor(() => expect(window.location.search).toBe("?search=booking"));
+    await user.click(screen.getByRole("button", { name: "Navbar Epochs" }));
+
+    await waitFor(() => expect(box).toHaveValue(""));
+    // The stale search is not written back to the URL once it settles.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(window.location.search).toBe("");
+    expect(asked.at(-1)?.search).toBe("");
   });
 
   it("links each epoch to its page in its environment", () => {

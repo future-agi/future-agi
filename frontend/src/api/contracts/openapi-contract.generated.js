@@ -116661,6 +116661,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentFixListEnvironment: {
+      description:
+        "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
       required: ["id", "name", "agent_type"],
       type: "object",
       properties: {

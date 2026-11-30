@@ -60190,11 +60190,15 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
     ),
   environments: zod
     .array(
-      zod.object({
-        id: zod.string().uuid(),
-        name: zod.string().min(1),
-        agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
-      }),
+      zod
+        .object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
+        })
+        .describe(
+          "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+        ),
     )
     .describe(
       "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",

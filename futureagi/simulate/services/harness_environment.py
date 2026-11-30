@@ -332,7 +332,7 @@ def with_version_contract(
     )
 
 
-def _listed_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
+def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
     """The contract ``with_version_contract`` read for ``job``, else the one it records."""
     listed = getattr(job, "version_contract", None)
     return listed if isinstance(listed, dict) and listed else contract_data(job)
