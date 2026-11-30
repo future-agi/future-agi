@@ -20,7 +20,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models import TestExecution as Execution
-from simulate.models.harness_versioning import VersionStatus
+from simulate.models.harness_versioning import HarnessLockedVersion, VersionStatus
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
@@ -56,6 +56,7 @@ from simulate.services.run_compare import wilson_interval
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
+    _locked_version,
     _receipt,
 )
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixture
@@ -369,6 +370,116 @@ class TestWhenTheSuiteChanges:
         assert run.suite_version_id == environment.suite_version_id
         assert KEYS[1] in run.payload["metadata"]["selected_scenario_keys"]
         assert KEYS[0] not in run.payload["metadata"]["selected_scenario_keys"]
+
+
+def _lock(environment, *, test, train, unlocked=False):
+    """A lock of the environment's default pair with ``test`` and ``train`` splits."""
+    return _locked_version(
+        SimpleNamespace(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        ),
+        test=test,
+        train=train,
+        unlocked=unlocked,
+    )
+
+
+class TestOnALockedPair:
+    """On a locked default pair, the held-back cases are the lock's test split, not the
+    hash's pick; every environment already holds a hash pick when its pair is locked."""
+
+    def test_the_test_split_replaces_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.seen_keys == (KEYS[1],)
+        assert chosen.locked_version_id == locked.id
+        environment.refresh_from_db()
+        assert held_back(environment) == chosen
+
+    def test_a_verify_runs_exactly_the_test_split(self, environment):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        run = _verify(environment, _second_agent(environment))
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+
+    def test_a_held_back_case_the_suite_dropped_stays_held_back(self, environment):
+        _hold(environment, [KEYS[1], "dropped_case"])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+        run = _verify(environment, _second_agent(environment))
+
+        assert chosen.scenario_keys == tuple(sorted([KEYS[0], "dropped_case"]))
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+
+    def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[1],)
+        assert chosen.locked_version_id is None
+
+    def test_an_unlock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        HarnessLockedVersion.no_workspace_objects.filter(id=locked.id).update(
+            unlocked_at=timezone.now()
+        )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id is None
+
+    def test_a_coding_agent_reads_and_runs_without_the_test_split(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        members = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+
+        detail = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/")
+        listed = _as(api_client, keys.coder, "get", members)
+        named = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": [KEYS[0]], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-test-key",
+        )
+        every = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-run-all",
+        )
+
+        assert detail.status_code == listed.status_code == 200, detail.content
+        assert [row["scenario_key"] for row in detail.json()["scenarios"]] == [KEYS[1]]
+        assert [row["scenario_key"] for row in listed.json()] == [KEYS[1]]
+        assert KEYS[0] not in detail.content.decode() + listed.content.decode()
+        assert named.status_code == 400, named.content
+        assert named.json()["error"] == "scenario_selection_unknown"
+        assert every.status_code == 202, every.content
+        run = HostedHarnessJob.no_workspace_objects.get(id=every.json()["job_id"])
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[1]]
 
 
 class TestVerify:

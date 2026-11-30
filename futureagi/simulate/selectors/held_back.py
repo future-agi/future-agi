@@ -49,6 +49,9 @@ class HeldBack:
     scenario_keys: tuple[str, ...]
     # Every other case of a suite the set was carried to: the coding agent saw them.
     seen_keys: tuple[str, ...]
+    # The locked version of the default pair the set was chosen on, whose test split
+    # it holds back; None off one.
+    locked_version_id: UUID | None = None
 
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
@@ -58,10 +61,12 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
     )
     if not isinstance(stored, Mapping):
         return None
+    locked_version_id = stored.get("locked_version_id")
     return HeldBack(
         suite_version_id=UUID(str(stored["suite_version_id"])),
         scenario_keys=tuple(stored["scenario_keys"]),
         seen_keys=tuple(stored.get("seen_keys") or ()),
+        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
     )
 
 
