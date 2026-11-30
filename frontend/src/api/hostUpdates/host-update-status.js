@@ -36,7 +36,8 @@ export function canReadHostUpdates(
       organization.isReady &&
       organization.currentOrganizationId &&
       deployment.isSuccess &&
-      deployment.mode === "oss",
+      deployment.mode === "oss" &&
+      deployment.hostUpdateStatus === true,
   );
 }
 
