@@ -130,6 +130,9 @@ export const PROGRESS_COPY = {
   closeSafe: "Drafting goes on if you close this.",
   loadError: "Couldn't read this import's drafting.",
   more: (n: number) => `and ${n.toLocaleString("en-US")} more`,
+  // Draft imports strip
+  stripDrafting: (done: number, total: number) =>
+    `Drafting ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`,
 };
 
 // Each block's reason, as a fixed sentence: builder text never reaches the

@@ -1,0 +1,162 @@
+import { Box, ButtonBase, Checkbox, Stack, Typography } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
+import ContentSkeleton from "src/components/content-skeleton";
+import StatusBadge from "src/components/status-badge";
+import type { ReviewCase } from "src/api/simulate-environments/evidenceReview";
+import { REVIEW_COPY } from "./reviewCopy";
+import { caseTitle } from "./draftGroups";
+
+// The rows the list draws at once: an import holds up to 2,000 cases, and the
+// review is read again every 10 s while batches draft.
+const SHOWN_ROWS = 300;
+
+const BADGE_ROLE: Record<string, "danger" | "neutral"> = {
+  blocked: "danger",
+  rejected: "neutral",
+  merged: "neutral",
+};
+
+interface DraftListProps {
+  kind: string;
+  cases: ReviewCase[];
+  ticked: Set<string>;
+  openId: string | null;
+  drafting: boolean;
+  canEdit: boolean;
+  suggestions: ReviewCase[][];
+  merging: boolean;
+  onToggle: (id: string) => void;
+  onOpen: (id: string) => void;
+  onMergeSuggested: () => void;
+}
+
+// C2's left pane: one row per case. A drafted case has a checkbox for the add;
+// a blocked, rejected or merged one says so instead.
+export default function DraftList({
+  kind,
+  cases,
+  ticked,
+  openId,
+  drafting,
+  canEdit,
+  suggestions,
+  merging,
+  onToggle,
+  onOpen,
+  onMergeSuggested,
+}: DraftListProps) {
+  const shown = cases.slice(0, SHOWN_ROWS);
+  const more = cases.length - shown.length;
+  const suggested = suggestions.reduce((sum, set) => sum + set.length, 0);
+  return (
+    <Stack data-testid="draft-list">
+      {suggestions.length && canEdit ? (
+        <Box
+          sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
+          data-testid="merge-suggestion"
+        >
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {REVIEW_COPY.mergeSuggest(suggestions.length)}
+          </Typography>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            loading={merging}
+            onClick={onMergeSuggested}
+            sx={{ mt: 0.75 }}
+          >
+            {REVIEW_COPY.merge(suggested)}
+          </LoadingButton>
+        </Box>
+      ) : null}
+      {!cases.length && !drafting ? (
+        <Typography sx={{ typography: "s1", color: "text.tertiary", p: 1.5 }}>
+          {REVIEW_COPY.empty}
+        </Typography>
+      ) : null}
+      {shown.map((one) => {
+        const title = caseTitle(one);
+        const drafted = one.status === "drafted";
+        const badge = REVIEW_COPY.badge[one.status];
+        return (
+          <Stack
+            key={one.id}
+            direction="row"
+            alignItems="flex-start"
+            sx={{
+              borderBottom: 1,
+              borderColor: "divider",
+              bgcolor: openId === one.id ? "action.selected" : undefined,
+            }}
+            data-testid={`draft-row-${one.id}`}
+          >
+            <Box sx={{ width: 40, flexShrink: 0, pt: 0.5, pl: 0.5 }}>
+              {drafted ? (
+                <Checkbox
+                  size="small"
+                  checked={ticked.has(one.id)}
+                  disabled={!canEdit}
+                  onChange={() => onToggle(one.id)}
+                  inputProps={{ "aria-label": REVIEW_COPY.include(title) }}
+                />
+              ) : null}
+            </Box>
+            <ButtonBase
+              onClick={() => onOpen(one.id)}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                justifyContent: "flex-start",
+                textAlign: "left",
+                py: 1,
+                pr: 1.5,
+              }}
+            >
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s1", color: "text.primary" }}
+                >
+                  {title}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.tertiary",
+                    fontFamily: "monospace",
+                  }}
+                >
+                  {kind === "transcript" || kind === "dataset"
+                    ? one.source_ref || one.source_id
+                    : REVIEW_COPY.source(kind, one.source_id)}
+                  {one.variant ? ` ${REVIEW_COPY.variant}` : ""}
+                </Typography>
+              </Box>
+              {badge ? (
+                <StatusBadge
+                  role={BADGE_ROLE[one.status]}
+                  label={badge}
+                  size="sm"
+                />
+              ) : null}
+            </ButtonBase>
+          </Stack>
+        );
+      })}
+      {more > 0 ? (
+        <Typography sx={{ typography: "s3", color: "text.tertiary", p: 1.5 }}>
+          {`and ${more.toLocaleString("en-US")} more`}
+        </Typography>
+      ) : null}
+      {drafting ? (
+        <Box sx={{ p: 1.5 }} data-testid="draft-list-drafting">
+          <ContentSkeleton variant="rows" rows={2} />
+          <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}>
+            {REVIEW_COPY.stillDrafting}
+          </Typography>
+        </Box>
+      ) : null}
+    </Stack>
+  );
+}

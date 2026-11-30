@@ -37,9 +37,8 @@ import SideDrawer from "src/sections/simulate/environments/components/SideDrawer
 import EvidenceCaseCard from "src/sections/simulate/environments/evidence/EvidenceCaseCard";
 import { observeHref } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { Row } from "src/sections/simulate/environments/workspace/improvements/LaunchLimits";
-import EpochLaunchFields, {
-  useLaunchForm,
-} from "src/sections/simulate/environments/workspace/improvements/EpochLaunchFields";
+import EpochLaunchFields from "src/sections/simulate/environments/workspace/improvements/EpochLaunchFields";
+import { useLaunchForm } from "src/sections/simulate/environments/workspace/improvements/useLaunchForm";
 import {
   blockerAction,
   blockerHint,

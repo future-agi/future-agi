@@ -10,6 +10,13 @@ import {
   useEvidenceImports,
 } from "src/api/simulate-environments/evidenceImports";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
+import { PROGRESS_COPY } from "./reviewCopy";
+
+// "Drafting 40 of 120" while batches run, when the row says how far.
+const draftingText = (item) =>
+  item.status === "drafting" && item.drafted_count != null
+    ? PROGRESS_COPY.stripDrafting(item.drafted_count, item.case_count)
+    : null;
 
 // The environment's imports a person can still finish, kept to pick up later:
 // Resume opens one's review where it stopped, Discard drops what was never
@@ -59,14 +66,21 @@ export default function DraftImports({ envId, onResume }) {
           >
             {[
               EVIDENCE_COPY.importSource(item),
-              EVIDENCE_COPY.importStatus[item.status],
+              draftingText(item) ?? EVIDENCE_COPY.importStatus[item.status],
               EVIDENCE_COPY.imported(fToNow(item.created_at)),
             ].join(" · ")}
           </Typography>
           <Link
             component="button"
             sx={{ typography: "s1" }}
-            onClick={() => onResume(item.id)}
+            // Drafting with nothing drafted yet reopens its progress; once one
+            // draft is ready, the review.
+            onClick={() =>
+              onResume(item.id, {
+                drafting:
+                  item.status === "drafting" && !(item.drafted_count > 0),
+              })
+            }
           >
             {EVIDENCE_COPY.resume}
           </Link>

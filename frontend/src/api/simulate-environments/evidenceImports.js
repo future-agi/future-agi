@@ -268,7 +268,9 @@ export function useAddEvidenceCases(envId, importId) {
   const pending = useRef(null);
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ caseIds, drafts }) => {
+    mutationFn: (
+      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+    ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });
       if (pending.current?.signature !== signature) {

@@ -87,6 +87,7 @@ export interface ReviewEpoch {
   state: "measuring" | "launched" | "ended";
   job_id: string;
   baseline_run_id: string;
+  baseline_run_test_id: string | null;
   fix_run_id: string | null;
   ending: { code: string; message: string } | null;
 }
