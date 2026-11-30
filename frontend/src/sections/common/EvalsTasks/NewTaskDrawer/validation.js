@@ -183,6 +183,51 @@ export const getNewTaskFilters = (data, projectId, ignoreDate = false) => {
   return { filters, attributeFilters: extractAttributeFilters(data?.filters) };
 };
 
+// Omission on a named edit means reuse the exact server-side filter. Sending a
+// browser round-trip instead can round a 64-bit integer or echo a bound user ID.
+export function samplingRequestFilterFields(data, project) {
+  const saved = data.storedFilterEnvelope;
+  if (
+    data.samplingTaskId &&
+    data.samplingPolicy &&
+    saved &&
+    isEqual(data.filters || [], formatTaskFilters(saved, true))
+  )
+    return {};
+
+  const { filters, attributeFilters } = getNewTaskFilters(data, project);
+  const wire = {
+    ...filters,
+    ...(attributeFilters.length ? { filters: attributeFilters } : {}),
+  };
+  if (data.samplingTaskId && data.samplingPolicy) {
+    const unsafeInteger = (value) =>
+      typeof value === "number"
+        ? Number.isInteger(value) && !Number.isSafeInteger(value)
+        : value !== null &&
+          typeof value === "object" &&
+          Object.values(value).some(unsafeInteger);
+    if (unsafeInteger(wire)) {
+      throw new RangeError(
+        "This filter contains an integer too large for the editor. Leave the filters unchanged or edit them through the API.",
+      );
+    }
+    // Explicit edits are rebound to the requesting user on the server; never
+    // transmit a principal copied from a saved annotation restriction.
+    for (const key of ["filters", "span_attributes_filters"]) {
+      if (!Array.isArray(wire[key])) continue;
+      wire[key] = wire[key].map((row) => {
+        if (row?.column_id !== "my_annotations" || !row.filter_config)
+          return row;
+        const config = { ...row.filter_config };
+        delete config.user_id;
+        return { ...row, filter_config: config };
+      });
+    }
+  }
+  return { filters: wire };
+}
+
 export const NewTaskValidationSchema = () =>
   z
     .object({

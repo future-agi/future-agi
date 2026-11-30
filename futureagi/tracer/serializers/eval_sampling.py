@@ -95,7 +95,11 @@ class SamplingPolicySerializer(StrictInputSerializer):
 class SamplingPreviewRequestSerializer(StrictInputSerializer):
     task = serializers.UUIDField(
         required=False,
-        help_text="Task being edited, in this project. Omit for a new task.",
+        help_text=(
+            "Task being edited, in this project. Omit for a new task. "
+            "For a named task, omitting filters retains its stored restrictions; "
+            "send an explicit empty object to preview clearing them."
+        ),
     )
     project = serializers.UUIDField()
     row_type = serializers.ChoiceField(

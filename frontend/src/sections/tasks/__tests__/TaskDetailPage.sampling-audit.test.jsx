@@ -219,7 +219,13 @@ it("refreshes the mounted sampling audit after a fresh rerun and on demand", asy
   client.clear();
 });
 
-it.each(["legacy-only", "both", "edit-both"])(
+it.each([
+  "legacy-only",
+  "both",
+  "large-integer",
+  "bound-annotation",
+  "edit-both",
+])(
   "preserves the %s detail envelope through the actual preview and confirmed save",
   async (kind) => {
     const clause = (column_id, filter_value) => ({
@@ -231,6 +237,33 @@ it.each(["legacy-only", "both", "edit-both"])(
       span_attributes_filters: [clause("tier", "gold")],
     };
     if (kind !== "legacy-only") saved.filters = [clause("country", "US")];
+    if (kind === "large-integer") {
+      saved.filters = [
+        {
+          column_id: "items",
+          filter_config: {
+            col_type: "SPAN_ATTRIBUTE",
+            filter_type: "array",
+            filter_op: "contains",
+            filter_value: JSON.parse("[9007199254740993]"),
+          },
+        },
+      ];
+    }
+    if (kind === "bound-annotation") {
+      saved.filters = [
+        {
+          column_id: "my_annotations",
+          filter_config: {
+            col_type: "ANNOTATION",
+            filter_type: "boolean",
+            filter_op: "equals",
+            filter_value: true,
+            user_id: "server-bound",
+          },
+        },
+      ];
+    }
     const expected = structuredClone(saved);
     state.task = {
       id: "task-1",
@@ -287,7 +320,7 @@ it.each(["legacy-only", "both", "edit-both"])(
       await waitFor(() =>
         expect(post).toHaveBeenCalledWith(
           "/tracer/eval-task/sampling_preview/",
-          expect.objectContaining({ task: "task-1", filters: expected }),
+          expect.objectContaining({ task: "task-1" }),
         ),
       );
       fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
@@ -302,10 +335,13 @@ it.each(["legacy-only", "both", "edit-both"])(
           "/tracer/eval-task/update_eval_task/",
           expect.objectContaining({
             eval_task_id: "task-1",
-            filters: expected,
           }),
         ),
       );
+      for (const payload of [post.mock.lastCall[1], patch.mock.lastCall[1]]) {
+        if (kind === "edit-both") expect(payload.filters).toEqual(expected);
+        else expect(payload).not.toHaveProperty("filters");
+      }
     } finally {
       state.editFilters = false;
       client.clear();

@@ -217,6 +217,100 @@ def test_editor_preview_and_named_save_share_population(
 
 
 @pytest.mark.django_db
+def test_untouched_named_edit_uses_exact_server_filters(
+    auth_client, user, project, custom_eval_config
+):
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    filters = {
+        "span_attributes_filters": [
+            {
+                "column_id": "items",
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": "array",
+                    "filter_op": "contains",
+                    "filter_value": [9007199254740993],
+                },
+            }
+        ],
+        "filters": [
+            {
+                "column_id": "my_annotations",
+                "filter_config": {
+                    "col_type": "ANNOTATION",
+                    "filter_type": "boolean",
+                    "filter_op": "equals",
+                    "filter_value": True,
+                    "user_id": str(user.pk),
+                },
+            }
+        ],
+    }
+    task = EvalTask.objects.create(
+        project=project,
+        row_type="spans",
+        run_type="historical",
+        status="paused",
+        sampling_rate=100,
+        sampling_policy=P,
+        filters=filters,
+    )
+    task.evals.add(custom_eval_config)
+    version = task_policy(task, now=datetime.now(UTC))[1]
+    payload = {
+        "task": str(task.pk),
+        "project": str(project.pk),
+        "row_type": "spans",
+        "sampling_policy": P,
+    }
+    with (
+        patch(
+            "tracer.views.eval_sampling.preview_policy", return_value={"strata": []}
+        ) as calc,
+        patch("tracer.views.eval_sampling.preview_slot"),
+    ):
+        response = auth_client.post(ROOT + "sampling_preview/", payload, format="json")
+        assert response.status_code == 200, response.data
+        assert calc.call_args.args[0].filters == filters
+        # Explicit {} is not omission. Clearing restrictions produces the
+        # empty envelope rather than reusing the saved clauses.
+        response = auth_client.post(
+            ROOT + "sampling_preview/", {**payload, "filters": {}}, format="json"
+        )
+        assert response.status_code == 200, response.data
+        assert not calc.call_args.args[0].filters.get("span_attributes_filters")
+    response = auth_client.patch(
+        ROOT + "update_eval_task/",
+        {
+            "eval_task_id": str(task.pk),
+            "edit_type": "edit_rerun",
+            "sampling_policy": P,
+            "evals": [str(custom_eval_config.pk)],
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    task.refresh_from_db()
+    assert (
+        task.filters == filters
+        and task_policy(task, now=datetime.now(UTC))[1] == version
+    )
+    # A scoped task is not permission to preview another user's private binding.
+    other_filters = deepcopy(filters)
+    other_filters["filters"][0]["filter_config"]["user_id"] = str(uuid4())
+    EvalTask.objects.filter(pk=task.pk).update(filters=other_filters)
+    with patch("tracer.views.eval_sampling.preview_policy") as calc:
+        assert (
+            auth_client.post(
+                ROOT + "sampling_preview/", payload, format="json"
+            ).status_code
+            == 400
+        )
+        calc.assert_not_called()
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("marker", ["future-format", OVERFLOW_V1])
 @pytest.mark.parametrize("task_carries_marker", [False, True])
 def test_compat_boundary_checks_persisted_bytes_before_delete_or_named_audit(

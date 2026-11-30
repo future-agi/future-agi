@@ -36,6 +36,7 @@ import {
   NewTaskValidationSchema,
   getDefaultTaskValues,
   getNewTaskFilters,
+  samplingRequestFilterFields,
 } from "./schema";
 import TaskConfirmDialog from "src/sections/common/EvalsTasks/EditTaskDrawer/TaskConfirmBox";
 import DuplicateTaskDialog from "./components/DuplicateTaskDialog";
@@ -361,19 +362,19 @@ const TaskDetailPage = () => {
         setConfirmMode(null);
         return;
       }
-      const { filters, attributeFilters } = getNewTaskFilters(
-        data,
-        data.project,
-      );
+      let filterFields;
+      try {
+        filterFields = samplingRequestFilterFields(data, data.project);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        enqueueSnackbar(error.message, { variant: "error" });
+        setConfirmMode(null);
+        return;
+      }
 
       const transformedData = {
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
-        filters: {
-          ...filters,
-          ...(attributeFilters?.length > 0
-            ? { filters: attributeFilters }
-            : {}),
-        },
+        ...filterFields,
         project_id: data.project,
         name: data.name,
         project: data.project,

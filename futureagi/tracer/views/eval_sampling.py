@@ -181,6 +181,18 @@ class SamplingPreviewMixin:
             )
             if stored is None:
                 return self._gm.bad_request("Eval task not found in this project.")
+            if data.get("filters") is None:
+                # On a named edit, omission (like PATCH) keeps exact DB values.
+                # Never run a user-relative preview under someone else's binding.
+                try:
+                    original = policy_task_filters(stored.filters)
+                    filters = bind_request_my_annotations_principal(request, original)
+                except (FilterPrincipalContextError, InvalidSamplingPolicy) as exc:
+                    return self._gm.bad_request(str(exc))
+                if filters != original:
+                    return self._gm.bad_request(
+                        "Re-select the annotation filter for the current user."
+                    )
             if str(filters.get("project_id", project.id)) != str(project.id):
                 return self._gm.bad_request(
                     "Filters must belong to the selected project."

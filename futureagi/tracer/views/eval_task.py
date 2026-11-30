@@ -3111,11 +3111,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             validated_data = serializer.validated_data
-            if "filters" in validated_data:
-                validated_data["filters"] = bind_request_my_annotations_principal(
-                    request,
-                    validated_data["filters"],
-                )
             edit_type = validated_data["edit_type"]
 
             # Get eval task with row-level locking to prevent concurrent modifications
@@ -3193,9 +3188,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 if resolving_population:
                     task_serializer.is_valid(raise_exception=True)
                     update_fields = task_serializer.validated_data
+                comparison_filters = update_fields.get("filters")
+                if not resolving_population and "filters" in update_fields:
+                    # Compare as the model serializer will store it, without
+                    # feeding a server-bound user_id back to its wire validator.
+                    comparison_filters = bind_request_my_annotations_principal(
+                        request, comparison_filters
+                    )
                 rows_changed = any(
                     field in update_fields
-                    and update_fields[field] != getattr(eval_task, field)
+                    and (
+                        comparison_filters
+                        if field == "filters"
+                        else update_fields[field]
+                    )
+                    != getattr(eval_task, field)
                     for field in (
                         "filters",
                         "sampling_rate",
