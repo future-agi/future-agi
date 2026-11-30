@@ -70309,6 +70309,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        run_limits: {
+          $ref: "#/definitions/HostedRunLimits",
+        },
         deployment_flavor: {
           title: "Deployment flavor",
           type: "string",
@@ -120020,6 +120023,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HostedRunLimits: {
+      required: ["max_executions_per_run"],
+      type: "object",
+      properties: {
+        max_executions_per_run: {
+          title: "Max executions per run",
+          type: "integer",
+        },
+      },
+    },
     LicenseDetails: {
       required: [
         "issued_to",
@@ -131655,6 +131668,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           pattern: "^[0-9a-fA-F]{40}$",
           minLength: 1,
           "x-nullable": true,
+        },
+        commit_sha_explicit: {
+          title: "Commit sha explicit",
+          type: "boolean",
+          default: false,
         },
         installation_id: {
           title: "Installation id",
