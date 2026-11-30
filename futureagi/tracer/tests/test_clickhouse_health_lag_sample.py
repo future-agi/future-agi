@@ -456,28 +456,43 @@ def test_large_current_mirror_is_healthy_when_whole_scans_are_refused(
         _assert_large_unverified_and_healthy(checker, statements, events)
 
 
+# Lines that end one sub-check's block in a rendered failure message.
+_BLOCK_ENDS = ("legacy.", "other statements:", "health=", "response=")
+
+
 @pytest.mark.integration
+@pytest.mark.parametrize("stalled_check", [1, 2], ids=["direct", "endpoint"])
 def test_spent_deadline_failure_reports_each_sub_check_timing(
-    configure, large_mirror, statements, small_budget, monkeypatch
+    configure, large_mirror, statements, small_budget, monkeypatch, stalled_check
 ):
     """A check that runs out of its shared deadline says where the time went.
 
     A stall after the part inventory, as on a loaded runner, leaves the lag
     sample no time. The failure must name each timed-out sub-check with the
-    elapsed time and remaining deadline of every statement it ran.
+    elapsed time and remaining deadline of every statement it ran, whether the
+    direct check or the endpoint's own check is the one that stalls.
     """
     from tracer.services.clickhouse import consistency
 
     admin, database, _ = large_mirror
     _sync_now(admin)
     read = consistency.ConsistencyChecker._read
+    deadlines = []
     stalled = []
 
     def stall_after_part_inventory(self, probe, query, *args, **kwargs):
+        deadline = kwargs["deadline"]
+        if deadline not in deadlines:
+            deadlines.append(deadline)
         rows = read(self, probe, query, *args, **kwargs)
-        if "FROM system.parts" in query and not stalled:
+        # Each check has its own deadline; its first part read is the inventory.
+        if (
+            "FROM system.parts" in query
+            and len(deadlines) == stalled_check
+            and not stalled
+        ):
             stalled.append(query)
-            time.sleep(max(0.0, kwargs["deadline"] - time.monotonic()) + 0.05)
+            time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
         return rows
 
     monkeypatch.setattr(
@@ -490,18 +505,23 @@ def test_spent_deadline_failure_reports_each_sub_check_timing(
     message = str(failed.value)
     print(message)
     assert stalled, "precondition: the part inventory never ran"
+    assert len(deadlines) == stalled_check, "precondition: the wrong check stalled"
     # pytest indents the message's continuation lines; compare them stripped.
     lines = [line.strip() for line in message.splitlines()]
     for key in ("legacy.trace_session", "legacy.tracer_eval_logger"):
         assert f"{key}: timeout" in lines, message
         timed = []
         for line in lines[lines.index(f"{key}: timeout") + 1 :]:
-            if line.startswith(("legacy.", "health=")):
+            if line.startswith(_BLOCK_ENDS):
                 break
             timed.append(line)
         assert timed, message
         assert all(
             re.search(r"elapsed \d+ ms.*deadline left -?\d+ ms", line) for line in timed
+        ), message
+        assert any(
+            line.startswith("lag sample") and "not sent: deadline spent" in line
+            for line in timed
         ), message
 
 
