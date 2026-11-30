@@ -184,6 +184,19 @@ ERROR_RESPONSES = {
     500: ApiTextErrorResponseSerializer,
 }
 
+# Queue-item fields owned by the review, completion and reservation actions.
+# Generic item updates reject them so those actions stay the only writers.
+QUEUE_ITEM_WORKFLOW_FIELDS = frozenset(
+    {
+        "review_status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_notes",
+        "reserved_by",
+        "reservation_expires_at",
+    }
+)
+
 # Shared per-request batch cap for filter-mode bulk add. Larger exact selections
 # continue through an opaque signed cursor instead of being rejected.
 MAX_SELECTION_CAP = settings.BULK_SELECTION_MAX_CAP
@@ -4980,6 +4993,22 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         return removed
 
+    def update(self, request, *args, **kwargs):
+        # partial_update delegates here, so PUT and PATCH share these checks.
+        item = self.get_object()
+        denied = self._require_queue_manager(item.queue, request)
+        if denied is not None:
+            return denied
+        if isinstance(request.data, Mapping):
+            workflow_fields = sorted(set(request.data) & QUEUE_ITEM_WORKFLOW_FIELDS)
+            if workflow_fields:
+                return self._gm.bad_request(
+                    "Review and reservation fields cannot be edited directly: "
+                    f"{', '.join(workflow_fields)}. Use the review, complete or "
+                    "release actions instead."
+                )
+        return super().update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         item = self.get_object()
         denied = self._require_queue_manager(item.queue, request)
@@ -7851,7 +7880,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         annotator_id = data.get("annotator_id")
 
         annotator = request.user
+        if annotator_id and str(annotator_id) == str(request.user.pk):
+            annotator_id = None
         if annotator_id:
+            if not _is_queue_manager(item.queue, request.user):
+                return self._gm.forbidden_response(
+                    "Only queue managers can import annotations for another annotator."
+                )
             try:
                 workspace = getattr(request, "workspace", None)
                 user_qs = User.objects.filter(pk=annotator_id)
@@ -7872,6 +7907,23 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             except User.DoesNotExist:
                 return self._gm.bad_request("Annotator not found in this workspace.")
 
+        delegated = annotator.pk != request.user.pk
+        delegation_log_fields = {
+            "importer_id": str(request.user.pk),
+            "annotator_id": str(annotator.pk),
+            "queue_id": str(item.queue_id),
+            "queue_item_id": str(item.pk),
+        }
+        if delegated:
+            # Logged once delegation is authorised and before any score is
+            # written, so every delegated import is recorded whatever its
+            # outcome.
+            logger.info(
+                "annotation_import_delegated",
+                **delegation_log_fields,
+                requested=len(annotations_data),
+            )
+
         # Score FK soft id: read the raw FK id column, NOT the related object —
         # collector trace/span/session FKs (db_constraint=False) have no PG row,
         # so getattr(item, source_fk_field) would raise DoesNotExist. The Score
@@ -7889,63 +7941,76 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         imported = 0
         valid_sources = {c.value for c in ScoreSource}
-        for ann_data in annotations_data:
-            label_id = ann_data.get("label_id")
-            value = ann_data.get("value")
-            score_source = ann_data.get("score_source") or ScoreSource.IMPORTED.value
-            notes = ann_data.get("notes", "")
-
-            if not label_id or value is None:
-                continue
-
-            # Validate score_source against allowed choices
-            if score_source not in valid_sources:
-                continue
-
-            try:
-                label = AnnotationsLabels.objects.get(pk=label_id, deleted=False)
-            except AnnotationsLabels.DoesNotExist:
-                continue
-
-            if label.pk not in queue_label_ids:
-                continue
-            if _annotation_value_is_blank(value):
-                continue
-            try:
-                _validate_annotation_value_for_label(label, value)
-            except ValueError as exc:
-                return self._gm.bad_request(str(exc))
-
-            if source_id and source_fk_field:
-                # Scope the upsert by queue_item so an import lands in this
-                # queue's review context. Without queue_item in the lookup
-                # we'd hit the per-queue uniqueness constraint as soon as
-                # the same (source, label, annotator) is imported into a
-                # second queue.
-                score, _ = Score.no_workspace_objects.update_or_create(
-                    **{f"{source_fk_field}_id": source_id},
-                    label_id=label.pk,
-                    annotator_id=annotator.pk,
-                    queue_item=item,
-                    deleted=False,
-                    defaults={
-                        "source_type": item.source_type,
-                        "value": value,
-                        "score_source": score_source,
-                        "notes": notes,
-                        "organization": request.organization,
-                        "workspace": getattr(request, "workspace", None)
-                        or item.workspace,
-                        # Denormalized tracer project id (QueueItem.project is the
-                        # tracer.Project; null for non-tracer sources).
-                        **(
-                            {"tracer_project_id": item.project_id}
-                            if item.project_id
-                            else {}
-                        ),
-                    },
+        try:
+            for ann_data in annotations_data:
+                label_id = ann_data.get("label_id")
+                value = ann_data.get("value")
+                score_source = (
+                    ann_data.get("score_source") or ScoreSource.IMPORTED.value
                 )
-                imported += 1
+                notes = ann_data.get("notes", "")
+
+                if not label_id or value is None:
+                    continue
+
+                # Validate score_source against allowed choices
+                if score_source not in valid_sources:
+                    continue
+
+                try:
+                    label = AnnotationsLabels.objects.get(pk=label_id, deleted=False)
+                except AnnotationsLabels.DoesNotExist:
+                    continue
+
+                if label.pk not in queue_label_ids:
+                    continue
+                if _annotation_value_is_blank(value):
+                    continue
+                try:
+                    _validate_annotation_value_for_label(label, value)
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+
+                if source_id and source_fk_field:
+                    # Scope the upsert by queue_item so an import lands in this
+                    # queue's review context. Without queue_item in the lookup
+                    # we'd hit the per-queue uniqueness constraint as soon as
+                    # the same (source, label, annotator) is imported into a
+                    # second queue.
+                    score, _ = Score.no_workspace_objects.update_or_create(
+                        **{f"{source_fk_field}_id": source_id},
+                        label_id=label.pk,
+                        annotator_id=annotator.pk,
+                        queue_item=item,
+                        deleted=False,
+                        defaults={
+                            "source_type": item.source_type,
+                            "value": value,
+                            "score_source": score_source,
+                            "notes": notes,
+                            "organization": request.organization,
+                            "workspace": getattr(request, "workspace", None)
+                            or item.workspace,
+                            # Denormalized tracer project id (QueueItem.project
+                            # is the tracer.Project; null for non-tracer
+                            # sources).
+                            **(
+                                {"tracer_project_id": item.project_id}
+                                if item.project_id
+                                else {}
+                            ),
+                        },
+                    )
+                    imported += 1
+        finally:
+            if delegated:
+                # Records how many scores were written for the other
+                # annotator on every exit, including a 400 part-way through.
+                logger.info(
+                    "annotation_import_delegated_finished",
+                    **delegation_log_fields,
+                    imported=imported,
+                )
 
         return self._gm.success_response({"imported": imported})
 
