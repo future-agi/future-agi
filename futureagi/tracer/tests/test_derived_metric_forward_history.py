@@ -53,8 +53,14 @@ from tracer.tests.test_derived_metric_backfill import (  # noqa: F401
     _overflow,
     _two_page_sweep,
     make_version,
+    retention_at_now,
     setup_runner,
 )
+
+
+@pytest.fixture(autouse=True)
+def _retention_at_test_clock(retention_at_now):
+    """Every read here is near the fixed test clock."""
 
 
 def _size(extra):

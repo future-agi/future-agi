@@ -30,6 +30,23 @@ NOW = datetime(2026, 10, 31, 12, tzinfo=UTC)
 EMPTY = changes.ChangeBatch((), (), (), (), (), {})
 
 
+@pytest.fixture
+def retention_at_now(monkeypatch):
+    """Measure source retention from the fixed test clock, not the wall clock.
+
+    Reads near ``NOW`` would otherwise fall outside retention once real time
+    passes ``NOW`` plus the retention period.
+    """
+    from tracer.services.derived_metrics import source_retention
+
+    current = source_retention.current_cutoff
+
+    def at_now(organization_id, *, now=None):
+        return current(organization_id, now=now or NOW)
+
+    monkeypatch.setattr(source_retention, "current_cutoff", at_now)
+
+
 class _EmptySession:
     """Native-session stand-in: scratch captures of an empty store need no replay."""
 
