@@ -8,6 +8,21 @@ import shutil
 from pathlib import Path
 
 
+# Bounded staleness for Distributed reads (docs/CLICKHOUSE_CLUSTER.rst). Must
+# match the application's CH_CLUSTER_MAX_REPLICA_DELAY_S default (30 s).
+READ_CONSISTENCY = (
+    "<max_replica_delay_for_distributed_queries>30</max_replica_delay_for_distributed_queries>"
+    "<fallback_to_stale_replicas_for_distributed_queries>0</fallback_to_stale_replicas_for_distributed_queries>"
+    "<select_sequential_consistency>0</select_sequential_consistency>"
+)
+# Dictionary source credentials live in node-local server config (read from the
+# container environment), never in DDL that passes through the Keeper queue.
+DICTIONARY_COLLECTION = (
+    "<named_collections><futureagi_dictionary_source><user>default</user>"
+    '<password from_env="CLICKHOUSE_PASSWORD"/></futureagi_dictionary_source></named_collections>'
+)
+
+
 def generate(out, port, application_deps=False):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -44,7 +59,7 @@ def generate(out, port, application_deps=False):
     keepers = "".join(
         f"<node><host>keeper{n}</host><port>9181</port></node>" for n in range(1, 4)
     )
-    users = """<clickhouse><profiles><default><async_insert>0</async_insert><distributed_foreground_insert>1</distributed_foreground_insert><insert_quorum>2</insert_quorum><insert_quorum_timeout>1500</insert_quorum_timeout><distributed_product_mode>global</distributed_product_mode><prefer_global_in_and_join>1</prefer_global_in_and_join><distributed_group_by_no_merge>0</distributed_group_by_no_merge><optimize_skip_unused_shards>0</optimize_skip_unused_shards><optimize_distributed_group_by_sharding_key>0</optimize_distributed_group_by_sharding_key><skip_unavailable_shards>0</skip_unavailable_shards><max_parallel_replicas>1</max_parallel_replicas><max_threads>2</max_threads><max_memory_usage>400000000</max_memory_usage><deduplicate_blocks_in_dependent_materialized_views>1</deduplicate_blocks_in_dependent_materialized_views></default></profiles><users><default><password from_env="CLICKHOUSE_PASSWORD"/><networks><ip>::/0</ip></networks><access_management>1</access_management></default></users></clickhouse>"""
+    users = f"""<clickhouse><profiles><default><async_insert>0</async_insert><distributed_foreground_insert>1</distributed_foreground_insert><insert_quorum>2</insert_quorum><insert_quorum_timeout>1500</insert_quorum_timeout><distributed_product_mode>global</distributed_product_mode><prefer_global_in_and_join>1</prefer_global_in_and_join><distributed_group_by_no_merge>0</distributed_group_by_no_merge><optimize_skip_unused_shards>0</optimize_skip_unused_shards><optimize_distributed_group_by_sharding_key>0</optimize_distributed_group_by_sharding_key><skip_unavailable_shards>0</skip_unavailable_shards><max_parallel_replicas>1</max_parallel_replicas><max_threads>2</max_threads><max_memory_usage>400000000</max_memory_usage><deduplicate_blocks_in_dependent_materialized_views>1</deduplicate_blocks_in_dependent_materialized_views>{READ_CONSISTENCY}</default></profiles><users><default><password from_env="CLICKHOUSE_PASSWORD"/><networks><ip>::/0</ip></networks><access_management>1</access_management><named_collection_control>1</named_collection_control></default></users></clickhouse>"""
     (out / "users.xml").write_text(users)
     storage = (
         Path(__file__).resolve().parents[2]
@@ -54,7 +69,7 @@ def generate(out, port, application_deps=False):
     for s in (1, 2, 3):
         for r in (1, 2):
             name = f"ch{s}{r}"
-            config = f"""<clickhouse><logger><level>warning</level><console>true</console></logger><listen_host>0.0.0.0</listen_host><max_server_memory_usage>600000000</max_server_memory_usage><mark_cache_size>16777216</mark_cache_size><uncompressed_cache_size>8388608</uncompressed_cache_size><background_pool_size>2</background_pool_size><background_schedule_pool_size>4</background_schedule_pool_size><background_fetches_pool_size>2</background_fetches_pool_size><background_move_pool_size>1</background_move_pool_size><background_common_pool_size>2</background_common_pool_size><background_distributed_schedule_pool_size>2</background_distributed_schedule_pool_size><background_message_broker_schedule_pool_size>1</background_message_broker_schedule_pool_size><background_merges_mutations_concurrency_ratio>4</background_merges_mutations_concurrency_ratio><merge_tree><number_of_free_entries_in_pool_to_execute_mutation>1</number_of_free_entries_in_pool_to_execute_mutation><number_of_free_entries_in_pool_to_execute_optimize_entire_partition>1</number_of_free_entries_in_pool_to_execute_optimize_entire_partition><number_of_free_entries_in_pool_to_lower_max_size_of_merge>1</number_of_free_entries_in_pool_to_lower_max_size_of_merge></merge_tree><macros><shard>{s}</shard><replica>{r}</replica></macros><zookeeper>{keepers}</zookeeper><distributed_ddl><path>/acceptance/ddl</path></distributed_ddl><remote_servers><acceptance>{shards}</acceptance></remote_servers><query_log remove="1"/><trace_log remove="1"/><metric_log remove="1"/><asynchronous_metric_log remove="1"/><part_log remove="1"/></clickhouse>"""
+            config = f"""<clickhouse><logger><level>warning</level><console>true</console></logger><listen_host>0.0.0.0</listen_host><max_server_memory_usage>600000000</max_server_memory_usage><mark_cache_size>16777216</mark_cache_size><uncompressed_cache_size>8388608</uncompressed_cache_size><background_pool_size>2</background_pool_size><background_schedule_pool_size>4</background_schedule_pool_size><background_fetches_pool_size>2</background_fetches_pool_size><background_move_pool_size>1</background_move_pool_size><background_common_pool_size>2</background_common_pool_size><background_distributed_schedule_pool_size>2</background_distributed_schedule_pool_size><background_message_broker_schedule_pool_size>1</background_message_broker_schedule_pool_size><background_merges_mutations_concurrency_ratio>4</background_merges_mutations_concurrency_ratio><merge_tree><number_of_free_entries_in_pool_to_execute_mutation>1</number_of_free_entries_in_pool_to_execute_mutation><number_of_free_entries_in_pool_to_execute_optimize_entire_partition>1</number_of_free_entries_in_pool_to_execute_optimize_entire_partition><number_of_free_entries_in_pool_to_lower_max_size_of_merge>1</number_of_free_entries_in_pool_to_lower_max_size_of_merge></merge_tree><macros><shard>{s}</shard><replica>{r}</replica></macros><zookeeper>{keepers}</zookeeper><distributed_ddl><path>/acceptance/ddl</path></distributed_ddl><remote_servers><acceptance>{shards}</acceptance></remote_servers>{DICTIONARY_COLLECTION}<query_log remove="1"/><trace_log remove="1"/><metric_log remove="1"/><asynchronous_metric_log remove="1"/><part_log remove="1"/></clickhouse>"""
             (out / f"{name}.xml").write_text(config)
             services[name] = {
                 "image": image,

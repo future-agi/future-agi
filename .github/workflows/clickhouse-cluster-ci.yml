@@ -50,6 +50,8 @@ jobs:
       - name: Verify paths and resolved settings before any service starts
         run: |
           python3 deploy/clickhouse/cluster-acceptance/test_runtime_paths.py
+          # The backend venv: the health proofs import the real health library.
+          futureagi/.venv/bin/python deploy/clickhouse/cluster-acceptance/test_acceptance_proofs.py
           test -f futureagi/accounts/demo_dataset/table_data.json
           test -f futureagi/accounts/demo_dataset/run_prompt_config.json
           test -f futureagi/accounts/demo_dataset/experiment.json
@@ -92,8 +94,20 @@ jobs:
           evidence = json.loads((Path(os.environ['FIXTURE_DIR']) / 'evidence.json').read_text())
           required = ('schema_replay', 'capture_update_delete', 'observed_catalog_bootstrap', 'post_bootstrap_additive_upgrade',
                       'local_mv_fanout', 'eval_insert', 'rmt_update', 'curated_dimension_updates', 'global_membership',
-                      'replica_loss', 'strict_quorum_refused_unsafe_ack', 'explicit_availability_mode')
+                      'replica_loss', 'strict_quorum_refused_unsafe_ack', 'explicit_availability_mode',
+                      'session_user_merged_groups', 'user_rollup_trace_uniq', 'rmt_replacement_all_identity_tables',
+                      'dictionary_named_collection', 'ddl_queue_secret_free', 'post_recovery_convergence',
+                      'cluster_health_baseline', 'health_detected_replica_loss', 'cluster_health_after_recovery')
           assert all(evidence.get(key) is True for key in required), evidence
+          # ch25_cluster_health detected the stopped replica within 60 s of the stop.
+          assert 0 <= evidence['health_detection_seconds'] <= 60, evidence['health_detection_seconds']
+          assert {'node_unreachable', 'replica_inactive'} <= set(evidence['health_detection_conditions']), evidence
+          assert all(state == 'ok' for name, state in evidence['health_conditions'].items() if name != 'disk_free'), evidence['health_conditions']
+          import sys
+          sys.path.insert(0, 'deploy/clickhouse/cluster-acceptance')
+          from acceptance import NATIVE_IDENTITY_TABLES
+          unproven = (set(NATIVE_IDENTITY_TABLES) | set(evidence['cdc_tables'])) - set(evidence['rmt_replacement_tables'])
+          assert not unproven, sorted(unproven)
           assert evidence['acknowledged_rows_survived'] == 90 and evidence['shard_count'] == 3, evidence
           assert evidence['postgres_connections'] == ['default', 'default_direct', 'replica'], evidence
           assert len(evidence['cdc_tables']) >= 19 and len(evidence['cdc_dependents']) == 11, evidence

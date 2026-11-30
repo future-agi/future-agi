@@ -59,6 +59,11 @@ from __future__ import annotations
 from django.core.management.base import BaseCommand
 
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.cluster_runtime import (
+    durable_insert,
+    maintenance_settings,
+    reload_dictionary_statement,
+)
 
 # Shared row-mapping contract with the LIVE collector dual-write. Both the
 # backfill (here) and ``curated_writer.mirror_curated_dimensions_to_clickhouse``
@@ -168,12 +173,16 @@ class Command(BaseCommand):
         for eu in rows.iterator(chunk_size=bs):
             batch.append(end_user_to_row(eu, version_from_updated_at=True))
             if len(batch) >= bs:
-                client.insert("end_users", batch, column_names=list(_END_USER_COLUMNS))
+                durable_insert(
+                    client, "end_users", batch, column_names=list(_END_USER_COLUMNS)
+                )
                 written += len(batch)
                 self.stdout.write(f"  …{written}/{total}")
                 batch = []
         if batch:
-            client.insert("end_users", batch, column_names=list(_END_USER_COLUMNS))
+            durable_insert(
+                client, "end_users", batch, column_names=list(_END_USER_COLUMNS)
+            )
             written += len(batch)
 
         self.stdout.write(
@@ -216,15 +225,21 @@ class Command(BaseCommand):
         for s in rows.iterator(chunk_size=bs):
             batch.append(trace_session_to_row(s, version_from_updated_at=True))
             if len(batch) >= bs:
-                client.insert(
-                    "trace_sessions", batch, column_names=list(_TRACE_SESSION_COLUMNS)
+                durable_insert(
+                    client,
+                    "trace_sessions",
+                    batch,
+                    column_names=list(_TRACE_SESSION_COLUMNS),
                 )
                 written += len(batch)
                 self.stdout.write(f"  …{written}/{total}")
                 batch = []
         if batch:
-            client.insert(
-                "trace_sessions", batch, column_names=list(_TRACE_SESSION_COLUMNS)
+            durable_insert(
+                client,
+                "trace_sessions",
+                batch,
+                column_names=list(_TRACE_SESSION_COLUMNS),
             )
             written += len(batch)
 
@@ -249,11 +264,21 @@ class Command(BaseCommand):
         # otherwise only re-read after their 60-120s LIFETIME). RMT FINAL in the
         # dict source collapses to latest-version-wins at reload time.
         if not opts["no_reload_dict"]:
+            # Cluster mode: reload every node's copy, not only the coordinator's.
+            database = get_v2_config()["database"]
             if do_users:
-                client.command("SYSTEM RELOAD DICTIONARY end_users_dict")
+                client.command(
+                    reload_dictionary_statement("end_users_dict", database=database),
+                    settings=maintenance_settings(),
+                )
                 self.stdout.write("  reloaded end_users_dict.")
             if do_sessions:
-                client.command("SYSTEM RELOAD DICTIONARY trace_sessions_dict")
+                client.command(
+                    reload_dictionary_statement(
+                        "trace_sessions_dict", database=database
+                    ),
+                    settings=maintenance_settings(),
+                )
                 self.stdout.write("  reloaded trace_sessions_dict.")
 
         # Quick parity readout (operator sanity check, not the full validator).

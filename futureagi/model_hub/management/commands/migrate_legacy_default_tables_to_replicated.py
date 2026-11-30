@@ -141,6 +141,11 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("migrate_legacy_default_tables_to_replicated")
         source_db = require_identifier(opts["source_database"], "--source-database")
         target_db = require_identifier(
             opts["target_database"] or source_db, "--target-database"

@@ -74,6 +74,13 @@ from adapter import (                                     # noqa: E402
     adapt,
     row_to_tuple,
 )
+# Cluster-mode write durability and maintenance routing (stdlib-only module,
+# importable here without Django; single-node calls are unchanged).
+from cluster_runtime import (                             # noqa: E402
+    durable_insert,
+    maintenance_settings,
+    optimize_statement,
+)
 
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
@@ -268,7 +275,8 @@ def _upsert_checkpoint(
     """
     if started_at is None:
         started_at = datetime.now(timezone.utc)
-    ch_http.insert(
+    durable_insert(
+        ch_http,
         "backfill_checkpoints",
         [[
             project_id, hour_bucket, status,
@@ -314,7 +322,8 @@ def _completed_windows(ch_http) -> set[tuple[str, datetime]]:
 def _dead_letter_insert(ch_http, items: list[dict[str, Any]]) -> None:
     if not items:
         return
-    ch_http.insert(
+    durable_insert(
+        ch_http,
         "spans_v2_dead_letter",
         [[i["pg_id"], i["project_id"], i["trace_id"], i["raw_pg_row"],
           i["error_class"], i["error_message"], i["error_stage"],
@@ -487,7 +496,7 @@ def _process_window(
             # during the full-PG-scale backfill.
             for attempt in range(1, 4):
                 try:
-                    ch_bulk.insert("spans", ch_tuples, column_names=list(CH_INSERT_COLUMNS))
+                    durable_insert(ch_bulk, "spans", ch_tuples, column_names=list(CH_INSERT_COLUMNS))
                     rows_inserted += len(ch_tuples)
                     break
                 except Exception as e:                              # noqa: BLE001 — broad: CH driver throws many subclasses
@@ -702,7 +711,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.optimize_every and i % args.optimize_every == 0:
             t_opt = time.time()
             try:
-                ch_http.command("OPTIMIZE TABLE spans FINAL DEDUPLICATE")
+                # Cluster mode: the physical table ON CLUSTER (OPTIMIZE is not
+                # supported on the Distributed alias); single node unchanged.
+                ch_http.command(
+                    optimize_statement("spans", database=args.ch_db, final=True, deduplicate=True),
+                    settings=maintenance_settings(),
+                )
                 log.info("optimize_run", windows_so_far=i,
                          elapsed_sec=round(time.time() - t_opt, 2))
             except Exception as e:                                  # noqa: BLE001

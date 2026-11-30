@@ -29,6 +29,12 @@ from datetime import datetime, timezone
 from django.core.management.base import BaseCommand, CommandError
 
 from tracer.services.clickhouse.v2 import get_v2_config
+from tracer.services.clickhouse.v2.cluster_runtime import (
+    durable_insert,
+    maintenance_settings,
+    mutation_statement,
+    reload_dictionary_statement,
+)
 from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS, _trace_to_row
 
 
@@ -91,24 +97,32 @@ class Command(BaseCommand):
             # mirror's now()-based version.
             batch.append(_trace_to_row(t, version_from_updated_at=True))
             if len(batch) >= bs:
-                client.insert("traces", batch, column_names=list(_TRACE_COLUMNS))
+                durable_insert(client, "traces", batch, column_names=list(_TRACE_COLUMNS))
                 written += len(batch)
                 self.stdout.write(f"  …{written}/{total}")
                 batch = []
         if batch:
-            client.insert("traces", batch, column_names=list(_TRACE_COLUMNS))
+            durable_insert(client, "traces", batch, column_names=list(_TRACE_COLUMNS))
             written += len(batch)
 
         self.stdout.write(self.style.SUCCESS(f"✓ inserted {written} trace row(s) into CH `traces`."))
 
+        database = get_v2_config()["database"]
         if not opts["no_reload_dict"]:
-            client.command("SYSTEM RELOAD DICTIONARY trace_dict")
+            # Cluster mode: every node holds its own copy of the dictionary.
+            client.command(
+                reload_dictionary_statement("trace_dict", database=database),
+                settings=maintenance_settings(),
+            )
             self.stdout.write("  reloaded trace_dict.")
 
         if opts["materialize_spans"]:
             self.stdout.write("  materializing spans.trace_name from the warmed dict …")
-            client.command("ALTER TABLE spans MATERIALIZE COLUMN trace_name",
-                           settings={"mutations_sync": 2})
+            # Cluster mode: the physical spans_local ON CLUSTER owns mutations.
+            client.command(
+                mutation_statement("spans", "MATERIALIZE COLUMN trace_name", database=database),
+                settings=maintenance_settings({"mutations_sync": 2}, mutation=True),
+            )
             self.stdout.write(self.style.SUCCESS("  ✓ spans.trace_name recomputed."))
 
         # Quick parity readout (operator sanity check, not the full validator).

@@ -88,6 +88,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("backfill_eval_score")
         from tracer.services.clickhouse.client import get_clickhouse_client
         from tracer.services.clickhouse.eval_expressions import (
             eval_has_structured_score,

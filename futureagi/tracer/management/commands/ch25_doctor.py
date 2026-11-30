@@ -94,13 +94,24 @@ class Command(BaseCommand):
         resume optimisation). To re-fill a bucket whose CH rows were lost, the
         checkpoint for that (project, day) must be cleared first, or the
         re-backfill is a no-op."""
+        from tracer.services.clickhouse.v2 import get_v2_config
+        from tracer.services.clickhouse.v2.cluster_runtime import (
+            maintenance_settings,
+            mutation_statement,
+        )
+
         try:
             ch = self._ch_client()
+            # Cluster mode: Distributed tables reject mutations; the physical
+            # backfill_checkpoints_local ON CLUSTER is the mutation target.
             ch.command(
-                "ALTER TABLE backfill_checkpoints DELETE "
-                "WHERE project_id = %(p)s AND toDate(hour_bucket) = toDate(%(d)s)",
+                mutation_statement(
+                    "backfill_checkpoints",
+                    "DELETE WHERE project_id = %(p)s AND toDate(hour_bucket) = toDate(%(d)s)",
+                    database=get_v2_config()["database"],
+                ),
                 parameters={"p": project_id, "d": day.date().isoformat()},
-                settings={"mutations_sync": 1},
+                settings=maintenance_settings({"mutations_sync": 1}, mutation=True),
             )
         except Exception as e:
             self.stderr.write(f"   (checkpoint clear failed for {project_id[:8]}/{day.date()}: {e})")

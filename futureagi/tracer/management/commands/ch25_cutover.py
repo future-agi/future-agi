@@ -81,6 +81,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("ch25_cutover")
         phases_to_run = [opts["phase"]] if opts["phase"] else list(PHASES)
         topology_requested = bool(
             opts.get("replicated")

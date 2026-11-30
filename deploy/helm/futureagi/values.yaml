@@ -346,6 +346,8 @@ clickhouse:
     insertQuorum: 2
     # -- Explicit acknowledgement that HTTP/native traffic needs a private network or an encrypting service mesh. Public endpoints are unsupported.
     privateNetwork: false
+    # -- Distributed reads skip a replica lagging this many seconds or more and fail (never fall back to a staler replica) when every replica of a shard lags. Lower is fresher but fails more reads during replication backlogs.
+    maxReplicaDelaySeconds: 30
     keeper:
       # -- Bundled Keeper voting members; production requires an odd majority (3 or 5).
       replicas: 3

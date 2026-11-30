@@ -110,6 +110,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("convert_vector_table_to_replicated")
         table = opts["table"].strip()
         if table not in KNOWN_TABLES:
             raise CommandError(f"--table must be one of {KNOWN_TABLES}, got {table!r}")

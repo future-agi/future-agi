@@ -126,9 +126,13 @@ spec:
           ports:
             - {name: client, containerPort: 9181}
             - {name: raft, containerPort: 9234}
+          # kubelet-native TCP probes need no binary inside the image (the
+          # server image does not guarantee nc). Quorum health is checked by
+          # the schema preflight/DDL completion and the operator `mntr` query.
           readinessProbe:
-            exec: {command: ["/bin/sh", "-ec", "test \"$(echo ruok | nc -w 2 127.0.0.1 9181)\" = imok"]}
+            tcpSocket: {port: client}
             periodSeconds: 10
+            failureThreshold: 3
           startupProbe:
             tcpSocket: {port: client}
             periodSeconds: 5

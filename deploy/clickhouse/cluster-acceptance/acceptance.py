@@ -8,11 +8,24 @@ No delete/down/volume removal is performed by this script.
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+
+SPAN_COLUMNS = [
+    "id",
+    "project_id",
+    "trace_id",
+    "trace_session_id",
+    "end_user_id",
+    "start_time",
+    "_version",
+    "created_at",
+    "updated_at",
+]
 
 
 def run(directory, allow_faults, application=False):
@@ -80,13 +93,11 @@ def run(directory, allow_faults, application=False):
         # and the existing outbox installer. Do not bootstrap CH ahead of PG.
         application_evidence = prepare(fixture)
         application_evidence.update(qualify(fixture))
-        assert apply_plan(admin, topology, plan, password=fixture["password"]) == 0
+        assert apply_plan(admin, topology, plan) == 0
     else:
-        assert apply_plan(admin, topology, plan, password=fixture["password"]) == len(
-            plan
-        )
+        assert apply_plan(admin, topology, plan) == len(plan)
     verify_columns(admin, topology, plan)
-    assert apply_plan(clients[3], topology, plan, password=fixture["password"]) == 0
+    assert apply_plan(clients[3], topology, plan) == 0
     versions = [client.query("SELECT version()").first_row[0] for client in clients]
     assert len(set(versions)) == 1 and versions[0] == "25.3.14.14", versions
     evidence = {
@@ -117,14 +128,9 @@ def run(directory, allow_faults, application=False):
     upgrades = [step for step in upgrades if step.engine != "MaterializedView"] + [
         step for step in upgrades if step.engine == "MaterializedView"
     ]
-    assert apply_plan(
-        admin, topology, plan + upgrades, password=fixture["password"]
-    ) == len(upgrades)
+    assert apply_plan(admin, topology, plan + upgrades) == len(upgrades)
     verify_columns(admin, topology, plan + upgrades)
-    assert (
-        apply_plan(clients[4], topology, plan + upgrades, password=fixture["password"])
-        == 0
-    )
+    assert apply_plan(clients[4], topology, plan + upgrades) == 0
     evidence["post_bootstrap_additive_upgrade"] = True
     project, session, user = [str(uuid.uuid4()) for _ in range(3)]
     ids = [str(uuid.uuid4()) for _ in range(90)]
@@ -270,6 +276,17 @@ def run(directory, allow_faults, application=False):
         rmt_update=True,
         global_membership=True,
     )
+    evidence.update(prove_cross_shard_groups(admin, clients, stamp))
+    evidence.update(prove_dictionary_collection(clients, fixture["password"], ids[0], project))
+    evidence.update(prove_ddl_queue_secret_free(admin, fixture["password"]))
+    evidence.update(
+        prove_rmt_replacement(
+            admin,
+            NATIVE_IDENTITY_TABLES | set(application_evidence.get("cdc_tables", ())),
+        )
+    )
+    applied = plan + upgrades
+    evidence.update(prove_health_baseline(admin, topology, applied))
     (directory / "evidence.json").write_text(json.dumps(evidence, indent=2))
     if not allow_faults:
         print(
@@ -281,13 +298,21 @@ def run(directory, allow_faults, application=False):
         subprocess.run(compose + ["stop", "ch11"], check=True)
         stopped.append("ch11")
         survivor = clients[1]
+        # Runtime detection, timed from the stop: node and replica loss.
+        evidence.update(prove_health_detects_replica_loss(survivor, topology, (1, 1)))
+        scope = {"project": project}
         assert (
-            survivor.query("SELECT count() FROM acceptance_v1.spans FINAL").first_row[0]
+            survivor.query(
+                "SELECT count() FROM acceptance_v1.spans FINAL WHERE project_id = %(project)s",
+                parameters=scope,
+            ).first_row[0]
             == 90
         )
-        # Route to the affected shard by taking an existing identity known there.
+        # Route to the affected shard by taking an existing identity known there
+        # (this project's: the routing key is (project_id, trace_id)).
         trace = survivor.query(
-            "SELECT trace_id FROM acceptance_v1.spans_local LIMIT 1"
+            "SELECT trace_id FROM acceptance_v1.spans_local WHERE project_id = %(project)s LIMIT 1",
+            parameters=scope,
         ).first_row[0]
         fault_row = [
             str(uuid.uuid4()),
@@ -321,7 +346,10 @@ def run(directory, allow_faults, application=False):
             settings={"insert_quorum": 1},
         )
         assert (
-            survivor.query("SELECT count() FROM acceptance_v1.spans FINAL").first_row[0]
+            survivor.query(
+                "SELECT count() FROM acceptance_v1.spans FINAL WHERE project_id = %(project)s",
+                parameters=scope,
+            ).first_row[0]
             >= 91
         )
         assert (
@@ -352,6 +380,8 @@ def run(directory, allow_faults, application=False):
             .first_row[0]
         )
         assert found == 90
+        evidence.update(prove_recovery_convergence(clients, fault_row[0], project))
+        evidence.update(prove_health_after_recovery(clients[0], topology, applied))
         evidence.update(
             replica_loss=True,
             strict_quorum_refused_unsafe_ack=True,
@@ -360,13 +390,411 @@ def run(directory, allow_faults, application=False):
         )
         (directory / "evidence.json").write_text(json.dumps(evidence, indent=2))
         print(
-            "PASS acknowledged pre-fault data survived; strict quorum refused unsafe ack; explicit quorum=1 writes continued; queue empty; replica caught up"
+            "PASS acknowledged pre-fault data survived; strict quorum refused unsafe ack; explicit quorum=1 writes continued; queue empty; replica caught up and converged"
         )
     finally:
         for name in stopped:
             subprocess.run(compose + ["start", name], check=True)
         for client in clients:
             client.close()
+
+
+def _sync(client, table, seconds=90):
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            client.command(f"SYSTEM SYNC REPLICA acceptance_v1.{table}")
+            return
+        except Exception:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
+def cross_shard_dataset(stamp, sessions=3, users=2, spans=60):
+    """Spans whose sessions/users each span several traces (and so shards)."""
+    project = str(uuid.uuid4())
+    session_ids = [str(uuid.uuid4()) for _ in range(sessions)]
+    user_ids = [str(uuid.uuid4()) for _ in range(users)]
+    rows = [
+        [
+            str(uuid.uuid4()),
+            project,
+            str(uuid.uuid4()),  # one trace per span: routing spreads them
+            session_ids[n % sessions],
+            user_ids[n % users],
+            stamp,
+            1,
+            stamp,
+            stamp,
+        ]
+        for n in range(spans)
+    ]
+    return project, session_ids, user_ids, rows
+
+
+def merged_groups(rows):
+    """One row per group key: a repeated key means shards answered unmerged."""
+    groups = {}
+    for key, *values in rows:
+        if key in groups:
+            raise AssertionError(f"group {key} returned more than once (unmerged shard answers)")
+        groups[key] = values[0] if len(values) == 1 else tuple(values)
+    return groups
+
+
+def prove_cross_shard_groups(admin, clients, stamp):
+    """Per-session/per-user groups merge across shards (no local concatenation)."""
+    project, session_ids, user_ids, rows = cross_shard_dataset(stamp)
+    admin.insert("acceptance_v1.spans", rows, column_names=SPAN_COLUMNS)
+    for client in clients:
+        for table in ("spans_local", "spans_per_session_local", "span_user_rollup_local"):
+            _sync(client, table)
+    scope = {"project": project}
+    per_session = merged_groups(
+        admin.query(
+            "SELECT toString(trace_session_id), count() FROM acceptance_v1.spans FINAL "
+            "WHERE project_id = %(project)s GROUP BY trace_session_id",
+            parameters=scope,
+        ).result_rows
+    )
+    assert per_session == {s: len(rows) // len(session_ids) for s in session_ids}, per_session
+    per_user = merged_groups(
+        admin.query(
+            "SELECT toString(end_user_id), count() FROM acceptance_v1.spans FINAL "
+            "WHERE project_id = %(project)s GROUP BY end_user_id",
+            parameters=scope,
+        ).result_rows
+    )
+    assert per_user == {u: len(rows) // len(user_ids) for u in user_ids}, per_user
+    spread = admin.query(
+        "SELECT min(n) FROM (SELECT trace_session_id, uniqExact(_shard_num) AS n "
+        "FROM acceptance_v1.spans WHERE project_id = %(project)s GROUP BY trace_session_id)",
+        parameters=scope,
+    ).first_row[0]
+    assert spread >= 2, "every session must have spans on more than one shard"
+    sessions = merged_groups(
+        admin.query(
+            "SELECT toString(trace_session_id), countMerge(span_count) FROM acceptance_v1.spans_per_session "
+            "WHERE project_id = %(project)s GROUP BY trace_session_id",
+            parameters=scope,
+        ).result_rows
+    )
+    assert sessions == per_session, sessions
+    users = merged_groups(
+        admin.query(
+            "SELECT toString(end_user_id), countMerge(span_count), uniqMerge(trace_count) "
+            "FROM acceptance_v1.span_user_rollup WHERE project_id = %(project)s GROUP BY end_user_id",
+            parameters=scope,
+        ).result_rows
+    )
+    expected = len(rows) // len(user_ids)
+    assert users == {u: (expected, expected) for u in user_ids}, users
+    # The rollup states really live on several shards: the merge is exercised.
+    partial = admin.query(
+        "SELECT min(n) FROM (SELECT end_user_id, uniqExact(_shard_num) AS n FROM "
+        "acceptance_v1.span_user_rollup WHERE project_id = %(project)s GROUP BY end_user_id)",
+        parameters=scope,
+    ).first_row[0]
+    assert partial >= 2, "user rollup states must be split across shards"
+    print("PASS per-session/per-user merged groups and user trace-count uniq across shards")
+    return {"session_user_merged_groups": True, "user_rollup_trace_uniq": True}
+
+
+def prove_dictionary_collection(clients, password, trace_id, project):
+    """Every node loads dictionaries via the node-local collection; no secret in DDL."""
+    for client in clients:
+        client.command("SYSTEM RELOAD DICTIONARY acceptance_v1.trace_dict")
+        value = client.query(
+            "SELECT toString(dictGet('acceptance_v1.trace_dict', 'project_id', tuple(toUUID(%(id)s))))",
+            parameters={"id": trace_id},
+        ).first_row[0]
+        assert value == project, value
+    ddl = clients[0].query(
+        "SELECT hostName(), create_table_query FROM clusterAllReplicas('acceptance', system.tables) "
+        "WHERE database = 'acceptance_v1' AND engine = 'Dictionary'"
+    ).result_rows
+    assert len(ddl) >= 3 * len(clients), len(ddl)
+    for _, sql in ddl:
+        assert password not in sql, "dictionary DDL carries the server password"
+        assert "futureagi_dictionary_source" in sql, "dictionary is not bound to the collection"
+    print("PASS dictionaries load on every node through the node-local named collection")
+    return {"dictionary_named_collection": True}
+
+
+def ddl_queue_problems(entries, secret, collection="futureagi_dictionary_source"):
+    """Problems in raw Keeper DDL-queue entries (``query-*`` znode values)."""
+    queries = [value for name, value in entries if name.startswith("query-")]
+    problems = [] if queries else ["no ON CLUSTER DDL entries in the Keeper queue"]
+    for value in queries:
+        if secret in value:
+            problems.append("a replicated DDL entry carries the server password")
+        if "CREATE DICTIONARY" in value and f"NAME {collection}" not in value:
+            problems.append("a replicated dictionary is not bound to the named collection")
+        if re.search(r"\b(CREATE|ALTER) USER\b", value) and "sha256_hash" not in value:
+            problems.append("a replicated login is not created from a salted digest")
+    if not any("CREATE DICTIONARY" in value for value in queries):
+        problems.append("no replicated dictionary DDL to inspect")
+    return problems
+
+
+def prove_ddl_queue_secret_free(client, secret, path="/acceptance/ddl"):
+    """Read the raw Keeper DDL queue: no replicated statement carries a password."""
+    entries = client.query(
+        "SELECT name, value FROM system.zookeeper WHERE path = %(path)s",
+        parameters={"path": path},
+    ).result_rows
+    problems = ddl_queue_problems(entries, secret)
+    assert not problems, sorted(set(problems))
+    print(f"PASS {len(entries)} raw Keeper DDL-queue entries carry no password")
+    return {"ddl_queue_secret_free": True}
+
+
+def _engine_arguments(engine_full):
+    start = engine_full.index("(") + 1
+    depth, current, arguments = 0, "", []
+    quote = False
+    for char in engine_full[start:]:
+        if char == "'" and not current.endswith("\\"):
+            quote = not quote
+        if not quote and char == "(":
+            depth += 1
+        if not quote and char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        if char == "," and depth == 0 and not quote:
+            arguments.append(current.strip())
+            current = ""
+            continue
+        current += char
+    arguments.append(current.strip())
+    return arguments
+
+
+def _base_type(data_type):
+    """``Nullable(LowCardinality(String))`` -> ``String``."""
+    while True:
+        match = re.fullmatch(r"(?:Nullable|LowCardinality)\((.*)\)", data_type.strip())
+        if not match:
+            return data_type.strip()
+        data_type = match[1]
+
+
+# Every native ReplacingMergeTree identity table (test_acceptance_proofs keeps
+# this equal to the packaged plan). Application mode adds every CDC mirror.
+NATIVE_IDENTITY_TABLES = frozenset(
+    {
+        "backfill_checkpoints",
+        "end_user_id_remap",
+        "end_users",
+        "property_catalog_activations",
+        "property_catalog_checkpoints",
+        "property_catalog_source_streams",
+        "spans",
+        "trace_session_id_remap",
+        "trace_sessions",
+        "traces",
+        "tracer_eval_logger_v2",
+    }
+)
+
+
+def replacement_statements(table, columns, sorting_key, version, deleted, database="acceptance_v1"):
+    """Two versions (and, with is_deleted, a tombstone) of one synthetic identity."""
+    key = [name for name, _ in columns if re.search(rf"\b{re.escape(name)}\b", sorting_key)]
+    if not key or version in key:
+        raise AssertionError(f"{table}: cannot derive a stable identity")
+    types = dict(columns)
+
+    def value(name):
+        # A non-NULL value of the column's base type, cast to the column type:
+        # a NULL identity (Nullable key columns) would never compare equal.
+        data_type = types[name]
+        base = _base_type(data_type)
+        if base == "String":
+            # A valid UUID text keeps dictGet/toUUID-derived columns parseable.
+            literal = "'00000000-0000-0000-0000-000000000000'"
+        elif base.startswith("Date"):
+            # Inside any retention TTL, unlike the type default (the epoch).
+            literal = "toDateTime64('2026-10-01 00:00:00', 6, 'UTC')"
+        else:
+            quoted = base.replace("\\", "\\\\").replace("'", "\\'")
+            literal = f"defaultValueOfTypeName('{quoted}')"
+        return f"CAST({literal} AS {data_type})"
+
+    def insert(version_value, tombstone=False):
+        names = [*key, version] + ([deleted] if tombstone else [])
+        values = [value(n) for n in key] + [f"CAST({version_value} AS {types[version]})"]
+        if tombstone:
+            values.append("1")
+        return (
+            f"INSERT INTO {database}.{table} ({', '.join(names)}) SELECT {', '.join(values)}"
+        )
+
+    identity = " AND ".join(f"{name} = {value(name)}" for name in key)
+    statements = [insert(1), insert(2)]
+    if deleted:
+        statements.append(insert(3, tombstone=True))
+    return statements, identity
+
+
+def prove_rmt_replacement(admin, required=NATIVE_IDENTITY_TABLES):
+    """Every ReplacingMergeTree identity table keeps exactly its newest version."""
+    tables = admin.query(
+        "SELECT name, engine_full, sorting_key FROM system.tables WHERE database = 'acceptance_v1' "
+        "AND engine = 'ReplicatedReplacingMergeTree' ORDER BY name"
+    ).result_rows
+    proven = []
+    for local, engine_full, sorting_key in tables:
+        table = local.removesuffix("_local")
+        arguments = _engine_arguments(engine_full)[2:]
+        version = arguments[0].strip("`")
+        deleted = arguments[1].strip("`") if len(arguments) > 1 else None
+        columns = admin.query(
+            "SELECT name, type FROM system.columns WHERE database = 'acceptance_v1' AND table = %(t)s "
+            "AND default_kind NOT IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL')",
+            parameters={"t": table},
+        ).result_rows
+        statements, identity = replacement_statements(table, columns, sorting_key, version, None)
+        for sql in statements:
+            admin.command(sql)
+        latest = admin.query(
+            f"SELECT count(), toString(max({version})), uniqExact(_shard_num) "
+            f"FROM acceptance_v1.{table} FINAL WHERE {identity}"
+        ).first_row
+        newest = admin.query(f"SELECT toString(CAST(2 AS {dict(columns)[version]}))").first_row[0]
+        assert latest == (1, newest, 1), (table, latest)
+        if deleted:
+            tombstone, _ = replacement_statements(table, columns, sorting_key, version, deleted)
+            admin.command(tombstone[-1])
+            remaining = admin.query(
+                f"SELECT count() FROM acceptance_v1.{table} FINAL WHERE {identity}"
+            ).first_row[0]
+            assert remaining == 0, (table, remaining)
+        proven.append(table)
+    missing = sorted(set(required) - set(proven))
+    assert not missing, f"identity tables without a replacement proof: {missing}"
+    print(f"PASS ReplacingMergeTree replacement on {len(proven)} identity tables")
+    return {"rmt_replacement_all_identity_tables": True, "rmt_replacement_tables": proven}
+
+
+# The hosted runner's own disk is not a cluster property: its free-space
+# warnings are recorded, never waived when critical.
+ENVIRONMENT_CONDITIONS = frozenset({"disk_free"})
+
+
+def health_report(client, topology, steps=None, sample_seconds=1.0):
+    from tracer.services.clickhouse.v2.cluster_health import check_health
+
+    return check_health(client, topology, steps=steps, sample_seconds=sample_seconds)
+
+
+def health_problems(report):
+    """Why ``report`` is not healthy (empty list = healthy, every condition checked)."""
+    problems = [
+        f"{c} not checked" for c, state in report.conditions.items() if state == "not_checked"
+    ]
+    problems += [
+        f"{f.severity} {f.condition}: {f.subject}: {f.detail}"
+        for f in report.findings
+        if f.severity == "critical" or f.condition not in ENVIRONMENT_CONDITIONS
+    ]
+    return problems
+
+
+def wait_for_health(probe, accept, deadline_s, interval_s=2.0, clock=time.monotonic, sleep=time.sleep):
+    """Poll ``probe()`` until ``accept(report)`` is empty; (report, seconds) or raise."""
+    start = clock()
+    while True:
+        report = probe()
+        problems = accept(report)
+        if not problems:
+            return report, round(clock() - start, 3)
+        if clock() - start >= deadline_s:
+            raise AssertionError(f"health not reached in {deadline_s} s: {problems}")
+        sleep(interval_s)
+
+
+def prove_health_baseline(client, topology, steps, deadline_s=120, **wait):
+    """ch25_cluster_health's library reports every condition ok on the fresh cluster."""
+    report, seconds = wait_for_health(
+        lambda: health_report(client, topology, steps), health_problems, deadline_s, **wait
+    )
+    print(f"PASS cluster health baseline: all {len(report.conditions)} conditions checked, healthy after {seconds} s")
+    return {"cluster_health_baseline": True, "health_baseline_seconds": seconds}
+
+
+def prove_health_detects_replica_loss(survivor, topology, stopped, deadline_s=60, **wait):
+    """With ``stopped`` = (shard, replica) down, health reports it within ``deadline_s``."""
+    shard, replica = stopped
+
+    def detected(report):
+        names = {(f.condition, f.severity, f.subject.split(" (")[0]) for f in report.findings}
+        missing = []
+        if ("node_unreachable", "critical", f"shard {shard} replica {replica}") not in names:
+            missing.append("node_unreachable")
+        if not any(
+            c == "replica_inactive" and s == "critical" and subject.startswith(f"shard {shard} ")
+            for c, s, subject in names
+        ):
+            missing.append("replica_inactive")
+        return missing
+
+    # No counter sampling: every fan-out query already pays the stopped
+    # node's connection timeout, and detection needs only the two findings.
+    report, seconds = wait_for_health(
+        lambda: health_report(survivor, topology, sample_seconds=0), detected, deadline_s, **wait
+    )
+    conditions = sorted({f.condition for f in report.findings if f.severity == "critical"})
+    print(f"PASS cluster health detected the stopped replica in {seconds} s: {conditions}")
+    return {
+        "health_detected_replica_loss": True,
+        "health_detection_seconds": seconds,
+        "health_detection_conditions": conditions,
+    }
+
+
+def prove_health_after_recovery(client, topology, steps, deadline_s=180, **wait):
+    """After the replica returns, every condition is checked and healthy again."""
+    report, seconds = wait_for_health(
+        lambda: health_report(client, topology, steps), health_problems, deadline_s, **wait
+    )
+    print(f"PASS cluster health after recovery: healthy after {seconds} s")
+    return {
+        "cluster_health_after_recovery": True,
+        "health_recovery_seconds": seconds,
+        "health_conditions": dict(report.conditions),
+        "health_environment_findings": [
+            f"{f.severity} {f.condition}: {f.subject}: {f.detail}" for f in report.findings
+        ],
+    }
+
+
+def prove_recovery_convergence(clients, quorum_one_id, project):
+    """The returned replica holds the quorum=1 write and identical rollup states."""
+    for client in clients[:2]:
+        for table in ("spans_local", "spans_per_session_local", "span_user_rollup_local"):
+            _sync(client, table)
+    copies = [
+        client.query(
+            "SELECT count() FROM acceptance_v1.spans_local WHERE id = %(id)s",
+            parameters={"id": quorum_one_id},
+        ).first_row[0]
+        for client in clients[:2]
+    ]
+    assert copies == [1, 1], copies
+    for table in ("spans_per_session_local", "span_user_rollup_local"):
+        states = [
+            client.query(
+                f"SELECT countMerge(span_count) FROM acceptance_v1.{table} WHERE project_id = %(p)s",
+                parameters={"p": project},
+            ).first_row[0]
+            for client in clients[:2]
+        ]
+        assert states[0] == states[1], (table, states)
+    print("PASS returned replica converged: quorum=1 row and rollup states match its peer")
+    return {"post_recovery_convergence": True}
 
 
 if __name__ == "__main__":

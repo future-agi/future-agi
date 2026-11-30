@@ -25,6 +25,11 @@ class Command(BaseCommand):
             for statement in statements:
                 self.stdout.write(statement + ";")
             return
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("provision_grouping_features")
         client = ClickHouseClient()
         for statement in statements:
             client.execute(statement)

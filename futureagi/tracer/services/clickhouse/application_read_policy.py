@@ -63,13 +63,14 @@ def application_read_settings(settings: dict | None = None) -> dict:
 
     result = dict(settings or {})
     from tracer.services.clickhouse.v2.cluster_schema import (
-        QUERY_SETTINGS,
         cluster_enabled,
+        read_settings,
     )
 
     if cluster_enabled():
-        # Scope and membership must not change when a session/user spans shards.
-        result.update(QUERY_SETTINGS)
+        # Scope and membership must not change when a session/user spans shards,
+        # and a lagging replica must not silently serve older rows.
+        result.update(read_settings())
 
     ceiling = int(
         configured("CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES", 36 * 1024**3)
