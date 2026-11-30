@@ -42,6 +42,7 @@ from tracer.services.clickhouse.query_builders.trace_list import (
     LatestFilterPredicate,
     TraceListQueryBuilder,
     _unix_microseconds,
+    has_runtime_cohort_filter,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
@@ -330,6 +331,8 @@ class UserEnrichmentLimitExceeded(ReadDeadlineExceeded):
 
 class _TraceRootReplayV2:
     """CH25 physical replacement and hydration, independent of acquisition policy."""
+
+    filters: list[dict]
 
     @staticmethod
     def filter_classifier_has_exact_start_time_identity() -> bool:
@@ -668,7 +671,12 @@ class _TraceRootReplayV2:
         """
 
     def _root_replay_query(
-        self, identities: list[tuple], *, content: bool, trace_rollup: bool = False
+        self,
+        identities: list[tuple],
+        *,
+        content: bool,
+        trace_rollup: bool = False,
+        include_trajectory: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Replay the finite page by immutable coordinates, with no time/version prefilter.
 
@@ -732,6 +740,14 @@ class _TraceRootReplayV2:
         ]
         if content:
             fields += self._root_replay_content_fields()
+            if include_trajectory:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    TRAJECTORY_SPAN_COLUMNS,
+                    is_trajectory_store_read_enabled,
+                )
+
+                if is_trajectory_store_read_enabled():
+                    fields += [(col, col) for col in TRAJECTORY_SPAN_COLUMNS]
         else:
             fields += [
                 ("trace_name", "trace_name"),
@@ -765,6 +781,14 @@ class _TraceRootReplayV2:
             "toJSONString(metadata) AS metadata" if alias == "metadata" else alias
             for _, alias in fields[5:]
         ]
+        runtime_cohort = has_runtime_cohort_filter(self.filters)
+        if runtime_cohort and not content:
+            selected = [
+                f"if(latest_parent_span_id IS NULL OR latest_parent_span_id = '', {column}, NULL) AS {column}"
+                if column in {"status", "latency_ms"}
+                else column
+                for column in selected
+            ]
         if content:
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
@@ -807,7 +831,7 @@ class _TraceRootReplayV2:
         {self._root_replay_content_join_sql() if content else ""}
         {self._trace_rollup_join_sql(prefix) if trace_rollup else ""}
         WHERE latest_is_deleted = 0
-          AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+          {"" if runtime_cohort else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version}
         ORDER BY start_time DESC, trace_id DESC, project_id DESC
         LIMIT {len(identities)}
@@ -827,6 +851,7 @@ class _TraceRootReplayV2:
         *,
         root_identities: list[tuple] | None = None,
         include_trace_rollup: bool = False,
+        include_trajectory: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         if not trace_ids:
             return "", {}
@@ -864,8 +889,14 @@ class _TraceRootReplayV2:
         identities = self.content_root_identities_for_rows(rows)
         if {identity[1] for identity in identities} != set(map(str, trace_ids)):
             raise ValueError("v2 content replay identity escaped requested traces")
+        extra_kwargs: dict[str, Any] = {}
+        if include_trajectory:
+            extra_kwargs["include_trajectory"] = True
         return self._root_replay_query(
-            identities, content=True, trace_rollup=include_trace_rollup
+            identities,
+            content=True,
+            trace_rollup=include_trace_rollup,
+            **extra_kwargs,
         )
 
 

@@ -474,7 +474,7 @@ export const RUN_DIALOG_COPY = {
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
-  loadError: "Couldn't load the versions. The run uses the current defaults.",
+  loadError: "Couldn't load the versions. Try again before starting the run.",
   disabled: "Versioning is switched off, so the run uses the current versions.",
   checking: "Checking these versions and what the run would block…",
   planError:
@@ -488,10 +488,11 @@ export const RUN_DIALOG_COPY = {
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
   },
+  acceptVersions: "Use these versions",
   rerunFallback:
-    "That run's versions can't run now; using the current defaults.",
+    "That run's versions can't run now. Use the current defaults instead?",
   rerunAgentFallback:
-    "That run's agent version can't run now; using the current default agent.",
+    "That run's agent version can't run now. Use the current default agent instead?",
   allScenarios: (n, suite) =>
     `Runs all ${n} scenario${n === 1 ? "" : "s"} in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,

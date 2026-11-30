@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import ipaddress
 import json
 import re
 import time
@@ -48,6 +47,11 @@ from tfc.utils.api_errors import (
     build_error_envelope,
     error_details,
     exception_code,
+)
+from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
+    _PRIVATE_IPV4_NETWORKS,
+    _parse_client_ip,
+    get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message
 
@@ -326,6 +330,14 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
     def authenticate(self, request):
+        scheme = request.META.get("HTTP_AUTHORIZATION", "").split()
+        if scheme and scheme[0].lower() == "context":
+            # Only explicitly opted-in purpose views accept isolated credentials.
+            # Do not fall back to a broad key or select an organization's user.
+            raise AuthenticationFailed(
+                "Context credentials are not accepted on this endpoint.",
+                code="credential_operation_forbidden",
+            )
         # Check for JWT token first
         auth_token = (
             request.META.get("HTTP_AUTHORIZATION", "")
@@ -913,77 +925,12 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         return user, None
 
 
-# Private IPv4 ranges treated as non-routable by get_client_ip.
-_PRIVATE_IPV4_NETWORKS = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-)
-
-
-def _parse_client_ip(value):
-    """
-    Return ``(host, address)`` for an address-like header value, or None.
-
-    Accepts a bare IPv4/IPv6 address, ``[ipv6]`` or ``[ipv6]:port``, and
-    ``ipv4:port``. ``host`` is the address text as sent (without brackets
-    or port), so valid values keep the exact string used before.
-    """
-    if not isinstance(value, str):
-        return None
-    host = value.strip()
-    candidates = [host]
-    if host.startswith("["):
-        closing = host.find("]")
-        if closing != -1:
-            candidates.append(host[1:closing])
-    elif host.count(":") == 1:
-        candidates.append(host.split(":", 1)[0])
-    for candidate in candidates:
-        try:
-            return candidate, ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-    return None
-
-
-def get_client_ip(request):
-    """
-    Get client IP address from request object.
-    Returns tuple of (ip_address, is_routable).
-
-    The first valid X-Forwarded-For entry is used, as before. Entries that
-    are not IP addresses are skipped; if none is valid, REMOTE_ADDR is
-    used. Malformed values never raise.
-    """
-    parsed = None
-
-    # Try to get IP from X-Forwarded-For header first
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        # X-Forwarded-For header can contain multiple IPs
-        # First IP is the client's, followed by proxy IPs
-        for entry in x_forwarded_for.split(","):
-            parsed = _parse_client_ip(entry)
-            if parsed is not None:
-                break
-
-    if parsed is None:
-        # If no usable X-Forwarded-For entry, use REMOTE_ADDR
-        remote_addr = request.META.get("REMOTE_ADDR")
-        parsed = _parse_client_ip(remote_addr)
-        if parsed is None:
-            return remote_addr or "unknown", False
-
-    ip, address = parsed
-
-    # Only the private IPv4 ranges count as non-routable
-    is_routable = not (
-        address.version == 4
-        and any(address in network for network in _PRIVATE_IPV4_NETWORKS)
-    )
-
-    return ip, is_routable
+def login_service_unavailable_result() -> dict[str, str]:
+    return {
+        "error": "Login temporarily unavailable",
+        "error_code": "LOGIN_SERVICE_UNAVAILABLE",
+        "message": get_error_message("LOGIN_SERVICE_UNAVAILABLE"),
+    }
 
 
 class AuthMonitoringMiddleware:
@@ -1006,7 +953,90 @@ class AuthMonitoringMiddleware:
     def __call__(self, request):
         if is_oss():
             return self.get_response(request)
+        try:
+            refused = self._refuse_throttled(request)
+        except _CACHE_UNAVAILABLE_ERRORS as exc:
+            if _cache_transport_category(exc) is None:
+                raise
+            # Signup and reset rely on this middleware for their IP limit.
+            limit_required = request.method == "POST" and request.path_info in (
+                "/accounts/signup/",
+                "/accounts/password-reset-initiate/",
+            )
+            logger.warning(
+                "auth_rate_limit_cache_unavailable",
+                component="auth_rate_limit",
+                fallback="service_unavailable" if limit_required else "not_throttled",
+                **_cache_unavailable_metadata(exc),
+            )
+            if limit_required:
+                return JsonResponse(
+                    build_error_envelope(
+                        login_service_unavailable_result(), status_code=503
+                    ),
+                    status=503,
+                )
+            refused = None
+        if refused is not None:
+            return refused
+        response = self.get_response(request)
+        reserved = getattr(request, "_sign_in_reservation", None)
+        if reserved and not self._sign_in_failed(request, response):
+            # Only failed sign-ins count: refund the reservation for a success, a
+            # sign-in that continues to two-factor, or a server error.
+            try:
+                self._refund(reserved)
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="auth_rate_limit",
+                    fallback="not_refunded",
+                    **_cache_unavailable_metadata(exc),
+                )
+        return response
 
+    @staticmethod
+    def _is_sign_in(request):
+        return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _sign_in_failed(request, response):
+        if 400 <= response.status_code < 500:
+            return True
+        # The Django admin's login form redirects when it succeeds and shows the
+        # form again, with 200, when it fails.
+        return request.path.endswith("/admin/login/") and response.status_code == 200
+
+    @staticmethod
+    def _recent(key):
+        now = time.time()
+        return now, [
+            at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
+        ]
+
+    @staticmethod
+    def _reserve(key):
+        """Atomically take one slot in the address's window; returns the count."""
+        cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+        try:
+            return cache.incr(key)
+        except ValueError:
+            # The window expired between add and incr: start a new one.
+            cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+            return cache.incr(key)
+
+    @staticmethod
+    def _refund(key):
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
+
+    def _refuse_throttled(self, request):
+        """The 403 for a throttled IP, or None to let the request through."""
         client_ip, _ = get_client_ip(request)
 
         if request.path.endswith("password-reset-initiate/"):
@@ -1038,40 +1068,43 @@ class AuthMonitoringMiddleware:
                 f"rate_limit_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS
             )
 
-        if (
-            request.path.endswith("login/")
-            or request.path.endswith("token/")
-            or request.path.endswith("signup/")
-        ):
-            # Check if IP is blocked
+        if self._is_sign_in(request) or request.path.endswith("signup/"):
             if cache.get(f"blocked_ip_{client_ip}"):
                 return self._json_forbidden(
                     "LOGIN_IP_BLOCKED",
-                    "IP address temporarily blocked due to multiple failed attempts",
+                    "IP address temporarily blocked after too many attempts",
                     blocked=True,
                 )
 
-            # Check rate limiting
-            requests = cache.get(f"ip_requests_{client_ip}", [])
-            now = time.time()
-
-            # Remove requests older than 1 hour
-            requests = [
-                req for req in requests if now - req < RATE_LIMIT_WINDOW_SECONDS
-            ]
-
-            if len(requests) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request) and request.method == "POST":
+            # Each sign-in reserves a slot before the view runs, so concurrent
+            # requests cannot overrun the limit; the slot is refunded afterwards
+            # unless the sign-in failed. Only failed sign-ins stay counted.
+            key = f"sign_in_failures_{client_ip}"
+            if self._reserve(key) > MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                self._refund(key)
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
-                    "Too many login attempts",
+                    "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
+            request._sign_in_reservation = key
+        elif request.path.endswith("signup/"):
+            # Every sign-up attempt counts, as before.
+            key = f"signup_requests_{client_ip}"
+            now, attempts = self._recent(key)
+            if len(attempts) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
+                return self._json_forbidden(
+                    "LOGIN_IP_RATE_LIMITED",
+                    "Too many sign-up attempts from this IP address",
+                    blocked=True,
+                )
+            attempts.append(now)
+            cache.set(key, attempts, RATE_LIMIT_WINDOW_SECONDS)
 
-            requests.append(now)
-            cache.set(f"ip_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS)
-
-        return self.get_response(request)
+        return None
 
 
 def generate_encrypted_message(key_value_pairs: dict) -> str:
