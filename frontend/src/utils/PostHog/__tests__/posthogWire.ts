@@ -88,6 +88,8 @@ export const FORBIDDEN = [
   "MAILQ15",
   "CUTQ16",
   "bücher",
+  // A console message, which the library's logs extension would send.
+  "CONSOLEWARNQ18",
 ];
 
 // An external referrer: only its origin may be sent.
@@ -191,9 +193,10 @@ export const expectNoMarkers = (decoded: Decoded[]) => {
 
 /**
  * The library loads the project's config from the PostHog CDN as a script;
- * it runs here as the real script would.
+ * it runs here as the real script would. `extra` adds settings to the
+ * project's config (for example the logs extension's).
  */
-export const loadRemoteConfig = () => {
+export const loadRemoteConfig = (extra: Record<string, unknown> = {}) => {
   const configScript = Array.from(document.querySelectorAll("script")).find(
     (script) => script.src.includes("/config.js"),
   );
@@ -206,6 +209,7 @@ export const loadRemoteConfig = () => {
         hasFeatureFlags: true,
         sessionRecording: false,
         heatmaps: false,
+        ...extra,
       },
     },
   };

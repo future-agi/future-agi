@@ -24,6 +24,31 @@ const projectFlagAddresses = (ph) => {
   }
 };
 
+// The library's logs extension turns console capture on when the project's
+// remote config asks for it (logs.captureConsoleLogs); there is no local
+// setting that keeps it off. It then wraps console.* and sends each call
+// with the raw page address (window.location.href) to /i/v1/logs, outside
+// before_send. The app does not use it, so its two entry points are replaced
+// with no-ops as soon as the instance is ready: `loaded` runs after the
+// extensions are set up and before the remote config is requested. The
+// replaced methods are the ones posthog-js 1.360.2 declares on
+// PostHog.logs; posthog-logs-off.test.ts fails when that shape changes.
+export const turnOffConsoleLogCapture = (ph) => {
+  const { logs } = ph;
+  if (!logs) return;
+  if (
+    typeof logs.onRemoteConfig !== "function" ||
+    typeof logs.loadIfEnabled !== "function"
+  ) {
+    logger.error(
+      "PostHog: the logs extension has changed; console log capture is not turned off",
+    );
+    return;
+  }
+  logs.onRemoteConfig = () => {};
+  logs.loadIfEnabled = () => {};
+};
+
 /**
  * Starts PostHog. `routes` is the route tree page addresses are reported by
  * until the Router commits its own (see analyticsStartupRoutes): the library
@@ -73,6 +98,7 @@ export const initPostHog = ({ routes } = {}) => {
       // Disable in local dev
       disable_session_recording: CURRENT_ENVIRONMENT === "local",
       loaded: (ph) => {
+        turnOffConsoleLogCapture(ph);
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
           ph.debug();
