@@ -4261,7 +4261,8 @@ class TestUserListQueryBuilder:
             allowed_eval_config_ids=["00000000-0000-0000-0000-000000000004"],
         )
 
-        assert "eval_scan.trace_id = toUUIDOrNull(ut.trace_id)" in query
+        assert "ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id," in query
+        assert "AS probe LIMIT 0" in query
         assert "toString(eval_scan.trace_id)" not in query
 
     def test_build_excludes_eval_pass_rate_cte(self):

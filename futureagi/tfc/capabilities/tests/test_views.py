@@ -89,6 +89,16 @@ def test_capabilities_view_exposes_the_coding_agent_attempts_setting(
     assert CapabilitiesResponseSerializer(data=response.data).is_valid()
 
 
+@override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=307)
+def test_capabilities_report_deployed_execution_ceiling(active_license):
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+
+    response = CapabilitiesView().get(request)
+
+    assert response.data["run_limits"] == {"max_executions_per_run": 307}
+
+
 def test_self_hosted_routes_expose_status_not_control_plane():
     import tfc.urls
 

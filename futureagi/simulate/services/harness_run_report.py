@@ -14,6 +14,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.hosted_harness import current_run_receipts
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
 MANIFEST_FIELDS = (
@@ -151,6 +152,9 @@ def run_report(
             .filter(
                 hosted_harness_execution__receipt__job=run,
                 hosted_harness_execution__receipt__deleted=False,
+                # Only receipts that still represent results; a rerun's
+                # replaced attempts are history, not current outcomes.
+                hosted_harness_execution__receipt__in=current_run_receipts(run),
             )
             .values_list(
                 "hosted_harness_execution__source_scenario__scenario_key",
