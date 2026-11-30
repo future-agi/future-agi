@@ -374,14 +374,12 @@ def _proposal_open(job_ref) -> Exists:
     )
 
 
-def _approved(job_ref) -> Exists:
-    return Exists(
-        HostedHarnessConversationMessage.no_workspace_objects.filter(
-            conversation__job=job_ref,
-            role=HostedHarnessConversationMessage.Role.USER,
-            reply_to__isnull=False,
-            content__in=_APPROVALS,
-        )
+def _approvals(job_ref) -> QuerySet[HostedHarnessConversationMessage]:
+    return HostedHarnessConversationMessage.no_workspace_objects.filter(
+        conversation__job=job_ref,
+        role=HostedHarnessConversationMessage.Role.USER,
+        reply_to__isnull=False,
+        content__in=_APPROVALS,
     )
 
 
@@ -391,7 +389,7 @@ def annotate_design_phase(
     """What `design_phase` reads, for a page of jobs in the same query."""
     return queryset.annotate(
         design_proposal_open=_proposal_open(OuterRef("pk")),
-        design_approved=_approved(OuterRef("pk")),
+        design_approved=Exists(_approvals(OuterRef("pk"))),
     )
 
 
@@ -403,10 +401,14 @@ def design_phase(job: HostedHarnessJob) -> str | None:
     shortcut: an approval ALK refuses (the proposal still has open dependencies) reads as
     building until the builder proposes again; ALK records no approval the platform can read.
     """
-    if job.state in _ENDED or design_of(job) is None:
+    design = design_of(job)
+    if job.state in _ENDED or design is None:
         return None
     if job.current_stage == AWAITING_REVIEW:
         return STATUS_AWAITING_APPROVAL
+    if job.current_stage == PENDING_DISPATCH:
+        # Accepted sources, launch not started yet: the stage the chat is held back on.
+        return None
     proposal_open = getattr(job, "design_proposal_open", None)
     approved = getattr(job, "design_approved", None)
     if proposal_open is None or approved is None:
@@ -418,7 +420,12 @@ def design_phase(job: HostedHarnessJob) -> str | None:
         ).get()
     if proposal_open:
         return STATUS_AWAITING_APPROVAL
-    return None if approved else STATUS_DESIGNING
+    return None if approved or design.get("approved") else STATUS_DESIGNING
+
+
+def _was_approved(job: HostedHarnessJob) -> bool:
+    """Whether the person approved this design here or in the design it continues."""
+    return bool(design_of(job).get("approved")) or _approvals(job).exists()
 
 
 def design_slug(name: str) -> str:
@@ -538,6 +545,9 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         resume_from=job,
     )
     payload["metadata"]["design"]["documents"] = design.get("documents") or []
+    if _was_approved(job):
+        # Its checkpoint holds the approved design, so it builds rather than drafts.
+        payload["metadata"]["design"]["approved"] = True
     previous = job.payload["metadata"]
     if previous.get("design_source_selection"):
         if not previous.get("design_source_pin"):

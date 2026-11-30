@@ -125,6 +125,10 @@ def test_a_design_reports_drafting_and_waiting_until_it_is_approved(organization
         return status_for(listed), detail
 
     assert phase() == ("awaiting_approval", "awaiting_approval")
+    # Accepted, launch not started: the raw stage, which the chat is held back on.
+    job.current_stage = harness_designs.PENDING_DISPATCH
+    job.save(update_fields=["current_stage"])
+    assert phase() == ("building", harness_designs.PENDING_DISPATCH)
 
     job.current_stage = "acquiring_source"
     job.save(update_fields=["current_stage"])
@@ -159,10 +163,24 @@ def test_a_design_reports_drafting_and_waiting_until_it_is_approved(organization
     assert phase() == ("designing", "designing")
 
     asked = propose(101)
+    assert not harness_designs._was_approved(job)
     enqueue_message(
         job, content="Build this", client_request_id="d-3", reply_to=asked.id
     )
     assert phase() == ("building", "acquiring_source")
+    assert harness_designs._was_approved(job)
+
+    # A continuation of an approved design carries the approval; it has no reply of its own.
+    continued, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="continued"
+    )
+    continued.payload = {
+        **continued.payload,
+        "metadata": {"design": {"name": "desk", "approved": True}},
+    }
+    continued.current_stage = "acquiring_source"
+    continued.save(update_fields=["payload", "current_stage"])
+    assert status_for(continued) == "building"
 
     job.state = HostedHarnessJob.State.FAILED
     job.save(update_fields=["state"])
