@@ -289,6 +289,15 @@ def test_recovery_continues_after_one_dispatch_fails(signup):
     assert {c.kwargs["task_id"] for c in start.call_args_list} == first_ids
 
 
+# Before the publication outbox, but with the non-attachment tracer schema
+# needed by the workspace signal. Skills depends on accounts.0030 and must not
+# be pulled into this historical database.
+_LEGACY_SEED_TARGETS = [
+    ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
+    ("tracer", "0149_alert_when_db_default"),
+]
+
+
 @pytest.fixture
 def legacy_seed_database():
     """Route the seeder's ordinary default-ORM calls to a disposable database."""
@@ -299,6 +308,8 @@ def legacy_seed_database():
     from psycopg import sql
 
     shared = connections["default"]
+    current_targets = MigrationExecutor(shared).loader.graph.leaf_nodes()
+    current_tables = set(shared.introspection.table_names())
     historical = shared.copy()
     name = f"test_legacy_demo_{uuid4().hex}"
     historical.settings_dict["NAME"] = name
@@ -311,9 +322,9 @@ def legacy_seed_database():
             connections["default"] = shared
             historical.close()
             admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
-    # The shared database remains at every app's latest migration.
-    executor = MigrationExecutor(shared)
-    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+    # No dependent app (including Skills) may lose migrations or tables.
+    assert not MigrationExecutor(shared).migration_plan(current_targets)
+    assert current_tables <= set(shared.introspection.table_names())
 
 
 @pytest.mark.django_db(transaction=True)
@@ -325,15 +336,9 @@ def test_legacy_reseed_works_before_publication_table_exists(legacy_seed_databas
     from accounts.user_onboard import create_demo_traces_and_spans
 
     connection = legacy_seed_database
-    old = [
-        ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
-        # Every tracer migration except the attachment chain, which is irreversible:
-        # the seeder's workspace signal needs the Error Feed escalation tables.
-        ("tracer", "0143_merge_feed_escalation_and_metrics"),
-    ]
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
     executor = MigrationExecutor(connection)
-    apps = executor.migrate(old).apps
+    apps = executor.migrate(_LEGACY_SEED_TARGETS).apps
     org = apps.get_model("accounts", "Organization").objects.create(name="Demo")
     user = apps.get_model("accounts", "User").objects.create(
         email="legacy@example.com", organization=org
@@ -373,17 +378,9 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(
 
     from model_hub.models.develop_dataset import Dataset, Row
 
-    # A disposable database, as above: model_hub is at its latest migration
-    # here too, and the shared database never rolls attachments back.
     connection = legacy_seed_database
-    old = [
-        ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
-        # Every tracer migration except the attachment chain, which is irreversible:
-        # the seeder's workspace signal needs the Error Feed escalation tables.
-        ("tracer", "0143_merge_feed_escalation_and_metrics"),
-    ]
     executor = MigrationExecutor(connection)
-    apps = executor.migrate(old).apps
+    apps = executor.migrate(_LEGACY_SEED_TARGETS).apps
     org = apps.get_model("accounts", "Organization").objects.create(name="Demo")
     user = apps.get_model("accounts", "User").objects.create(
         email="broken-demo@example.com", organization=org
@@ -408,7 +405,7 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(
         connection.schema_editor() as editor,
     ):
         operation.reseed_broken_demo_data(
-            executor.loader.project_state(old).apps, editor
+            executor.loader.project_state(_LEGACY_SEED_TARGETS).apps, editor
         )
     assert len(identities(user)) == 2
     assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()

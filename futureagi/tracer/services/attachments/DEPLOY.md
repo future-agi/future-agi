@@ -65,11 +65,61 @@ exist only when `FI_ATTACHMENTS_ENABLED=true`. They run on the existing
 | `attachment-lifecycle-sweep` | 60 s | expire reservations; per scope, expire occurrences and (for fenced scopes) tombstone the old generation; purge expired media sessions, playback grants and old audit rows |
 | `attachment-orphan-sweep` | 600 s | up to 200 bound occurrences, least recently checked first: tombstone those whose parent span is gone from ClickHouse on two sweeps at least the orphan grace apart (see below) |
 
-Without them nothing drains the outbox: streamed uploads stay `validating`,
-the budget rows never release (every tenant then gets 429 at 128 in-flight
-uploads) and erased bytes stay in the buckets. Every outbox `event` kind has
-exactly one consumer (`lifecycle.CONSUMERS`); a test fails if a kind is added
-without one.
+Without these schedules, the outbox does not drain: streamed uploads can stay
+`validating`, reservations stay charged and bytes awaiting erasure remain in
+the buckets. Every outbox `event` kind has exactly one consumer
+(`lifecycle.CONSUMERS`); a test fails if a kind is added without one.
+
+### Admission capacity and 429s (option C: keep the existing limits)
+
+A transfer slot counts a **reservation awaiting cleanup**, not just a transfer
+on the wire. Each reservation must fit its deployment pool, its organization
+and its project. The project has 16 transfer slots and 120 attempts per minute;
+the organization has 32 and 240 respectively. Uploads, imports and derivatives
+**share** both tenant budgets. Adding workers does not increase them.
+
+| Deployment pool | Transfer slots | Attempts per one-minute window |
+|---|---:|---:|
+| Ordinary uploads | 4 per shard × 16 shards (64 total) | 30 per shard |
+| Imports | 48 | 360 |
+| Derivatives | 16 | 120 |
+
+A new upload is assigned one shard by its server-generated upload ID. That
+shard cannot borrow spare slots or bytes from another: a full shard can return
+`429 throttled` while fewer than 64 uploads are held deployment-wide. Bytes,
+validation jobs, recordings, objects and links have their own ceilings too.
+The attempt window is a separate check: each pool, org and project row starts
+a new window on its first counted attempt at least a minute after its previous
+window began. Retries and rejections that reach the counter count even if no
+new reservation is made. A new window does **not** release held slots.
+
+For an ordinary upload, cleanup cannot release the slot before **30 minutes
+from admission plus 15 seconds**, even if the upload is already `ready`.
+Release also needs a successful cleanup check that preserves the published
+version and accounts for temporary and unowned versions. Failed or deleted
+uploads can wait longer for erasure. At the minimum hold, the long-run ceiling
+is `slots × 3600 / 1815` uploads per hour: about **32 per project**, 63 per
+organization, or 127 across all shards. These are separate upper bounds under
+ideal conditions, not hourly quotas or guaranteed rates. A burst can fill the
+slots immediately; sweep delays, soft delete and competing work lower
+sustained throughput.
+
+Each eligible stereo asset queues three separate derivatives (`channel-0`,
+`channel-1` and `peaks`); mono queues only `peaks`. Enqueueing takes no slot.
+Each claimed representation holds one derivative slot **and** one slot at
+each tenant level until cleanup succeeds, even after publication. With a full
+15-minute lease the earliest release is 15 minutes 15 seconds after claim;
+the lease is clipped at the work deadline. At full-length holds, all 16
+derivative slots yield at most about 63 representations (21 stereo sets) per
+hour on average, before tenant contention, retries and cleanup lag. Queued
+work expires **3 hours after enqueue**, not 3 hours after claim. Under sustained
+load a derivative may never publish; its expiry sends unfinished work to
+cleanup, but does not expire the playable original or free a charge by itself.
+
+For persistent 429s, distinguish recent attempts from held reservations.
+Check the assigned pool and **both** tenant budgets, then the relevant worker
+and cleanup backlog, including historical storage access (see above). Back off
+rather than retrying immediately. Do not clear counters to free capacity.
 
 Each row and each scope is isolated: a failing one is logged by reason code
 and pushed back (60 s on error, 300 s when an erase still has a live
@@ -188,65 +238,35 @@ pod or Compose service is needed. Two Temporal schedules
 
 | Schedule | Interval | Work per tick |
 |---|---|---|
-| `run-attachment-recording-jobs` | 30 s | up to 2 import jobs, then up to 20 segments' derivatives (live, enabled segments only, oldest first; a segment whose attempt failed goes to the back) |
-| `sweep-attachment-recordings` | 300 s | delete expired source envelopes; take up to 1000 finished or dead segments out of the derivative queue; expire jobs past their deadline; for every finished job whose reservation is still held or that still has a `staged` segment, erase the staged segment objects first and release the reservation only once none is left |
+| `run-attachment-recording-jobs` | 30 s | reconcile provider work; process up to 2 import jobs, then up to 20 derivative rows (generation or cleanup, not 20 completed assets) |
+| `sweep-attachment-recordings` | 300 s | sweep provider completions and expired envelopes, move up to 1000 ineligible derivative rows to cleanup, and check up to 100 import jobs for expiry or cleanup |
 
-The derivative queue reads the partial index `attachment_derivative_due_idx`
-(`COALESCE(derivative_checked_at, created_at), id` over published segments
-with no `derivatives_done_at`). `generate` stamps `derivatives_done_at` once a
-segment's derivatives are all published. The sweep's purge stamps the segments
-that can never need work again: peaks already published (a worker that died
-before its stamp), or the occurrence deleted or expired. So the index holds
-only open work. No row is deleted: the manifest check fails closed only
-because it still finds the segment that is not live.
+The derivative queue uses `att_derivative_dispatch_due` on `(available_at, id)`.
+Production needs a live bound occurrence on an enabled scope. Cleanup remains
+selectable without one, including reconciliation of already-published versions.
+These batch sizes are work limits per tick, not delivery rates.
 
-Jobs are durable database rows. A lost tick or a worker restart only delays
-progress. Each job gets at most 3 attempts and a deadline of at most 3 hours.
+An import has at most three attempts. Its deadline is the earliest of three
+hours from admission, source expiry and capture-session expiry. Each claim
+gets a 15-minute lease clipped to that deadline. It sets the earliest cleanup
+time to at least lease end plus 15 seconds. Terminal status alone does not
+release the reservation: the sweep must also establish that scratch work has
+stopped and temporary or unowned versions have been cleaned up on the job's
+original storage binding. It preserves published versions. A storage or
+scratch error leaves the charge in place for a later sweep.
 
-Each schedule has the default `ScheduleOverlapPolicy.SKIP`. On top of that,
-each job has a 15-minute lease (`imports.LEASE_SECONDS`): `run()` claims it
-with a fresh token, renews it at every staged segment and re-checks it under
-the job row lock before publication. A second worker skips a leased job, and a
-worker that lost its lease (crash, pause, a tick started by hand) cannot
-reserve, publish or finish; after the lease lapses the next tick retries.
-
-Staged segment objects live in the serving bucket, which has no age expiry on
-current versions (see the retention caveat above), so the code erases them
-itself. A worker writes a `staged` segment row naming the object's id, under
-the job row lock while it holds the lease, BEFORE it writes the object, and
-records the object's version afterwards. When a job ends other than `ready`,
-its staged objects are erased (`erase_upload` removes every version of that
-id) and its reservation is released only after none is left. A storage error
-during that erase leaves the row `staged`, and the 300 s sweep retries it. When
-the sweep expires a job, only the lease owner clears the lease. A row with no
-recorded version is kept while the lease is live, because its writer may still
-be uploading it. It is erased once the writer stops or the lease lapses. One
-residual remains: a writer that stalls past its 15-minute lease, has its row
-erased, and then crashes in the gap between its object write and its version
-check would leave that object behind. If it does not crash, it erases the
-object itself. A job that raises in the 30 s tick is logged by exception type
-only, and the tick goes on to the next job.
-
-A job is charged to the deployment row `global:imports`, plus its organization
-and project rows. Imports do not use upload shards. Their fixed deployment
-pool is defined by `capacity.IMPORT_POOL_CAP`; a process environment override
-cannot enlarge it.
-
-An import whose peak cannot fit in the smallest cap of its three rows is
-refused `too_large` (413). By default that cap is the project's 1 GiB. The
-peak is the source, plus one window, plus every staged segment, and the
-segments carry all of the source's samples. So a source over about half that
-cap (`2 x declared + 8 MiB`) is refused at admission, before anything is
-reserved or fetched. The worker repeats the check with the exact segment plan
-right after its one fetch and probe, before it stages anything, and rejects
-the job `too_large`. Before this check, such an import was throttled at a
-staged segment on every attempt and refetched the source each time. A
-shortfall of headroom (other imports in flight) is still `throttled`. A job holds the declared source
-plus one window, one transfer, recording and validation slot, two objects and
-one link from admission, plus the bytes, one object and one link of each staged
-segment, until it finishes; the sweep releases any finished job whose release
-failed. Derivatives are produced by the same bounded tick (at most 20 segments
-per 30 s per worker, one at a time) and are not separately reserved.
+Both single-asset and whole-recording imports charge `global:imports` and the
+shared organization and project rows, not an upload shard. For a whole
+recording, admission reserves the source plus one output window, including one
+transfer, validation and recording slot. After fetch and probe, the worker
+checks the exact plan before staging: each segment adds three times its byte
+length, three objects and one link to the peak. A peak that cannot fit even
+in empty budgets is `too_large` (413); one that fits but lacks headroom is
+`throttled` (429). For a single-asset import the job and its upload share the
+initial reservation. The upload's cleanup horizon is the **job deadline plus
+15 seconds**, and job cleanup waits for upload cleanup. Neither finishing the
+fetch nor publishing the asset returns that slot early. Derivatives have their
+own reservations as described under admission capacity above.
 
 ### Opt-in
 
@@ -261,28 +281,24 @@ it can import. While it is on, bootstrap advertises an import source in
 (`contract.IMPORT_SOURCE_PRODUCERS`): `RemoteUrl` needs a mounted trusted
 resolver that seals envelopes; `ProviderFile` needs a mounted provider
 registration and webhook intake, and also a qualified output reader
-(`provider_recordings.READERS`). No such route is deployed yet, so today the
-policy advertises only the upload sources, even with `allow_import` on.
-`record_audio` (creating new recordings) is a separate switch and never
-implies it.
+(`provider_recordings.READERS`). `record_audio` (creating new recordings) is a
+separate switch and never implies `allow_import`.
 
-When attachments are enabled, each recording tick first runs
-`readiness.check()`. If any requirement below is missing, the tick does
-nothing and logs `attachment_worker_not_ready` with a reason code. No media is
-processed.
+The recording tick checks prerequisites per job or derivative. A missing
+source, decoder or storage binding can defer work without preventing unrelated
+cleanup. Check the affected binding before assuming the entire queue is down.
 
 ### Binding and deletion of imported segments
 
 Each published segment is its own attachment with one occurrence, parented on
-the import request's `association.parent` and unbound for 24 hours. The
-binding worker binds it like any other occurrence once that parent span is in
-ClickHouse within `FI_ATTACHMENTS_BIND_LOOKBACK_HOURS` of the import. An
-imported segment has no upload row: its tombstone queues erase work keyed on
-the attachment, and the erase drain removes the segment object
-(`original/{attachment id}`, all versions) and its channel and peaks
-derivatives, then repeats once 15 minutes after the tombstone
-(`retention.ATTACHMENT_ERASE_HORIZON`) to catch a derivative that was being
-produced at the moment of deletion.
+the import request's `association.parent`. Its initial binding deadline is
+24 hours after publication or the import source's expiry, whichever is earlier.
+The binding worker looks for the parent span within
+`FI_ATTACHMENTS_BIND_LOOKBACK_HOURS` of the import. A whole-recording segment
+has no upload row: on tombstone, cleanup uses the persisted segment and
+derivative object identities. For published media the erase horizon is at least
+15 minutes 15 seconds from tombstone (`retention.ATTACHMENT_ERASE_HORIZON`);
+later writer deadlines and storage retention can delay final cleanup.
 
 ### Required configuration (when enabled)
 
