@@ -62,7 +62,7 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 			pcfg.Models = append(pcfg.Models, discovered...)
 		}
 
-		p, err := createProvider(name, pcfg)
+		p, err := createProvider(name, operatorProviderConfig(pcfg))
 		if err != nil {
 			return nil, fmt.Errorf("creating provider %q: %w", name, err)
 		}
@@ -144,6 +144,12 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 }
 
 var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
+
+// operatorProviderConfig grants ambient auth to the registry's copy only.
+func operatorProviderConfig(cfg config.ProviderConfig) config.ProviderConfig {
+	cfg.AllowAmbientGoogleAuth = true
+	return cfg
+}
 
 func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	switch cfg.APIFormat {
