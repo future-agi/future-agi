@@ -66,6 +66,23 @@ export const READY_TO_RUN_COPY = {
     `${all ? "All ready" : "Also ready"}: ${labels.join(", ")}`,
   notGradable: (n) =>
     `${plural(n, "scenario has", "scenarios have")} no check that can grade it`,
+  // The run plan's Readiness row: one word or count for the whole check.
+  rowLabel: "Readiness",
+  summary: {
+    ready: "Ready",
+    checking: "Checking…",
+    unchecked: "Not checked yet",
+    failed: "Last check failed",
+    refused: "The check couldn't start",
+    ours: "Check unavailable",
+    retry: "The last check didn't finish",
+    unavailable: "Can't be checked right now",
+    blockers: (n) => plural(n, "blocker", "blockers"),
+    toLook: (n) => `${plural(n, "line", "lines")} to re-check`,
+  },
+  knownLimits: (n) => plural(n, "known limit", "known limits"),
+  showLimits: "Show limits",
+  hideLimits: "Hide limits",
   loadError: "Couldn't check whether these versions are ready to run.",
   noVersions: "Ready to run starts once this environment has versions.",
   groups: {
@@ -140,8 +157,39 @@ export const RUN_PLAN_COPY = {
     [envName, envLabel && `environment ${envLabel}`]
       .filter(Boolean)
       .join(" · "),
+  trialsLabel: "Trials per scenario",
+  scenariosTitle: "Scenarios",
+  cantRunHere: (n) => `${n} can't run here`,
+  selectedCount: (n) => `${n} selected`,
+  inVersion: (n, label) =>
+    `${n} in ${label ? `scenario version ${label}` : "this scenario version"}`,
+  selectAll: "Select all",
+  selectNone: "Select none",
+  noneSelected: "Pick at least one scenario to run.",
+  evaluationsLabel: "Evaluations",
+  participantsLabel: "Participants",
+  limitsLabel: "Limits",
+  // The environment's end conditions as one line; null when it sets none.
+  limits: (end, voice) => {
+    const seconds = end?.max_duration_seconds;
+    const turns = end?.max_turns;
+    const per = voice ? "a call" : "a conversation";
+    let time = null;
+    if (seconds) {
+      time =
+        seconds % 60 ? `${seconds} s ${per}` : `${seconds / 60} min ${per}`;
+    }
+    const parts = [time, turns && `${turns} ${turns === 1 ? "turn" : "turns"}`];
+    return parts.filter(Boolean).join(" · ") || null;
+  },
+  trialsTotal: (scenarios, trials) =>
+    `× ${scenarios} ${scenarios === 1 ? "scenario" : "scenarios"} = ${scenarios * trials} ${scenarios * trials === 1 ? "conversation" : "conversations"}`,
   // The version pickers' labels.
-  pickers: { agent: "Agent", environment: "Environment", suite: "Scenarios" },
+  pickers: {
+    agent: "Agent",
+    environment: "Environment",
+    suite: "Scenario version",
+  },
   // The builder chat's card when a fix ends.
   fixEnd: {
     openPlan: "Open run plan",

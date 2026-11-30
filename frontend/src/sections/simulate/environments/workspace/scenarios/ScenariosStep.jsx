@@ -57,6 +57,7 @@ import {
   useRunningScenarioValidation,
 } from "src/api/simulate-environments/scenariosHooks";
 import { useDebounce } from "src/hooks/use-debounce";
+import usePlanSelectionSync from "./usePlanSelectionSync";
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 
@@ -128,6 +129,8 @@ export default function ScenariosStep({
   locked = false,
   onStartRun,
   runDialogOpen = false,
+  runPlan = null,
+  onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
 }) {
@@ -439,6 +442,16 @@ export default function ScenariosStep({
     }
     onStartRun?.(keys, k || trials);
   };
+
+  usePlanSelectionSync({
+    envId: env?.id,
+    selection: sel,
+    selectionSig: `${sel.mode}:${sel.count}:${sel.idList.join(",")}`,
+    resolveKeys: () => resolveSelection(runnableScenarioKey),
+    planOpen: Boolean(runPlan),
+    planKeys: runPlan?.keys,
+    onPlanKeysChange: onRunPlanKeysChange,
+  });
 
   // Mirror the predicate selection into the workspace builder chat. include-mode
   // names the picked rows; all-mode can't enumerate the match cheaply, so it
@@ -924,6 +937,10 @@ ScenariosStep.propTypes = {
   // Starts a run scoped to the selected scenarios × trials — (ids, trials).
   onStartRun: PropTypes.func,
   runDialogOpen: PropTypes.bool,
+  // The open run plan, null while it is closed; its keys are undefined while it runs every scenario.
+  runPlan: PropTypes.shape({ keys: PropTypes.arrayOf(PropTypes.string) }),
+  // (keys) when the table's pick changes while the run plan is open.
+  onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the selection bar's Run button.
   canRun: PropTypes.bool,
   // Why it can't run yet; Run shows disabled with this instead of hiding.

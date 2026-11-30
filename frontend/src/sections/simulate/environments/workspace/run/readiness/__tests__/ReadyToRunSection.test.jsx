@@ -249,7 +249,9 @@ describe("ReadyToRunSection", () => {
       },
     };
     render(<Section picks={picks} />);
-    expect(screen.getByText(/Not checked yet/)).toBeVisible();
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Not checked yet",
+    );
     expect(screen.queryByText(/ready: /i)).toBeNull();
   });
 

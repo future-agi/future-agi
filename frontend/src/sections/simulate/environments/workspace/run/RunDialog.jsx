@@ -10,6 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
+import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import {
@@ -30,6 +31,9 @@ import {
 } from "src/api/simulate-environments/readinessFix";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
+import PlanFactRows from "./PlanFactRows";
+import ScenarioChecklist from "./ScenarioChecklist";
+import PlanRow from "./PlanRow";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
@@ -52,6 +56,14 @@ const CHANGED_SINCE_PROVED = "scenarios_need_revalidation";
 // version, an agent version the server marks pickable (its check passed), and
 // always the default.
 const PICKABLE = VERSION_PIECES;
+// The plan reads what runs first: the scenarios, then who they run against.
+const ROW_ORDER = ["suite", "agent", "environment"];
+// The run API's limit on trials per scenario.
+const MAX_TRIALS = 20;
+// How long the scenario ticks rest before readiness and the plan are asked about them.
+const KEYS_SETTLE_MS = 400;
+const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
+const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
 const offered = (piece, version) =>
   version.isDefault ||
   (piece === "agent" ? version.pickable : version.status === "active");
@@ -72,6 +84,9 @@ export default function RunDialog({
   env,
   scenarioIds,
   trials = 1,
+  onTrialsChange,
+  onScenarioIdsChange,
+  evaluations,
   initialPicks,
   initialSeed = null,
   onClose,
@@ -139,29 +154,63 @@ export default function RunDialog({
   );
 
   const suite = options.suite.find((one) => one.id === selected.suite);
-  const runAll = scenarioIds === undefined;
+  // The scenarios ticked in the plan's own list; null keeps the ones it was opened with.
+  const [chosen, setChosen] = useState(null);
+  // Scenarios picked elsewhere (the scenarios table) replace the list's own ticks.
+  const idsSig = scenarioIds ? scenarioIds.join("\n") : null;
+  useEffect(() => setChosen(null), [idsSig]);
+  const runAll = !chosen && scenarioIds === undefined;
   // Run-all names no scenarios: the server runs the picked suite whole. With versioning on that is a saved version,
   // whose scenarios say how many run.
   const needsMembers =
     runAll &&
     Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
   const membersWanted = Boolean(selected.suite) && (!runAll || needsMembers);
+  // A versioned plan lists the suite's scenarios to tick, so it reads them whenever a suite is picked.
   const members = useSuiteMembers(env?.id, selected.suite, {
-    enabled: open && membersWanted,
+    enabled: open && (membersWanted || (versioned && Boolean(selected.suite))),
   });
   const memberKeys = members.data?.map((member) => member.scenario_key);
+  const picked = chosen
+    ? memberKeys?.filter((key) => chosen.has(key)) ?? [...chosen]
+    : scenarioIds;
   const missing =
     !runAll && memberKeys
-      ? scenarioIds.filter((key) => !memberKeys.includes(key))
+      ? picked.filter((key) => !memberKeys.includes(key))
       : [];
   // Selected scenarios the picked suite lacks are skipped.
   const runIds = runAll
     ? undefined
-    : scenarioIds.filter((key) => !missing.includes(key));
+    : picked.filter((key) => !missing.includes(key));
+  // The list to tick shows once the suite's scenarios are read; it says what runs, so the one-line count steps aside.
+  const checklist = versioned && Boolean(selected.suite) && !members.isError;
+  const isPicked = (key) => (runAll ? true : runIds.includes(key));
+  const choose = (next) => {
+    setChosen(next);
+    onScenarioIdsChange?.(
+      memberKeys ? memberKeys.filter((key) => next.has(key)) : [...next],
+    );
+  };
+  const tick = (key) => {
+    const next = new Set(runAll ? memberKeys : runIds);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    choose(next);
+  };
+
+  // Quick ticks in the list ask the server once, when the ticking stops; "*" is every scenario.
+  const keysSig = runIds ? runIds.join("\n") : "*";
+  const settledSig = useDebounce(keysSig, KEYS_SETTLE_MS);
+  const lookupKeys = useMemo(() => {
+    if (settledSig === "*") return null;
+    return settledSig ? settledSig.split("\n") : [];
+  }, [settledSig]);
+  const keysPending = settledSig !== keysSig;
 
   const plan = useRunPlan(env?.id, picks, {
     enabled: open && versionsReady,
-    scenarioKeys: runIds ?? null,
+    scenarioKeys: lookupKeys,
+    keepPrevious: true,
   });
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
@@ -171,16 +220,21 @@ export default function RunDialog({
     (one) => one.code !== CHANGED_SINCE_PROVED,
   );
   // What readiness holds back for these picks and scenarios, and how many run.
-  const selectionKeys = runIds ?? null;
+  const selectionKeys = lookupKeys;
   // A selection is asked about only once settled: the suite's scenarios loaded and at least one picked, else the
   // server refuses the keys.
   const selectionSettled =
-    runAll || (!(membersWanted && !memberKeys) && selectionKeys.length > 0);
+    selectionKeys === null ||
+    (!(membersWanted && !memberKeys) && selectionKeys.length > 0);
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
     trials,
     enabled: open && versioned && versionsReady && selectionSettled,
+    keepPrevious: true,
   });
+  // The last answers stay on screen, dimmed, until the new pick's land; Run waits for them.
+  const refreshing =
+    keysPending || readiness.isPlaceholderData || plan.isPlaceholderData;
   const selection = readiness.data?.selection;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
@@ -240,7 +294,9 @@ export default function RunDialog({
   let blocked = null;
   if (needsMembers && memberKeys?.length === 0) {
     blocked = COPY.emptySuite(named(suite));
-  } else if (!runAll && scenarioIds.length > 0 && runIds.length === 0) {
+  } else if (!runAll && picked.length === 0) {
+    blocked = RUN_PLAN_COPY.noneSelected;
+  } else if (!runAll && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
   }
   // Tools that reach production are blocked in this controlled test.
@@ -295,6 +351,7 @@ export default function RunDialog({
 
   const canSubmit =
     !submitting &&
+    !refreshing &&
     versionsReady &&
     rerun === "done" &&
     // A failed plan leaves blocking to the run's own refusal.
@@ -358,49 +415,86 @@ export default function RunDialog({
     return DRAFTS_COPY.notInRun;
   };
 
+  const agentName = env?.testSubject?.name;
   const pickerField = (piece) => (
-    <Stack key={piece} direction="row" spacing={1.5} alignItems="flex-start">
-      <Typography
-        component="label"
-        id={`run-pick-${piece}-label`}
-        htmlFor={`run-pick-${piece}`}
-        sx={{
-          typography: "s3",
-          color: "text.secondary",
-          width: 96,
-          flexShrink: 0,
-          pt: 0.75,
-        }}
-      >
-        {RUN_PLAN_COPY.pickers[piece]}
-      </Typography>
-      <TextField
-        id={`run-pick-${piece}`}
-        select
-        fullWidth
-        size="small"
-        value={selected[piece] || ""}
-        onChange={(e) => pick(piece, e.target.value)}
-        disabled={!options[piece].length || submitting || rerun === "fellBack"}
-        SelectProps={{
-          labelId: `run-pick-${piece}-label`,
-          displayEmpty: true,
-          renderValue: (id) => {
-            const version = options[piece].find((one) => one.id === id);
-            return version ? optionLabel(version) : COPY.none;
-          },
-        }}
-        error={pickerError === piece}
-        helperText={pickerError === piece ? errorText : undefined}
-        sx={{ "& .MuiInputBase-root": { typography: "s2" } }}
-      >
-        {options[piece].map((version) => (
-          <MenuItem key={version.id} value={version.id}>
-            {optionLabel(version)}
-          </MenuItem>
-        ))}
-      </TextField>
-    </Stack>
+    <PlanRow
+      key={piece}
+      label={RUN_PLAN_COPY.pickers[piece]}
+      labelId={`run-pick-${piece}-label`}
+      htmlFor={`run-pick-${piece}`}
+    >
+      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+        {piece === "agent" && agentName && (
+          <Typography noWrap sx={{ typography: "s1", minWidth: 0 }}>
+            {agentName}
+          </Typography>
+        )}
+        <TextField
+          id={`run-pick-${piece}`}
+          select
+          size="small"
+          value={selected[piece] || ""}
+          onChange={(e) => pick(piece, e.target.value)}
+          disabled={
+            !options[piece].length || submitting || rerun === "fellBack"
+          }
+          SelectProps={{
+            labelId: `run-pick-${piece}-label`,
+            displayEmpty: true,
+            renderValue: (id) => {
+              const version = options[piece].find((one) => one.id === id);
+              return version ? optionLabel(version) : COPY.none;
+            },
+          }}
+          error={pickerError === piece}
+          helperText={pickerError === piece ? errorText : undefined}
+          sx={{
+            minWidth: 120,
+            "& .MuiInputBase-root": { typography: "s1" },
+            "& .MuiInputBase-input": { py: 0.5 },
+          }}
+        >
+          {options[piece].map((version) => (
+            <MenuItem key={version.id} value={version.id}>
+              {optionLabel(version)}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Stack>
+    </PlanRow>
+  );
+
+  // How many scenarios the trials multiply: the server's count once readiness has one, else the picked keys.
+  const scenarioCount = Number.isInteger(selection?.running)
+    ? selection.running
+    : runIds?.length ?? suite?.scenarioCount ?? null;
+  const trialsRow = () => (
+    <PlanRow label={RUN_PLAN_COPY.trialsLabel} htmlFor="run-trials">
+      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+        <TextField
+          id="run-trials"
+          type="number"
+          size="small"
+          value={trials}
+          onChange={(e) => {
+            const next = Math.floor(Number(e.target.value));
+            if (next >= 1 && next <= MAX_TRIALS) onTrialsChange?.(next);
+          }}
+          disabled={!onTrialsChange || submitting}
+          inputProps={{ min: 1, max: MAX_TRIALS, step: 1 }}
+          sx={{
+            width: 72,
+            "& .MuiInputBase-root": { typography: "s1" },
+            "& .MuiInputBase-input": { py: 0.5, textAlign: "right" },
+          }}
+        />
+        {scenarioCount != null && (
+          <Typography noWrap sx={{ typography: "s1", color: "text.secondary" }}>
+            {RUN_PLAN_COPY.trialsTotal(scenarioCount, trials)}
+          </Typography>
+        )}
+      </Stack>
+    </PlanRow>
   );
 
   const scenarioLine = () => {
@@ -460,7 +554,45 @@ export default function RunDialog({
     const line = scenarioLine();
     return (
       <>
-        <Stack spacing={1}>{PICKABLE.map(pickerField)}</Stack>
+        <Box>
+          {ROW_ORDER.map(pickerField)}
+          {trialsRow()}
+          {versioned && (
+            <ReadyToRunSection
+              envId={env?.id}
+              picks={picks}
+              keys={selectionKeys}
+              trials={trials}
+              readiness={readiness}
+              view={readyView}
+              stale={refreshing}
+              onSendingChange={setSendingCheck}
+              onOpenAgentVersions={
+                onOpenAgentVersions &&
+                (() => {
+                  onOpenAgentVersions();
+                  close();
+                })
+              }
+              onGoToChat={onGoToChat}
+            />
+          )}
+          <PlanFactRows env={env} evaluations={evaluations} />
+        </Box>
+        {checklist && (
+          <ScenarioChecklist
+            members={members.data}
+            loading={members.isLoading}
+            isPicked={isPicked}
+            pickedCount={runAll ? memberKeys?.length ?? 0 : runIds.length}
+            heldBack={selection?.held_back?.count ?? 0}
+            versionLabel={suite && named(suite)}
+            disabled={submitting}
+            onToggle={tick}
+            onAll={() => choose(new Set(memberKeys))}
+            onNone={() => choose(new Set())}
+          />
+        )}
         {switchTargets.map(({ piece, saved }) => (
           <SwitchPrompt
             key={piece}
@@ -496,7 +628,7 @@ export default function RunDialog({
             {agentFellBack ? COPY.rerunAgentFallback : COPY.rerunFallback}
           </RunPlanNote>
         )}
-        {line && (
+        {line && !checklist && (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
             {line}
           </Typography>
@@ -509,30 +641,13 @@ export default function RunDialog({
             {COPY.willRun(selection.running, selection.requested)}
           </Typography>
         )}
-        {versioned && (
-          <ReadyToRunSection
-            envId={env?.id}
-            picks={picks}
-            keys={selectionKeys}
-            trials={trials}
-            readiness={readiness}
-            view={readyView}
-            onSendingChange={setSendingCheck}
-            onOpenAgentVersions={
-              onOpenAgentVersions &&
-              (() => {
-                onOpenAgentVersions();
-                close();
-              })
-            }
-            onGoToChat={onGoToChat}
+        <Box sx={refreshing ? DIMMED_SX : LIVE_SX}>
+          <HeldBackBox
+            shownRows={readyView?.open.map((line) => line.rowId)}
+            selection={selection}
           />
-        )}
-        <HeldBackBox
-          shownRows={readyView?.open.map((line) => line.rowId)}
-          selection={selection}
-        />
-        <ChangedSinceProvedBox warnings={changed} />
+          <ChangedSinceProvedBox warnings={changed} />
+        </Box>
         <RunSeedLine
           seed={seed}
           value={seedValue}
@@ -621,6 +736,9 @@ export default function RunDialog({
     <RunPlanDrawer
       open={open}
       request={request}
+      heading={
+        selection?.running > 0 ? COPY.runCount(selection.running) : undefined
+      }
       subtitle={RUN_PLAN_COPY.subtitle(
         env?.name,
         environment && named(environment),
@@ -633,7 +751,12 @@ export default function RunDialog({
       onClose={onClose}
       footer={(close) => (
         <>
-          <Button color="inherit" onClick={close} disabled={submitting}>
+          <Button
+            variant="outlined"
+            onClick={close}
+            disabled={submitting}
+            sx={{ color: "text.primary", borderColor: "divider" }}
+          >
             {COPY.cancel}
           </Button>
           <CustomTooltip
@@ -676,10 +799,18 @@ RunDialog.propTypes = {
     id: PropTypes.string,
     name: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    // The agent the environment tests, named beside its version picker.
+    testSubject: PropTypes.shape({ name: PropTypes.string }),
   }),
   // Undefined runs every scenario.
   scenarioIds: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
+  // (n) when the plan's Trials per scenario changes; without it the field is read only.
+  onTrialsChange: PropTypes.func,
+  // (keys) when the plan's own list changes which scenarios run, so the scenarios table can follow.
+  onScenarioIdsChange: PropTypes.func,
+  // The environment's selected evaluations, shown read only.
+  evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
   // {agent, environment, suite} → version id, pre-selected (a re-run's versions).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,

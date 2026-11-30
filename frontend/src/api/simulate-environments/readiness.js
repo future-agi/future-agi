@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
@@ -61,10 +66,12 @@ export const getReadiness = async (envId, picks, keys = null, trials = 1) => {
 export function useReadiness(
   envId,
   picks,
-  { keys = null, trials = 1, enabled = true } = {},
+  { keys = null, trials = 1, enabled = true, keepPrevious = false } = {},
 ) {
   return useQuery({
     queryKey: readinessKey(envId, picks, keys, trials),
+    // The run plan keeps the last report on screen while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
     queryFn: () => getReadiness(envId, picks, keys, trials),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,

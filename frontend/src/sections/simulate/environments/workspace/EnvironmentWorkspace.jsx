@@ -233,6 +233,9 @@ export default function EnvironmentWorkspace() {
   });
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
+  // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
+  const setRunPlanKeys = (ids) =>
+    setRunDialog((open) => open && { ...open, ids });
   const startRun = (ids, trials, { initialPicks, seed } = {}) => {
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
@@ -282,6 +285,11 @@ export default function EnvironmentWorkspace() {
       env={env}
       scenarioIds={runDialog.ids}
       trials={runDialog.trials || 1}
+      evaluations={envState?.evals}
+      onScenarioIdsChange={setRunPlanKeys}
+      onTrialsChange={(trials) =>
+        setRunDialog((open) => open && { ...open, trials })
+      }
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
       onClose={() => setRunDialog(null)}
@@ -801,6 +809,8 @@ export default function EnvironmentWorkspace() {
               graphData={graphData}
               onStartRun={startRun}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
+              runPlan={runDialog ? { keys: runDialog.ids } : null}
+              onRunPlanKeysChange={setRunPlanKeys}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(
                 blockedReason(

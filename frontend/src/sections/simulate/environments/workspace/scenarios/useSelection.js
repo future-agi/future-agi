@@ -69,6 +69,12 @@ export default function useSelection(total = 0) {
     setIds(new Set());
   }, []);
 
+  // Exactly these rows, picked from outside the table (the run plan's list).
+  const replace = useCallback((next) => {
+    setMode("include");
+    setIds(new Set(next));
+  }, []);
+
   // A stable ref so callers can reset selection when the query changes without
   // adding `clear` to their effect deps and re-running on every render.
   const clearRef = useRef(clear);
@@ -110,6 +116,7 @@ export default function useSelection(total = 0) {
     setPage,
     selectAllMatching,
     clear,
+    replace,
     clearRef,
     pageState,
     payload,

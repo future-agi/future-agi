@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import CustomTooltip from "src/components/tooltip";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import { useRecheck } from "src/api/simulate-environments/readiness";
@@ -13,6 +15,7 @@ import { runStatusOf } from "src/utils/runStatus";
 import { refusalText } from "../../evals/refusalText";
 import CredentialsForm from "../../agents/CredentialsForm";
 import { checkMissing } from "../../agents/agentVersionStatus";
+import PlanRow from "../PlanRow";
 import FixGroups from "./FixGroups";
 import ReadinessLine from "./ReadinessLine";
 import SavedCredentials from "./SavedCredentials";
@@ -54,6 +57,7 @@ export default function ReadyToRunSection({
   onSendingChange,
   onOpenAgentVersions,
   onGoToChat,
+  stale = false,
 }) {
   const recheck = useRecheck(envId);
   const retryAgent = useRetryAgentVersion(envId);
@@ -72,10 +76,7 @@ export default function ReadyToRunSection({
     Boolean(view?.groups),
   );
   const sending =
-    recheck.isPending ||
-    retryAgent.isPending ||
-    refreshing ||
-    missing.checking;
+    recheck.isPending || retryAgent.isPending || refreshing || missing.checking;
   useEffect(() => {
     onSendingChange?.(sending);
   }, [sending, onSendingChange]);
@@ -209,124 +210,268 @@ export default function ReadyToRunSection({
     );
   };
 
+  const hasGroupLines = Object.values(view.groups || {}).some(
+    (lines) => lines.length > 0,
+  );
+  // The card shows only while there is something to do or the check has something to say.
+  const showCard =
+    checking || Boolean(note) || view.open.length > 0 || hasGroupLines;
+  const limitCount =
+    view.limits.length + (view.grading.notGradable > 0 ? 1 : 0);
+  let summary = COPY.summary.ready;
+  let summaryRole = "success";
+  if (checking) {
+    summary = COPY.summary.checking;
+    summaryRole = "info";
+  } else if (blockers) {
+    summary = COPY.summary.blockers(blockers);
+    summaryRole = "danger";
+  } else if (note && COPY.summary[noteState]) {
+    summary = COPY.summary[noteState];
+    summaryRole = STATE_ROLE[noteState];
+  } else if (view.open.length) {
+    summary = COPY.summary.toLook(view.open.length);
+    summaryRole = "warning";
+  }
+  const allReady = view.open.length === 0 && view.limits.length === 0;
+
   return (
-    <Box data-testid="ready-to-run" sx={boxSx}>
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="center"
-        sx={{ px: 1.5, py: 1 }}
+    <Box
+      data-testid="ready-to-run"
+      aria-busy={stale}
+      sx={{
+        borderTop: "1px solid",
+        borderColor: "divider",
+        opacity: stale ? 0.5 : 1,
+        transition: "opacity 150ms",
+      }}
+    >
+      <PlanRow
+        label={COPY.rowLabel}
+        action={
+          showCard ? null : (
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => runRecheck()}
+              sx={{ color: "text.secondary", py: 0 }}
+            >
+              {COPY.recheck}
+            </Button>
+          )
+        }
       >
-        <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
-          <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
-            {COPY.title}
-          </Box>
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
-          </Box>
-        </Typography>
-        <Button
+        <CustomTooltip
+          show={!showCard && readyLabels.length > 0}
           size="small"
-          variant="outlined"
-          disabled={checking}
-          startIcon={checking ? <Spinner /> : null}
-          onClick={() => runRecheck()}
-          sx={{ py: 0, flexShrink: 0 }}
+          arrow
+          title={COPY.moreReady(readyLabels, allReady)}
         >
-          {checking ? COPY.checking : COPY.recheck}
-        </Button>
-      </Stack>
-      {note && (
-        <Stack direction="row" spacing={0.75} alignItems="center" sx={lineSx}>
-          <StatusBadge
-            status={noteState}
-            role={STATE_ROLE[noteState]}
-            label=""
-            variant="dot"
-            sx={{ gap: 0 }}
-          />
-          <Typography
-            aria-live="polite"
-            sx={{ typography: "s3", color: "text.secondary" }}
+          <Box
+            component="span"
+            data-testid="readiness-summary"
+            sx={{ display: "inline-flex" }}
           >
-            {note}
-          </Typography>
-        </Stack>
-      )}
-      {view.groups ? (
-        <FixGroups
-          envId={envId}
-          picks={picks}
-          groups={view.groups}
-          checking={checking}
-          renderLine={renderLine}
-          onRecheck={() => runRecheck()}
-          onGoToChat={onGoToChat}
-        />
-      ) : (
-        view.open.map((line) => renderLine(line))
-      )}
-      {view.limits.map((line) => (
-        <Stack
-          key={line.area}
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          sx={dimSx}
-        >
-          <StatusBadge
-            status={line.status}
-            // The status in words too, never the dot's colour alone.
-            label={`${areaLabel(line.area)}: ${runStatusOf(line.status).label}`}
-            variant="dot"
-          />
-          <Typography
-            noWrap
-            sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
-          >
-            {line.reason}
-          </Typography>
-        </Stack>
-      ))}
-      {view.grading.notGradable > 0 && (
-        <Stack direction="row" spacing={1} alignItems="center" sx={dimSx}>
-          <StatusBadge
-            status="partial"
-            label={COPY.areas.grading}
-            variant="dot"
-          />
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {COPY.notGradable(view.grading.notGradable)}
-          </Typography>
-        </Stack>
-      )}
-      {readyLabels.length > 0 && (
-        <Stack
-          direction="row"
-          spacing={0.75}
-          alignItems="flex-start"
-          sx={dimSx}
-        >
-          {/* As tall as one text line, so the dot sits on the first. */}
-          <StatusBadge
-            status="supported"
-            label=""
-            variant="dot"
-            sx={{ gap: 0, height: 16 }}
-          />
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
-          >
-            {COPY.moreReady(
-              readyLabels,
-              view.open.length === 0 && view.limits.length === 0,
-            )}
-          </Typography>
-        </Stack>
+            <StatusBadge
+              status={noteState}
+              role={summaryRole}
+              label={summary}
+              variant="dot"
+            />
+          </Box>
+        </CustomTooltip>
+      </PlanRow>
+      <Collapse in={showCard} unmountOnExit>
+        <Box sx={{ ...boxSx, mb: 1 }}>{card()}</Box>
+      </Collapse>
+      {limitCount > 0 && (
+        <KnownLimits count={limitCount}>{limitRows()}</KnownLimits>
       )}
     </Box>
   );
+
+  function limitRows() {
+    return (
+      <>
+        {view.limits.map((line) => (
+          <Stack
+            key={line.area}
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            sx={dimSx}
+          >
+            <StatusBadge
+              status={line.status}
+              // The status in words too, never the dot's colour alone.
+              label={`${areaLabel(line.area)}: ${runStatusOf(line.status).label}`}
+              variant="dot"
+            />
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+            >
+              {line.reason}
+            </Typography>
+          </Stack>
+        ))}
+        {view.grading.notGradable > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={dimSx}>
+            <StatusBadge
+              status="partial"
+              label={COPY.areas.grading}
+              variant="dot"
+            />
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {COPY.notGradable(view.grading.notGradable)}
+            </Typography>
+          </Stack>
+        )}
+      </>
+    );
+  }
+
+  function card() {
+    return (
+      <>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ px: 1.5, py: 1 }}
+        >
+          <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+            <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
+              {COPY.title}
+            </Box>
+            <Box component="span" sx={{ color: "text.secondary" }}>
+              {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
+            </Box>
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={checking}
+            startIcon={checking ? <Spinner /> : null}
+            onClick={() => runRecheck()}
+            sx={{ py: 0, flexShrink: 0 }}
+          >
+            {checking ? COPY.checking : COPY.recheck}
+          </Button>
+        </Stack>
+        {note && (
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={lineSx}>
+            <StatusBadge
+              status={noteState}
+              role={STATE_ROLE[noteState]}
+              label=""
+              variant="dot"
+              sx={{ gap: 0 }}
+            />
+            <Typography
+              aria-live="polite"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              {note}
+            </Typography>
+          </Stack>
+        )}
+        {view.groups ? (
+          <FixGroups
+            envId={envId}
+            picks={picks}
+            groups={view.groups}
+            checking={checking}
+            renderLine={renderLine}
+            onRecheck={() => runRecheck()}
+            onGoToChat={onGoToChat}
+          />
+        ) : (
+          view.open.map((line) => renderLine(line))
+        )}
+        {readyLabels.length > 0 && (
+          <Stack
+            direction="row"
+            spacing={0.75}
+            alignItems="flex-start"
+            sx={dimSx}
+          >
+            {/* As tall as one text line, so the dot sits on the first. */}
+            <StatusBadge
+              status="supported"
+              label=""
+              variant="dot"
+              sx={{ gap: 0, height: 16 }}
+            />
+            <Typography
+              sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+            >
+              {COPY.moreReady(readyLabels, allReady)}
+            </Typography>
+          </Stack>
+        )}
+      </>
+    );
+  }
 }
+
+/** The stated limits, folded under one line: they never hold a run. */
+function KnownLimits({ count, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ pb: 1 }}>
+      <Stack
+        direction="row"
+        spacing={0.5}
+        alignItems="center"
+        sx={{ py: 0.25 }}
+      >
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {COPY.knownLimits(count)}
+        </Typography>
+        <Button
+          size="small"
+          color="inherit"
+          aria-expanded={open}
+          onClick={() => setOpen((was) => !was)}
+          endIcon={
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={12}
+              sx={{
+                transform: open ? "rotate(180deg)" : "none",
+                transition: (theme) => theme.transitions.create("transform"),
+              }}
+            />
+          }
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            py: 0,
+            px: 0.5,
+            minWidth: 0,
+            "& .MuiButton-endIcon": { ml: 0.25 },
+          }}
+        >
+          {open ? COPY.hideLimits : COPY.showLimits}
+        </Button>
+      </Stack>
+      <Collapse in={open} unmountOnExit>
+        <Box
+          data-testid="known-limits"
+          sx={{ ...boxSx, "& > :first-of-type": { borderTop: 0 } }}
+        >
+          {children}
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+KnownLimits.propTypes = {
+  count: PropTypes.number.isRequired,
+  children: PropTypes.node,
+};
 
 ReadyToRunSection.propTypes = {
   envId: PropTypes.string,
@@ -349,4 +494,6 @@ ReadyToRunSection.propTypes = {
   onOpenAgentVersions: PropTypes.func,
   // Set where the page has no builder chat to follow a fix in.
   onGoToChat: PropTypes.func,
+  // The report is the last pick's while a changed pick of scenarios is read: shown dimmed.
+  stale: PropTypes.bool,
 };

@@ -156,6 +156,11 @@ const pickOption = async (user, picker, option) => {
   await user.click(screen.getByRole("combobox", { name: picker }));
   await user.click(screen.getByRole("option", { name: option }));
 };
+// The plan's scenario list says how many it runs.
+const checklistCount = (n) =>
+  within(screen.getByTestId("run-scenarios")).getByText(`${n} selected`);
+// Run waits until a changed pick of scenarios has been asked about.
+const waitForRun = () => waitFor(() => expect(runButton()).toBeEnabled());
 const runButton = () => screen.getByRole("button", { name: /^Run/ });
 // The field a picker sits in, helper text included.
 const field = (name) =>
@@ -261,7 +266,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v2 (default)");
     expect(
-      screen.getByRole("combobox", { name: "Scenarios" }),
+      screen.getByRole("combobox", { name: "Scenario version" }),
     ).toHaveTextContent("v3 (default)");
 
     await user.click(screen.getByRole("combobox", { name: "Environment" }));
@@ -370,8 +375,9 @@ describe("RunDialog", () => {
       null,
     );
 
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     await pickOption(user, "Environment", "v2 (default)");
+    await waitForRun();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenLastCalledWith(
       { suite: "s2" },
@@ -460,7 +466,7 @@ describe("RunDialog", () => {
     };
     renderDialog();
 
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(screen.getByTestId("run-error")).toHaveTextContent(
       "This suite version is changing",
     );
@@ -479,7 +485,7 @@ describe("RunDialog", () => {
 
     await pickOption(user, "Environment", "v1");
     expect(within(field("Environment")).getByText(message)).toBeInTheDocument();
-    expect(within(field("Scenarios")).queryByText(message)).toBeNull();
+    expect(within(field("Scenario version")).queryByText(message)).toBeNull();
     expect(screen.queryByTestId("run-error")).toBeNull();
     expect(runButton()).toBeDisabled();
   });
@@ -560,7 +566,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v2 (default)");
     expect(
-      screen.getByRole("combobox", { name: "Scenarios" }),
+      screen.getByRole("combobox", { name: "Scenario version" }),
     ).toHaveTextContent("v3 (default)");
     expect(planCalls.at(-1).picks).toEqual({});
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -581,7 +587,7 @@ describe("RunDialog", () => {
       screen.getByRole("combobox", { name: "Environment" }),
     ).toHaveTextContent("v1");
     expect(
-      screen.getByRole("combobox", { name: "Scenarios" }),
+      screen.getByRole("combobox", { name: "Scenario version" }),
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -635,7 +641,7 @@ describe("RunDialog", () => {
       "v4 (default)",
     );
     expect(
-      screen.getByRole("combobox", { name: "Scenarios" }),
+      screen.getByRole("combobox", { name: "Scenario version" }),
     ).toHaveTextContent("v2");
     expect(planCalls.at(-1).picks).toEqual({ environment: "e1", suite: "s2" });
     expect(screen.getByTestId("rerun-fallback")).toHaveTextContent(
@@ -670,6 +676,7 @@ describe("RunDialog", () => {
     await user.click(
       screen.getByRole("button", { name: "Use these versions" }),
     );
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k2"], DEFAULTS, null);
   });
@@ -692,6 +699,7 @@ describe("RunDialog", () => {
     await user.click(
       screen.getByRole("button", { name: "Use these versions" }),
     );
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k2"], DEFAULTS, null);
 
@@ -737,7 +745,7 @@ describe("RunDialog", () => {
       error: { statusCode: 409, detail: "Environment is busy" },
     };
     renderDialog();
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(screen.getByTestId("run-error")).toHaveTextContent(
       "Environment is busy",
     );
@@ -751,10 +759,10 @@ describe("RunDialog", () => {
   it("runs all of another suite's scenarios when that suite is picked", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
-    expect(screen.getByText("Runs all 3 scenarios in v3.")).toBeInTheDocument();
+    expect(checklistCount(3)).toBeInTheDocument();
 
-    await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByText("Runs all 2 scenarios in v2.")).toBeInTheDocument();
+    await pickOption(user, "Scenario version", "v2");
+    expect(checklistCount(2)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
       { suite: "s2" },
@@ -779,9 +787,47 @@ describe("RunDialog", () => {
   it("runs the default suite's own scenarios with versioning on, even before the drafts are known", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
-    expect(screen.getByText("Runs all 3 scenarios in v3.")).toBeInTheDocument();
+    expect(checklistCount(3)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null);
+  });
+
+  it("runs only the scenarios left ticked in the plan's list", async () => {
+    const user = userEvent.setup();
+    const onScenarioIdsChange = vi.fn();
+    const { onSubmit } = renderDialog({
+      scenarioIds: undefined,
+      onScenarioIdsChange,
+    });
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    expect(checklistCount(2)).toBeInTheDocument();
+    // The scenarios table follows the plan's list.
+    expect(onScenarioIdsChange).toHaveBeenCalledWith(["k1", "k3"]);
+    await waitForRun();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k3"], DEFAULTS, null);
+  });
+
+  it("asks the plan once about quick ticks, not about each one", async () => {
+    const user = userEvent.setup();
+    renderDialog({ scenarioIds: undefined });
+    await user.click(screen.getByRole("checkbox", { name: /k1/ }));
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    await waitForRun();
+    const asked = planCalls.map((call) => JSON.stringify(call.scenarioKeys));
+    expect(asked).toContain(JSON.stringify(["k3"]));
+    // The pick between the two ticks was never sent.
+    expect(asked).not.toContain(JSON.stringify(["k2", "k3"]));
+  });
+
+  it("keeps Run off once every scenario is unticked", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("button", { name: "Select none" }));
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "Pick at least one scenario to run.",
+    );
+    expect(runButton()).toBeDisabled();
   });
 
   it("says unsaved changes aren't part of the run", () => {
@@ -906,7 +952,7 @@ describe("RunDialog", () => {
     const user = userEvent.setup();
     state.members.s2 = [];
     renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "v2 has no scenarios to run.",
     );
@@ -917,7 +963,7 @@ describe("RunDialog", () => {
     const user = userEvent.setup();
     delete state.members.s2;
     renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
   });
 
@@ -926,19 +972,19 @@ describe("RunDialog", () => {
     renderDialog();
     expect(screen.queryByText(/isn't in|aren't in/)).toBeNull();
 
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(
       screen.getByText(
         "1 selected scenario isn't in v2 and will be skipped: k2",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Runs 1 selected scenario.")).toBeInTheDocument();
+    expect(checklistCount(1)).toBeInTheDocument();
   });
 
   it("keeps Run off when none of the selected scenarios are in the picked suite", async () => {
     const user = userEvent.setup();
     renderDialog({ scenarioIds: ["k2", "k3"] });
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "None of the selected scenarios are in v2.",
     );
@@ -974,7 +1020,7 @@ describe("RunDialog", () => {
     renderDialog({ error });
     expect(screen.queryByTestId("run-error")).toBeNull();
     expect(
-      within(field("Scenarios")).getByText(
+      within(field("Scenario version")).getByText(
         "This suite version can't be picked for this environment",
       ),
     ).toBeInTheDocument();
@@ -983,7 +1029,7 @@ describe("RunDialog", () => {
     ).toBeNull();
 
     // Changing a pick clears it.
-    await pickOption(user, "Scenarios", "v2");
+    await pickOption(user, "Scenario version", "v2");
     expect(
       screen.queryByText(
         "This suite version can't be picked for this environment",

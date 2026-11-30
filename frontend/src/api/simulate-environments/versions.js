@@ -669,10 +669,12 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null } = {},
+  { enabled = true, scenarioKeys = null, keepPrevious = false } = {},
 ) {
   return useQuery({
     queryKey: runPlanKey(envId, picks, scenarioKeys),
+    // As useReadiness: the last plan stays while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
     queryFn: () => getRunPlan(envId, picks, scenarioKeys),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,

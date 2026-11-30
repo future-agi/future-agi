@@ -54,6 +54,8 @@ export default function WorkspacePanels({
   graphData,
   onStartRun,
   runDialogOpen = false,
+  runPlan = null,
+  onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
 }) {
@@ -135,6 +137,8 @@ export default function WorkspacePanels({
             onFork={onFork}
             onStartRun={onStartRun}
             runDialogOpen={runDialogOpen}
+            runPlan={runPlan}
+            onRunPlanKeysChange={onRunPlanKeysChange}
             canRun={canRun}
             runBlockedReason={runBlockedReason}
           />
@@ -268,6 +272,10 @@ WorkspacePanels.propTypes = {
   // Starts a run scoped to the scenario selection × trials — (ids, trials).
   onStartRun: PropTypes.func,
   runDialogOpen: PropTypes.bool,
+  // The open run plan's scenario keys (undefined runs every scenario), kept in step with the scenarios table; null
+  // while it is closed.
+  runPlan: PropTypes.shape({ keys: PropTypes.arrayOf(PropTypes.string) }),
+  onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the scenarios selection-bar Run.
   canRun: PropTypes.bool,
   // Why Run is unavailable, for the Scenarios selection bar's disabled Run.

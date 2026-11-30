@@ -1,0 +1,44 @@
+import PropTypes from "prop-types";
+import { Box, Typography } from "@mui/material";
+
+/**
+ * One row of the run plan: label column, value, an optional action on the right, hairline above. The first row of a
+ * group drops its hairline.
+ */
+export default function PlanRow({ label, labelId, htmlFor, action, children }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "130px minmax(0, 1fr) auto",
+        columnGap: 1.5,
+        alignItems: "center",
+        minHeight: 38,
+        py: 0.5,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        "&:first-of-type": { borderTop: 0 },
+      }}
+    >
+      <Typography
+        component={htmlFor ? "label" : "span"}
+        id={labelId}
+        htmlFor={htmlFor}
+        sx={{ typography: "s1", color: "text.secondary" }}
+      >
+        {label}
+      </Typography>
+      <Box sx={{ minWidth: 0, typography: "s1" }}>{children}</Box>
+      <Box>{action}</Box>
+    </Box>
+  );
+}
+
+PlanRow.propTypes = {
+  label: PropTypes.node.isRequired,
+  labelId: PropTypes.string,
+  // The control the label names, when the value is one.
+  htmlFor: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
+};
