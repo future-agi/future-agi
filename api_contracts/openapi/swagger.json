@@ -14966,8 +14966,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "summary": "Public deployment-mode probe used by the frontend to gate UI.",
-                "description": "Returns ``{\"mode\": \"oss\"|\"ee\"|\"cloud\"}``. No auth — public config.",
+                "description": "Public deployment mode and host update status capability for the frontend.",
                 "parameters": [],
                 "responses": {
                     "200": {
