@@ -111,14 +111,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
     def _keep_subscription_frame(self, text_data) -> None:
         """Keep a subscription frame that arrived while a check was pending.
 
-        A socket has one subscription, and a subscribe replaces it, so a
-        subscribe makes every frame kept before it irrelevant and replaces
-        them. Repeated frames for one target keep only the latest. What is
-        kept is therefore the latest subscribe plus unsubscribes of distinct
-        targets. If those exceed the bound, the oldest unsubscribe of a target
-        the socket would not be subscribed to is dropped (its only answer
-        would be "Not subscribed"), and the client is told how many went
-        unanswered.
+        Keep the latest subscribe, but do not assume it will succeed: an
+        earlier unsubscribe may still need to leave the current group.
+        Under pressure, drop unsubscribes for unrelated targets first.
         """
 
         if not text_data:
@@ -137,7 +132,14 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             return
         kept = self._pending_subscription_frames
         if frame_type == "subscribe" and content.get("uuid"):
-            kept.clear()
+            wanted = self._active_subscription_groups()
+            kept[:] = [
+                frame
+                for frame in kept
+                if frame.get("type") == "unsubscribe"
+                and frame.get("uuid")
+                and self._subscription_frame_key(frame)[1] in wanted
+            ]
             self._unanswered_subscription_frames = 0
         else:
             # Spellings of one target (for example in another letter case)
@@ -154,6 +156,14 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         target = frame.get("uuid")
         return (frame.get("type"), self._uuid_group_name(target) if target else None)
 
+    def _active_subscription_groups(self):
+        wanted = {self.current_subscription}
+        # Replay may be partway through joining a replacement.
+        answering = self._answering_frame
+        if answering and answering.get("type") == "subscribe" and answering.get("uuid"):
+            wanted.add(self._uuid_group_name(answering["uuid"]))
+        return wanted
+
     def _drop_kept_frame(self) -> None:
         """Drop one kept frame, preferring one whose answer changes nothing."""
 
@@ -161,16 +171,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         subscribe = next(
             (frame for frame in kept if frame.get("type") == "subscribe"), None
         )
+        wanted = self._active_subscription_groups()
         if subscribe is not None and subscribe.get("uuid"):
-            wanted = {self._uuid_group_name(subscribe["uuid"])}
-        else:
-            wanted = {self.current_subscription}
-            # A subscribe being answered now may not have replaced the
-            # current subscription yet; its target is wanted too.
-            answering = self._answering_frame
-            if answering and answering.get("type") == "subscribe":
-                if answering.get("uuid"):
-                    wanted.add(self._uuid_group_name(answering["uuid"]))
+            wanted.add(self._uuid_group_name(subscribe["uuid"]))
         unsubscribes = [
             index
             for index, frame in enumerate(kept)
@@ -343,13 +346,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             if access is None:
                 template_id = None
 
-        # Automatically unsubscribe from previous subscription
-        if self.current_subscription:
-            await self.channel_layer.group_discard(
-                self.current_subscription, self.channel_name
-            )
-
-        # Subscribe to new channel
+        previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)
 
         # Kept frames may be answered outside the consumer's own message
@@ -359,13 +356,18 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             return
         try:
             await self.channel_layer.group_add(channel_name, self.channel_name)
-        finally:
             if self._socket_closed():
+                return
+            if previous and previous != channel_name:
+                await self.channel_layer.group_discard(previous, self.channel_name)
+                if self._socket_closed():
+                    return
+            self.current_subscription = channel_name
+            self._membership.set_template(template_id)
+        finally:
+            # Even a failed add may have installed the new membership.
+            if self._socket_closed() or self.current_subscription != channel_name:
                 await self._leave_group(channel_name)
-        if self._socket_closed():
-            return
-        self.current_subscription = channel_name
-        self._membership.set_template(template_id)
 
         await self.send_json(
             {
