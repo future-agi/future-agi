@@ -57,7 +57,9 @@ class DirectPromptJob:
             self._generation += 1
         async with self._lock:
             self._frames += int(count_frame)
-            while not self.denied:
+            while True:
+                if self.denied:
+                    return False
                 generation = self._generation
                 now = monotonic()
                 if (
@@ -73,12 +75,13 @@ class DirectPromptJob:
                         "direct_prompt_workspace_check_failed", job_id=self.job_id
                     )
                     allowed = False
-                if self.denied:
-                    return False
-                if generation != self._generation:
-                    continue
                 if not allowed:
                     break
+                if generation != self._generation:
+                    continue
+                # A credential revocation can arrive while renew() is suspended.
+                if bool(self.denied):
+                    return False
                 self._validated_generation = generation
                 self._checked = now
                 self._frames = 0

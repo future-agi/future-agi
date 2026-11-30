@@ -119,7 +119,14 @@ async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
         return await request(*args, **kwargs)
     call = DirectCall(job, payload)
     try:
-        response = await request(*args, **kwargs)
+        try:
+            response = await request(*args, **kwargs)
+        except Exception as exc:
+            # A rejected credential never reached inference. Leave timeouts,
+            # disconnects and other ambiguous attempts unknown, not zero.
+            if getattr(exc, "status_code", None) in (401, 403):
+                call.row["actual_cost"] = 0
+            raise
         if consume is not None:
             return await consume(call, response)
         call.observe_usage(response)

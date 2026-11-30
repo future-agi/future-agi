@@ -232,6 +232,16 @@ class TestDirectCallEvidence(IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_only_definitive_pre_inference_refusal_counts_as_zero(self):
+        class Refused(Exception):
+            status_code = 401
+
+        job = make_job("generate")
+        for err in [Refused(), TimeoutError()]:
+            with self.assertRaises(type(err)):
+                await meter.dispatch(job, self.payload, AsyncMock(side_effect=err))
+        self.assertEqual([c["actual_cost"] for c in job.calls], [0, None])
+
     async def test_non_direct_call_is_transparent(self):
         response = object()
         result = await meter.dispatch(

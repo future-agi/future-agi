@@ -266,6 +266,28 @@ class ConsumerLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await asyncio.gather(*tasks)
 
+    async def test_improve_checks_entitlement_before_processing_prompt(self):
+        c = self.consumer
+        c._require_improve_entitlement.side_effect = PermissionError("unavailable")
+        with (
+            patch(
+                "sockets.prompt_stream_consumer.replace_ids_with_column_name_async",
+                new_callable=AsyncMock,
+            ) as resolve,
+            patch(
+                "sockets.prompt_stream_consumer.improve_prompt_async",
+                new_callable=AsyncMock,
+            ) as run,
+        ):
+            await c.handle_improve_prompt(
+                {"existing_prompt": "example", "improvement_requirements": "clarify"}
+            )
+            await asyncio.gather(*(job.task for job in c._direct_jobs.values()))
+        c._require_improve_entitlement.assert_awaited_once_with("org")
+        resolve.assert_not_awaited()
+        run.assert_not_awaited()
+        self.assertEqual(c.send_json.await_args.args[0]["type"], "error")
+
     async def test_empty_connection_map_stop_requires_no_lookup(self):
         # An arbitrary local correlation on an idle socket does nothing.
         c = self.consumer
