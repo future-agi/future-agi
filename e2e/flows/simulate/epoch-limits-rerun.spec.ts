@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
-import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
 // The isolated E2E stack has no builder and no simulation runner, so it cannot
@@ -176,15 +175,6 @@ async function stubEpochApi(page: Page, ids: { ended: string; next: string; sour
   const seen = { launchSourceRunIds: [] as string[], launchBodies: [] as Json[] };
   let next: Json | null = null;
 
-  // The real capabilities, with fix_my_agent pinned on. A self-hosted stack already
-  // allows it (it needs a licence but is not oss_locked: tfc/capabilities/registry.py,
-  // service.py); the pin keeps this flow independent of that.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await fetchRoute(route);
-    const json = await response.json();
-    json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
-    await route.fulfill({ response, json });
-  });
   await page.route(endsWith(`/simulate/api/agent-fix-runs/${ids.ended}/`), (route) =>
     route.fulfill({ json: endedEpoch(ids.ended, ids.epochSourceRun) }),
   );
