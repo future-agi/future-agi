@@ -150,3 +150,51 @@ func TestSeenPolicySocketDeadline(t *testing.T) {
 		t.Fatal("fresh socket response should recover admission")
 	}
 }
+
+func TestSeenEpochSocketDeadline(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	s := NewSeenStoreWithOptions(env.rdb, SeenOptions{Now: env.clock.now})
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int64
+	env.mr.Server().SetPreHook(func(p *redisserver.Peer, cmd string, _ ...string) bool {
+		if strings.EqualFold(cmd, "msetnx") {
+			calls.Add(1)
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-time.After(1200 * time.Millisecond):
+			}
+			return false
+		}
+		return false
+	})
+	usable := func(ctx context.Context) bool { _, ok := s.epochState(ctx); return ok }
+	done := make(chan bool, 1)
+	start := time.Now()
+	go func() { done <- usable(ctx) }()
+	<-entered
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if ok := usable(short); ok || time.Since(start) > 200*time.Millisecond {
+		t.Errorf("contender admitted=%v elapsed=%v", ok, time.Since(start))
+	}
+	if ok := <-done; ok || time.Since(start) > 900*time.Millisecond {
+		t.Errorf("leader admitted=%v elapsed=%v", ok, time.Since(start))
+	}
+	close(release)
+	if calls.Load() != 1 {
+		t.Fatalf("got %d epoch bootstrap attempts for one refresh", calls.Load())
+	}
+	if usable(ctx) {
+		t.Fatal("cached socket failure admitted")
+	}
+	env.advance(seenEpochRetry)
+	if !usable(ctx) || calls.Load() != 2 {
+		t.Fatal("fresh socket response should recover admission")
+	}
+}

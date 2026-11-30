@@ -366,7 +366,7 @@ type SeenStore struct {
 	projEpoch map[string]uint32
 	projCount map[string]int
 
-	epochMu     sync.Mutex
+	epochGate   chan struct{}
 	epoch       string
 	epochKnown  bool
 	epochAt     time.Time
@@ -447,6 +447,7 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		writerID:  writerID,
 		memProbe:  opts.MemoryProbe,
 		memGate:   make(chan struct{}, 1),
+		epochGate: make(chan struct{}, 1),
 		maxBytes:  maxBytes,
 		maxFrac:   maxFrac,
 		cap:       lruCap,
@@ -605,18 +606,27 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	if s.rdb == nil {
 		return seenLocalEpoch, true
 	}
+	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
+	defer cancel()
+	select {
+	case s.epochGate <- struct{}{}:
+		defer func() { <-s.epochGate }()
+	case <-rctx.Done():
+		return "", false
+	}
+	if rctx.Err() != nil {
+		return "", false
+	}
 	now := s.now()
-	s.epochMu.Lock()
-	defer s.epochMu.Unlock()
 	if s.epochKnown && !s.epochFailed && now.Sub(s.epochAt) < seenEpochCacheTTL && !now.Before(s.epochAt) {
 		return s.epoch, true
 	}
 	if s.epochFailed && now.Sub(s.epochFailAt) < seenEpochRetry && !now.Before(s.epochFailAt) {
 		return "", false
 	}
-	rctx, cancel := context.WithTimeout(ctx, seenRedisTimeout)
-	defer cancel()
-	pipe := s.rdb.Pipeline()
+	client := s.probeClient(rctx)
+	defer client.Close()
+	pipe := client.Pipeline()
 	// Only an entirely new epoch AND accounting namespace may bootstrap
 	// empty reservations. Losing accounting alone must never mint headroom.
 	candidate := newSeenEpoch()
@@ -627,6 +637,9 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	v := ""
 	if err == nil {
 		v, err = get.Result()
+	}
+	if err == nil {
+		err = rctx.Err()
 	}
 	if err == nil && v == "" {
 		err = errors.New("empty store epoch")
