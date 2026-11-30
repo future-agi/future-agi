@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Request } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
@@ -43,7 +43,6 @@ type Json = Record<string, unknown>;
 type Asked = { environmentId: string | null; state: string | null; search: string | null };
 
 const endsWith = (suffix: string) => (url: URL) => url.pathname.endsWith(suffix);
-const isListRead = (r: Request) => endsWith('/simulate/api/agent-fix-runs/')(new URL(r.url())) && r.method() === 'GET';
 
 const mintIds = (): Ids => ({ epoch: randomUUID(), candidate: randomUUID() });
 
@@ -152,14 +151,12 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
 
   const seen = await stubApi(page, [a1, b1, b2, a2, b3]);
   const asked = () => seen.asked.map((a) => a.environmentId);
-  const filterTo = async (label: string, environmentId: string | null) => {
-    const read = page.waitForRequest(
-      (r) => isListRead(r) && new URL(r.url()).searchParams.get('environment_id') === environmentId,
-      { timeout: UI_READY },
-    );
+  // Only the click: a choice already listed once is served from the page's cache, so no
+  // request may follow it. Each step asserts the rows; the requests seen are checked in
+  // check 6, once every filter has been used.
+  const filterTo = async (label: string) => {
     await environment.click();
     await page.getByRole('option', { name: label, exact: true }).click();
-    await read;
   };
 
   await test.step('ui: check 2, the menu item opens the Epochs page', async () => {
@@ -179,22 +176,22 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     await environment.click();
     await expect(page.getByRole('option')).toHaveText(['All environments', ENV_A.name, ENV_B.name], { timeout: UI_READY });
     await page.keyboard.press('Escape');
-    await filterTo(ENV_B.name, ENV_B.id);
+    await filterTo(ENV_B.name);
     await expect(headers).toHaveText([header(ENV_B, 3)], { timeout: UI_READY });
     await expect(rows).toHaveText([name(b1), name(b2), name(b3)], { timeout: UI_READY });
   }, { timeout: UI_READY });
 
   await test.step('ui: check 5, All environments lists every epoch again', async () => {
-    await filterTo('All environments', null);
+    await filterTo('All environments');
     await expect(headers).toHaveText([header(ENV_A, 2), header(ENV_B, 3)], { timeout: UI_READY });
     await expect(rows).toHaveText([name(a1), name(a2), name(b1), name(b2), name(b3)], { timeout: UI_READY });
   }, { timeout: UI_READY });
 
   await test.step('ui: check 6, the other environment narrows it to its own', async () => {
-    await filterTo(ENV_A.name, ENV_A.id);
+    await filterTo(ENV_A.name);
     await expect(headers).toHaveText([header(ENV_A, 2)], { timeout: UI_READY });
     await expect(rows).toHaveText([name(a1), name(a2)], { timeout: UI_READY });
-    expect(new Set(asked())).toEqual(new Set([null, ENV_B.id, ENV_A.id]));
+    await expect.poll(() => new Set(asked()), { timeout: UI_READY }).toEqual(new Set([null, ENV_B.id, ENV_A.id]));
     // No status and no search was sent: only the environment narrowed the list.
     expect(seen.asked.every((a) => a.state === null && a.search === null)).toBe(true);
   }, { timeout: UI_READY });
