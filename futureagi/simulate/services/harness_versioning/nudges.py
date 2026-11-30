@@ -1300,8 +1300,10 @@ def _raise_environment_nudge(
     )
 
     environment = _head(environment_id)
-    if not _raisable(environment) or _superseded(
-        environment, agent_version_id, default_moved
+    if (
+        environment is None
+        or not _raisable(environment)
+        or _superseded(environment, agent_version_id, default_moved)
     ):
         return None
     new = AgentVersion._base_manager.filter(id=agent_version_id).first()

@@ -782,17 +782,17 @@ def followers_to_rebuild(version: AgentVersion) -> int:
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):
-        pair = (environment.environment_version, environment.suite_version)
+        built, suite = environment.environment_version, environment.suite_version
         if (
             environment.agent_version_id == version.id
             or environment_policy(environment) != POLICY_FOLLOW
-            or None in pair
+            or built is None
+            or suite is None
         ):
             continue
-        ids = (one.id for one in pair)
         left += not (
-            replays_default_pair(environment, version.id, *ids)
-            or bundle_ready(environment, runtime, *pair)
+            replays_default_pair(environment, version.id, built.id, suite.id)
+            or bundle_ready(environment, runtime, built, suite)
         )
     return left
 

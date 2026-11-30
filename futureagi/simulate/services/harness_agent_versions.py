@@ -799,7 +799,8 @@ def kept_provider_keys(
         row is not None and (row.assistant_id or row.agent_name)
     ):
         return set(hashing.PROVIDER_CREDENTIAL_ALIASES)
-    return set(_PROVIDER_ALIASES.get(_CONNECTOR_PROVIDERS.get(connector), ()))
+    provider = _CONNECTOR_PROVIDERS.get(connector)
+    return set(_PROVIDER_ALIASES[provider]) if provider else set()
 
 
 def version_provider_keys(runtime: HarnessAgentVersionRuntime) -> set[str]:
@@ -1177,7 +1178,8 @@ def create_agent_version(
         if (
             parent_row is None
             and not kept_keys
-            and named & set(_PROVIDER_ALIASES.get(family, ()))
+            and family
+            and named & set(_PROVIDER_ALIASES[ProviderType(family)])
         ):
             # With no provider row, this provider's keys are already held by name.
             family = None
