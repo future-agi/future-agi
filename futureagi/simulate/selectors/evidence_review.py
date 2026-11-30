@@ -124,6 +124,7 @@ def import_review(
     job = (
         AgentFixIssueJob.no_workspace_objects.filter(evidence_import=evidence_import)
         .select_related("baseline_run", "evidence_import")
+        .order_by("-created_at", "-id")
         .first()
     )
     return {

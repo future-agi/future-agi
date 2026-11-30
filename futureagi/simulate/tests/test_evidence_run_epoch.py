@@ -206,3 +206,60 @@ def test_the_review_shows_how_an_imports_epoch_ended(
     assert (epoch["state"], epoch["job_id"]) == ("ended", str(job.id))
     assert epoch["ending"]["code"] == ending
     assert epoch["fix_run_id"] is None
+
+
+def test_a_second_run_epoch_is_refused_while_the_imports_job_is_open(
+    environment, project, user, django_capture_on_commit_callbacks
+):
+    made, case = _reviewed(environment, project, statuses=("pending", "pending"))
+    spare = _drafted(environment, made.cases.order_by("position")[1])
+    with django_capture_on_commit_callbacks(execute=True):
+        jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        jobs.run_import_epoch(made, case_ids=[str(spare.id)], launch=LAUNCH, user=user)
+
+    assert refused.value.code == "evidence_import_in_epoch"
+    assert AgentFixIssueJob.no_workspace_objects.count() == 1
+
+
+def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
+    environment,
+    project,
+    user,
+    auth_client,
+    boundaries,
+    django_capture_on_commit_callbacks,
+):
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        first = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    first.refresh_from_db()
+    _receipts(first.baseline_run, {case.scenario_key: {"refunded": False}})
+    HostedHarnessJob.no_workspace_objects.filter(id=first.baseline_run_id).update(
+        state="completed",
+        created_at=timezone.now() - jobs._BASELINE_PATIENCE - timedelta(minutes=1),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        assert jobs.advance_issue_job(str(first.id)) is True
+    first.refresh_from_db()
+    assert first.ending["code"] == "issue_epoch_timed_out"
+    # Run Epoch discarded the drafts it did not keep, so the review needs a new one.
+    extra = EvidenceImportCase.objects.create(
+        evidence_import=made, position=9, source_id=str(uuid.uuid4()), status="pending"
+    )
+    spare = _drafted(environment, extra)
+
+    body = {"case_ids": [str(spare.id)], "surfaces": ["prompt"], "budget_credits": 500}
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    assert (
+        AgentFixIssueJob.no_workspace_objects.filter(evidence_import=made).count() == 2
+    )
+    assert response.json()["epoch"]["job_id"] != str(first.id)

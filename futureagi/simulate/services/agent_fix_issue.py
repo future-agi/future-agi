@@ -46,6 +46,7 @@ from simulate.selectors.agent_fix_issue import (
     OPEN_ELSEWHERE,
     can_open,
     environment_blocker,
+    import_open_job,
     issue_job_phase,
     issue_scenarios,
     issue_scenarios_max,
@@ -439,6 +440,11 @@ def run_import_epoch(
                 or locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists()
             ):
                 raise _refused("evidence_drafting_busy", DRAFTING_BUSY)
+            if import_open_job(locked) is not None:
+                raise _refused(
+                    "evidence_import_in_epoch",
+                    "Run Epoch already started from this import.",
+                )
             job = AgentFixIssueJob.no_workspace_objects.create(
                 organization_id=locked.organization_id,
                 workspace_id=locked.workspace_id,

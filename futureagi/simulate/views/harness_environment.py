@@ -13,7 +13,6 @@ from accounts.authentication import viewer_denied
 from model_hub.models.develop_dataset import Dataset
 from simulate.models import (
     AgentDefinition,
-    AgentFixIssueJob,
     AgentVersion,
     EvidenceImport,
     HostedHarnessJob,
@@ -24,7 +23,7 @@ from simulate.selectors.agent_environments import (
     owned_by,
     owned_by_any,
 )
-from simulate.selectors.agent_fix_issue import issue_scenarios
+from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -351,9 +350,7 @@ def _editable_import(job, identifier):
             " that epoch's page.",
             status_code=409,
         )
-    if AgentFixIssueJob.no_workspace_objects.filter(
-        evidence_import=evidence_import
-    ).exists():
+    if import_open_job(evidence_import) is not None:
         raise HostedHarnessError(
             "evidence_import_in_epoch",
             "Run Epoch already started from this import.",

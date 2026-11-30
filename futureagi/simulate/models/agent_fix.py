@@ -215,8 +215,9 @@ class AgentFixIssueJob(BaseModel):
     environment = models.ForeignKey(
         "simulate.HostedHarnessJob", on_delete=models.CASCADE, related_name="+"
     )
-    evidence_import = models.OneToOneField(
-        "simulate.EvidenceImport", on_delete=models.CASCADE, related_name="issue_job"
+    # An import holds one open job; Run Epoch asked again after one ended makes another.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport", on_delete=models.CASCADE, related_name="issue_jobs"
     )
     # The traces picked, each with why (pydantic_schemas.agent_fix_issue.SamplePick).
     sample = models.JSONField(default=list)
