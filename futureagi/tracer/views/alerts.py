@@ -152,9 +152,7 @@ class AlertWriteRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, allow_blank=True
     )
     is_mute = serializers.BooleanField(required=False)
-    notification_emails = serializers.ListField(
-        child=IDNAEmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertTestResultSerializer(serializers.Serializer):
@@ -223,9 +221,7 @@ class AlertItemSerializer(serializers.Serializer):
     logs = serializers.ListField(
         child=serializers.JSONField(), required=False, allow_null=True
     )
-    notification_emails = serializers.ListField(
-        child=IDNAEmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertListQuerySerializer(serializers.Serializer):

@@ -13,9 +13,9 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
-from tfc.utils.email_fields import AccountEmailField
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
+from tfc.utils.email_fields import AccountEmailField
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
     pg_response_save,

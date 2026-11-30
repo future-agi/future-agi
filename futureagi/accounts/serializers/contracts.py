@@ -437,9 +437,7 @@ class WorkspaceCreateRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     display_name = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
-    emails = serializers.ListField(
-        child=IDNAEmailField(), required=False, default=list
-    )
+    emails = serializers.ListField(child=IDNAEmailField(), required=False, default=list)
     role = serializers.CharField(required=False, allow_blank=True)
 
 

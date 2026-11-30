@@ -35,7 +35,9 @@ def test_email_domain_is_only_encoded_for_syntax(serializer_class, key, is_list)
         value = [address] if is_list else address
         assert field.run_validation(value) == value
     with pytest.raises(APIValidationError):
-        field.run_validation(["user@-bad-.example"] if is_list else "user@-bad-.example")
+        field.run_validation(
+            ["user@-bad-.example"] if is_list else "user@-bad-.example"
+        )
 
 
 def test_signup_keeps_model_field_constraints():

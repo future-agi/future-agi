@@ -889,9 +889,7 @@ class UsageBudgetSerializer(serializers.Serializer):
     scope = serializers.CharField(required=False)
     threshold_value = serializers.DecimalField(max_digits=20, decimal_places=8)
     action = serializers.CharField()
-    notify_emails = serializers.ListField(
-        child=IDNAEmailField(), required=False
-    )
+    notify_emails = serializers.ListField(child=IDNAEmailField(), required=False)
     is_active = serializers.BooleanField(required=False)
     last_triggered_period = serializers.CharField(required=False, allow_null=True)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
@@ -916,9 +914,7 @@ class UsageBudgetMutationRequestSerializer(StrictInputSerializer):
     action = serializers.ChoiceField(
         choices=("notify", "warn", "pause"), required=False
     )
-    notify_emails = serializers.ListField(
-        child=IDNAEmailField(), required=False
-    )
+    notify_emails = serializers.ListField(child=IDNAEmailField(), required=False)
     notify_slack_webhook = serializers.URLField(
         required=False, allow_null=True, allow_blank=True
     )
