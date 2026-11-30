@@ -33,6 +33,7 @@ from simulate.selectors.held_back import (
     has_plain_words,
     held_back,
     person_failure_message,
+    verify_result,
     verify_run,
     version_verify,
 )
@@ -98,6 +99,8 @@ VERIFY_FIELDS = {
     "trials",
     "held_back_pass_rate",
     "limited_validation",
+    "held_back_by",
+    "locked_version",
 }
 
 
@@ -406,13 +409,40 @@ class TestOnALockedPair:
         environment.refresh_from_db()
         assert held_back(environment) == chosen
 
-    def test_a_verify_runs_exactly_the_test_split(self, environment):
+    def test_a_verify_runs_exactly_the_test_split(self, api_client, environment, keys):
         _hold(environment, [KEYS[1]])
-        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
 
         run = _verify(environment, _second_agent(environment))
+        read = _as(
+            api_client, keys.coder, "get", f"{BASE}/{environment.id}/verify/{run.id}/"
+        )
 
         assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+        assert read.status_code == 200, read.content
+        assert read.json()["held_back_by"] == "lock"
+        assert read.json()["locked_version"] == {
+            "id": str(locked.id),
+            "label": locked.label,
+            "locked": True,
+        }
+
+    def test_a_verify_before_the_lock_stays_a_sample(self, environment):
+        _hold(environment, [KEYS[1]])
+        candidate = _second_agent(environment)
+        before = _verify(environment, candidate)
+        HostedHarnessJob.no_workspace_objects.filter(id=before.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        again = _verify(environment, candidate)
+
+        assert again.id == before.id
+        before.refresh_from_db()
+        result = verify_result(before)
+        assert result["held_back_by"] == "sample"
+        assert result["locked_version"] is None
 
     def test_a_held_back_case_the_suite_dropped_stays_held_back(self, environment):
         _hold(environment, [KEYS[1], "dropped_case"])
@@ -734,6 +764,8 @@ class TestVerifyApi:
             "trials": 2,
             "held_back_pass_rate": [round(low, 4), round(high, 4)],
             "limited_validation": True,
+            "held_back_by": "sample",
+            "locked_version": None,
         }
         text = json.dumps(body)
         names = executions[0].source_scenario.scenario.name

@@ -16,6 +16,7 @@ from simulate.models import HarnessSuiteMember, HostedHarnessJob, TestExecution
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_SHARE
 from simulate.selectors.held_back import (
     HELD_BACK_METADATA_KEY,
+    VERIFY_LOCKED_VERSION_KEY,
     HeldBack,
     held_back,
     version_verify,
@@ -238,6 +239,14 @@ def start_verify(
             verify=True,
         )
         if created:
+            if chosen.locked_version_id is not None:
+                # The verify result says the cases were the lock's test split.
+                metadata = {
+                    **run.payload["metadata"],
+                    VERIFY_LOCKED_VERSION_KEY: str(chosen.locked_version_id),
+                }
+                run.payload = {**run.payload, "metadata": metadata}
+                run.save(update_fields=["payload", "updated_at"])
             transaction.on_commit(lambda: _dispatch(run))
     return run
 
