@@ -12261,6 +12261,652 @@
           "suite_version_id": {
             "type": "string",
             "description": "Absent or empty: the environment's default."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario is one of these values."
+          },
+          "name_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario is not one of these values."
+          },
+          "use_case": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Use case is one of these values."
+          },
+          "use_case_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Use case is not one of these values."
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation is one of these values."
+          },
+          "instruction_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation is not one of these values."
+          },
+          "persona.name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Name is one of these values."
+          },
+          "persona.name_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Name is not one of these values."
+          },
+          "persona.accent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Accent is one of these values."
+          },
+          "persona.accent_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Accent is not one of these values."
+          },
+          "persona.languages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Language is one of these values."
+          },
+          "persona.languages_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Language is not one of these values."
+          },
+          "persona.age_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Age is one of these values."
+          },
+          "persona.age_group_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Age is not one of these values."
+          },
+          "persona.gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Gender is one of these values."
+          },
+          "persona.gender_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Gender is not one of these values."
+          },
+          "persona.location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Location is one of these values."
+          },
+          "persona.location_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Location is not one of these values."
+          },
+          "persona.personality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Personality is one of these values."
+          },
+          "persona.personality_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Personality is not one of these values."
+          },
+          "persona.communication_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Style is one of these values."
+          },
+          "persona.communication_style_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Style is not one of these values."
+          },
+          "background_noise": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Background is one of these values."
+          },
+          "background_noise_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Background is not one of these values."
+          },
+          "actors": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Actors is one of these values."
+          },
+          "actors_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Actors is not one of these values."
+          },
+          "coverage.overlay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Attack is one of these values."
+          },
+          "coverage.overlay_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Attack is not one of these values."
+          },
+          "coverage.overlay_intensity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Attack intensity is one of these values."
+          },
+          "coverage.overlay_intensity_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Attack intensity is not one of these values."
+          },
+          "coverage.task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Task is one of these values."
+          },
+          "coverage.task_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Task is not one of these values."
+          },
+          "sub_goals": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Sub-goal is one of these values."
+          },
+          "sub_goals_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Sub-goal is not one of these values."
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Keywords is one of these values."
+          },
+          "keywords_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Keywords is not one of these values."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Status is one of these values."
+          },
+          "status_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Status is not one of these values."
           }
         },
         "additionalProperties": false,
@@ -12290,7 +12936,45 @@
             "lifecycle",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "name",
+            "name_not",
+            "use_case",
+            "use_case_not",
+            "instruction",
+            "instruction_not",
+            "persona.name",
+            "persona.name_not",
+            "persona.accent",
+            "persona.accent_not",
+            "persona.languages",
+            "persona.languages_not",
+            "persona.age_group",
+            "persona.age_group_not",
+            "persona.gender",
+            "persona.gender_not",
+            "persona.location",
+            "persona.location_not",
+            "persona.personality",
+            "persona.personality_not",
+            "persona.communication_style",
+            "persona.communication_style_not",
+            "background_noise",
+            "background_noise_not",
+            "actors",
+            "actors_not",
+            "coverage.overlay",
+            "coverage.overlay_not",
+            "coverage.overlay_intensity",
+            "coverage.overlay_intensity_not",
+            "coverage.task",
+            "coverage.task_not",
+            "sub_goals",
+            "sub_goals_not",
+            "keywords",
+            "keywords_not",
+            "status",
+            "status_not"
           ],
           "body": []
         }

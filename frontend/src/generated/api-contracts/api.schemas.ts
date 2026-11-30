@@ -59034,6 +59034,158 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Absent or empty: the environment's default.
    */
   suite_version_id?: string;
+  /**
+   * Only scenarios whose Scenario is one of these values.
+   */
+  name?: string[];
+  /**
+   * Only scenarios whose Scenario is not one of these values.
+   */
+  name_not?: string[];
+  /**
+   * Only scenarios whose Use case is one of these values.
+   */
+  use_case?: string[];
+  /**
+   * Only scenarios whose Use case is not one of these values.
+   */
+  use_case_not?: string[];
+  /**
+   * Only scenarios whose Situation is one of these values.
+   */
+  instruction?: string[];
+  /**
+   * Only scenarios whose Situation is not one of these values.
+   */
+  instruction_not?: string[];
+  /**
+   * Only scenarios whose Name is one of these values.
+   */
+  "persona.name"?: string[];
+  /**
+   * Only scenarios whose Name is not one of these values.
+   */
+  "persona.name_not"?: string[];
+  /**
+   * Only scenarios whose Accent is one of these values.
+   */
+  "persona.accent"?: string[];
+  /**
+   * Only scenarios whose Accent is not one of these values.
+   */
+  "persona.accent_not"?: string[];
+  /**
+   * Only scenarios whose Language is one of these values.
+   */
+  "persona.languages"?: string[];
+  /**
+   * Only scenarios whose Language is not one of these values.
+   */
+  "persona.languages_not"?: string[];
+  /**
+   * Only scenarios whose Age is one of these values.
+   */
+  "persona.age_group"?: string[];
+  /**
+   * Only scenarios whose Age is not one of these values.
+   */
+  "persona.age_group_not"?: string[];
+  /**
+   * Only scenarios whose Gender is one of these values.
+   */
+  "persona.gender"?: string[];
+  /**
+   * Only scenarios whose Gender is not one of these values.
+   */
+  "persona.gender_not"?: string[];
+  /**
+   * Only scenarios whose Location is one of these values.
+   */
+  "persona.location"?: string[];
+  /**
+   * Only scenarios whose Location is not one of these values.
+   */
+  "persona.location_not"?: string[];
+  /**
+   * Only scenarios whose Personality is one of these values.
+   */
+  "persona.personality"?: string[];
+  /**
+   * Only scenarios whose Personality is not one of these values.
+   */
+  "persona.personality_not"?: string[];
+  /**
+   * Only scenarios whose Style is one of these values.
+   */
+  "persona.communication_style"?: string[];
+  /**
+   * Only scenarios whose Style is not one of these values.
+   */
+  "persona.communication_style_not"?: string[];
+  /**
+   * Only scenarios whose Background is one of these values.
+   */
+  background_noise?: string[];
+  /**
+   * Only scenarios whose Background is not one of these values.
+   */
+  background_noise_not?: string[];
+  /**
+   * Only scenarios whose Actors is one of these values.
+   */
+  actors?: string[];
+  /**
+   * Only scenarios whose Actors is not one of these values.
+   */
+  actors_not?: string[];
+  /**
+   * Only scenarios whose Attack is one of these values.
+   */
+  "coverage.overlay"?: string[];
+  /**
+   * Only scenarios whose Attack is not one of these values.
+   */
+  "coverage.overlay_not"?: string[];
+  /**
+   * Only scenarios whose Attack intensity is one of these values.
+   */
+  "coverage.overlay_intensity"?: string[];
+  /**
+   * Only scenarios whose Attack intensity is not one of these values.
+   */
+  "coverage.overlay_intensity_not"?: string[];
+  /**
+   * Only scenarios whose Task is one of these values.
+   */
+  "coverage.task"?: string[];
+  /**
+   * Only scenarios whose Task is not one of these values.
+   */
+  "coverage.task_not"?: string[];
+  /**
+   * Only scenarios whose Sub-goal is one of these values.
+   */
+  sub_goals?: string[];
+  /**
+   * Only scenarios whose Sub-goal is not one of these values.
+   */
+  sub_goals_not?: string[];
+  /**
+   * Only scenarios whose Keywords is one of these values.
+   */
+  keywords?: string[];
+  /**
+   * Only scenarios whose Keywords is not one of these values.
+   */
+  keywords_not?: string[];
+  /**
+   * Only scenarios whose Status is one of these values.
+   */
+  status?: string[];
+  /**
+   * Only scenarios whose Status is not one of these values.
+   */
+  status_not?: string[];
 };
 
 export type SimulateApiHarnessConversationsCommandsParams = {

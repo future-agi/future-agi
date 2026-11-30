@@ -1442,6 +1442,20 @@ class HarnessScenarioListQuerySerializer(serializers.Serializer):
         help_text="Absent or empty: the environment's default.",
     )
 
+    def get_fields(self):
+        """Add each scenario field the list filters on, as FIELD and FIELD_not; repeated values OR."""
+        from simulate.services.harness_scenarios import FIELDS
+
+        fields = super().get_fields()
+        for one in FIELDS:
+            for key, verb in ((one["value"], "is"), (f"{one['value']}_not", "is not")):
+                fields[key] = serializers.ListField(
+                    child=serializers.CharField(allow_blank=True),
+                    required=False,
+                    help_text=f"Only scenarios whose {one['label']} {verb} one of these values.",
+                )
+        return fields
+
 
 class HarnessScenarioListResponseSerializer(serializers.Serializer):
     """One page of an environment's authored scenarios, with what the list filters and groups by."""

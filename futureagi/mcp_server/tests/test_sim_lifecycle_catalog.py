@@ -281,6 +281,60 @@ def test_the_mcp_scenario_list_can_ask_for_the_last_page(auth_client, monkeypatc
     assert seen == [{"page": "last"}]
 
 
+def _scenario_list_lists_seen(monkeypatch):
+    seen = []
+
+    class Provider:
+        def list_scenarios(self, request, pk):
+            from rest_framework.response import Response
+
+            seen.append(
+                {key: request.query_params.getlist(key) for key in request.query_params}
+            )
+            return Response({"count": 0, "next": None, "previous": None, "results": []})
+
+    monkeypatch.setattr(harness_job, "get_harness_provider", lambda: Provider())
+    return seen
+
+
+FIELD_FILTERS = {
+    "coverage.task": ["cancel order"],
+    "persona.accent_not": ["Scottish", "Welsh"],
+}
+
+
+@pytest.mark.django_db
+def test_the_scenario_list_takes_field_and_field_not_filters(auth_client, monkeypatch):
+    seen = _scenario_list_lists_seen(monkeypatch)
+
+    response = auth_client.get(
+        f"/simulate/api/harness-jobs/{uuid4()}/scenarios/",
+        {"page": "1", **FIELD_FILTERS},
+    )
+
+    assert response.status_code == 200, response.content
+    assert seen == [{"page": ["1"], **FIELD_FILTERS}]
+
+
+@pytest.mark.django_db
+def test_the_mcp_scenario_list_can_filter_by_field_and_field_not(
+    auth_client, monkeypatch
+):
+    seen = _scenario_list_lists_seen(monkeypatch)
+
+    response = auth_client.post(
+        "/mcp/internal/tool-call/",
+        {
+            "tool_name": "list_harness_scenarios",
+            "params": {"id": str(uuid4()), **FIELD_FILTERS},
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert seen == [FIELD_FILTERS]
+
+
 @pytest.mark.django_db
 def test_an_empty_path_value_is_refused_before_any_route_is_resolved(auth_client):
     response = auth_client.post(

@@ -77974,6 +77974,386 @@
                         "description": "Absent or empty: the environment's default.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "responses": {
