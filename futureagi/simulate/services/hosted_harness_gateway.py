@@ -33,7 +33,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -78,6 +78,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     NothingToLaunch,
     activate_attempt_capability,
+    current_run_receipts,
     executions_without_result,
     fail_lost_attempt,
     finish_deferred_delete,
@@ -5413,13 +5414,16 @@ class HostedHarnessGateway:
 
         def in_flight() -> bool:
             # Pending too: a call under way may read pending until its "scenario started" event arrives with the receipt.
+            sealed = current_run_receipts(attempt.job).filter(
+                execution_id=OuterRef("pk")
+            )
             return HostedHarnessExecution.objects.filter(
+                ~Exists(sealed),
                 job_id=attempt.job_id,
                 call_execution__status__in=(
                     CallExecution.CallStatus.PENDING,
                     CallExecution.CallStatus.ONGOING,
                 ),
-                receipt__isnull=True,
             ).exists()
 
         try:

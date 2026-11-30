@@ -805,6 +805,7 @@ export default function EnvironmentWorkspace() {
           <VersionBar
             env={env}
             envState={envState}
+            onHistory={(kind) => setTab("versions", { kind })}
             action={
               <WorkspaceDraftBar
                 env={env}

@@ -1,6 +1,5 @@
 from uuid import UUID
 
-from django.db.models import Case, Q, When
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -19,6 +18,11 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
+from simulate.selectors.agent_environments import (
+    environment_jobs,
+    listed_environment_jobs,
+    owned_by,
+)
 from simulate.selectors.agent_fix_issue import issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -358,27 +362,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # The environments workspace is the page of a design and of an adaptation as well.
         # A design is listed, read and renamed like an environment; an adaptation is only
         # read (the composition it produces is the environment that gets listed). Neither
-        # takes an environment action: neither has an agent to run or evaluate.
-        jobs = HostedHarnessJob.no_workspace_objects.filter(
-            organization=request_organization(request),
-            environment__isnull=True,
-            deleted=False,
-        )
-        if not adaptations:
-            # An unfinished adaptation in review is listed; any other adaptation is not.
-            # Test the scoped row, not organization-wide sets of adaptation IDs.
-            # CASE treats a missing JSON key as a normal job, not SQL UNKNOWN.
-            jobs = jobs.filter(
-                Case(
-                    When(
-                        ~Q(state=HostedHarnessJob.State.COMPLETED),
-                        payload__metadata__adaptation__mode="review",
-                        then=True,
-                    ),
-                    When(payload__metadata__has_key="adaptation", then=False),
-                    default=True,
-                )
-            )
+        # takes an environment action: neither has an agent to run or evaluate. Without
+        # adaptations, an adaptation in review is listed until it's done; see LISTED.
+        jobs = (
+            environment_jobs() if adaptations else listed_environment_jobs()
+        ).filter(organization=request_organization(request))
         if not designs:
             jobs = jobs.exclude(payload__metadata__has_key="design")
         return scope_jobs(jobs, request)
@@ -2000,7 +1988,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
-            jobs = jobs.filter(run_test__agent_definition_id=agent_definition_id)
+            # The agent's own environments, as its count has them: a build not yet linked to a
+            # test is the agent's through the version it was made from.
+            jobs = jobs.filter(owned_by(agent_definition_id))
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
