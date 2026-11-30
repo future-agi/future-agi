@@ -25,6 +25,7 @@ import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { LazyLoadingTemplate } from "./lazy-loading-template";
 
 export const SelectedPromptTemplateDrawer = ({
   open,
@@ -194,6 +195,12 @@ export const SelectedPromptTemplateDrawer = ({
       clearTimeout(timeoutRef);
     };
   }, []);
+
+  // "Use this template" navigates to a loading screen; fetch it while the
+  // drawer is open so it shows without a blank gap.
+  useEffect(() => {
+    if (open) LazyLoadingTemplate.preload();
+  }, [open]);
 
   const covered = useDrawerCovered(open);
   return (
