@@ -57,7 +57,9 @@ test(
   async ({ page, actor, probe }, testInfo) => {
     // Seeding + six UI_READY browser steps (tab, strip, resume, close, confirm, after).
     test.setTimeout(420_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    // Digits joined by underscores: a base-36 word can be read as a name and redacted, which
+    // would change the stored names the strip, the review and the confirm show.
+    const suffix = `${testInfo.workerIndex}-${[...String(Date.now())].join('_')}`;
     const names = { a: `e2e-sim6-${suffix}-a`, b: `e2e-sim6-${suffix}-b`, c: `e2e-sim6-${suffix}-c` };
 
     const environment = seedEnvironment({
