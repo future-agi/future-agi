@@ -6,6 +6,8 @@ import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import { readHandoff } from "../../evidence/sourcePanel";
+import DraftingProgress from "../../evidence/DraftingProgress";
+import ObservePanel from "../../evidence/ObservePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
@@ -20,6 +22,7 @@ const SOURCES = [
     label: "From production",
     blurb: "Traces or sessions from Observe",
     icon: "solar:server-linear",
+    Panel: ObservePanel,
   },
   {
     id: "dataset",
@@ -208,20 +211,6 @@ AddScenariosDrawer.propTypes = {
   onImported: PropTypes.func.isRequired,
   // Opens on this import's drafting (Resume in Draft imports).
   resumeImportId: PropTypes.string,
-};
-
-// Until the drafting view lands (evidence/DraftingProgress), the review opens
-// as soon as drafting starts.
-function DraftingProgress({ onReview }) {
-  useEffect(() => {
-    onReview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return null;
-}
-
-DraftingProgress.propTypes = {
-  onReview: PropTypes.func.isRequired,
 };
 
 // One source: icon, name and one line. The open source's tile is outlined.
