@@ -33,6 +33,7 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { modalityOfWorld } from "../worlds";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
@@ -438,7 +439,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
   const modality = modalityOfWorld(world);
-  const { agents, isLoading } = useWorldAgents(modality);
+  const { agents, isLoading } = useWorldAgents(modality, {
+    persistedOnly: true,
+  });
   const [agentId, setAgentId] = useState(null);
   const agent = agents.find((a) => a.id === agentId) || null;
   const {
@@ -446,7 +449,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     isLoading: versionLoading,
     error: versionsError,
     refetch: refetchVersions,
-  } = useAdaptedVersion(agent?.sample ? null : agentId);
+  } = useAdaptedVersion(agentId);
   const suites = world.release?.suites?.length
     ? world.release.suites
     : [world.suite];
@@ -455,7 +458,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const [suiteAnchor, setSuiteAnchor] = useState(null);
   // The pairing the person changed for this version (null: the suggestion).
   const [edited, setEdited] = useState({ versionId: null, pairing: null });
-  const versionId = agent && !agent.sample ? version?.id || null : null;
+  const versionId = agent ? version?.id || null : null;
   const pairing = edited.versionId === versionId ? edited.pairing : null;
   const fitQuery = useFit({
     suiteId: suite.id,
@@ -554,24 +557,20 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(fit && fitQuery.counted) && !(fit.agent_tools || []).length;
   const blocked = !agent
     ? null
-    : agent.sample
+    : versionsError && !version
       ? {
-          text: "A sample agent can't be used. Connect your agent from Build environment's Connect your agent, or from Agents",
+          error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
+          retry: refetchVersions,
         }
-      : versionsError && !version
-        ? {
-            error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
-            retry: refetchVersions,
-          }
-        : versionLoading
-          ? { loading: "Reading the agent's versions" }
-          : !version
-            ? { text: "This agent has no version to use yet" }
-            : fitQuery.error
-              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-              : !fit
-                ? { loading: "Reading your agent's tools" }
-                : null;
+      : versionLoading
+        ? { loading: "Reading the agent's versions" }
+        : !version
+          ? { text: "This agent has no version to use yet" }
+          : fitQuery.error
+            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+            : !fit
+              ? { loading: "Reading your agent's tools" }
+              : null;
   const waiting =
     !fit ||
     !fitQuery.counted ||
@@ -592,7 +591,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           onChange={choose}
           modality={modality}
           disabled={submitting}
-          subtitle={`Your ${modality === "voice" ? "voice" : "chat"} agents — this world is for ${modality === "voice" ? "voice" : "chat"} agents.`}
+          connectHref={CONNECTED_AGENTS_PATH}
+          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent. If you connect one in Agents, return to this tab to select it.`}
         />
         {fit && (
           <WorldFitReport

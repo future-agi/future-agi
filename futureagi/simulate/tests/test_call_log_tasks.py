@@ -8,17 +8,25 @@ Covers TH-4335:
 """
 
 import builtins
+import gzip
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models import Organization, Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import AgentDefinition, CallLogEntry, Scenarios
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallLogEntry,
+    ProviderCredentials,
+    Scenarios,
+)
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
@@ -307,6 +315,240 @@ def test_ingest_call_logs_task_delegates_to_helper(call_execution):
     call_kwargs = MockVSM.return_value.iter_call_logs.call_args.kwargs
     assert call_kwargs["url"] == "https://example.com/log"
     assert call_kwargs["verify_ssl"] is False
+
+
+def _log_version(agent, provider):
+    return AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=agent.organization,
+        workspace=agent.workspace,
+        configuration_snapshot={"provider": provider, "assistant_id": "log-assistant"},
+    )
+
+
+@pytest.fixture
+def log_version(call_execution, agent_definition):
+    version = _log_version(agent_definition, "vapi")
+    execution = call_execution.test_execution
+    execution.agent_version = version
+    execution.save(update_fields=["agent_version"])
+    return version
+
+
+def _assert_log_download(call_execution, expected_key, *, call_id="call-1", **kwargs):
+    url = "https://example.com/call.log.gz"
+    with patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as manager:
+        download = manager.return_value.iter_call_logs
+        download.return_value = iter(())
+        assert ingest_call_logs_task(
+            str(call_execution.pk),
+            url,
+            verify_ssl=True,
+            source=CallLogEntry.LogSource.CUSTOMER,
+            call_id=call_id,
+            **kwargs,
+        )
+        download.assert_called_once_with(
+            url=url, verify_ssl=True, call_id=call_id, api_key=expected_key
+        )
+
+
+@pytest.mark.django_db
+@requires_ee_voice
+class TestCallLogCredentials:
+    def test_default_task_verifies_authenticated_download(
+        self, call_execution, log_version, monkeypatch
+    ):
+        monkeypatch.setenv("VAPI_API_KEY", "service-key")
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        legacy_url = "https://example.com/call.log.gz"
+        responses = [Mock(status_code=401), Mock(content=gzip.compress(b"{}\n"))]
+        with patch(
+            "tracer.utils.vapi_recording.requests.get", side_effect=responses
+        ) as get:
+            assert ingest_call_logs_task(
+                str(call_execution.pk), legacy_url, call_id="call-1"
+            )
+
+        authenticated, legacy = get.call_args_list
+        assert authenticated.args == ("https://api.vapi.ai/call/call-1/call-logs",)
+        assert authenticated.kwargs["headers"] == {"Authorization": "Bearer definition"}
+        assert authenticated.kwargs["verify"] is True
+        assert legacy.args == (legacy_url,)
+        assert "headers" not in legacy.kwargs
+        assert legacy.kwargs["verify"] is False
+
+    def test_keyless_task_reads_execution_pin(self, call_execution, log_version):
+        agent = log_version.agent_definition
+        agent.provider = "retell"
+        agent.save(update_fields=["provider"])
+        ProviderCredentials.objects.create(
+            agent_version=_log_version(agent, "retell"),
+            provider_type="retell",
+            api_key="newer",
+        )
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, "pinned")
+        _assert_log_download(call_execution, None, call_id=None)
+
+    def test_old_payload_keeps_its_explicit_key(self, call_execution, log_version):
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="rotated"
+        )
+        _assert_log_download(call_execution, "queued", api_key="queued")
+
+    def test_no_execution_pin_uses_legacy_url(self, call_execution):
+        _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize("target", ["definition", "version"])
+    def test_other_organization_is_refused_before_decryption(
+        self, call_execution, log_version, target
+    ):
+        record = log_version if target == "version" else log_version.agent_definition
+        record.organization = Organization.objects.create(name="Other organization")
+        record.workspace = None
+        record.save(update_fields=["organization", "workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with patch.object(ProviderCredentials, "get_api_key") as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "run_ws, definition_ws, version_ws, expected",
+        [
+            ("default", None, "default", "pinned"),
+            (None, "default", None, "pinned"),
+            ("named", "named", "named", "pinned"),
+            ("default", "default", "named", None),
+            (None, "named", None, None),
+            ("named", None, "named", None),
+            ("named", "named", None, None),
+            ("named", "other", "named", None),
+        ],
+    )
+    def test_pin_workspace_scope(
+        self,
+        call_execution,
+        log_version,
+        workspace,
+        run_ws,
+        definition_ws,
+        version_ws,
+        expected,
+    ):
+        scopes = {None: None, "default": workspace}
+        for name in ("named", "other"):
+            scopes[name] = Workspace.objects.create(
+                name=name,
+                organization=workspace.organization,
+                created_by=workspace.created_by,
+            )
+        run = call_execution.test_execution.run_test
+        agent = log_version.agent_definition
+        for record, scope in (
+            (run, run_ws),
+            (agent, definition_ws),
+            (log_version, version_ws),
+        ):
+            record.workspace = scopes[scope]
+            record.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize(
+        "provider, stored_key, expected",
+        [
+            ("vapi", "", "definition"),
+            ("vapi", "enc::not-ciphertext", None),
+            ("retell", "other-provider", None),
+        ],
+    )
+    def test_definition_fallback_only_for_empty_vapi_row(
+        self, call_execution, log_version, provider, stored_key, expected
+    ):
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.api_key = "definition"
+        agent.save(update_fields=["provider", "api_key"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type=provider, api_key=stored_key
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize("snapshot_provider", ["bland", ""])
+    def test_storage_label_does_not_prove_provider(
+        self, call_execution, log_version, snapshot_provider
+    ):
+        agent = log_version.agent_definition
+        agent.provider = "vapi"
+        agent.save(update_fields=["provider"])
+        log_version.configuration_snapshot = {"provider": snapshot_provider}
+        log_version.save(update_fields=["configuration_snapshot"])
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="bland-key"
+        )
+        _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize(
+        "assistant, expected", [("log-assistant", "legacy"), ("other-assistant", None)]
+    )
+    def test_unversioned_row_must_match_pin(
+        self, call_execution, log_version, assistant, expected
+    ):
+        ProviderCredentials.objects.create(
+            agent_definition=log_version.agent_definition,
+            provider_type="vapi",
+            assistant_id=assistant,
+            api_key="legacy",
+        )
+        _assert_log_download(call_execution, expected)
+
+    @pytest.mark.parametrize(
+        "provider, expected", [("vapi", "migrated"), ("bland", None)]
+    )
+    def test_migrated_row_checks_its_owning_version(
+        self, call_execution, log_version, provider, expected
+    ):
+        agent = log_version.agent_definition
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=_log_version(agent, provider),
+            provider_type="vapi",
+            api_key="migrated",
+        )
+        _assert_log_download(call_execution, expected)
+
+    def test_migrated_owner_in_other_workspace_is_not_decrypted(
+        self, call_execution, log_version, workspace
+    ):
+        agent = log_version.agent_definition
+        owner = _log_version(agent, "vapi")
+        owner.workspace = Workspace.objects.create(
+            name="Other workspace",
+            organization=workspace.organization,
+            created_by=workspace.created_by,
+        )
+        owner.save(update_fields=["workspace"])
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=owner,
+            provider_type="vapi",
+            api_key="migrated",
+        )
+        with patch.object(
+            ProviderCredentials, "get_api_key", return_value=""
+        ) as decrypt:
+            _assert_log_download(call_execution, None)
+            decrypt.assert_not_called()
 
 
 @requires_ee_voice

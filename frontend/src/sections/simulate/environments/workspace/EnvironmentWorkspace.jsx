@@ -159,9 +159,7 @@ export default function EnvironmentWorkspace() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    // `resolved` is every version the dialog resolved, defaults included; only
-    // the changed `picks` are sent.
-    mutationFn: async ({ ids, trials, picks, resolved, seed }) => {
+    mutationFn: async ({ ids, trials, picks, seed }) => {
       // Run-all names no scenarios, so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead.
       const scenarioIds =
@@ -177,9 +175,9 @@ export default function EnvironmentWorkspace() {
         env.id,
         scenarioIds ?? null,
         trials || 1,
-        resolved?.agent ?? picks?.agent ?? null,
-        resolved?.environment ?? picks?.environment ?? null,
-        resolved?.suite ?? picks?.suite ?? null,
+        picks?.agent ?? null,
+        picks?.environment ?? null,
+        picks?.suite ?? null,
         seed ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
@@ -252,12 +250,12 @@ export default function EnvironmentWorkspace() {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
       }}
-      onSubmit={(picks, ids, resolved, seed) =>
+      onSubmit={(_overrides, ids, resolved, seed) =>
         runMutation.mutate({
           ids,
           trials: runDialog.trials,
-          picks,
-          resolved,
+          // Pin what the user reviewed, even if the server defaults move.
+          picks: resolved,
           seed,
         })
       }
