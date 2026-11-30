@@ -3,7 +3,8 @@ from channels.db import database_sync_to_async
 from django.db import close_old_connections
 
 from accounts.models import Organization
-
+from model_hub.utils.direct_prompt_settlement import direct_job, run_direct
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -12,7 +13,6 @@ except ImportError:
     PromptGenerator = _ee_stub("PromptGenerator")
 
 logger = structlog.get_logger(__name__)
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -36,6 +36,24 @@ async def improve_prompt_async(
     ws_manager,
 ):
     await database_sync_to_async(close_old_connections)()
+
+    if direct_job(ws_manager) is not None:
+        try:
+            return await run_direct(
+                ws_manager,
+                PromptGenerator,
+                workspace,
+                original_prompt + (improvement_suggestions or ""),
+                original_prompt=original_prompt,
+                improvement_suggestions=improvement_suggestions,
+                examples=examples,
+                improve_id=improve_id,
+                organization_id=organization_id,
+                user_id=user_id,
+                uid=uid,
+            )
+        finally:
+            await database_sync_to_async(close_old_connections)()
 
     try:
         organization = await database_sync_to_async(Organization.objects.get)(
@@ -133,7 +151,9 @@ async def improve_prompt_async(
             try:
                 from ee.usage.utils.event_properties import llm_usage_properties
             except ImportError:
-                llm_usage_properties = lambda obj: {}
+
+                def llm_usage_properties(obj):
+                    return {}
 
             actual_cost = 0
             if hasattr(prompt_generator, "llm") and prompt_generator.llm:

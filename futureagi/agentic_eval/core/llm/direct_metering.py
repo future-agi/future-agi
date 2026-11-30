@@ -1,0 +1,173 @@
+"""Ephemeral evidence for the runner's locked direct-prompt stop settlement."""
+
+import asyncio
+import inspect
+import json
+import math
+
+
+def check_live(job):
+    if job is not None and (job.stop_requested or job.denied or job.outcome):
+        # Agent stages and provider retry loops catch Exception. A partial
+        # response is never a successful stage or a reason to try a fallback.
+        raise asyncio.CancelledError
+
+
+def _count(text):
+    try:
+        from ee.usage.utils.usage_entries import count_text_tokens
+
+        return count_text_tokens(text)
+    except Exception:
+        return None
+
+
+def _rates(model):
+    try:
+        from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+        pricing = get_model_pricing(model)
+        rates = (pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"])
+        if not all(math.isfinite(rate) and rate >= 0 for rate in rates):
+            return None, None
+        return rates[0] / 1_000_000, rates[1] / 1_000_000
+    except Exception:
+        # Missing evidence is not a pricing failure to retry at the provider.
+        return None, None
+
+
+def _actual(model, response):
+    """Price final usage for this ordinal, never the LLM's running totals."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    try:
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        tokens = {
+            key: getattr(usage, key, None)
+            for key in ("prompt_tokens", "completion_tokens")
+        }
+        if any(type(value) is not int or value < 0 for value in tokens.values()):
+            return None
+        catalog = calculate_total_cost(model, tokens)
+        cost = catalog["total_cost"]
+        if catalog["pricing_source"] == "default":
+            # Match _update_cost for a *finished* call with provider usage.
+            # The interrupted estimate never uses this fallback price.
+            reported = (getattr(response, "_hidden_params", None) or {}).get(
+                "response_cost"
+            )
+            if reported is not None and reported > 0:
+                cost = reported
+        return cost if cost is not None and math.isfinite(cost) and cost >= 0 else None
+    except Exception:
+        return None
+
+
+class DirectCall:
+    def __init__(self, job, payload):
+        check_live(job)
+        self.job = job
+        self.has_usage = False
+        self.parts = []  # Never copied into log configuration.
+        model = payload["model"]
+        input_rate, output_rate = _rates(model)
+        try:
+            input_tokens = _count(
+                json.dumps(
+                    payload["messages"], ensure_ascii=False, separators=(",", ":")
+                )
+            )
+        except (TypeError, ValueError):
+            input_tokens = None
+        self.row = {
+            "ordinal": len(job.calls) + 1,
+            "model": model,
+            "input_rate": input_rate,
+            "output_rate": output_rate,
+            "input_tokens": input_tokens,
+            "output_tokens": None,
+            "actual_cost": None,
+            "estimated": False,
+        }
+        job.calls.append(self.row)
+
+    def observe_usage(self, response):
+        if getattr(response, "usage", None) is not None:
+            self.has_usage = True
+            self.row["actual_cost"] = _actual(self.row["model"], response)
+
+    def interrupt(self):
+        if self.job.stop_requested and not self.job.denied:
+            joined = "".join(self.parts)
+            self.job.partial_text = joined
+            if not self.has_usage:
+                self.row.update(estimated=True, output_tokens=_count(joined))
+
+
+async def dispatch(job, payload, request, /, *args, consume=None, **kwargs):
+    if job is None:
+        return await request(*args, **kwargs)
+    call = DirectCall(job, payload)
+    try:
+        response = await request(*args, **kwargs)
+        if consume is not None:
+            return await consume(call, response)
+        call.observe_usage(response)
+        check_live(job)
+        return response
+    except asyncio.CancelledError:
+        call.interrupt()
+        raise
+
+
+async def consume_stream(llm, manager, activity, call, stream):
+    job = call.job
+    send = (
+        manager.send_improve_prompt_activity_message
+        if job.kind == "improve"
+        else manager.send_generate_prompt_activity_message
+    )
+    pos = last_text_pos = 0
+    usage_chunk = None
+    try:
+        check_live(job)
+        await send(job.job_id, activity, status="started")
+        check_live(job)
+        async for chunk in stream:
+            if getattr(chunk, "usage", None) is not None:
+                usage_chunk = chunk
+                call.observe_usage(chunk)
+            delta = getattr(chunk.choices[0], "delta", None) if chunk.choices else None
+            text = getattr(delta, "content", None)
+            if text:
+                call.parts.append(text)
+                last_text_pos = pos
+            check_live(job)
+            if text:
+                await send(
+                    job.job_id, activity, status="running", chunk=text, chunk_pos=pos
+                )
+                check_live(job)
+            pos += 1
+        if usage_chunk is not None:
+            llm._update_token_usage(usage_chunk)
+            llm._update_cost()
+        # Stage only the position. The manager releases this activity with
+        # the settled prompt, followed by the runner's terminal frame.
+        check_live(job)
+        await send(job.job_id, activity, status="completed", chunk_pos=last_text_pos)
+        check_live(job)
+        return "".join(call.parts)
+    finally:
+        close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+        if close is not None:
+            try:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+            finally:
+                check_live(job)

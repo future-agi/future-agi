@@ -1,32 +1,12 @@
 import json
 import traceback
-import asyncio
 from typing import Any
 
-from accounts.models import User
-from ee.agenthub.prompt_generate_agent.prompts import (
-    ANALYSIS_AND_PLANNING_PROMPT,
-    ANALYSIS_PROMPT,
-    EXECUTE_IMPROVEMENT_PROMPT,
-    FEEDBACK_ANALYSIS_PROMPT,
-    GENERATION_PROMPT,
-    IDENTIFY_CHANGES_PRESERVATION_PROMPT,
-    OPTIMIZE_PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
-    PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
-    SYSTEM_PROMPT,
-    UNDERSTAND_INTENTION_PROMPT,
-    # Deprecated prompts - kept for backward compatibility
-    COT_REFINEMENT_PLANNING_PROMPT,
-    IMPROVEMENT_PROMPT,
-    INITIAL_DRAFT_GENERATION_PROMPT,
-    PLANNING_INITIAL_PROMPT,
-    VALIDATE_PLANNING_PROMPT,
-)
-from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
 import structlog
 
-logger = structlog.get_logger(__name__)
+from accounts.models import User
+from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.types import (
     PromptGenerateLLMResponse,
 )
@@ -35,7 +15,26 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from ee.agenthub.prompt_generate_agent.prompts import (
+    ANALYSIS_AND_PLANNING_PROMPT,
+    ANALYSIS_PROMPT,
+    # Deprecated prompts - kept for backward compatibility
+    COT_REFINEMENT_PLANNING_PROMPT,
+    EXECUTE_IMPROVEMENT_PROMPT,
+    FEEDBACK_ANALYSIS_PROMPT,
+    GENERATION_PROMPT,
+    IDENTIFY_CHANGES_PRESERVATION_PROMPT,
+    IMPROVEMENT_PROMPT,
+    INITIAL_DRAFT_GENERATION_PROMPT,
+    OPTIMIZE_PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
+    PLANNING_INITIAL_PROMPT,
+    PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
+    SYSTEM_PROMPT,
+    UNDERSTAND_INTENTION_PROMPT,
+    VALIDATE_PLANNING_PROMPT,
+)
 from model_hub.utils import call_websocket
+from model_hub.utils.direct_prompt_settlement import direct_job, require_stage
 
 try:
     from ee.usage.models.usage import APICallStatusChoices
@@ -45,6 +44,9 @@ try:
     from ee.usage.utils.usage_entries import count_text_tokens
 except ImportError:
     count_text_tokens = None
+
+
+logger = structlog.get_logger(__name__)
 
 
 def parse_xml_tag(response: str, tag: str) -> str:
@@ -601,6 +603,7 @@ class PromptGenerator:
         Async version of _improve_prompt that properly handles WebSocket streaming.
         Uses a 3-step improvement flow with template variable validation.
         """
+        job = direct_job(ws_manager)
         try:
             # Extract template variables from original prompt for validation
             original_variables = _extract_template_variables(original_prompt)
@@ -625,6 +628,8 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, intention_analysis)
+
             # Step 2: Identify Changes and Preservation Requirements
             if improve_id and ws_manager:
                 await ws_manager.send_improve_prompt_activity_message(
@@ -641,6 +646,8 @@ class PromptGenerator:
                 current_activity="validate_planning",
                 ws_manager=ws_manager,
             )
+
+            require_stage(job, change_plan)
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id and ws_manager:
@@ -686,6 +693,8 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, improved_prompt)
+
             is_valid, error_message = _validate_template_variables(
                 original_prompt,
                 improved_prompt,
@@ -706,6 +715,7 @@ class PromptGenerator:
                     current_activity="generate_refined_prompt",
                     ws_manager=ws_manager,
                 )
+                require_stage(job, improved_prompt)
                 is_valid, error_message = _validate_template_variables(
                     original_prompt,
                     improved_prompt,
@@ -715,6 +725,8 @@ class PromptGenerator:
                 if not is_valid:
                     raise ValueError(error_message)
             logger.info("Template variable validation passed")
+            if job is not None:
+                return improved_prompt
 
             if improve_id and ws_manager:
                 logger.info(f"Sending completed message for improve_id: {improve_id}")
@@ -772,6 +784,8 @@ class PromptGenerator:
                     MixpanelEvents.SDK_PROMPT_IMPROVED.value, properties
                 )
         except Exception as e:
+            if job is not None:
+                raise
             if improve_id and ws_manager:
                 await ws_manager.send_improve_prompt_error_message(
                     improve_id=improve_id,
@@ -795,6 +809,7 @@ class PromptGenerator:
         Async version of generate_prompt that properly handles WebSocket streaming.
         This should be used when ws_manager is provided (WebSocket context).
         """
+        job = direct_job(ws_manager)
         try:
             if not description:
                 raise ValueError("Description is required")
@@ -815,6 +830,8 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, validated_analysis)
+
             # Step 2: Generate prompt from the analysis
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_activity_message(
@@ -831,6 +848,10 @@ class PromptGenerator:
                 current_activity="generate_initial_prompt",
                 ws_manager=ws_manager,
             )
+
+            if job is not None:
+                require_stage(job, generation_response)
+                return generation_response
 
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_completed_message(
@@ -884,6 +905,8 @@ class PromptGenerator:
                     MixpanelEvents.SDK_PROMPT_GENERATED.value, properties
                 )
         except Exception as e:
+            if job is not None:
+                raise
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_error_message(
                     generation_id=generation_id,
