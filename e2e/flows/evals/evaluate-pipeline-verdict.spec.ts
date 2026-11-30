@@ -94,14 +94,30 @@ test('EVAL-E2E-023: pipeline verdict passes a candidate that meets its gate and 
   const storedRunsByVersion = async () =>
     Object.fromEntries((await storedRuns()).map(({ version, ...row }) => [version, row]));
 
+  // When a verdict never completes, record every seeded evaluation as stored: whether it never left
+  // pending, is still processing, or ended with an error tells the stalls apart.
+  const storedEvaluations = () => probe.pg(
+    `SELECT r.version, e.id, e.status, e.error_message, e.eval_template_id, e.created_at, e.updated_at
+     FROM tracer_evaluation_run r
+     JOIN tracer_evaluation_result x ON x.evaluation_run_id = r.id AND x.deleted = false
+     JOIN model_hub_evaluation e ON e.id = x.evaluation_id
+     WHERE r.project_id = $1 AND r.deleted = false
+     ORDER BY r.version, e.created_at`, [projectId]);
+
   const verdict = async (candidate: string, gates: Gate[], baseline?: string) => {
     let last: Verdict | undefined;
-    await expect.poll(async () => {
-      last = await sdk.post<Verdict>(VERDICT, { project_name: projectName, candidate_version: candidate,
-        ...(baseline ? { baseline_version: baseline } : {}), gates });
-      expect(last.status).toBe(true);
-      return last.result.status;
-    }, { ...POLL.EVAL_RESULT, message: `verdict for ${candidate} never completed` }).toBe('completed');
+    try {
+      await expect.poll(async () => {
+        last = await sdk.post<Verdict>(VERDICT, { project_name: projectName, candidate_version: candidate,
+          ...(baseline ? { baseline_version: baseline } : {}), gates });
+        expect(last.status).toBe(true);
+        return last.result.status;
+      }, { ...POLL.EVAL_RESULT, message: `verdict for ${candidate} never completed` }).toBe('completed');
+    } catch (error) {
+      await testInfo.attach(`stalled-evaluations-${candidate}`, { contentType: 'application/json',
+        body: JSON.stringify({ lastVerdict: last, evaluations: await storedEvaluations() }, null, 2) });
+      throw error;
+    }
     await testInfo.attach(`verdict-${candidate}-${gates.map(g => Object.keys(g).join('+')).join(',')}`,
       { contentType: 'application/json', body: JSON.stringify(last) });
     return last!.result;
