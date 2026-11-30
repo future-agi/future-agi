@@ -29,11 +29,15 @@ from pathlib import Path
 import yaml
 
 if __package__:
-    from .controller_diagnostics import capture as capture_controller
+    from .controller_diagnostics import capture as package_capture
     from .witnesses import PROGRAM
+
+    capture_controller = package_capture
 else:
-    from controller_diagnostics import capture as capture_controller
+    from controller_diagnostics import capture as script_capture
     from witnesses import PROGRAM
+
+    capture_controller = script_capture
 
 ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / "deploy/helm/futureagi"
