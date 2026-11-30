@@ -242,7 +242,9 @@ function DatasetList({
     return (
       <ErrorState
         title={DATASET_COPY.loadError}
+        detail={undefined}
         onRetry={() => query.refetch()}
+        sx={{ py: 2 }}
       />
     );
   const list = query.data ?? [];
@@ -360,7 +362,14 @@ function RowsPicker({
   if (read.isLoading && !read.rows.length)
     return <ContentSkeleton variant="rows" rows={5} />;
   if (read.isError && !read.rows.length)
-    return <ErrorState title={DATASET_COPY.rowsError} onRetry={read.refetch} />;
+    return (
+      <ErrorState
+        title={DATASET_COPY.rowsError}
+        detail={undefined}
+        onRetry={read.refetch}
+        sx={{ py: 2 }}
+      />
+    );
 
   // Unfiltered, the read's total is the dataset's.
   const total = dataset?.number_of_datapoints ?? (rowSearch ? 0 : read.total);

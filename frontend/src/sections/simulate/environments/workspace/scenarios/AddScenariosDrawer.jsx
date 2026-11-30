@@ -5,6 +5,8 @@ import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
+import DatasetPanel from "../../evidence/DatasetPanel";
+import UploadPanel from "../../evidence/UploadPanel";
 import { readHandoff } from "../../evidence/sourcePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
@@ -26,12 +28,14 @@ const SOURCES = [
     label: "From a dataset",
     blurb: "Each row becomes a draft",
     icon: "solar:database-linear",
+    Panel: DatasetPanel,
   },
   {
     id: "files",
     label: "Upload transcript or file",
     blurb: "Transcripts, CSV or JSON",
     icon: "solar:upload-minimalistic-linear",
+    Panel: UploadPanel,
   },
 ];
 

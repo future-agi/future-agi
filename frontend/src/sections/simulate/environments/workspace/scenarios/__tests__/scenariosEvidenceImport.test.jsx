@@ -35,7 +35,8 @@ vi.mock(
     },
   }),
 );
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
 }));
 vi.mock("src/api/simulate-environments/scenarios", async () => {
@@ -63,7 +64,28 @@ const { queryScenarioFixture, resetScenarioFixture } = await import(
 );
 const { default: axios } = await import("src/utils/axios");
 
+// The hard rule: nothing navigates away while scenarios are added.
+const router = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => router.navigate,
+}));
+// The dataset step's production line reads the role.
+vi.mock("src/auth/hooks", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAuthContext: () => ({ role: "Owner" }),
+}));
+
 const IMPORT = "22222222-2222-2222-2222-222222222222";
+const IMPORTS_URL = `/simulate/api/harness-environments/${TEST_ENV.id}/evidence-imports/`;
+
+// Create answers with the import; the draft call that follows it with {}.
+const mockImportPosts = () =>
+  vi
+    .spyOn(axios, "post")
+    .mockImplementation(async (url) =>
+      url === IMPORTS_URL ? { data: { id: IMPORT, cases: [] } } : { data: {} },
+    );
 const SUBTITLE = /Add the ones it couldn't work out from your agent/;
 // The design's sources that have no working path yet.
 const HIDDEN = [
@@ -148,18 +170,6 @@ describe("ScenariosStep — Add scenarios panel", () => {
     );
   });
 
-  it.each([
-    ["From production", "/dashboard/observe"],
-    ["From a dataset", "/dashboard/develop"],
-  ])("%s goes to where that evidence is picked", async (title, path) => {
-    renderAt("?tab=scenarios");
-    await openPanel();
-
-    fireEvent.click(card(title));
-
-    await waitFor(() => expect(window.location.pathname).toBe(path));
-  });
-
   it("closes on Cancel", async () => {
     renderAt("?tab=scenarios");
     await openPanel();
@@ -169,23 +179,26 @@ describe("ScenariosStep — Add scenarios panel", () => {
     await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
   });
 
-  it("uploads a transcript in place of the panel and opens its review", async () => {
-    const post = vi
-      .spyOn(axios, "post")
-      .mockResolvedValue({ data: { id: IMPORT, cases: [] } });
+  it("adds a transcript inside the drawer, drafts it and opens its review", async () => {
+    const post = mockImportPosts();
     renderAt("?tab=scenarios");
     await openPanel();
 
     fireEvent.click(card("Upload transcript or file"));
 
-    // One at a time: the panel closes as the transcript dialog opens.
+    // The panel opens under the tiles: the drawer stays.
     const transcript = await screen.findByLabelText("Transcript");
-    await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
+    expect(screen.getByText(SUBTITLE)).toBeInTheDocument();
     fireEvent.change(transcript, {
       target: { value: "User: Refund my order\nAgent: Done." },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Create environment test" }),
+      screen.getByRole("button", { name: "Continue with 1 transcript" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Create 1 draft · reproduce the failure",
+      }),
     );
 
     await waitFor(() =>
@@ -195,10 +208,16 @@ describe("ScenariosStep — Add scenarios panel", () => {
         open: true,
       }),
     );
-    expect(post).toHaveBeenCalledWith(
-      `/simulate/api/harness-environments/${TEST_ENV.id}/evidence-imports/`,
-      expect.objectContaining({ source_kind: "transcript" }),
-    );
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      IMPORTS_URL,
+      `${IMPORTS_URL}${IMPORT}/draft/`,
+    ]);
+    expect(post.mock.calls[0][1]).toMatchObject({
+      source_kind: "transcript",
+      goal: "reproduce",
+      transcripts: [expect.objectContaining({ name: "Pasted transcript" })],
+    });
+    expect(post.mock.calls[1][1]).toEqual({ all_pending: true });
     expect(window.location.search).toBe(`?tab=scenarios&import=${IMPORT}`);
     expect(screen.queryByLabelText("Transcript")).toBeNull();
     post.mockRestore();
@@ -223,5 +242,138 @@ describe("ScenariosStep — Add scenarios panel", () => {
       canEdit: true,
       canRun: true,
     });
+  });
+});
+
+// The hard rule for the dataset and upload tiles: each walks to Draft
+// settings without leaving the environment, and any link opens a new tab.
+describe("hard rule: dataset and upload", () => {
+  const DATASETS_URL = "/model-hub/develops/get-datasets/";
+  const TABLE_URL = "/model-hub/develops/d1/get-dataset-table/";
+  const TABLE = {
+    table: [
+      { row_id: "r1", c1: { cell_value: "Refund my order" } },
+      { row_id: "r2", c1: { cell_value: "Change my address" } },
+    ],
+    column_config: [
+      { id: "c1", name: "message", data_type: "text" },
+      { id: "c2", name: "resolution", data_type: "text" },
+    ],
+    metadata: { total_rows: 2, dataset_name: "Support tickets" },
+  };
+
+  const mockDatasetReads = () =>
+    vi.spyOn(axios, "get").mockImplementation(async (url) => {
+      if (url === DATASETS_URL)
+        return {
+          data: {
+            result: {
+              datasets: [
+                {
+                  id: "d1",
+                  name: "Support tickets",
+                  number_of_datapoints: 2,
+                  source: "build",
+                },
+              ],
+            },
+          },
+        };
+      if (url === TABLE_URL) return { data: { result: TABLE } };
+      throw new Error(`unexpected GET ${url}`);
+    });
+
+  const stayedInDrawer = () => {
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(`/environments/${TEST_ENV.id}`);
+    expect(screen.getByText(SUBTITLE)).toBeInTheDocument();
+    document
+      .querySelectorAll("a[href]")
+      .forEach((link) => expect(link).toHaveAttribute("target", "_blank"));
+  };
+
+  beforeEach(() => router.navigate.mockReset());
+
+  it("From a dataset: picks the dataset, rows and roles in the drawer", async () => {
+    const get = mockDatasetReads();
+    const post = mockImportPosts();
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("From a dataset"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Support tickets/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Pick row 1" }),
+    );
+    // The roles come from the column names.
+    expect(
+      screen.getByRole("combobox", { name: "What message becomes" }),
+    ).toHaveTextContent("Caller's request");
+    stayedInDrawer();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    expect(
+      await screen.findByText("1 row from Support tickets"),
+    ).toBeInTheDocument();
+    stayedInDrawer();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create 1 draft" }));
+    await waitFor(() =>
+      expect(drawer.props).toMatchObject({ importId: IMPORT, open: true }),
+    );
+    expect(post.mock.calls[0][1]).toMatchObject({
+      source_kind: "dataset",
+      dataset_id: "d1",
+      ids: ["r1"],
+      selected_all_rows: false,
+      columns: { roles: { c1: "request", c2: "expected" } },
+    });
+    expect(router.navigate).not.toHaveBeenCalled();
+    get.mockRestore();
+    post.mockRestore();
+  });
+
+  it("Upload transcript or file: reaches Draft settings in the drawer", async () => {
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("Upload transcript or file"));
+    fireEvent.change(await screen.findByLabelText("Transcript"), {
+      target: { value: "Customer: Where is my parcel?\nAgent: On its way." },
+    });
+    stayedInDrawer();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 transcript" }),
+    );
+    expect(
+      await screen.findByText("What should the new scenarios be?"),
+    ).toBeInTheDocument();
+    stayedInDrawer();
+  });
+
+  it("an empty workspace's dataset panel opens the upload tile, not Datasets", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue({ data: { result: { datasets: [] } } });
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("From a dataset"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Upload a CSV or JSON" }),
+    );
+
+    expect(card("Upload transcript or file")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: "CSV / JSON", pressed: true }),
+    ).toBeInTheDocument();
+    stayedInDrawer();
+    get.mockRestore();
   });
 });

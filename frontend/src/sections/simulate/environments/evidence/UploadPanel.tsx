@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ComponentType, ReactNode } from "react";
 import {
   Alert,
   Box,
@@ -19,7 +20,7 @@ import {
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
-import { Upload } from "src/components/upload";
+import { Upload as UploadJs } from "src/components/upload";
 import {
   MAX_EVIDENCE_SOURCES,
   MAX_TRANSCRIPT_CHARS,
@@ -56,6 +57,21 @@ const FILE_ACCEPT = {
 interface Rejected {
   file: File;
 }
+
+// The drop zone is JS: these are the props this panel gives it.
+const Upload = UploadJs as unknown as ComponentType<{
+  multiple?: boolean;
+  hidePreview?: boolean;
+  showIllustration?: boolean;
+  showDropRejection?: boolean;
+  accept: Record<string, string[]>;
+  onDrop: (accepted: File[], rejected: Rejected[]) => void;
+  uploadIcon: ReactNode;
+  heading: string;
+  description: string[];
+  actionButton: ReactNode;
+  sx?: object;
+}>;
 
 // Upload transcript or file: transcripts become an import of their own; a
 // CSV or JSON of rows becomes a dataset, and the dataset panel takes over.
@@ -436,6 +452,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
             upload.reset();
             setFileName("");
           }}
+          sx={undefined}
         />
       </Box>
     );

@@ -9,10 +9,9 @@ import { refreshDrafts, refreshFollowers } from "./versions";
 // environment's tests, or transcripts a person added, and the review that
 // drafts and adds them (simulate/serializers/evidence_import.py).
 
-// The backend takes 1 to 20 sources per import.
+// The backend takes 1 to 20 transcripts per import, and 20 Observe ids
+// outside a filter selection.
 export const MAX_EVIDENCE_SOURCES = 20;
-// The label columns one dataset import reads.
-export const MAX_LABEL_COLUMNS = 10;
 // The longest transcript the backend reads, in characters.
 export const MAX_TRANSCRIPT_CHARS = 500_000;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).

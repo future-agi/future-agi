@@ -64,8 +64,9 @@ export function useEvidenceDatasets(search: string, enabled = true) {
   });
 }
 
-const tablePage = (response: { data?: { result?: TablePage } } | undefined) =>
-  response?.data?.result;
+// The page's axios response; the shared query options are JS, so untyped.
+const tablePage = (response: unknown) =>
+  (response as { data?: { result?: TablePage } } | undefined)?.data?.result;
 
 // The first `pages` pages of a dataset's rows, under a search.
 export function useDatasetRows(
