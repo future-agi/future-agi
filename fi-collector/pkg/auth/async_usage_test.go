@@ -91,6 +91,25 @@ func (h slowUsageRTT) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.
 	}
 }
 
+func TestExpiredDedupDrainContextDoesNotEnqueueDefaultStorageMode(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 100)
+	defer u.Close()
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	u.EmitIngestionDedupContext(ctx, "cold-events-org", 1, 1, 100, 90, 10, 10, 1, 0, true, "cold-event")
+	u.Close()
+	if got := u.UsageSnapshot(); got.Dropped != 1 || got.Written != 0 {
+		t.Fatalf("expired drain event snapshot=%+v, want dropped=1 written=0", got)
+	}
+	if got, err := rdb.XLen(context.Background(), usageStreamKey).Result(); err != nil || got != 0 {
+		t.Fatalf("expired drain context enqueued %d events, err=%v; want no event", got, err)
+	}
+}
+
 func TestBufferedUsageSlowRedisThroughput(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})

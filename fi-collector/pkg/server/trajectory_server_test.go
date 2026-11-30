@@ -692,13 +692,29 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 		t.Fatal("usage queue did not fill; drain pressure was not exercised")
 	}
 
-	// The fixed drain must still be waiting on capacity while Redis is held.
-	// The old implementation returns promptly after dropping the overflow.
-	finishedWhileFull := false
+	// An unrelated inline-ingest emission must not need the exclusive lock held
+	// by the parked drain. It may be dropped because the queue is full, but it
+	// must return promptly while the dedup drain remains blocked on capacity.
+	inlineDone := make(chan struct{})
+	go func() {
+		usage.EmitIngestion(orgID, 1, 1, 100, "inline")
+		close(inlineDone)
+	}()
+	select {
+	case <-inlineDone:
+	case <-time.After(200 * time.Millisecond):
+		releaseWorker()
+		select {
+		case <-drainDone:
+		case <-time.After(10 * time.Second):
+		}
+		t.Fatal("inline usage emission blocked behind a parked dedup drain")
+	}
 	select {
 	case <-drainDone:
-		finishedWhileFull = true
-	case <-time.After(250 * time.Millisecond):
+		releaseWorker()
+		t.Fatal("dedup drain finished while its worker pipeline remained blocked")
+	default:
 	}
 	releaseWorker()
 	select {
@@ -707,11 +723,8 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 		t.Fatal("server drain did not finish after healthy Redis resumed")
 	}
 	usage.Close()
-	if finishedWhileFull {
-		t.Fatalf("server drain returned while the queue was held full; dropped=%d", usage.UsageSnapshot().Dropped)
-	}
-	if got := usage.UsageSnapshot(); got.Dropped != 0 || got.Failed != 0 || got.Written != count {
-		t.Fatalf("usage snapshot=%+v, want written=%d failed=0 dropped=0", got, count)
+	if got := usage.UsageSnapshot(); got.Dropped != 1 || got.Failed != 0 || got.Written != count {
+		t.Fatalf("usage snapshot=%+v, want written=%d failed=0 and only the inline overflow dropped", got, count)
 	}
 	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count {
 		t.Fatalf("stream length=%d err=%v, want %d", got, err, count)

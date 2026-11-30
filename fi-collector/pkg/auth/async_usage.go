@@ -137,16 +137,16 @@ func (u *UsageEmitter) submit(emit usageFields) {
 		}
 		return
 	}
-	w.mu.Lock()
+	w.mu.RLock()
 	if w.deadline.IsZero() {
 		select {
 		case w.queue <- emit:
-			w.mu.Unlock()
+			w.mu.RUnlock()
 			return
 		default:
 		}
 	}
-	w.mu.Unlock()
+	w.mu.RUnlock()
 	u.dropUsage()
 }
 
@@ -159,6 +159,10 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		u.dropUsage()
+		return
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -201,6 +205,9 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 }
 
 func (u *UsageEmitter) dropUsage() {
+	if u == nil || u.worker == nil {
+		return
+	}
 	n := u.worker.dropped.Add(1)
 	if n&(n-1) == 0 {
 		u.log.Warn("usage event dropped", "dropped_total", n)

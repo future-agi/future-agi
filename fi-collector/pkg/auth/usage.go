@@ -167,10 +167,20 @@ func (u *UsageEmitter) emitIngestionDedup(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if backpressure && ctx.Err() != nil {
+		u.dropUsage()
+		return
+	}
 
 	// Bind the billing dimension to acceptance, not to the time a queued
 	// write reaches Redis. A fresh mode needs no network round-trip.
 	mode := u.tracingBillingMode(ctx, orgID)
+	if backpressure && ctx.Err() != nil {
+		// Do not enqueue the cold-start "storage" fallback after the shared
+		// drain deadline: the lookup was interrupted before proving this mode.
+		u.dropUsage()
+		return
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	emit := func() map[string]any {
 		if mode == "storage" {
