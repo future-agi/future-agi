@@ -58,7 +58,22 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
     ) {
       throw error;
     }
-    const getConfig = { ...config, params: data };
+    // Keep the legacy picker's wire URL and its length check in sync. Axios
+    // 1.5 left brackets literal (including the [] on repeated parameters).
+    const getConfig = {
+      paramsSerializer: {
+        encode: (value) =>
+          encodeURIComponent(value)
+            .replace(/%3A/gi, ":")
+            .replace(/%24/gi, "$")
+            .replace(/%2C/gi, ",")
+            .replace(/%20/g, "+")
+            .replace(/%5B/gi, "[")
+            .replace(/%5D/gi, "]"),
+      },
+      ...config,
+      params: data,
+    };
     if (
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
