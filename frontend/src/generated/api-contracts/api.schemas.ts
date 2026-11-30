@@ -15087,6 +15087,11 @@ export interface PromptFolderApi {
   readonly created_by?: string;
 }
 
+export interface PromptFolderListResponseApi {
+  status: boolean;
+  result: PromptFolderApi[];
+}
+
 export type PromptHistoryExecutionApiOutput = { [key: string]: unknown };
 
 /**
@@ -56964,24 +56969,6 @@ export type ModelHubPromptExecutionsList200 = {
   next?: string;
   previous?: string;
   results: PromptExecutionApi[];
-};
-
-export type ModelHubPromptFoldersListParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type ModelHubPromptFoldersList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptFolderApi[];
 };
 
 export type ModelHubPromptHistoryExecutionsListParams = {

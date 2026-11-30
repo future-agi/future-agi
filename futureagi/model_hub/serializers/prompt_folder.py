@@ -29,3 +29,8 @@ class PromptFolderSerializer(serializers.ModelSerializer):
         if obj.created_by:
             return obj.created_by.name
         return obj.organization.name if obj.organization else None
+
+
+class PromptFolderListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptFolderSerializer(many=True)

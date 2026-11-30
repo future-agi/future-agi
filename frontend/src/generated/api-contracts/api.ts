@@ -1004,8 +1004,6 @@ import type {
   ModelHubPromptBaseTemplatesListParams,
   ModelHubPromptExecutionsList200,
   ModelHubPromptExecutionsListParams,
-  ModelHubPromptFoldersList200,
-  ModelHubPromptFoldersListParams,
   ModelHubPromptHistoryExecutionsGetExecutionDetails200,
   ModelHubPromptHistoryExecutionsGetExecutionDetailsParams,
   ModelHubPromptHistoryExecutionsList200,
@@ -1188,6 +1186,7 @@ import type {
   PromptDerivedVariablesResponseApi,
   PromptExecutionApi,
   PromptFolderApi,
+  PromptFolderListResponseApi,
   PromptHistoryExecutionApi,
   PromptLabelApi,
   PromptMetricsEmptyScreenResponseApi,
@@ -49585,7 +49584,7 @@ export const modelHubPromptExecutionsRead = async (
 };
 
 export type modelHubPromptFoldersListResponse200 = {
-  data: ModelHubPromptFoldersList200;
+  data: PromptFolderListResponseApi;
   status: 200;
 };
 
@@ -49607,37 +49606,18 @@ export type modelHubPromptFoldersListResponse =
   | modelHubPromptFoldersListResponseSuccess
   | modelHubPromptFoldersListResponseError;
 
-export const getModelHubPromptFoldersListUrl = (
-  params?: ModelHubPromptFoldersListParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/model-hub/prompt-folders/?${stringifiedParams}`
-    : `/model-hub/prompt-folders/`;
+export const getModelHubPromptFoldersListUrl = () => {
+  return `/model-hub/prompt-folders/`;
 };
 
 /**
- * List all prompt folders for the user's organization
+ * List root prompt folders visible in the active workspace, including global samples. The result is not paginated.
  */
 export const modelHubPromptFoldersList = async (
-  params?: ModelHubPromptFoldersListParams,
   options?: RequestInit,
 ): Promise<modelHubPromptFoldersListResponse> => {
   return apiMutator<modelHubPromptFoldersListResponse>(
-    getModelHubPromptFoldersListUrl(params),
+    getModelHubPromptFoldersListUrl(),
     {
       ...options,
       method: "GET",
