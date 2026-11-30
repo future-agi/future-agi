@@ -93,6 +93,12 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
     from ee.usage.utils.usage_entries import (
         count_tiktoken_tokens,
@@ -1366,6 +1372,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise ValueError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1387,6 +1395,8 @@ class EvaluationRunner:
                 eval_instance,
                 partial_input_warning,
             ) = self._run_evaluation(row, mappings, config)
+            if eval_result is None:
+                raise ValueError(EVAL_NO_RESULT_REASON)
             # Format response first so we can access the formatted data
             response = self._format_response(
                 eval_result, partial_input_warning=partial_input_warning
