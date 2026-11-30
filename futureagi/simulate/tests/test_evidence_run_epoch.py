@@ -246,6 +246,7 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
         assert jobs.advance_issue_job(str(first.id)) is True
     first.refresh_from_db()
     assert first.ending["code"] == "issue_epoch_timed_out"
+    assert first.ending["message"].endswith("Draft more cases, then run Epoch again.")
     # Run Epoch discarded the drafts it did not keep, so the review needs a new one.
     extra = EvidenceImportCase.objects.create(
         evidence_import=made, position=9, source_id=str(uuid.uuid4()), status="pending"

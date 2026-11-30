@@ -602,7 +602,12 @@ def advance_issue_job(job_id: str) -> bool:
                 job,
                 IssueJobEnding(
                     code="issue_epoch_timed_out",
-                    message="The epoch did not start in time. Run Epoch again.",
+                    message="The epoch did not start in time. "
+                    + (
+                        "Run Epoch again."
+                        if job.evidence_import.source_issue_id
+                        else "Draft more cases, then run Epoch again."
+                    ),
                 ),
             )
             if run.state not in FINISHED_RUN_STATES:

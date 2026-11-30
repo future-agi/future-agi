@@ -249,6 +249,17 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
+        # An import holds many jobs, one open at a time: Run Epoch asked again after
+        # a job ended makes another.
+        migrations.AlterField(
+            model_name="agentfixissuejob",
+            name="evidence_import",
+            field=models.ForeignKey(
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="issue_jobs",
+                to="simulate.evidenceimport",
+            ),
+        ),
         # Last: no schema change on the table follows the data change.
         migrations.RunPython(mark_existing_cases_read, migrations.RunPython.noop),
     ]
