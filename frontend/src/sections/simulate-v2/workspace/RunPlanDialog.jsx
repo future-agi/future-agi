@@ -1993,6 +1993,7 @@ export default function RunPlanDialog({
                     {compat && checkState !== "checking" && !readyAsSource && (
                       <ReadyToRun
                         focus={fixFocus}
+                        runBlocked={!canStart}
                         subGoalsOf={subGoalsOf}
                         report={compat}
                         scenarios={envState?.scenarios || []}

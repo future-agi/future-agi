@@ -1685,7 +1685,7 @@ export default function EnvironmentWorkspace() {
           enqueueSnackbar(
             out.passed
               ? "Connection ready — every check passed."
-              : `${failed} check${failed === 1 ? "" : "s"} failed — open ${failed === 1 ? "it" : "them"} in Ready to run to see the fix.`,
+              : `${failed} check${failed === 1 ? "" : "s"} failed — the fix is in Ready to run.`,
             { variant: out.passed ? "success" : "warning" },
           );
       },

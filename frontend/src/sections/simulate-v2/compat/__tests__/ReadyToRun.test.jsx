@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import ReadyToRun from "../ReadyToRun";
 
@@ -143,7 +143,7 @@ describe("ReadyToRun (PR #4135 layout)", () => {
     ).toBeDisabled();
   });
 
-  it("opens a builder line on what we saw, what it sends and Fix just this one", () => {
+  it("opens a builder line on what we saw, what it sends and Fix just this one", async () => {
     const onFixInBuilder = vi.fn();
     renderPanel({ onFixInBuilder });
     fireEvent.click(
@@ -151,7 +151,10 @@ describe("ReadyToRun (PR #4135 layout)", () => {
         name: "Details for Tools wired to the test world",
       }),
     );
-    expect(screen.getByText("What we saw")).toBeInTheDocument();
+    /* Only one line is open: the default one closes as this one opens. */
+    await waitFor(() =>
+      expect(screen.getAllByText("What we saw")).toHaveLength(1),
+    );
     expect(screen.getByText("Waits on it")).toBeInTheDocument();
     expect(screen.getByText("Order lookup")).toBeInTheDocument();
     expect(
@@ -161,11 +164,34 @@ describe("ReadyToRun (PR #4135 layout)", () => {
     expect(onFixInBuilder).toHaveBeenCalledTimes(1);
   });
 
-  it("asks for a missing value in place and saves it", () => {
+  it("opens the first blocker on its own, so its fix shows without a click", async () => {
     renderPanel();
+    expect(screen.getAllByText("What we saw")).toHaveLength(1);
+    expect(
+      screen.getByRole("textbox", { name: "Session ID field" }),
+    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Details for Starts and replies" }),
     );
+    await waitFor(() =>
+      expect(screen.queryByText("What we saw")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("makes the open fix the primary button when the run can't start", () => {
+    const { unmount } = renderPanel();
+    expect(
+      screen.getByRole("button", { name: "Save and re-check" }),
+    ).toHaveClass("MuiButton-outlined");
+    unmount();
+    renderPanel({ runBlocked: true });
+    expect(
+      screen.getByRole("button", { name: "Save and re-check" }),
+    ).toHaveClass("MuiButton-containedPrimary");
+  });
+
+  it("asks for a missing value in place and saves it", () => {
+    renderPanel();
     const input = screen.getByRole("textbox", { name: "Session ID field" });
     fireEvent.change(input, { target: { value: "session_id" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and re-check" }));

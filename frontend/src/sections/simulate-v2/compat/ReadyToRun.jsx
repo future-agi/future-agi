@@ -324,10 +324,15 @@ export default function ReadyToRun({
   /* { area, key }: a "Fix" elsewhere in the plan (Held back, the scenario
      list) opens that area's line here, scrolls to it and highlights it. */
   focus = null,
+  /* The run can't start: the open line's fix is the drawer's one primary
+     action, since the footer Run is disabled. */
+  runBlocked = false,
   /* Sub-goals as the Scenarios table counts them, for grading coverage. */
   subGoalsOf = undefined,
 }) {
-  const [openId, setOpenId] = useState(null);
+  /* undefined = untouched: the first blocker opens on its own, so its fix
+     shows without a click. null = the user closed it. */
+  const [pickedOpen, setOpenId] = useState(undefined);
   const [flashId, setFlashId] = useState(null);
   useEffect(() => {
     if (!focus?.area) return undefined;
@@ -356,7 +361,6 @@ export default function ReadyToRun({
     getEnvironment(envId) ||
     simState?.myEnvironments?.find((e) => e.id === envId)
   )?.name;
-  const toggle = (id) => setOpenId((cur) => (cur === id ? null : id));
 
   const areas = readinessOf(report, scenarios, evalCount, subGoalsOf);
   const titleOf = (id) => scenarios.find((s) => s.id === id)?.title || null;
@@ -407,6 +411,13 @@ export default function ReadyToRun({
     recheck: lines.filter((l) => l.group === "recheck"),
   };
   const blockers = lines.filter((l) => l.status === "blocked").length;
+  const firstBlocker = [...groups.needs_you, ...groups.builder][0];
+  const openId =
+    pickedOpen === undefined ? firstBlocker?.a.id || null : pickedOpen;
+  const toggle = (id) => setOpenId(openId === id ? null : id);
+  const fixVariant = runBlocked ? "contained" : "outlined";
+  /* Purple, like the footer Run it stands in for. */
+  const fixColor = runBlocked ? "primary" : "inherit";
 
   /* Limits of where the agent runs: nothing to fix, said once each. */
   const phraseOf = (a) => {
@@ -715,7 +726,8 @@ export default function ReadyToRun({
                 <Box>
                   <Button
                     size="small"
-                    variant="outlined"
+                    variant={fixVariant}
+                    color={fixColor}
                     disabled={!String(value).trim() || checking}
                     onClick={() => {
                       fixKit.applyRepair(r.fixId, String(value));
@@ -752,7 +764,8 @@ export default function ReadyToRun({
               <Box>
                 <Button
                   size="small"
-                  variant="outlined"
+                  variant={fixVariant}
+                  color={fixColor}
                   disabled={checking || !!chatJobs}
                   onClick={() => sendToBuilder([l])}
                 >
@@ -763,14 +776,20 @@ export default function ReadyToRun({
             {(agentFix || (l.group === "needs_you" && !field && onCheck)) && (
               <Stack direction="row" spacing={1}>
                 {agentFix && (
-                  <Button size="small" variant="outlined" onClick={agentFix.go}>
+                  <Button
+                    size="small"
+                    variant={fixVariant}
+                    color={fixColor}
+                    onClick={agentFix.go}
+                  >
                     {agentFix.label}
                   </Button>
                 )}
                 {!field && onCheck && (
                   <Button
                     size="small"
-                    variant="outlined"
+                    variant={agentFix ? "outlined" : fixVariant}
+                    color={agentFix ? "inherit" : fixColor}
                     disabled={checking}
                     onClick={onCheck}
                   >
@@ -993,5 +1012,6 @@ ReadyToRun.propTypes = {
   onFixInBuilder: PropTypes.func,
   provider: PropTypes.string,
   focus: PropTypes.object,
+  runBlocked: PropTypes.bool,
   subGoalsOf: PropTypes.func,
 };
