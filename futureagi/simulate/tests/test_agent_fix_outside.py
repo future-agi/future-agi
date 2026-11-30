@@ -3254,8 +3254,10 @@ READS_OF_NO_CASE = {
     "list_workspaces": "workspaces",
     "get_workspace": "one workspace",
     "get_epoch_candidate_patch": "a candidate's change to the agent's own files",
-    "get_issue_epoch_plan": "the issue's traces and a count of its cases",
-    "list_issue_epochs": "each job's phase and counts",
+    # A sample pick is an Observe trace or session by id (SamplePick); importing one a
+    # held-back case came from makes a repeat, which the import reads leave out.
+    "get_issue_epoch_plan": "the issue's sampled traces by id and a count of its cases",
+    "list_issue_epochs": "each job's phase, counts and Epoch state",
     "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
 }
 
@@ -3327,6 +3329,75 @@ class TestACodingAgentSignInHoldsBackItsEnvironmentsSet:
         )
 
         assert HELD not in json.dumps(body, default=str)
+
+    def test_a_passing_case_held_back_is_in_no_epoch_read(
+        self, user, workspace, environment, source_run
+    ):
+        """The environment's set holds passing cases too. Another caller's Epoch
+        protects one, varies it, cites its evidence and found it flaky, and holds
+        nothing back itself: every read of the sign-in still leaves it out."""
+        hidden = KEYS[1]
+        _key_holds_back(environment, [hidden])
+        epoch = _attempt(source_run, 1, held=[])
+        AgentFixRun.no_workspace_objects.filter(id=epoch.id).update(
+            request={
+                **epoch.request,
+                "target_scenario_keys": [KEYS[0]],
+                "protected_scenario_keys": [hidden],
+                "variation_parents": {f"{hidden}-v1": hidden},
+                "evidence": [
+                    {
+                        "import_id": str(uuid4()),
+                        "source_kind": "session",
+                        "source_ids": [f"trace-of-{hidden}"],
+                        "scenario_keys": [hidden],
+                    }
+                ],
+            },
+            report={
+                "ending": "no_improvement",
+                "summary": "",
+                "winner_candidate_id": None,
+                "flaky_protected": [
+                    {
+                        "key": hidden,
+                        "name": None,
+                        "sub_goal": "refunded",
+                        "passed": 2,
+                        "runs": 3,
+                    }
+                ],
+            },
+        )
+        name = _read_name(epoch, hidden)
+        assert name
+
+        def reads(scopes):
+            return {
+                "get": _tool(user, workspace, "get_epoch", scopes, id=str(epoch.id)),
+                "list": _tool(
+                    user,
+                    workspace,
+                    "list_epochs",
+                    scopes,
+                    environment_id=str(environment.id),
+                ),
+                "launch-options": _tool(
+                    user,
+                    workspace,
+                    "get_epoch_launch_options",
+                    scopes,
+                    source_run_id=str(source_run.test_execution_id),
+                ),
+            }
+
+        for read, body in reads(_grant()).items():
+            text = json.dumps(body, default=str)
+            assert hidden not in text, read
+            assert name not in text, read
+        full = reads(None)
+        assert hidden in json.dumps(full["get"], default=str)
+        assert name in json.dumps(full["get"]["flaky_protected_text"])
 
     def test_every_read_tool_is_checked(self):
         reads = {
