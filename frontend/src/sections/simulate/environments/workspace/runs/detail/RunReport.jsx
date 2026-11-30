@@ -192,12 +192,9 @@ export default function RunReport({ env, executionId, live = false }) {
   });
   const error = (baselineId ? compared : report).error;
   const comparable = compared.data?.comparability?.comparable === true;
-  // Only a baseline from this environment has a report under this environment's route.
-  const sameEnvironmentBaseline = baselineOptions.some(
-    (option) => option.id === baselineId,
-  );
+  // The report route checks environment membership; suggestions are only one page.
   const baselineReport = useHarnessRunReport(
-    comparable && sameEnvironmentBaseline ? env.id : null,
+    comparable ? env.id : null,
     baselineId,
   );
 
