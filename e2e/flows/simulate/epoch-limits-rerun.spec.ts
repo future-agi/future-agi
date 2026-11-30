@@ -204,6 +204,7 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
     steps: ['open the finished epoch', 'read its ending', 'open How it was decided', 'press Run a new epoch',
             'read the model lock', 'type a cost limit of 0.01', 'press Run Epoch', 'read the new epoch\'s page'],
     browserChecks: [
+      'the browser receives HTTP 200 from the capabilities endpoint with fix_my_agent allowed',
       'the ending reads "The only candidate went over the reply-time or cost limit."',
       'the rejected candidate\'s Reply time line reads "Over the limit: 19.38 s against 13.22 s on the current version, allowed up to 16.53 s." and its cost line has its numbers too',
       'the launch form asks launch-options for the epoch\'s own run and locks the model its spans named, gpt-4o-mini',
@@ -225,7 +226,15 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
   const seen = await stubEpochApi(page, ids);
 
   await test.step('ui: check 1, the ending says why in plain words', async () => {
-    await page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${ids.ended}`);
+    const [capabilities] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.request().method() === 'GET' && new URL(res.url()).pathname.endsWith('/api/capabilities/'),
+        { timeout: UI_READY },
+      ),
+      page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${ids.ended}`),
+    ]);
+    expect(capabilities.status()).toBe(200);
+    expect((await capabilities.json()).features?.fix_my_agent?.allowed, 'backend fix_my_agent grant').toBe(true);
     await expect(page.getByText(ENDING, { exact: true })).toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
