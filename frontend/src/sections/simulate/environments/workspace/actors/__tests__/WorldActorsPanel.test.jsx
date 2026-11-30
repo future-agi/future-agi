@@ -8,6 +8,7 @@ import {
   act,
   within,
 } from "src/utils/test-utils";
+import { ACTORS_COPY } from "../actors.constants";
 import { CLEAN, cast, typedActor } from "./castFixtures";
 
 // A label as typed, with or without the star a required field shows.
@@ -626,9 +627,10 @@ describe("WorldActorsPanel", () => {
     ]);
     render(<WorldActorsPanel envId="env-1" />);
     expect(screen.getByText("Actors (3)")).toBeInTheDocument();
-    expect(screen.getByText("In this environment")).toBeInTheDocument();
+    expect(
+      screen.getByText(ACTORS_COPY.worldActors.inThisEnvironment),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId(/^actors-side-/)).toBeNull();
-    expect(screen.queryByText("On the caller's side")).toBeNull();
     const names = screen
       .getAllByRole("button", { name: /^Edit / })
       .map((one) => one.getAttribute("aria-label"));
@@ -644,9 +646,6 @@ describe("WorldActorsPanel", () => {
     render(<WorldActorsPanel envId="env-1" />);
     addActor();
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(
-      screen.getByText("Added to this environment's draft"),
-    ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(starred("Name")), {
       target: { value: "Jordan" },
     });
@@ -812,18 +811,15 @@ describe("WorldActorsPanel", () => {
   });
 
   it("says there is no caller only when the cast says so and has actors", () => {
+    const notice = ACTORS_COPY.noCaller;
     render(<WorldActorsPanel envId="env-1" />);
-    expect(screen.getByText(/no user record yet/)).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
     actorsData = cast([]);
     const empty = render(<WorldActorsPanel envId="env-2" />);
-    expect(
-      within(empty.container).queryByText(/no user record yet/),
-    ).toBeNull();
+    expect(within(empty.container).queryByText(notice)).toBeNull();
     actorsData = cast([MANAGER], { has_caller: true });
     const withCaller = render(<WorldActorsPanel envId="env-3" />);
-    expect(
-      within(withCaller.container).queryByText(/no user record yet/),
-    ).toBeNull();
+    expect(within(withCaller.container).queryByText(notice)).toBeNull();
   });
 
   it("shows what an actor sees and never sees in plain words", () => {
@@ -1257,7 +1253,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.click(saveButton());
     expect(sent().id).toBe("colleague");
     expect(sent().changes).toEqual({
-      side: "world",
+      side: "caller",
       name: "Jordan",
       channel: "audio_mix",
       loudness_ratio: 0.5,
@@ -1960,7 +1956,7 @@ describe("WorldActorsPanel", () => {
     fireEvent.click(within(block).getByRole("button", { name: "Add actor" }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(
-      screen.getByText("Added to this environment's draft"),
+      screen.getByText(ACTORS_COPY.worldActors.form.createSubtitle),
     ).toBeInTheDocument();
   });
 

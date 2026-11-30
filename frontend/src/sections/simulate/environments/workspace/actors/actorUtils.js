@@ -242,15 +242,20 @@ export const changesOf = (actor, fields, triggerKeys = {}) => {
   const start = initialFields(actor);
   const edited = (name) => name in fields && differs(fields[name], start[name]);
   const read = (name) => (name in fields ? fields[name] : start[name]);
+  // An actor's side follows how they take part: speaking in the conversation is the user's side, acting through the
+  // world only is the world's.
   const changes = actor?.id
     ? {}
     : {
-        side: actor.side,
+        side: read("channel") ? "caller" : "world",
         ...(start.channel ? { channel: start.channel } : {}),
       };
   if (edited("name")) changes.name = read("name").trim();
   if (edited("role")) changes.role = read("role").trim();
-  if (edited("channel")) changes.channel = orNull(read("channel"));
+  if (edited("channel")) {
+    changes.channel = orNull(read("channel"));
+    changes.side = read("channel") ? "caller" : "world";
+  }
   for (const name of VOICE_FIELDS) {
     if (edited(name)) changes[name] = read(name);
   }

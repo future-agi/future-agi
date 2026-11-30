@@ -68,7 +68,13 @@ describe("changesOf", () => {
         model: "",
         max_lines: "",
       }),
-    ).toEqual({ channel: null, parent: null, model: null, max_lines: null });
+    ).toEqual({
+      channel: null,
+      side: "world",
+      parent: null,
+      model: null,
+      max_lines: null,
+    });
   });
 
   it("sends a number as typed, so the server says when it is out of range", () => {
@@ -237,8 +243,19 @@ describe("changesOf", () => {
     });
   });
 
-  it("sends a new actor only what was set, with the side it was added on", () => {
-    expect(changesOf(NEW("caller"), {})).toEqual({ side: "caller" });
+  it("sends a new actor only what was set, on the side its way of taking part puts it", () => {
+    // Speaking in the conversation is the user's side; acting through the world only is the world's.
+    expect(changesOf(NEW("world"), { channel: "chat" })).toEqual({
+      side: "caller",
+      channel: "chat",
+    });
+    expect(changesOf(NEW("caller"), {})).toEqual({ side: "world" });
+    // Changing how an existing actor takes part moves its side with it.
+    const desk = typedActor({ id: "desk", side: "world", channel: null });
+    expect(changesOf(desk, { channel: "chat" })).toEqual({
+      channel: "chat",
+      side: "caller",
+    });
     expect(
       changesOf(NEW("world"), { name: "Sam", timing: "delayed", seconds: "5" }),
     ).toEqual({

@@ -208,7 +208,7 @@ export const ACTORS_COPY = {
       triggerCollectionNone:
         "This world has no record collections yet, so pick another way they come in.",
       triggerChance: "Chance (%)",
-      triggerChanceHelp: "Drawn once per call, from 1 to 100",
+      triggerChanceHelp: "Drawn once per call, above 0 and up to 100",
       triggerCall: "Which call of the action (optional)",
       triggerCallHelp: "Empty is the first call",
       triggerTool: "The action",

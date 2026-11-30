@@ -108,7 +108,7 @@ export default function ActorTriggerFields({
           required: true,
           type: "number",
           helperText: F.triggerChanceHelp,
-          inputProps: { min: 1, max: 100, step: 1 },
+          inputProps: { min: 0, max: 100, step: "any" },
         })}
       {takes("tool") &&
         field("triggerTool", F.triggerTool, {

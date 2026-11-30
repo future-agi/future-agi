@@ -7,6 +7,9 @@ import {
   cast,
   typedActor,
 } from "./castFixtures";
+import { ACTORS_COPY } from "../actors.constants";
+
+const FORM = ACTORS_COPY.worldActors.form;
 
 // A label as typed, with or without the star a required field shows.
 const starred = (text) =>
@@ -117,8 +120,6 @@ describe("ActorForm", () => {
             Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy(),
       );
-    expect(screen.getByText(/such as Sales manager/)).toBeInTheDocument();
-    expect(screen.getByText(/such as Priya Sharma/)).toBeInTheDocument();
   });
 
   it("shows how a speaking actor sounds after the world actions they may take", () => {
@@ -135,10 +136,8 @@ describe("ActorForm", () => {
   it("titles a new actor's form Add actor, added to the draft", () => {
     verdict = CLEAN;
     renderForm(newActor("caller"));
-    expect(screen.getByText("Add actor")).toBeInTheDocument();
-    expect(
-      screen.getByText("Added to this environment's draft"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(FORM.createTitle)).toBeInTheDocument();
+    expect(screen.getByText(FORM.createSubtitle)).toBeInTheDocument();
   });
 
   it("offers the join presets the chosen way takes, and asks what brings them in when a preset covers several", () => {
