@@ -195,7 +195,7 @@ class AgentFoundCheckSerializer(serializers.Serializer):
 
 class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     """
-    Response serializer for GET /agent-definitions/ (list).
+    Response serializer for one item in GET /agent-definitions/ (list).
     Includes latest_version and latest_version_id computed fields.
     All fields are read-only.
     """
@@ -284,6 +284,17 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             return obj._latest_version_id
         version = obj.latest_version
         return version.id if version else None
+
+
+class AgentDefinitionListPaginatedResponseSerializer(serializers.Serializer):
+    """ExtendedPageNumberPagination envelope for agent-definition lists."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    total_pages = serializers.IntegerField()
+    current_page = serializers.IntegerField()
+    results = AgentDefinitionListResponseSerializer(many=True)
 
 
 class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer):

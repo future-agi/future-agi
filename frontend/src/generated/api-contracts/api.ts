@@ -92,7 +92,7 @@ import type {
   AgentDefinitionDetailResponseApi,
   AgentDefinitionEditRequestApi,
   AgentDefinitionEditResponseApi,
-  AgentDefinitionListResponseApi,
+  AgentDefinitionListPaginatedResponseApi,
   AgentDefinitionResponseApi,
   AgentFixAttemptVerdictApi,
   AgentFixCandidateCreatedApi,
@@ -77379,7 +77379,7 @@ export const sdkApiV1SimulationRunsList = async (
 };
 
 export type simulateAgentDefinitionsListResponse200 = {
-  data: AgentDefinitionListResponseApi[];
+  data: AgentDefinitionListPaginatedResponseApi;
   status: 200;
 };
 

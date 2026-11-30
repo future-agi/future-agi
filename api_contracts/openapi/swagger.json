@@ -69487,10 +69487,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/AgentDefinitionListResponse"
-                            }
+                            "$ref": "#/definitions/AgentDefinitionListPaginatedResponse"
                         }
                     },
                     "400": {
@@ -250006,6 +250003,51 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "AgentDefinitionListPaginatedResponse": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "total_pages",
+                "current_page",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentDefinitionListResponse"
+                    }
                 }
             }
         }

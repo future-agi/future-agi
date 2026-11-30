@@ -24409,6 +24409,18 @@ export const AgentDefinitionListResponseApiLanguagesItem = {
   vi: "vi",
 } as const;
 
+export interface RunEnvironmentRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface ObserveProjectRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 /**
  * Headers to be sent to the websocket server
  */
@@ -24422,18 +24434,6 @@ export type AgentDefinitionListResponseApiWebsocketHeaders = {
 export type AgentDefinitionListResponseApiModelDetails = {
   [key: string]: unknown;
 };
-
-export interface RunEnvironmentRefApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-}
-
-export interface ObserveProjectRefApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-}
 
 export interface AgentDefinitionListResponseApi {
   readonly id?: string;
@@ -24500,6 +24500,17 @@ export interface AgentDefinitionListResponseApi {
   readonly environment_count?: number;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi;
+}
+
+export interface AgentDefinitionListPaginatedResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: AgentDefinitionListResponseApi[];
 }
 
 export interface AgentDefinitionBulkDeleteRequestApi {
