@@ -874,7 +874,9 @@ def test_a_rebuild_card_names_the_values_its_version_lacks_when_read(world, stat
     assert _listed(world, card) == []
 
 
-@pytest.mark.parametrize("case", ["no_list", "none_missing", "legacy", "answered"])
+@pytest.mark.parametrize(
+    "case", ["no_list", "none_missing", "legacy", "answered", "no_row"]
+)
 def test_a_rebuild_card_names_no_missing_value(world, case):
     code = world.code()
     [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
@@ -889,6 +891,10 @@ def test_a_rebuild_card_names_no_missing_value(world, case):
         card.state = State.ANSWERED_NO
         card.save(update_fields=["state"])
     HarnessAgentVersionRuntime.objects.filter(agent_version_id=code).update(**fields)
+    if case == "no_row":
+        with patch.object(versions, "_side_row", return_value=None):
+            assert _listed(world, card) == []
+        return
 
     assert _listed(world, card) == []
 
