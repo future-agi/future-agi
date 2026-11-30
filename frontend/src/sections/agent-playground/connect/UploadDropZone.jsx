@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useDropzone } from "react-dropzone";
@@ -33,6 +33,20 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
   const [error, setError] = useState("");
   // An open drawer only takes the folder picker away; the zone stays as is.
   const inert = !canConnect;
+  /* A scan can finish after the user has moved on: left the page, or opened
+     another way (the zone is then disabled). Its result is dropped then, so
+     it never replaces the form they're on or pulls them back here. */
+  const mounted = useRef(true);
+  const movedOn = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (disabled) movedOn.current = true;
+  }, [disabled]);
 
   const upload = async (list) => {
     setError("");
@@ -48,6 +62,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
       files: prepared.files.length,
       bytes: prepared.totalBytes,
     };
+    movedOn.current = false;
     setFolder(summary);
     setProgress(0);
     setStage("uploading");
@@ -65,8 +80,10 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
       { kind: "archive", archive_artifact_id: uploaded.source_id },
       {
         onSuccess: (data) => {
+          if (!mounted.current) return;
           setStage("idle");
           setFolder(null);
+          if (movedOn.current) return;
           onScanned({ folder: stored, scanId: data.id });
         },
         onError: (e) => {

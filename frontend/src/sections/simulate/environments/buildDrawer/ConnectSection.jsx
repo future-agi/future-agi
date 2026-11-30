@@ -221,7 +221,7 @@ SearchBox.propTypes = {
  * `items` narrows the ways (to those for one type of agent); a tab left empty
  * isn't shown. `head` is off where the drawer's header already says what this
  * is, and the MCP link shows only with `onPickMcp`. `aside` sits at the right
- * end of the tabs. `uploadSlot` fills "Without a repository" (a node, or
+ * end of the tabs. `uploadSlot` fills "Without a repository", shown only with one (a node, or
  * `({ item, onPick }) => node`), and `sdkSlot` the rows under "Through our
  * SDK". This file imports nothing from the Agents page, which uses it.
  */
@@ -274,7 +274,7 @@ export default function ConnectSection({
             </WayGroup>
           ) : null;
         })}
-        {upload && (
+        {upload && uploadSlot && (
           <UploadGroup>
             {typeof uploadSlot === "function"
               ? uploadSlot({ item: upload, onPick })

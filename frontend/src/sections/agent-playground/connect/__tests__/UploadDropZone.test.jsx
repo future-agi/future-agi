@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import UploadDropZone from "../UploadDropZone";
 
 const mockUpload = vi.fn();
@@ -113,5 +113,76 @@ describe("UploadDropZone", () => {
     );
 
     expect(folderInput(container)).toBeNull();
+  });
+
+  it("ignores a second folder while the first one uploads", async () => {
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    const { container } = render(<UploadDropZone onScanned={vi.fn()} />);
+    const zone = screen.getByTestId("connect-upload-folder");
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("agent/main.py")] },
+    });
+    expect(await screen.findByText("Uploading 0%")).toBeInTheDocument();
+
+    const second = withPath("other/app.py");
+    await act(async () => {
+      fireEvent.drop(zone, {
+        dataTransfer: { files: [second], types: ["Files"] },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("agent")).toBeInTheDocument();
+  });
+
+  it("drops a scan that finishes after another way was opened", async () => {
+    mockUpload.mockResolvedValue({ source_id: "src-1" });
+    let finish;
+    mockStartScan.mockImplementation((_source, { onSuccess }) => {
+      finish = () => onSuccess({ id: "scan-1" });
+    });
+    const onScanned = vi.fn();
+    const { container, rerender } = render(
+      <UploadDropZone onScanned={onScanned} />,
+    );
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("agent/main.py")] },
+    });
+    await waitFor(() => expect(mockStartScan).toHaveBeenCalled());
+
+    // Another way opens, then closes again, before the scan is back.
+    rerender(<UploadDropZone onScanned={onScanned} disabled />);
+    rerender(<UploadDropZone onScanned={onScanned} />);
+    act(() => finish());
+
+    expect(onScanned).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("Choose a folder or drag & drop it here"),
+    ).toBeInTheDocument();
+  });
+
+  it("drops a scan that finishes after the zone is gone", async () => {
+    mockUpload.mockResolvedValue({ source_id: "src-1" });
+    let finish;
+    mockStartScan.mockImplementation((_source, { onSuccess }) => {
+      finish = () => onSuccess({ id: "scan-1" });
+    });
+    const onScanned = vi.fn();
+    const { container, unmount } = render(
+      <UploadDropZone onScanned={onScanned} />,
+    );
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("agent/main.py")] },
+    });
+    await waitFor(() => expect(mockStartScan).toHaveBeenCalled());
+
+    unmount();
+    finish();
+
+    expect(onScanned).not.toHaveBeenCalled();
   });
 });

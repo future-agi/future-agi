@@ -9,9 +9,10 @@ import { buildDraftKey } from "../buildDraft";
  * here, then the drawer's upload opens on the agents it found. Lives with the
  * drawer's forms, which already reuse the Agents page's connect flows.
  */
-export default function DrawerUploadZone({ item, onPick }) {
+export default function DrawerUploadZone({ item, onPick, disabled = false }) {
   return (
     <UploadDropZone
+      disabled={disabled}
       onScanned={({ folder, scanId }) => {
         // Opening the upload clears its drafts, so the found agents are
         // saved after it, for its form to open on.
@@ -29,4 +30,5 @@ export default function DrawerUploadZone({ item, onPick }) {
 DrawerUploadZone.propTypes = {
   item: PropTypes.object.isRequired,
   onPick: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
 };

@@ -156,6 +156,28 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByRole("button", { name: "Connect agent" })).toBeDisabled();
   });
 
+  it("keeps a GitHub draft when a platform drawer opens and closes", () => {
+    sessionStorage.clear();
+    const draft = { stage: "agents", repository: "acme/support-agent" };
+    sessionStorage.setItem(
+      "agents.connect.github.draft",
+      JSON.stringify(draft),
+    );
+    renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: /Hosted platforms/ }));
+
+    fireEvent.click(row("Vapi"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByText("Discard this agent?")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Assistant ID" }),
+    ).not.toBeInTheDocument();
+    expect(
+      JSON.parse(sessionStorage.getItem("agents.connect.github.draft")),
+    ).toEqual(draft);
+  });
+
   it("searches every way in and says when nothing matches", () => {
     renderPage();
     const search = screen.getByRole("textbox", { name: "Search ways to connect" });

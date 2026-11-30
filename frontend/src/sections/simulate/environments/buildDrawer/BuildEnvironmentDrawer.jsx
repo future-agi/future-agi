@@ -414,6 +414,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
+        covered={!!top}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
@@ -437,7 +438,9 @@ export default function BuildEnvironmentDrawer({
             availabilityNote={availabilityNote}
             head={false}
             onPick={pickToConnect(layer)}
-            uploadSlot={(slot) => <DrawerUploadZone {...slot} />}
+            uploadSlot={(slot) => (
+              <DrawerUploadZone {...slot} disabled={layer !== top} />
+            )}
           />
         </Box>
       );
