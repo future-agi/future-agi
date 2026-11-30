@@ -2,16 +2,17 @@ import json
 import math
 import traceback
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from math import ceil
+from typing import Any
 
 import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
@@ -1085,18 +1086,36 @@ def create_organization_subscription_if_not_exists(organization):
     return organization_subscription
 
 
+@dataclass(frozen=True)
+class _BlockedWindow:
+    """One rolling window that refuses the next call, and when it admits one."""
+
+    window: str
+    legacy_time: str
+    limit: int
+    reset_at: datetime | None
+
+
 def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
+    """Return whether a call is blocked and, when possible, when it can retry.
+
+    The counters are rolling windows.  A reset is therefore the timestamp at
+    which the oldest counted call that must age out leaves its window, not the
+    start of the current wall-clock minute/hour.  When more than one window is
+    exceeded, the latest such timestamp is the first time all windows admit a
+    call.
+    """
     if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
         return False, {}
 
-    # get the subscription tier of the organization
     try:
         create_organization_subscription_if_not_exists(organization)
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
 
-        # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be stored — bypass for plans billing.yaml grants -1.
+        # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be
+        # stored — bypass for plans billing.yaml grants -1.
         if organization_subscription.plan in (
             PlanChoices.ENTERPRISE.value,
             PlanChoices.CUSTOM.value,
@@ -1111,29 +1130,20 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             APICallTypeChoices.EXPERIMENT_EVALUATION.value,
             APICallTypeChoices.OPTIMISATION_EVALUATION.value,
             APICallTypeChoices.PROMPT_BENCH.value,
-            # For synthetic data generation
             APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
-            # For error localizer
             APICallTypeChoices.ERROR_LOCALIZER.value,
         ]
 
-        # get the rate limit for the api call type and subscription tier
-        # note that for evals, we constraint rate limit on all 3 evals combined
-        # be it for stand alone evals, experiment evals or optimisation evals
-        # so whichever api call we get in these 3, we will constraint rate limit on all 3
-        # so we reset api_call_type to dataset_evaluation, if it is any of the 3
+        # Evals share one budget, but retain the originally requested type in
+        # the response metadata and rate-limit log.
         call_type = api_call_type
-        if api_call_type in eval_calls:
-            api_call_type = APICallTypeChoices.DATASET_EVALUATION.value
-
-        api_call_type_instance = APICallType.objects.get(name=api_call_type)
-
-        is_custom_tier = (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
+        limited_type = (
+            APICallTypeChoices.DATASET_EVALUATION.value
+            if api_call_type in eval_calls
+            else api_call_type
         )
-
-        # get org-specific OR tier default, ordered so org-specific comes first
+        api_call_type_instance = APICallType.objects.get(name=limited_type)
+        is_custom_tier = subscription_tier.name == SubscriptionTierChoices.CUSTOM.value
         rate_limit_query = Q(
             api_call_type=api_call_type_instance,
             subscription_tier=subscription_tier,
@@ -1144,142 +1154,108 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                 api_call_type=api_call_type_instance,
                 organization=organization,
             )
-
         rate_limit = (
             RateLimit.objects.filter(rate_limit_query)
             .order_by(F("organization").asc(nulls_last=True))
             .first()
         )
-
         if rate_limit is None:
             logger.warning(
                 "no_rate_limit_found",
-                api_call_type=api_call_type,
+                api_call_type=limited_type,
                 subscription_tier=subscription_tier.name,
                 organization_id=str(organization.id),
             )
             return False, {}
 
-        minute_limit = rate_limit.minute_limit
-        hour_limit = rate_limit.hour_limit
-        day_limit = rate_limit.day_limit
-        month_limit = rate_limit.month_limit
-
         logger.info(
-            f"API CALL LIMITS FOUND: {minute_limit} {hour_limit} {day_limit} {month_limit}"
+            "api_call_limits_found",
+            minute_limit=rate_limit.minute_limit,
+            hour_limit=rate_limit.hour_limit,
+            day_limit=rate_limit.day_limit,
+            month_limit=rate_limit.month_limit,
         )
+        windows = (
+            ("minute", "minutely", timedelta(minutes=1), rate_limit.minute_limit),
+            ("hour", "hourly", timedelta(hours=1), rate_limit.hour_limit),
+            ("day", "daily", timedelta(days=1), rate_limit.day_limit),
+            ("month", "monthly", timedelta(days=30), rate_limit.month_limit),
+        )
+        now = timezone.now()
         counted_calls = APICallLog.objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
-        if api_call_type not in eval_calls:
-            # get the number of api calls made in the last minute, hour, day, month
-            api_calls_made_in_last_minute = counted_calls.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(minutes=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_hour = counted_calls.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(hours=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_day = counted_calls.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_month = counted_calls.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=30),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
+        type_filter: dict[str, Any]
+        if api_call_type in eval_calls:
+            type_filter = {"api_call_type__name__in": eval_calls}
         else:
-            # api_call made in last miniute is all api call s whose instance are any of the 3
-            api_calls_made_in_last_minute = counted_calls.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(minutes=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_hour = counted_calls.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(hours=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_day = counted_calls.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_month = counted_calls.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=30),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
+            type_filter = {"api_call_type": api_call_type_instance}
 
-        config = {}
-        config["api_call_type"] = api_call_type
-        # check if the number of api calls made in the last minute, hour, day,
-        # month is greater than the limit
+        blocked: list[_BlockedWindow] = []
+        for window, legacy_time, duration, limit in windows:
+            if limit is None:
+                continue
+            calls = counted_calls.filter(
+                **type_filter,
+                organization=organization,
+                created_at__gte=now - duration,
+                status__in=[
+                    APICallStatusChoices.SUCCESS.value,
+                    APICallStatusChoices.PROCESSING.value,
+                ],
+            )
+            count = calls.count()
+            if count < limit:
+                continue
 
-        if minute_limit is not None and api_calls_made_in_last_minute >= minute_limit:
-            config["time"] = "minutely"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "minute"
-            return True, config
-        if hour_limit is not None and api_calls_made_in_last_hour >= hour_limit:
-            config["time"] = "hourly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "hour"
-            config["limit"] = hour_limit
-            return True, config
-        if day_limit is not None and api_calls_made_in_last_day >= day_limit:
-            config["time"] = "daily"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "day"
-            config["limit"] = day_limit
-            return True, config
-        if month_limit is not None and api_calls_made_in_last_month >= month_limit:
-            config["time"] = "monthly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "month"
-            config["limit"] = month_limit
-            return True, config
+            reset_at: datetime | None = None
+            # The (count - limit)-th oldest call is the one that must leave
+            # before one new call is admitted.  A missing row means a race or
+            # database inconsistency; keep the denial but do not guess.
+            try:
+                oldest_required = list(
+                    calls.order_by("created_at").values_list("created_at", flat=True)[
+                        count - limit : count - limit + 1
+                    ]
+                )
+            except DatabaseError:
+                # Counting already established the denial. A failed timestamp
+                # lookup must not turn it into an allowed call or a guessed
+                # retry time.
+                logger.warning("api_rate_limit_reset_unavailable", window=window)
+                oldest_required = []
+            if oldest_required:
+                reset_at = oldest_required[0] + duration
+            blocked.append(
+                _BlockedWindow(
+                    window=window,
+                    legacy_time=legacy_time,
+                    limit=limit,
+                    reset_at=reset_at,
+                )
+            )
 
-        return False, {}
+        if not blocked:
+            return False, {}
+
+        # The latest window is the one that determines when all blocking
+        # windows admit a call.  Keep the legacy keys for existing consumers.
+        unknown_reset = datetime.max.replace(tzinfo=UTC)
+        chosen = max(blocked, key=lambda item: item.reset_at or unknown_reset)
+        config: dict[str, Any] = {
+            "api_call_type": limited_type,
+            "time": chosen.legacy_time,
+            "title": " ".join(call_type.split("_")),
+            "duration": chosen.window,
+            "window": chosen.window,
+            "limit": chosen.limit,
+        }
+        if chosen.reset_at is not None and all(
+            item.reset_at is not None for item in blocked
+        ):
+            reset_time = chosen.reset_at.astimezone(UTC)
+            config["reset_at"] = reset_time.isoformat()
+        return True, config
     except Exception as e:
         logger.exception(f"Error checking if api call is rate limited: {str(e)}")
-        # print the error traceback
-
         return False, {}
 
 

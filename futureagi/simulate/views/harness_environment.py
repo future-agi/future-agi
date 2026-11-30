@@ -1815,9 +1815,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
+        scoped = self._scoped_jobs(request)
         jobs = with_epoch_pickable(
             filter_for_list(
-                with_version_contract(self._queryset(request)),
+                with_version_contract(annotate_for_list(scoped)),
                 search=query.get("search"),
                 status=query.get("status"),
                 agent_type=query.get("agent_type"),
@@ -1831,7 +1832,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
-        response.data["status_counts"] = status_counts(self._scoped_jobs(request))
+        response.data["status_counts"] = status_counts(scoped)
         return response
 
     @swagger_auto_schema(responses={200: HarnessEnvironmentDetailSerializer})

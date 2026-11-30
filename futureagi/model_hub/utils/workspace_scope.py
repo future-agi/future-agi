@@ -33,7 +33,15 @@ def request_workspace(request=None):
 
 
 def request_workspace_filter(request=None, field_name="workspace"):
-    workspace = request_workspace(request)
+    return workspace_filter(request_workspace(request), field_name=field_name)
+
+
+def workspace_filter(workspace, field_name="workspace"):
+    """Return the visibility filter for rows owned through ``field_name``.
+
+    A default workspace also sees rows from the organization's other default
+    workspaces and rows with no workspace. ``None`` returns an empty filter.
+    """
     if workspace is None:
         return Q()
 
