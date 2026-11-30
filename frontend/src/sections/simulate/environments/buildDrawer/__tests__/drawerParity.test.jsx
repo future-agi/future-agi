@@ -129,10 +129,14 @@ describe("the drawer sends what the Build tab sent", () => {
     };
     const drawer = await capture(
       <RepoForm />,
-      () => {
+      async () => {
         change(box("Repository link"), values.repo);
         change(box("Branch or tag"), values.branch);
         change(box("Entry path (optional)"), values.entry);
+        fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+        expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
+        expect(preflightHarnessJob).not.toHaveBeenCalled();
+        change(box("Entry path (optional)"), "");
         fireEvent.click(screen.getByRole("button", { name: "Private" }));
         change(box("GitHub App installation ID"), values.install);
         change(box("Environment values"), values.env);
@@ -164,6 +168,10 @@ describe("the drawer sends what the Build tab sent", () => {
       pick(container);
       await waitFor(() => expect(box("Entry file")).toBeInTheDocument());
       await waitFor(() => expect(uploadHarnessSource).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+      expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
+      expect(preflightHarnessJob).not.toHaveBeenCalled();
+      change(box("Entry file"), "");
       change(box("Additional egress domains"), "api.example.com");
     });
     expect(drawer.preflight).toEqual(BUILD_TAB.upload.preflight);
