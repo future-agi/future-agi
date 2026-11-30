@@ -137,14 +137,15 @@ def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack
 
 def _test_split(chosen: HeldBack | None, lock: LockedVersionSplits) -> HeldBack:
     """The held-back cases on a locked default pair: the lock's test split, so a verify
-    proves a version only on cases its lock keeps out of training. A train case the
-    hash held back becomes shown. A case held back that the suite dropped stays held
-    back, and every case seen so far stays seen unless the lock tests it. The lock is
-    the default pair's, so its suite is the default suite."""
+    proves a version only on cases its lock keeps out of training. Only a case the lock
+    puts in train is released: one held back that the lock gives no split, or that the
+    suite dropped, stays held back, since a later lock may test it. Every case seen so
+    far stays seen unless the lock tests it. The lock is the default pair's, so its
+    suite is the default suite."""
     before = set(chosen.scenario_keys) if chosen is not None else set()
     seen = set(chosen.seen_keys) if chosen is not None else set()
     keys = set(_suite_keys(lock.suite_version_id))
-    held = set(lock.test_keys) | (before - keys)
+    held = set(lock.test_keys) | (before - lock.train_keys)
     return HeldBack(
         suite_version_id=lock.suite_version_id,
         scenario_keys=tuple(sorted(held)),

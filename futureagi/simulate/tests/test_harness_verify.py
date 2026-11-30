@@ -454,10 +454,23 @@ class TestOnALockedPair:
         assert chosen.scenario_keys == tuple(sorted([KEYS[0], "dropped_case"]))
         assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
 
-    def test_a_lock_before_any_set_holds_back_its_test_split(self, environment):
-        _lock(environment, test=[KEYS[1]], train=[KEYS[0]])
+    def test_a_held_back_case_the_lock_gives_no_split_stays_held_back(
+        self, environment
+    ):
+        # KEYS[1] is in the suite but off the lock's roster: a later lock may test it.
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[])
 
-        assert ensure_held_back(environment).scenario_keys == (KEYS[1],)
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0], KEYS[1])
+        assert chosen.seen_keys == ()
+
+    def test_a_lock_before_any_set_holds_back_its_test_split(self, environment):
+        # The hash alone would hold back KEYS[1].
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        assert ensure_held_back(environment).scenario_keys == (KEYS[0],)
 
     def test_a_relock_keeps_the_test_split_held_back(self, environment):
         _hold(environment, [KEYS[1]])

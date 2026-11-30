@@ -443,6 +443,12 @@ class LockedVersionSplits:
             key for key, split in self.splits.items() if split == TaskSplit.TEST
         )
 
+    @property
+    def train_keys(self) -> frozenset[str]:
+        return frozenset(
+            key for key, split in self.splits.items() if split == TaskSplit.TRAIN
+        )
+
 
 def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     """The locked version ``run`` ran under, with its splits. A run of a split names its
