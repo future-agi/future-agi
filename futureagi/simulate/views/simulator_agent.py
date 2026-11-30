@@ -49,7 +49,15 @@ class SimulatorAgentListView(APIView):
     def get(self, request):
         # Get query parameters
         search_query = request.GET.get("search", "").strip()
-        page_size = int(request.GET.get("limit", 10))
+        try:
+            page_size = int(request.GET.get("limit", 10))
+            if page_size < 1:
+                raise ValueError
+        except ValueError:
+            return Response(
+                {"details": {"limit": ["Must be a positive integer."]}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         queryset = simulator_agent_queryset(request)
 
