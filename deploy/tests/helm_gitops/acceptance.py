@@ -1238,7 +1238,7 @@ class Fixture:
             if self.cluster_attempted:
                 try:
                     capture_controller(self)
-                except (KeyError, TypeError, OSError, ValueError) as diagnostic_error:
+                except Exception as diagnostic_error:  # noqa: BLE001
                     # Evidence collection must not mask the failure or prevent teardown.
                     self.save(
                         "controller-capture-error.json", type(diagnostic_error).__name__

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stdout, suppress
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from types import ModuleType
 from unittest import mock
 
@@ -186,6 +186,215 @@ class GitOpsFailureTests(unittest.TestCase):
                 ):
                     self.assertIn(marker, evidence)
                 self.assertNotIn("secret-canary", evidence)
+
+    def capture_inventories(self, pods, events):
+        fixture = self.fixture()
+
+        def kubectl(*args, **kwargs):
+            output = ""
+            if args[2] == "get":
+                output = json.dumps({"pods": pods, "events": events}[args[3]])
+            return CompletedProcess(args, 0, output, "")
+
+        with mock.patch.object(fixture, "kubectl", side_effect=kubectl) as commands:
+            acceptance.capture_controller(fixture)
+        return fixture.output, [call.args for call in commands.call_args_list]
+
+    def test_capture_exception_preserves_original_error_and_deletes_cluster(self):
+        fixture = self.fixture()
+        fixture.cluster_attempted = True
+        original = "controller wait failed"
+
+        def run(argv, **kwargs):
+            return CompletedProcess(argv, 0, "{}" if argv[0] == "kubectl" else "", "")
+
+        with (
+            mock.patch.object(fixture, "start", side_effect=RuntimeError(original)),
+            mock.patch.object(
+                acceptance,
+                "capture_controller",
+                side_effect=AttributeError("capture failed"),
+            ),
+            mock.patch.object(fixture, "run", side_effect=run) as commands,
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertFalse(fixture.exercise())
+        self.assertEqual(
+            json.loads((fixture.output / "summary.json").read_text())["error"], original
+        )
+        self.assertEqual(
+            json.loads((fixture.output / "controller-capture-error.json").read_text()),
+            "AttributeError",
+        )
+        self.assertIn(
+            ["kind", "delete", "cluster", "--name", fixture.cluster],
+            [call.args[0] for call in commands.call_args_list],
+        )
+
+    def test_messages_keep_signals_but_not_canaries(self):
+        container = {
+            "name": "server",
+            "state": {"waiting": {"message": "denied secret-canary"}},
+            "lastState": {"terminated": {"message": "OOMKilled secret-canary"}},
+        }
+        output, _ = self.capture_inventories(
+            {
+                "items": [
+                    {
+                        "metadata": {"name": "pod"},
+                        "status": {"containerStatuses": [container]},
+                    }
+                ]
+            },
+            {"items": [{"message": "FailedScheduling secret-canary"}]},
+        )
+        event = json.loads((output / "controller-argocd-events.json").read_text())[
+            "items"
+        ][0]
+        self.assertIn("FailedScheduling", event["signals"])
+        pod = json.loads((output / "controller-argocd-pods.json").read_text())["items"][
+            0
+        ]
+        status = pod["status"]["containerStatuses"][0]
+        self.assertIn("denied", status["state"]["waiting"]["signals"])
+        self.assertIn("OOMKilled", status["lastState"]["terminated"]["signals"])
+        for artifact in output.rglob("*"):
+            if artifact.is_file():
+                self.assertNotIn("secret-canary", artifact.read_text(), str(artifact))
+
+    def test_secret_event_does_not_save_object_name(self):
+        output, _ = self.capture_inventories(
+            {},
+            {
+                "items": [
+                    {
+                        "involvedObject": {
+                            "kind": "Secret",
+                            "name": "db-password-canary",
+                        }
+                    },
+                    {"involvedObject": {"kind": "Pod", "name": "repo-server"}},
+                ]
+            },
+        )
+        path = output / "controller-argocd-events.json"
+        events = json.loads(path.read_text())["items"]
+        self.assertNotIn("db-password-canary", path.read_text())
+        self.assertEqual(events[0]["involvedObject"], {"kind": "Secret"})
+        self.assertEqual(events[1]["involvedObject"]["name"], "repo-server")
+
+    def test_only_unsuccessfully_terminated_init_container_gets_logs(self):
+        statuses = [
+            {"name": name, "ready": False, "state": {"terminated": {"exitCode": code}}}
+            for name, code in (("succeeded", 0), ("failed", 1))
+        ]
+        _, commands = self.capture_inventories(
+            {
+                "items": [
+                    {
+                        "metadata": {"name": "pod"},
+                        "spec": {
+                            "initContainers": [{"name": s["name"]} for s in statuses]
+                        },
+                        "status": {"initContainerStatuses": statuses},
+                    }
+                ]
+            },
+            {},
+        )
+        self.assertEqual(
+            [cmd[cmd.index("-c") + 1] for cmd in commands if "logs" in cmd], ["failed"]
+        )
+
+    def test_429_signal_requires_whole_token(self):
+        output, _ = self.capture_inventories(
+            {},
+            {
+                "items": [
+                    {"message": "2026-11-30T08:35:12.14290Z"},
+                    {"message": "HTTP 429"},
+                ]
+            },
+        )
+        timestamp, rate_limit = json.loads(
+            (output / "controller-argocd-events.json").read_text()
+        )["items"]
+        self.assertNotIn("429", timestamp["signals"])
+        self.assertIn("429", rate_limit["signals"])
+
+    def test_first_timeout_skips_subsequent_queries(self):
+        fixture = self.fixture()
+        with mock.patch.object(
+            fixture, "kubectl", side_effect=TimeoutExpired("kubectl", 20)
+        ) as commands:
+            acceptance.capture_controller(fixture)
+        self.assertEqual(len(commands.call_args_list), 1)
+        self.assertIn("pods", commands.call_args.args)
+        errors = json.loads(
+            (fixture.output / "controller-argocd-errors.json").read_text()
+        )
+        self.assertTrue(
+            any(
+                "pods" in e["command"] and e["error"] == "TimeoutExpired"
+                for e in errors
+            )
+        )
+        self.assertTrue(
+            any(
+                "events" in e["command"] and e["error"] == "skipped after timeout"
+                for e in errors
+            )
+        )
+
+    def test_null_and_non_mapping_fields_preserve_partial_evidence(self):
+        output, _ = self.capture_inventories(
+            {
+                "items": [
+                    None,
+                    {
+                        "metadata": {"name": "odd-pod"},
+                        "spec": None,
+                        "status": {
+                            "conditions": None,
+                            "containerStatuses": [
+                                False,
+                                {
+                                    "name": "app",
+                                    "state": {"waiting": None},
+                                    "lastState": None,
+                                },
+                            ],
+                        },
+                    },
+                ]
+            },
+            {
+                "items": [
+                    False,
+                    {"reason": "Scheduled", "involvedObject": None, "message": None},
+                ]
+            },
+        )
+        pods = json.loads((output / "controller-argocd-pods.json").read_text())["items"]
+        self.assertEqual(pods[0]["metadata"]["name"], "odd-pod")
+        self.assertEqual(pods[0]["status"]["containerStatuses"][0]["name"], "app")
+        events = json.loads((output / "controller-argocd-events.json").read_text())[
+            "items"
+        ]
+        self.assertIn("Scheduled", [e.get("reason") for e in events])
+
+    def test_non_mapping_inventory_does_not_discard_other_inventory(self):
+        output, _ = self.capture_inventories([], {"items": [{"reason": "Scheduled"}]})
+        self.assertEqual(
+            json.loads((output / "controller-argocd-pods.json").read_text())["items"],
+            [],
+        )
+        self.assertEqual(
+            json.loads((output / "controller-argocd-events.json").read_text())["items"][
+                0
+            ]["reason"],
+            "Scheduled",
+        )
 
     def test_empty_exception_messages_cannot_publish_passed_summary(self):
         for error in (AssertionError(), TimeoutError(), RuntimeError("failed")):

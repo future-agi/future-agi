@@ -1,6 +1,10 @@
-"""Best-effort controller namespace evidence before the disposable cluster is deleted."""
+"""Capture controller readiness before cleanup. Save fixed signal words from free text,
+plus selected Kubernetes reason, kind, workload/container name, image and status fields.
+Raw messages, descriptions and logs are not saved.
+"""
 
 import json
+import re
 import subprocess
 
 # Events, describe and controller logs may echo credentials. Report known diagnostic
@@ -48,13 +52,54 @@ SIGNALS = (
 )
 
 
+NAMED_EVENT_KINDS = (
+    "Pod",
+    "ReplicaSet",
+    "Deployment",
+    "StatefulSet",
+    "DaemonSet",
+    "Job",
+)
+
+
 def signals(text):
+    if not isinstance(text, str):
+        return []
     lower = text.lower()
-    return [signal for signal in SIGNALS if signal.lower() in lower]
+    return [
+        signal
+        for signal in SIGNALS
+        if (
+            re.search(r"\b429\b", lower) if signal == "429" else signal.lower() in lower
+        )
+    ]
+
+
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def records(obj, key):
+    items = mapping(obj).get(key)
+    return (
+        [item for item in items if isinstance(item, dict)]
+        if isinstance(items, list)
+        else []
+    )
+
+
+def event_object(event):
+    ref = mapping(event.get("involvedObject"))
+    fields = ("kind", "name") if ref.get("kind") in NAMED_EVENT_KINDS else ("kind",)
+    return select(ref, *fields)
 
 
 def select(obj, *fields):
-    return {field: obj[field] for field in fields if field in obj}
+    return {
+        field: obj[field]
+        for field in fields
+        if isinstance(obj.get(field), (str, bool, int, float))
+    }
 
 
 def container_status(status):
@@ -69,7 +114,9 @@ def container_status(status):
                 ),
                 "signals": signals(details.get("message", "")),
             }
-            for phase, details in status.get(key, {}).items()
+            for phase, details in mapping(status.get(key)).items()
+            if phase in ("running", "waiting", "terminated")
+            and isinstance(details, dict)
         }
     return result
 
@@ -78,14 +125,20 @@ def capture(fixture):
     ns = "argocd" if fixture.controller == "argo" else "flux-system"
     prefix = "controller-" + ns + "-"
     errors = []
+    timed_out = False
 
     def query(*args, as_json=False):
+        nonlocal timed_out
+        if timed_out:
+            errors.append({"command": args, "error": "skipped after timeout"})
+            return {} if as_json else ""
         try:
             result = fixture.kubectl("-n", ns, *args, check=False, timeout=20)
             if result.returncode == 0:
                 return json.loads(result.stdout) if as_json else result.stdout
             errors.append({"command": args, "exit": result.returncode})
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            timed_out = isinstance(exc, subprocess.TimeoutExpired)
             errors.append({"command": args, "error": type(exc).__name__})
         return {} if as_json else ""
 
@@ -105,36 +158,44 @@ def capture(fixture):
                         "lastTimestamp",
                         "eventTime",
                     ),
-                    "involvedObject": select(
-                        event.get("involvedObject", {}), "kind", "name", "fieldPath"
-                    ),
+                    "involvedObject": event_object(event),
                     "signals": signals(event.get("message", "")),
                 }
-                for event in events.get("items", [])
+                for event in records(events, "items")
             ]
         },
     )
     evidence = []
-    for pod in pods.get("items", []):
-        name = pod["metadata"]["name"]
-        status = pod.get("status", {})
+    for pod in records(pods, "items"):
+        name = mapping(pod.get("metadata")).get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        status = mapping(pod.get("status"))
         conditions = [
-            select(c, "type", "status", "reason") for c in status.get("conditions", [])
+            select(c, "type", "status", "reason") for c in records(status, "conditions")
         ]
-        projected = {"phase": status.get("phase"), "conditions": conditions}
-        spec = pod.get("spec", {})
+        projected = {**select(status, "phase"), "conditions": conditions}
+        spec = mapping(pod.get("spec"))
         containers = []
         for field, key in (
             ("initContainers", "initContainerStatuses"),
             ("containers", "containerStatuses"),
         ):
-            by_name = {s["name"]: s for s in status.get(key, [])}
+            by_name = {
+                s["name"]: s
+                for s in records(status, key)
+                if isinstance(s.get("name"), str)
+            }
             projected[key] = [container_status(s) for s in by_name.values()]
-            for c in spec.get(field, []):
+            for c in records(spec, field):
+                if not isinstance(c.get("name"), str):
+                    continue
                 state = by_name.get(c["name"], {})
                 completed = (
                     field == "initContainers"
-                    and state.get("state", {}).get("terminated", {}).get("exitCode")
+                    and mapping(mapping(state.get("state")).get("terminated")).get(
+                        "exitCode"
+                    )
                     == 0
                 )
                 if not state.get("ready") and not completed:
@@ -144,12 +205,14 @@ def capture(fixture):
                 "metadata": {"name": name},
                 "status": projected,
                 "spec": {
-                    field: [select(c, "name", "image") for c in spec.get(field, [])]
+                    field: [select(c, "name", "image") for c in records(spec, field)]
                     for field in ("containers", "initContainers")
                 },
             }
         )
-        if any(c["type"] == "Ready" and c["status"] == "True" for c in conditions):
+        if any(
+            c.get("type") == "Ready" and c.get("status") == "True" for c in conditions
+        ):
             continue
         description = query("describe", "pod", name)
         fixture.save(
