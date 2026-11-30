@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { checkRunning } from "src/api/simulate-environments/versions";
-import { VersionBadge } from "../EnvVersionPin";
+import { VersionBadge } from "../versions/VersionBadge";
 import { AGENT_VERSIONS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
