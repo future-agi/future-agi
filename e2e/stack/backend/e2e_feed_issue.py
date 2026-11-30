@@ -98,10 +98,9 @@ class E2EFeedIssueView(APIView):
                 if analysis is not None:
                     issue.combined_description = analysis["mechanism"]
                     issue.save(update_fields=["combined_description", "updated_at"])
-                    scope = TraceGroupingScope.no_workspace_objects.create(
+                    scope, _ = TraceGroupingScope.no_workspace_objects.get_or_create(
                         project=project,
-                        organization=organization,
-                        workspace=workspace,
+                        defaults={"organization": organization, "workspace": workspace},
                     )
                     TraceGroupingIssueState.no_workspace_objects.create(
                         scope=scope,
