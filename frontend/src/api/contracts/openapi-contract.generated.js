@@ -99755,6 +99755,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        window: {
+          title: "Window",
+          type: "string",
+        },
+        reset_at: {
+          title: "Reset at",
+          type: "string",
+          format: "date-time",
+        },
       },
     },
     SDKGetEvalsResponse: {
@@ -132921,7 +132930,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["passed", "failed", "errored", "skipped"],
+            enum: ["passed", "failed", "errored", "skipped", "no_score"],
             "x-nullable": true,
           },
         },

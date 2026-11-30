@@ -68888,7 +68888,7 @@
                         }
                     },
                     "429": {
-                        "description": "Evaluation rate limit. No Retry-After is returned without a known reset time. For partial batches, retry only from failed_index.",
+                        "description": "Evaluation rate limit. The response includes the blocking window, limit and reset_at when known. Retry-After is sent only for a verified wait of at most 60 seconds on a minute or hour limit, without completed batch items. For partial batches, retry only from failed_index.",
                         "schema": {
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
@@ -69166,7 +69166,7 @@
                         }
                     },
                     "429": {
-                        "description": "Evaluation rate limit. No Retry-After is returned without a known reset time. For partial batches, retry only from failed_index.",
+                        "description": "Evaluation rate limit. The response includes the blocking window, limit and reset_at when known. Retry-After is sent only for a verified wait of at most 60 seconds on a minute or hour limit, without completed batch items. For partial batches, retry only from failed_index.",
                         "schema": {
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
@@ -144945,6 +144945,15 @@
                     "title": "Failed index",
                     "type": "integer",
                     "minimum": 0
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string"
+                },
+                "reset_at": {
+                    "title": "Reset at",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -198851,7 +198860,8 @@
                             "passed",
                             "failed",
                             "errored",
-                            "skipped"
+                            "skipped",
+                            "no_score"
                         ],
                         "x-nullable": true
                     }
