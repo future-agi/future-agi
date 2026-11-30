@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -415,6 +415,19 @@ export default function ErrorFeedTable({
     [rows, showGroupHeaders],
   );
 
+  // Projects the person folded; all start open. Kept per page view: a refetch
+  // or a page change keeps the fold, a reload resets it.
+  const [foldedProjects, setFoldedProjects] = useState(() => new Set());
+  const toggleProject = useCallback(
+    (key) =>
+      setFoldedProjects((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    [],
+  );
+
   const hoverBg = theme.palette.action.hover;
 
   const selectedBg = theme.palette.action.selected;
@@ -524,9 +537,19 @@ export default function ErrorFeedTable({
                     label={group.label}
                     count={group.rows.length}
                     colSpan={COLUMN_COUNT}
+                    open={!foldedProjects.has(group.key)}
+                    onToggle={() => toggleProject(group.key)}
+                    projectHref={
+                      group.key
+                        ? `${paths.dashboard.observe}/${group.key}/llm-tracing`
+                        : undefined
+                    }
                   />
                 ),
-                ...group.rows.map((row) => {
+                ...(showGroupHeaders && foldedProjects.has(group.key)
+                  ? []
+                  : group.rows
+                ).map((row) => {
                   const isSelected = selected.includes(row.cluster_id);
                   return (
                     <TableRow

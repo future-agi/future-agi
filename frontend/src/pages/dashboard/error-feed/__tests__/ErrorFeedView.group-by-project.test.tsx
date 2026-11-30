@@ -125,6 +125,58 @@ describe("ErrorFeedView grouping by project", () => {
     expect(order[4]).toContain("Empty answer");
   });
 
+  it("folds one project to its header and unfolds it again", async () => {
+    axiosGet.mockResolvedValue(page(ROWS));
+    renderPage();
+    await screen.findByText("Timeout in search");
+
+    const toggle = screen.getByRole("button", { name: "Collapse Alpha app" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+
+    expect(screen.queryByText("Timeout in search")).not.toBeInTheDocument();
+    expect(screen.queryByText("Empty answer")).not.toBeInTheDocument();
+    // Beta app stays open, and the folded header stays.
+    expect(screen.getByText("Bad tool args")).toBeInTheDocument();
+    expect(screen.getAllByTestId("project-group-header")).toHaveLength(2);
+    const folded = screen.getByRole("button", { name: "Expand Alpha app" });
+    expect(folded).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(folded);
+
+    expect(screen.getByText("Timeout in search")).toBeInTheDocument();
+    expect(screen.getByText("Empty answer")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Collapse Alpha app" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("folds from a click anywhere on the header row", async () => {
+    axiosGet.mockResolvedValue(page(ROWS));
+    renderPage();
+    await screen.findByText("Timeout in search");
+
+    fireEvent.click(screen.getAllByTestId("project-group-header")[1]);
+
+    expect(screen.queryByText("Timeout in search")).not.toBeInTheDocument();
+    expect(screen.getByText("Bad tool args")).toBeInTheDocument();
+  });
+
+  it("opens the project from its name without folding it", async () => {
+    axiosGet.mockResolvedValue(page(ROWS));
+    renderPage();
+    await screen.findByText("Timeout in search");
+
+    const name = screen.getByRole("link", { name: "Alpha app" });
+    expect(name).toHaveAttribute("href", "/dashboard/observe/p-a/llm-tracing");
+    fireEvent.click(name);
+
+    expect(screen.getByText("Timeout in search")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Collapse Alpha app" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("narrows the request to one project and drops the headers", async () => {
     axiosGet.mockResolvedValue(page(ROWS));
     renderPage();
