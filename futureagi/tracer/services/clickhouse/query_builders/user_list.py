@@ -2359,7 +2359,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             UNION DISTINCT
             SELECT end_user_id
             FROM end_users FINAL
-            WHERE end_user_id IN %(candidate_end_user_ids)s
+            WHERE {self._project_predicate("end_users")}
+              AND end_user_id IN %(candidate_end_user_ids)s
         ),
         candidate_span_identities AS (
             SELECT DISTINCT
@@ -3065,7 +3066,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
             avg(eval_scan.output_float) AS avg_output_float
         FROM {eval_table} AS eval_scan FINAL
         INNER JOIN user_traces AS ut
-            ON eval_scan.trace_id = toUUIDOrNull(ut.trace_id)
+            -- Legacy loggers may store text. Inspect the declared type without
+            -- reading a logger row, and cast only keys from the bounded page.
+            ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id,
+                toTypeName(assumeNotNull((SELECT probe.trace_id FROM {eval_table} AS probe LIMIT 0))))
         WHERE {eval_nd}
           AND {eval_scope_filter}
         GROUP BY ut.end_user_id

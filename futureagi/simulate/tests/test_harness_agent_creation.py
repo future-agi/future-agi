@@ -717,6 +717,7 @@ class TestRefusals:
 
         report = _side(job.agent_version_id).preflight_report
         assert report["source_scan"] == {
+            "api_keys": [],
             "detected_connectors": [],
             "required_files": [],
             "scanned_files": 0,
@@ -909,18 +910,130 @@ class TestSandboxProvider:
             assert not any(
                 ref["key"].startswith("harness-agent-version:") for ref in refs.values()
             )
-            assert (
-                PlatformSecretResolver().resolve(
-                    SimpleNamespace(
-                        organization=user.organization,
-                        organization_id=user.organization_id,
-                        agent_version_id=None,
-                        environment_id=None,
-                        payload={"agent": {"secret_refs": refs}},
-                    )
+        # The created job's values stay stored for its run.
+        created_refs = submit.call_args.args[0]["secret_refs"]
+        assert (
+            PlatformSecretResolver().resolve(
+                SimpleNamespace(
+                    organization=user.organization,
+                    organization_id=user.organization_id,
+                    workspace=workspace,
+                    agent_version_id=None,
+                    environment_id=None,
+                    payload={"agent": {"secret_refs": created_refs}},
                 )
-                == VALUES
             )
+            == VALUES
+        )
+        # A check's values were for that check only: none of them is kept.
+        checked_keys = [
+            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
+        ]
+        assert not HostedHarnessSecret.all_objects.filter(
+            name__in=checked_keys
+        ).exists()
+
+    def test_a_check_alone_stores_no_values(self, client, user, workspace, settings):
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ) as preflight,
+            patch(
+                "simulate.services.harness_provider._sandbox_preflight_body",
+                return_value={},
+            ),
+        ):
+            checked = client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert checked.status_code == 200
+        # The sandbox server received refs for the submitted values...
+        assert set(preflight.call_args.args[0]["secret_refs"]) == set(VALUES)
+        # ...and no vault row is left once the check answered.
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_check_that_fails_part_way_keeps_no_values(
+        self, client, user, workspace, settings
+    ):
+        from simulate.services import harness_credentials
+
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        real_create = HostedHarnessSecret.objects.create
+        calls = []
+
+        def fail_on_second(**fields):
+            calls.append(fields["name"])
+            if len(calls) == 2:
+                raise RuntimeError("storage failed part way")
+            return real_create(**fields)
+
+        with (
+            patch.object(
+                harness_credentials.HostedHarnessSecret.objects,
+                "create",
+                side_effect=fail_on_second,
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert len(calls) == 2
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_job_that_cannot_be_recorded_is_cancelled(
+        self, client, user, workspace, settings
+    ):
+        settings.HARNESS_PROVIDER = "sandbox"
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+                return_value={"job_id": "unrecorded-job"},
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.cancel",
+                return_value={},
+            ) as cancel,
+            patch(
+                "simulate.services.harness_credentials.save_environment_credentials",
+                side_effect=RuntimeError("record failed"),
+            ),
+        ):
+            created = _post(client, workspace, _body(values=VALUES))
+
+        assert created.status_code == 503
+        assert b"cancelled" in created.content
+        cancel.assert_called_once_with("unrecorded-job")
 
 
 class TestSecretHygiene:
@@ -1049,3 +1162,100 @@ class TestConnectedAgentCreationCheck:
 
         assert len(calls.asked) == 1
         assert calls.made == [self.CHECKED]
+
+
+def _from_version(job, version_id=None):
+    version = job.agent_version
+    return _body(
+        source={"kind": "provider", "visibility": "public"},
+        metadata={
+            "name": "from version",
+            "agent_definition_id": str(version.agent_definition_id),
+            "agent_version_id": str(version_id or version.id),
+        },
+    )
+
+
+class TestBuildFromEnvironmentVersion:
+    @pytest.mark.parametrize("made", [_vapi, _phone, _livekit])
+    def test_pins_the_named_version_and_takes_its_target(
+        self, client, user, workspace, gates, made
+    ):
+        first = _job(_post(client, workspace, made()))
+        definition_id = first.agent_version.agent_definition_id
+        agents = _definitions(user.organization).count()
+        versions = AgentVersion.objects.filter(
+            agent_definition_id=definition_id
+        ).count()
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        side = _side(first.agent_version_id)
+        stored = side.agent_payload
+        agent = job.payload["agent"]
+        assert job.agent_version_id == first.agent_version_id
+        assert agent["connector"] == stored["connector"]
+        assert agent["config"] == stored["config"]
+        assert agent["secret_refs"] == {
+            name: agent_version_secret_ref(name)
+            for name in service.version_credential_names(side)
+        }
+        assert job.payload["source"]["kind"] == "provider"
+        metadata = job.payload["metadata"]
+        assert metadata["agent_definition_owner"] == "environment"
+        assert metadata["build_agent_version_id"] == str(first.agent_version_id)
+        assert _definitions(user.organization).count() == agents
+        assert (
+            AgentVersion.objects.filter(agent_definition_id=definition_id).count()
+            == versions
+        )
+
+    def test_the_version_lends_its_provider_key(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        assert job.payload["agent"]["config"]["assistant_id"] == "asst-1"
+        assert job.payload["agent"]["secret_refs"] == {
+            "VAPI_API_KEY": agent_version_secret_ref("VAPI_API_KEY")
+        }
+        _no_values(json.dumps(job.payload))
+
+    def test_a_version_of_another_agent_is_refused(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        other = _job(_post(client, workspace, _vapi(assistant="asst-2")))
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(
+            client, workspace, _from_version(first, other.agent_version_id)
+        )
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "version_not_buildable"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+    def test_a_version_that_has_not_passed_its_check_is_refused(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=first.agent_version_id
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(client, workspace, _from_version(first))
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+    def test_a_provider_source_without_a_version_is_refused(
+        self, client, user, workspace, gates
+    ):
+        body = _body(source={"kind": "provider", "visibility": "public"})
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 400, response.content

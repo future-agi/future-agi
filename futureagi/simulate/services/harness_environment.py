@@ -14,29 +14,37 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
+    BooleanField,
+    Case,
     Count,
+    Exists,
     JSONField,
     OuterRef,
     Prefetch,
     Q,
     QuerySet,
     Subquery,
+    TextField,
+    Value,
+    When,
 )
-from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import Coalesce
+from django.db.models.fields.json import KT, KeyTransform
+from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
+    ADAPTATION_APPROVAL_PREFIX,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
@@ -47,14 +55,17 @@ from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
 from simulate.models import (
     AgentVersion,
     HarnessEnvironmentVersion,
+    HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     HostedHarnessStageOutput,
+    RunTest,
     TestExecution,
 )
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.environment_documents import (
+    RUN_CONTRACT_VERSION,
     contract_data,
     registration_key,
     row_stage_output,
@@ -71,6 +82,9 @@ from simulate.services.run_reliability_v3 import trial_passes
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+    from simulate.services.agent_fix_agents import EpochPickable
     from simulate.services.harness_actor_rules import ActorRecord, ActorRules
     from simulate.services.scenario_faults import FaultTarget
 from simulate.utils.ended_reason import canonical_ended_reasons
@@ -123,20 +137,32 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    # Count each relation separately. Joining both multiplies scenarios by runs
+    # before pagination and forces the paginator to count grouped job rows.
+    scenarios = (
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("job_id")
+        .annotate(n=Count("id"))
+        .values("n")
+    )
+    runs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), environment_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
         queryset.annotate(
-            # An annotation walks the relation directly, so the soft-delete
-            # filter the model's manager would apply has to be restated here.
-            registered_scenarios=Count(
-                "scenario_registrations",
-                filter=Q(scenario_registrations__deleted=False),
-                distinct=True,
-            ),
-            simulation_run_count=Count(
-                "simulation_runs",
-                filter=Q(simulation_runs__deleted=False)
-                & user_runs("simulation_runs__"),
-                distinct=True,
+            registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0),
+            approval_requested=Exists(
+                _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
             last_execution_id=Subquery(
                 user_executions()
@@ -145,8 +171,13 @@ def annotate_for_list(
                 .values("id")[:1]
             ),
         )
-        .select_related("agent_version")
-        .defer("agent_version__configuration_snapshot")
+        .select_related("agent_version", "environment_version")
+        .defer(
+            "agent_version__configuration_snapshot",
+            "environment_version__diff",
+            "environment_version__documents",
+            "environment_version__snapshot_diff",
+        )
         .prefetch_related(
             Prefetch(
                 "normalized_stage_outputs",
@@ -160,15 +191,142 @@ def annotate_for_list(
     )
 
 
+def filter_for_list(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    search: str | None = None,
+    status: str | None = None,
+    agent_type: str | None = None,
+) -> QuerySet[HostedHarnessJob]:
+    term = (search or "").strip()
+    if term:
+        matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        try:
+            matches |= Q(pk=uuid.UUID(term))
+        except ValueError:
+            pass  # A name or repository, not an exact environment ID.
+        queryset = queryset.annotate(
+            list_name=Coalesce(
+                _blank_as_null("name"),
+                _blank_as_null(KT("payload__metadata__agent_name")),
+                _blank_as_null(KT("payload__metadata__name")),
+                _blank_as_null(KT("payload__source__repository")),
+                output_field=TextField(),
+            ),
+            list_repository=KT("payload__source__repository"),
+        ).filter(matches)
+    if status:
+        queryset = queryset.filter(_status_q(status))
+    if agent_type:
+        if "version_contract" not in queryset.query.annotations:
+            queryset = with_version_contract(queryset)
+        queryset = (
+            queryset.annotate(
+                list_connector=Coalesce(
+                    Lower(Trim(KT("payload__agent__connector"))),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+            )
+            .annotate(
+                list_is_voice=Case(
+                    When(_voice_q(), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                )
+            )
+            .filter(list_is_voice=agent_type == AGENT_TYPE_VOICE)
+        )
+    return queryset
+
+
+def _blank_as_null(expression: Any) -> NullIf:
+    return NullIf(Trim(expression), Value(""))
+
+
+def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
+    pending = ~Q(
+        state__in=_TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    )
+    counts = queryset.order_by().aggregate(
+        pending=Count("id", filter=pending),
+        awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
+        running=Count("id", filter=_status_q(STATUS_RUNNING)),
+        completed=Count("id", filter=_status_q(STATUS_COMPLETED)),
+        failed=Count("id", filter=_status_q(STATUS_FAILED)),
+    )
+    counts[STATUS_BUILDING] = counts.pop("pending") - counts[STATUS_AWAITING_APPROVAL]
+    return counts
+
+
+def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
+    """Conversations whose open question is the adaptation's approval: the mapping has been
+    checked on every case and the person is asked whether to build it."""
+    return HostedHarnessConversation.no_workspace_objects.filter(
+        blocking_input__prompt__startswith=ADAPTATION_APPROVAL_PREFIX
+    )
+
+
+def _status_q(status: str) -> Q:
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    awaiting = Q(
+        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+        payload__metadata__adaptation__mode="review",
+    )
+    if status == STATUS_AWAITING_APPROVAL:
+        return ~Q(state__in=known) & awaiting
+    if status == STATUS_COMPLETED:
+        return Q(state=HostedHarnessJob.State.COMPLETED)
+    if status == STATUS_FAILED:
+        return Q(state__in=_TERMINAL_FAILED)
+    if status == STATUS_RUNNING:
+        return Q(state__in=_RUN_STATES)
+    # CASE maps a missing JSON key to false before negation.
+    return ~Q(state__in=known) & ~Q(Case(When(awaiting, then=True), default=False))
+
+
+def _voice_q() -> Q:
+    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    )
+    voice_contract = contracts.annotate(
+        modality=Lower(Trim(KT("data__modality")))
+    ).filter(modality=AGENT_TYPE_VOICE)
+    legacy_voice_contract = Q(
+        stage_outputs__contains=[
+            {"kind": "contract", "data": {"modality": AGENT_TYPE_VOICE}}
+        ]
+    )
+    snapshot_says_voice = Exists(voice_contract) | (
+        ~Exists(contracts) & legacy_voice_contract
+    )
+    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    contract_says_voice = (
+        has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
+    ) | (~has_version_contract & snapshot_says_voice)
+    return Q(list_connector__in=_VOICE_CONNECTORS) | (
+        Q(list_connector__in=("", "auto")) & contract_says_voice
+    )
+
+
 def with_version_contract(
     queryset: QuerySet[HostedHarnessJob],
 ) -> QuerySet[HostedHarnessJob]:
     """The list's jobs with the contract each default version records it runs with, read in the same query. Only
     the list reads it: every other read of a job never touches a version's documents."""
     return queryset.annotate(
-        version_contract=Coalesce(
-            KeyTransform("run_contract", "environment_version__documents"),
-            KeyTransform("contract", "environment_version__documents"),
+        version_contract=Case(
+            # A run contract only this revision of the reading recorded, as every other reader takes it.
+            When(
+                environment_version__documents__run_contract_version=RUN_CONTRACT_VERSION,
+                then=Coalesce(
+                    KeyTransform("run_contract", "environment_version__documents"),
+                    KeyTransform("contract", "environment_version__documents"),
+                    output_field=JSONField(),
+                ),
+            ),
+            default=KeyTransform("contract", "environment_version__documents"),
             output_field=JSONField(),
         )
     )
@@ -201,21 +359,50 @@ def environment_row(
         "tools_count": _tools_count(contract),
         "runs_count": runs_count,
         "agent_version": version_ref(job.agent_version),
+        "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
         "created_at": _isoformat(job.created_at),
     }
 
 
-def environment_rows(jobs: list[HostedHarnessJob]) -> list[dict[str, Any]]:
+def environment_rows(
+    jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
+) -> list[dict[str, Any]]:
+    """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
     executions = TestExecution.no_workspace_objects.filter(
         id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
+    agents = _agents_by_run_test(jobs)
     return [
-        {**environment_row(job), "last_run": last_runs.get(job.last_execution_id)}
+        {
+            **environment_row(job),
+            "agent": agents.get(job.run_test_id),
+            "last_run": last_runs.get(job.last_execution_id),
+            "epoch_pickable": job.epoch_pickable,
+        }
         for job in jobs
     ]
+
+
+def _agents_by_run_test(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
+    run_tests = RunTest.objects.filter(
+        id__in=[job.run_test_id for job in jobs if job.run_test_id],
+        deleted=False,
+        agent_definition__isnull=False,
+    ).select_related("agent_definition")
+    agents: dict[Any, dict[str, Any]] = {}
+    for run_test in run_tests:
+        agent = run_test.agent_definition
+        if agent is not None:
+            agents[run_test.id] = {
+                "id": str(agent.id),
+                "name": agent.agent_name or None,
+            }
+    return agents
 
 
 def version_ref(
@@ -377,6 +564,13 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
+    adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
+    if adaptation.get("mode") == "review":
+        asked = getattr(job, "approval_requested", None)
+        if asked is None:
+            asked = _asked_to_approve().filter(job=job).exists()
+        if asked:
+            return STATUS_AWAITING_APPROVAL
     return STATUS_BUILDING
 
 
@@ -598,6 +792,96 @@ def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
         "evaluations": {"selected": selected, "results": _results(receipts)},
         "settings": _settings(job),
         "actors_tab": _actors_tab(contract_section),
+        "composition": _composition_section(job),
+    }
+
+
+def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """What a composition is made of (contract §7.6); None for an authored environment."""
+    from simulate.models import (
+        AgentVersion,
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+    )
+    from simulate.services.harness_releases import _visible, composition_of
+
+    composition = composition_of(job)
+    if composition is None:
+        return None
+    binding = composition["binding"]
+    suite = _visible(
+        HarnessSuiteRelease, job.organization, composition["suite"]["digest"]
+    )
+    manifest = suite.manifest if suite is not None else {}
+    profile = manifest.get("policy_profile") or {}
+    environment = _visible(
+        HarnessEnvironmentRelease,
+        job.organization,
+        composition["environment"][-1]["digest"],
+    )
+    scored = profile.get("scored_agent_rules") or {}
+    version = (
+        AgentVersion.no_workspace_objects.filter(
+            id=binding["agent"]["agent_version_id"]
+        )
+        .select_related("agent_definition")
+        .first()
+    )
+    proof = composition.get("binding_proof")
+    return {
+        "environment": [
+            {"digest": entry["digest"], "name": entry["name"]}
+            for entry in composition["environment"]
+        ],
+        "suite": {
+            "digest": composition["suite"]["digest"],
+            "name": composition["suite"]["name"],
+            "parent_digest": (manifest.get("parent") or {}).get("digest"),
+            "policy_profile": profile,
+            "unscored_agent_rules": [
+                {"id": rule["id"], "text": rule.get("text") or ""}
+                for rule in ((environment.policy if environment else {}) or {}).get(
+                    "rules"
+                )
+                or []
+                if rule.get("class") == "agent_policy" and rule["id"] not in scored
+            ],
+            "scenarios": [
+                {
+                    "key": entry["key"],
+                    "origin": entry["origin"],
+                    "derived_from": entry.get("derived_from"),
+                }
+                for entry in manifest.get("scenarios") or []
+            ],
+        },
+        "binding": {
+            "digest": binding["digest"],
+            "mode": binding["mode"],
+            "agent_tools": binding.get("agent_tools") or [],
+            "tools": binding.get("tools") or [],
+        },
+        "agent": {
+            **{
+                key: binding["agent"][key]
+                for key in ("agent_definition_id", "agent_version_id", "connector")
+            },
+            "name": (
+                version.agent_definition.agent_name or None
+                if version is not None
+                else None
+            ),
+            "version_name": (version.version_name or None) if version else None,
+        },
+        "alignment": composition.get("alignment"),
+        "binding_proof": (
+            {
+                "passed": bool(proof.get("passed")),
+                "scenarios": proof.get("scenarios") or {},
+            }
+            if isinstance(proof, dict)
+            else None
+        ),
     }
 
 
@@ -739,19 +1023,27 @@ def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
     return index
 
 
-def sub_goal_catalogue(run_test_id) -> dict[str, dict[str, Any]]:
+def environment_sub_goals(environment: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """What each sub-goal of an environment checks, by name."""
+    return _catalogue_index(stage_output(environment, "sub_goals"))
+
+
+def sub_goal_catalogue(
+    run_test_id, *, test_execution_id=None
+) -> dict[str, dict[str, Any]]:
     """What each sub-goal of a run's environment checks, by name, for reading results."""
-    environment_ids = (
-        HostedHarnessJob.no_workspace_objects.filter(
-            run_test_id=run_test_id, environment_id__isnull=False
-        )
-        .order_by("-created_at")
-        .values_list("environment_id", flat=True)
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = jobs.order_by("-created_at").values_list(
+        "environment_id", flat=True
     )
     for environment in HostedHarnessJob.no_workspace_objects.filter(
         id__in=list(environment_ids)[:1]
     ):
-        return _catalogue_index(stage_output(environment, "sub_goals"))
+        return environment_sub_goals(environment)
     return {}
 
 

@@ -31,7 +31,11 @@ from simulate.repositories import (
     CallTranscriptRepository,
     PhoneNumberRepository,
 )
-from simulate.services.agent_definition import is_masked
+from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    is_masked,
+    refuse_moved_secrets,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -571,23 +575,38 @@ class ValidateLiveKitCredentialsView(APIView):
         # mask is "abcd...wxyz" / 11 chars from mask_key(); the secret mask
         # is "********"). Sending those verbatim to LiveKit Cloud yields a
         # 401 because they aren't real credentials. Rehydrate any masked
-        # field from the stored ProviderCredentials before validating. The
-        # url is plaintext on read so it doesn't need this branch.
+        # field from the stored ProviderCredentials before validating. Stored
+        # credentials are only ever sent to the stored server, never to a url
+        # from the request.
         if agent_definition_id and (is_masked(api_key) or is_masked(api_secret)):
+            agent = AgentDefinition.objects.filter(
+                id=agent_definition_id,
+                organization=getattr(request, "organization", None)
+                or getattr(request.user, "organization", None),
+                deleted=False,
+            ).first()
+            version = (agent.active_version or agent.latest_version) if agent else None
             try:
-                agent = AgentDefinition.objects.get(id=agent_definition_id)
-                version = agent.active_version or agent.latest_version
-                if version:
-                    try:
-                        creds = version.credentials
-                        if is_masked(api_key):
-                            api_key = creds.get_api_key()
-                        if is_masked(api_secret):
-                            api_secret = creds.get_api_secret()
-                    except AgentVersion.credentials.RelatedObjectDoesNotExist:
-                        pass
-            except AgentDefinition.DoesNotExist:
-                pass
+                creds = version.credentials if version else None
+            except AgentVersion.credentials.RelatedObjectDoesNotExist:
+                creds = None
+            if creds is not None:
+                stored_url = (creds.server_url or "").strip()
+                try:
+                    refuse_moved_secrets(
+                        stored_url=stored_url,
+                        new_url=livekit_url,
+                        api_key=api_key,
+                        api_secret=api_secret,
+                    )
+                except CredentialsNeedReentry as error:
+                    refused: Response = self.gm.bad_request(error.message)
+                    return refused
+                if is_masked(api_key):
+                    api_key = creds.get_api_key()
+                if is_masked(api_secret):
+                    api_secret = creds.get_api_secret()
+                livekit_url = stored_url
 
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
@@ -853,45 +872,21 @@ async def _handle_room_finished(event) -> None:
 
 
 async def _handle_egress_ended(event) -> None:
-    """Store recording file URL in provider_call_data."""
+    """Finalize webhook metadata without exposing raw egress output."""
     egress = event.egress_info
     if not egress:
         return
-
-    room_name = egress.room_name or (event.room.name if event.room else "")
+    event_room = event.room.name if event.room else ""
+    if event_room and egress.room_name and event_room != egress.room_name:
+        return
+    room_name = egress.room_name or event_room
     call_id = _extract_call_id(room_name)
-    # Fallback for SIP rooms (outbound calls)
-    if not call_id:
-        call_id = await CallExecutionRepository.get_call_id_by_room_name(room_name)
-    if not call_id:
-        logger.debug("livekit_webhook_egress_no_call_id", room=room_name)
+    if not call_id and not room_name.startswith("sip_"):
         return
-
-    # Extract file URLs from egress results
-    file_urls = []
-    for f in egress.file_results:
-        if f.filename:
-            file_urls.append(f.filename)
-
-    config = await CallExecutionRepository.get_call_config(call_id)
-    if not config:
-        return
-
-    provider_data = config.get("provider_call_data", {})
-    lk_data = provider_data.setdefault(ProviderChoices.LIVEKIT, {})
-    lk_data["recording_files"] = file_urls
-    lk_data["egress_id"] = egress.egress_id
-    provider_data[ProviderChoices.LIVEKIT] = lk_data
-
-    await CallExecutionRepository.update_lifecycle(
-        call_id, provider_call_data=provider_data
-    )
-    logger.info(
-        "livekit_webhook_egress_ended_ok",
-        call_id=call_id,
-        egress_id=egress.egress_id,
-        file_count=len(file_urls),
-    )
+    if await CallExecutionRepository.update_egress_files(
+        call_id, room_name=room_name, egress_id=egress.egress_id
+    ):
+        logger.info("livekit_webhook_egress_ended_ok", egress_id=egress.egress_id)
 
 
 def _handle_participant_event(event, action: str) -> None:

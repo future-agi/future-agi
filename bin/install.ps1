@@ -889,6 +889,7 @@ function Save-ReadinessDiagnostics {
       'property-catalog-runtime-volume-init',
       'property-catalog-topic-init',
       'property-catalog-clickhouse-bootstrap',
+      'metrics-schema-bootstrap',
       'fi-collector',
       'fi-property-catalog-consumer',
       'backend'
@@ -1023,7 +1024,7 @@ while ($true) {
     $migrationsApplied = Get-AppliedMigrationCount
     if ($migrationsApplied -gt $lastMigrationsApplied) {
       $lastMigrationsApplied = $migrationsApplied
-      Say "  migrations in progress ($migrationsApplied applied), extending the readiness window"
+      Say "  migrations in progress ($migrationsApplied migration attempts seen), extending the readiness window"
       $deadline = $now.AddSeconds($readyTimeout)
       if ($deadline -gt $hardDeadline) { $deadline = $hardDeadline }
     }

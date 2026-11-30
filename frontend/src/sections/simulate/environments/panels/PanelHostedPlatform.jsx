@@ -1,4 +1,7 @@
-import { useReducer } from "react";
+import PropTypes from "prop-types";
+import { useEffect, useReducer } from "react";
+import { OUTBOUND_PHONE_UNSUPPORTED } from "src/api/simulate-environments/preflightPayload";
+import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
 import { Box, Stack, Typography } from "@mui/material";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import Field from "../components/Field";
@@ -51,9 +54,34 @@ function reducer(s, a) {
   return { ...s, [a.field]: value };
 }
 
-export default function PanelHostedPlatform() {
-  const [form, dispatch] = useReducer(reducer, initial);
+const UNSAVED_FIELDS = ["key", "apiSecret"];
+
+const withoutSecrets = (form) =>
+  Object.fromEntries(
+    Object.entries(form).filter(([field]) => !UNSAVED_FIELDS.includes(field)),
+  );
+
+export default function PanelHostedPlatform({ platformByType, onBusyChange, draftKey }) {
+  const lockedTypes = platformByType ? Object.keys(platformByType) : null;
+  const [form, dispatch] = useReducer(reducer, lockedTypes, (types) => {
+    const start = types?.length
+      ? {
+          ...initial,
+          agentType: types[0],
+          platform: platformByType[types[0]],
+        }
+      : initial;
+    const saved = draftKey ? readBuildDraft(draftKey) : null;
+    return saved ? { ...start, ...withoutSecrets(saved) } : start;
+  });
+  useEffect(() => {
+    if (draftKey) saveBuildDraft(draftKey, withoutSecrets(form));
+  }, [draftKey, form]);
   const build = usePanelBuild();
+  useEffect(() => {
+    onBusyChange?.(build.committing);
+  }, [build.committing, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const { canEdit } = useSimulationAccess();
   // Any edit invalidates a prior preflight result, so re-disable Build.
   const set = (field) => (value) => {
@@ -75,7 +103,9 @@ export default function PanelHostedPlatform() {
   /* When agent type flips, snap to the first platform of the new type and clear
      the credentials so we do not carry a key into another provider's form. */
   const pickAgentType = (nextType) => {
-    const first = (HOSTED_PLATFORMS_BY_TYPE[nextType] || [])[0];
+    const first = platformByType
+      ? { id: platformByType[nextType] }
+      : (HOSTED_PLATFORMS_BY_TYPE[nextType] || [])[0];
     set("agentType")(nextType);
     set("platform")(first?.id || "");
     set("id")("");
@@ -108,16 +138,20 @@ export default function PanelHostedPlatform() {
     routingStarted && !routingComplete
       ? "Fill all four fields to run the check, or clear them to skip it"
       : null;
+  const legacyOutboundPhone =
+    phoneRequired && (chosen?.id === "vapi" || chosen?.id === "retell") && !inboundCalls;
   const preflightBlockedReason = phoneError
     ? `Contact number: ${phoneError}`
-    : routingError
-      ? `LiveKit check: ${routingError}`
-      : null;
+    : legacyOutboundPhone
+      ? OUTBOUND_PHONE_UNSUPPORTED
+      : routingError
+        ? `LiveKit check: ${routingError}`
+        : null;
   const credsOk = promptOnly
     ? hasPrompt && (!routingStarted || routingComplete)
     : !!id.trim() && !!key.trim() &&
       (!isLiveKit || (!!apiSecret.trim() && !!livekitUrl.trim() && hasPrompt));
-  const canGo = !!chosen && credsOk && phoneOk;
+  const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
 
   const buildSource = () => ({
     kind: "platform",
@@ -147,9 +181,8 @@ export default function PanelHostedPlatform() {
     ...(agentType === AGENT_TYPES.VOICE
       ? (() => {
           const contactMode = isOther ? "phone" : simMode;
-          const inbound = isOther || livekitPhone || inboundCalls;
+          const inbound = promptOnly || inboundCalls;
           return {
-            // Others and LiveKit on Phone are always inbound; their toggle is locked on.
             callDirection: inbound ? "inbound" : "outbound",
             contact: {
               mode: contactMode,
@@ -169,11 +202,22 @@ export default function PanelHostedPlatform() {
   });
 
   return (
-    <Stack spacing={1.5} sx={{ p: 1.5 }}>
+    <Stack
+      spacing={1.5}
+      useFlexGap={!!platformByType}
+      sx={
+        platformByType
+          ? { px: 2.5, pt: 2.5, pb: 0, minHeight: "100%" }
+          : { p: 1.5 }
+      }
+    >
+      {(!lockedTypes || lockedTypes.length > 1) && (
       <Box>
         <Label>Agent type</Label>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-          {ENTRY_AGENT_TYPES.map((t) => (
+          {ENTRY_AGENT_TYPES.filter(
+            (t) => !lockedTypes || lockedTypes.includes(t.id),
+          ).map((t) => (
             <ChipCard
               key={t.id}
               icon={t.icon}
@@ -185,6 +229,8 @@ export default function PanelHostedPlatform() {
           ))}
         </Box>
       </Box>
+      )}
+      {!platformByType && (
       <Box>
         <Label>Platform</Label>
         {platforms.length === 0 ? (
@@ -209,6 +255,7 @@ export default function PanelHostedPlatform() {
           </Box>
         )}
       </Box>
+      )}
       {chosen && (
         <>
           {promptOnly ? (
@@ -326,7 +373,8 @@ export default function PanelHostedPlatform() {
               inboundCalls={inboundCalls} onInboundCalls={set("inboundCalls")}
               agentSpeaksFirst={agentSpeaksFirst} onAgentSpeaksFirst={set("agentSpeaksFirst")}
               phoneOnly={isOther}
-              inboundOnly={isLiveKit}
+              // Let an old outbound draft opt in explicitly; new phone drafts start inbound.
+              inboundOnly={phoneRequired && (promptOnly || inboundCalls)}
             />
           )}
           <Field
@@ -364,7 +412,14 @@ export default function PanelHostedPlatform() {
         busy={build.committing}
         hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
         onClick={build.commitBuild}
+        sticky={!!platformByType}
       />
     </Stack>
   );
 }
+
+PanelHostedPlatform.propTypes = {
+  platformByType: PropTypes.objectOf(PropTypes.string),
+  onBusyChange: PropTypes.func,
+  draftKey: PropTypes.string,
+};

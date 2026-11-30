@@ -157,10 +157,11 @@ def live_eval_specs(run_test_id: Any) -> LiveEvals:
 
 
 def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEvals]:
-    """Each run test's live eval configs, read in one query."""
+    """Each run test's live eval configs, read in one query, keyed by the ids as given."""
     specs = {run_test_id: LiveEvals() for run_test_id in run_test_ids}
+    by_text = {str(run_test_id): evals for run_test_id, evals in specs.items()}
     for live in _live_evals(list(specs)):
-        specs[live.config.run_test_id][str(live.config.id)] = live
+        by_text[str(live.config.run_test_id)][str(live.config.id)] = live
     return specs
 
 
