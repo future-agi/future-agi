@@ -67,7 +67,7 @@ def patch_labels(client, url, *labels):
 
 def assert_missing_label(response):
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
-    assert response.data["label_ids"] == [MISSING_LABEL]
+    assert response.data["detail"] == MISSING_LABEL
 
 
 def test_patch_keeps_attached_archived_label(
@@ -98,7 +98,9 @@ def test_patch_rejects_label_from_another_organization(
     other_organization = Organization.objects.create(name="Another organization")
     label = create_rating_label(other_organization, "Other rating")
 
-    assert_missing_label(patch_labels(auth_client, queue_url, active_label.pk, label.pk))
+    assert_missing_label(
+        patch_labels(auth_client, queue_url, active_label.pk, label.pk)
+    )
 
 
 def test_patch_rejects_unattached_archived_label(
@@ -107,7 +109,9 @@ def test_patch_rejects_unattached_archived_label(
     label = create_rating_label(organization, "Unattached rating", workspace=workspace)
     label.delete()
 
-    assert_missing_label(patch_labels(auth_client, queue_url, active_label.pk, label.pk))
+    assert_missing_label(
+        patch_labels(auth_client, queue_url, active_label.pk, label.pk)
+    )
 
 
 def test_create_rejects_archived_label(auth_client, active_label, archived_membership):
