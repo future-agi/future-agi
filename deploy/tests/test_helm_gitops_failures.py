@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -187,13 +188,16 @@ class GitOpsFailureTests(unittest.TestCase):
                     self.assertIn(marker, evidence)
                 self.assertNotIn("secret-canary", evidence)
 
-    def capture_inventories(self, pods, events):
-        fixture = self.fixture()
+    def capture_inventories(self, pods, events, *, fixture=None, log_output=""):
+        if fixture is None:
+            fixture = self.fixture()
 
         def kubectl(*args, **kwargs):
             output = ""
             if args[2] == "get":
                 output = json.dumps({"pods": pods, "events": events}[args[3]])
+            elif args[2] == "logs":
+                output = log_output
             return CompletedProcess(args, 0, output, "")
 
         with mock.patch.object(fixture, "kubectl", side_effect=kubectl) as commands:
@@ -261,6 +265,105 @@ class GitOpsFailureTests(unittest.TestCase):
         for artifact in output.rglob("*"):
             if artifact.is_file():
                 self.assertNotIn("secret-canary", artifact.read_text(), str(artifact))
+
+    def test_reason_canaries_never_reach_artifacts(self):
+        status = {
+            "conditions": [
+                {"type": "Ready", "status": "False", "reason": "condition-canary"}
+            ],
+            "containerStatuses": [
+                {
+                    "name": "app",
+                    "state": {"waiting": {"reason": "state-canary"}},
+                    "lastState": {"terminated": {"reason": "previous-canary"}},
+                }
+            ],
+        }
+        output, _ = self.capture_inventories(
+            {"items": [{"metadata": {"name": "pod"}, "status": status}]},
+            {"items": [{"reason": "event-canary"}, {"reason": "FailedScheduling"}]},
+        )
+        evidence = "\n".join(p.read_text() for p in output.rglob("*") if p.is_file())
+        self.assertIn("FailedScheduling", evidence)
+        for source in ("event", "condition", "state", "previous"):
+            with self.subTest(source=source):
+                self.assertNotIn(f"{source}-canary", evidence)
+
+    def unready_pods(self, *pairs):
+        return {
+            "items": [
+                {
+                    "metadata": {"name": pod},
+                    "spec": {"containers": [{"name": container}]},
+                }
+                for pod, container in pairs
+            ]
+        }
+
+    def assert_log_artifacts(self, output, pairs):
+        # Identify the logs by their content, not by a particular filename encoding.
+        documents = [json.loads(p.read_text()) for p in output.rglob("*.json")]
+        logs = [
+            json.dumps(doc)
+            for doc in documents
+            if "connection refused" in json.dumps(doc)
+        ]
+        self.assertEqual(len(logs), len(pairs))
+        for pod, container in pairs:
+            self.assertEqual(
+                sum(
+                    json.dumps(pod) in log and json.dumps(container) in log
+                    for log in logs
+                ),
+                1,
+                (pod, container),
+            )
+
+    def test_ambiguous_pod_container_pairs_keep_separate_logs(self):
+        pairs = [("api-server", "side-car"), ("api", "server-side-car")]
+        output, _ = self.capture_inventories(
+            self.unready_pods(*pairs), {}, log_output="connection refused"
+        )
+        self.assert_log_artifacts(output, pairs)
+
+    def test_long_valid_names_save_logs_and_do_not_interrupt_later_pods(self):
+        pod = ".".join(["p" * 63] * 3 + ["p" * 61])
+        self.assertEqual(len(pod), 253)
+        pairs = [(pod, "c" * 63), ("next-pod", "later-container")]
+        output, _ = self.capture_inventories(
+            self.unready_pods(*pairs), {}, log_output="connection refused"
+        )
+        self.assert_log_artifacts(output, pairs)
+        for path in output.rglob("*.json"):
+            self.assertLessEqual(
+                len(os.fsencode(path.name)), os.pathconf(path.parent, "PC_NAME_MAX")
+            )
+
+    def test_one_failed_save_does_not_abort_remaining_capture(self):
+        fixture = self.fixture()
+        save = fixture.save
+        failures = []
+
+        def fail_events(name, data):
+            if name == "controller-argocd-events.json":
+                failures.append(name)
+                raise OSError("injected write failure")
+            save(name, data)
+
+        pairs = [("later-pod", "app")]
+        with mock.patch.object(fixture, "save", side_effect=fail_events):
+            output, _ = self.capture_inventories(
+                self.unready_pods(*pairs),
+                {},
+                fixture=fixture,
+                log_output="connection refused",
+            )
+        self.assertTrue(failures)
+        self.assert_log_artifacts(output, pairs)
+        inventory = json.loads((output / "controller-argocd-pods.json").read_text())
+        self.assertEqual(
+            [item["metadata"]["name"] for item in inventory["items"]], ["later-pod"]
+        )
 
     def test_secret_event_does_not_save_object_name(self):
         output, _ = self.capture_inventories(

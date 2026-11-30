@@ -3,6 +3,7 @@ plus selected Kubernetes reason, kind, workload/container name, image and status
 Raw messages, descriptions and logs are not saved.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -94,9 +95,34 @@ def event_object(event):
     return select(ref, *fields)
 
 
+# Kubernetes reason fields are extensible, not enums. Only persist known values.
+KNOWN_REASONS = frozenset(SIGNALS) | {
+    "Scheduled",
+    "Unschedulable",
+    "ContainersNotReady",
+    "ContainersNotInitialized",
+    "PodInitializing",
+    "ContainerCreating",
+    "Completed",
+    "Error",
+    "Failed",
+    "Unhealthy",
+    "Pulled",
+    "Pulling",
+    "Created",
+    "Started",
+    "Killing",
+    "Evicted",
+}
+
+
 def select(obj, *fields):
     return {
-        field: obj[field]
+        field: (
+            "Unknown"
+            if field == "reason" and obj[field] not in KNOWN_REASONS
+            else obj[field]
+        )
         for field in fields
         if isinstance(obj.get(field), (str, bool, int, float))
     }
@@ -127,6 +153,17 @@ def capture(fixture):
     errors = []
     timed_out = False
 
+    def save(filename, data):
+        try:
+            fixture.save(prefix + filename, data)
+        except Exception:  # noqa: BLE001 - failure capture must survive any single write
+            # Do not expose exception text or lose evidence from later pods.
+            errors.append({"artifact": filename, "error": "save failed"})
+
+    def detail_name(kind, *key):
+        digest = hashlib.sha256(json.dumps(key).encode("ascii")).hexdigest()
+        return f"{digest}-{kind}.json"
+
     def query(*args, as_json=False):
         nonlocal timed_out
         if timed_out:
@@ -144,8 +181,8 @@ def capture(fixture):
 
     pods = query("get", "pods", "-o", "json", as_json=True)
     events = query("get", "events", "-o", "json", as_json=True)
-    fixture.save(
-        prefix + "events.json",
+    save(
+        "events.json",
         {
             "items": [
                 {
@@ -215,17 +252,22 @@ def capture(fixture):
         ):
             continue
         description = query("describe", "pod", name)
-        fixture.save(
-            prefix + name + "-describe.json", {"signals": signals(description)}
+        save(
+            detail_name("describe", name),
+            {"pod": name, "signals": signals(description)},
         )
         for container, restarts in containers:
             for previous in (False, True) if restarts else (False,):
                 flags = ["--previous"] if previous else []
                 logs = query("logs", name, "-c", container, "--tail=200", *flags)
-                suffix = "-previous" if previous else ""
-                fixture.save(
-                    prefix + name + "-" + container + suffix + "-logs.json",
-                    [signals(line) for line in logs.splitlines()[-200:]],
+                save(
+                    detail_name("logs", name, container, previous),
+                    {
+                        "pod": name,
+                        "container": container,
+                        "previous": previous,
+                        "signals": [signals(line) for line in logs.splitlines()[-200:]],
+                    },
                 )
-    fixture.save(prefix + "pods.json", {"items": evidence})
-    fixture.save(prefix + "errors.json", errors)
+    save("pods.json", {"items": evidence})
+    save("errors.json", errors)
