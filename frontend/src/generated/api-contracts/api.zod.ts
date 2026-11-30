@@ -59710,14 +59710,29 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
 });
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * An environment's epochs, or without ``environment_id``, those of every
+environment in the workspace; newest first.
  */
+export const simulateApiAgentFixRunsListQuerySearchMax = 255;
 
 export const simulateApiAgentFixRunsListQueryLimitMax = 100;
 
 export const SimulateApiAgentFixRunsListQueryParams = zod.object({
-  environment_id: zod.string().uuid(),
+  environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+    ),
+  search: zod
+    .string()
+    .min(1)
+    .max(simulateApiAgentFixRunsListQuerySearchMax)
+    .optional()
+    .describe(
+      "Only the epochs whose environment's name or agent's name holds it.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod
     .number()
@@ -60168,6 +60183,11 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
       created_at: zod.string().datetime({ offset: true }).optional(),
     }),
   ),
+  environment_counts: zod
+    .record(zod.string(), zod.number())
+    .describe(
+      "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+    ),
 });
 
 /**

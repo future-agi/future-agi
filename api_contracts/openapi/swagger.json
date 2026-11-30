@@ -72304,14 +72304,24 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "A user's epochs: start one from a finished run, follow it, stop it,\nand ship its winner: the environment's default, or a GitHub pull request.",
+                "description": "An environment's epochs, or without ``environment_id``, those of every\nenvironment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",
                         "in": "query",
-                        "required": true,
+                        "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only the epochs whose environment's name or agent's name holds it.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
                     },
                     {
                         "name": "page",
@@ -185360,7 +185370,8 @@
                 "previous",
                 "total_pages",
                 "current_page",
-                "results"
+                "results",
+                "environment_counts"
             ],
             "type": "object",
             "properties": {
@@ -185392,6 +185403,14 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixRun"
+                    }
+                },
+                "environment_counts": {
+                    "title": "Environment counts",
+                    "description": "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
                     }
                 }
             }

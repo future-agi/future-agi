@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+
+import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
+
+const BOOKING = {
+  id: "env-booking",
+  name: "Booking line",
+  agent_type: "voice",
+};
+const RETURNS = { id: "env-returns", name: "Returns line", agent_type: "chat" };
+
+const inEnv = (fix: AgentFixRunApi, env: typeof BOOKING, id: string) => ({
+  ...fix,
+  id,
+  environment_id: env.id,
+  environment: { ...fix.environment, name: env.name },
+});
+
+// Newest first, as the server lists them: two environments, interleaved.
+const ready = FIX_RUN_FIXTURES.find((f: AgentFixRunApi) => f.state === "ready");
+const ALL = [
+  inEnv(ready, BOOKING, "fix-b2"),
+  inEnv(ready, RETURNS, "fix-r1"),
+  inEnv(ready, BOOKING, "fix-b1"),
+] as AgentFixRunApi[];
+
+// The server, as the page reads it: `asked` records each read's parameters.
+let served: AgentFixRunApi[];
+const asked: { envId: string; search: string }[] = [];
+vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useWorkspaceFixRuns: ({ envId = "", search = "" }) => {
+    asked.push({ envId, search });
+    const fixes = served.filter(
+      (f) =>
+        (!envId || f.environment_id === envId) &&
+        (!search ||
+          f.environment?.name.toLowerCase().includes(search.toLowerCase())),
+    );
+    const environmentCounts: Record<string, number> = {};
+    fixes.forEach((f) => {
+      environmentCounts[f.environment_id] =
+        (environmentCounts[f.environment_id] ?? 0) + 1;
+    });
+    return {
+      fixes,
+      count: fixes.length,
+      environmentCounts,
+      isLoading: false,
+      error: null,
+    };
+  },
+}));
+
+vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
+  listHarnessEnvironments: () =>
+    Promise.resolve({ results: [BOOKING, RETURNS] }),
+}));
+
+// The drawer has its own reads; the page only opens it.
+vi.mock("../NewEpochDrawer", () => ({
+  default: ({ open }: { open: boolean }) =>
+    open ? <p>New epoch drawer</p> : null,
+}));
+
+const { default: EpochsPage } = await import("../EpochsPage");
+
+// test-utils adds the router and theme; the page reads environments through
+// React Query.
+function show() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const Providers = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(
+    <Providers>
+      <EpochsPage />
+    </Providers>,
+  );
+}
+
+const rowIds = () =>
+  screen
+    .queryAllByTestId(/^epoch-fix-/)
+    .map((row) => row.getAttribute("data-testid")?.replace("epoch-", ""));
+
+describe("EpochsPage", () => {
+  beforeEach(() => {
+    served = ALL;
+    asked.length = 0;
+  });
+
+  it("groups the workspace's epochs under their environments, newest group first", () => {
+    show();
+
+    const booking = screen.getByTestId(`epoch-group-${BOOKING.id}`);
+    const returns = screen.getByTestId(`epoch-group-${RETURNS.id}`);
+    expect(within(booking).getByText("Booking line")).toBeInTheDocument();
+    expect(within(booking).getByText("· 2 epochs")).toBeInTheDocument();
+    expect(within(returns).getByText("· 1 epoch")).toBeInTheDocument();
+    // Booking's epochs sit together under its header, though Returns' epoch is
+    // between them by date.
+    expect(rowIds()).toEqual(["fix-b2", "fix-b1", "fix-r1"]);
+    expect(
+      booking.compareDocumentPosition(returns) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(asked.at(-1)).toEqual({ envId: "", search: "" });
+  });
+
+  it("folds a group, and lists without groups when asked", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByTestId(`epoch-group-${BOOKING.id}`));
+    expect(rowIds()).toEqual(["fix-r1"]);
+
+    await user.click(screen.getByRole("combobox", { name: "Group by" }));
+    await user.click(screen.getByRole("option", { name: "No grouping" }));
+    expect(screen.queryByTestId(/^epoch-group-/)).toBeNull();
+    expect(rowIds()).toEqual(["fix-b2", "fix-r1", "fix-b1"]);
+  });
+
+  it("narrows to one environment from the environment menu", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Returns line" }),
+    );
+
+    expect(asked.at(-1)?.envId).toBe(RETURNS.id);
+    expect(screen.queryByTestId(`epoch-group-${BOOKING.id}`)).toBeNull();
+    expect(rowIds()).toEqual(["fix-r1"]);
+  });
+
+  it("searches on the server by what is typed", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Search by environment or agent" }),
+      "booking",
+    );
+
+    await waitFor(() => expect(asked.at(-1)?.search).toBe("booking"));
+    expect(rowIds()).toEqual(["fix-b2", "fix-b1"]);
+  });
+
+  it("links each epoch to its page in its environment", () => {
+    show();
+
+    expect(
+      within(screen.getByTestId("epoch-fix-b2")).getByRole("link", {
+        name: `Epoch ${ready.number}`,
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/dashboard/simulate/environments/${BOOKING.id}/improvements/fix-b2`,
+    );
+    expect(
+      within(screen.getByTestId(`epoch-group-${RETURNS.id}`)).getByRole(
+        "link",
+        {
+          name: "Returns line",
+        },
+      ),
+    ).toHaveAttribute(
+      "href",
+      `/dashboard/simulate/environments/${RETURNS.id}?tab=improvements`,
+    );
+  });
+
+  it("says how to start one when the workspace has none", () => {
+    served = [];
+    show();
+
+    expect(
+      screen.getByText("No epochs yet. Start one with New epoch."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId(/^epoch-group-/)).toBeNull();
+  });
+
+  it("opens the New epoch drawer", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByRole("button", { name: "New epoch" }));
+    expect(screen.getByText("New epoch drawer")).toBeInTheDocument();
+  });
+});

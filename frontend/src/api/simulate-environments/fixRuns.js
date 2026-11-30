@@ -36,6 +36,30 @@ export const fixRunsKey = (envId, page, pageSize, states = []) =>
     ? ["agent-fix-runs", envId]
     : ["agent-fix-runs", envId, page, pageSize, states.join(",")];
 export const fixRunKey = (fixId) => ["agent-fix-run", fixId];
+// The Epochs page's list, across the workspace's environments: apart from any
+// one environment's key, and refreshed with it (refreshFixRuns).
+export const WORKSPACE_FIX_RUNS_KEY = ["agent-fix-runs", "workspace"];
+export const workspaceFixRunsKey = ({
+  envId,
+  page,
+  pageSize,
+  states,
+  search,
+}) => [
+  ...WORKSPACE_FIX_RUNS_KEY,
+  envId || "",
+  page,
+  pageSize,
+  states.join(","),
+  search,
+];
+
+// An epoch started, stopped or ended: its environment's lists and the Epochs
+// page's list both change.
+export const refreshFixRuns = (queryClient, envId) => {
+  queryClient.invalidateQueries({ queryKey: fixRunsKey(envId) });
+  queryClient.invalidateQueries({ queryKey: WORKSPACE_FIX_RUNS_KEY });
+};
 
 // A finished fix is read again while its winner's evals grade: it ships once they have.
 export const fixPollInterval = (fix) =>
@@ -44,13 +68,16 @@ export const fixPollInterval = (fix) =>
     : false;
 
 // One server page, 1-based, as { results, count }; with states, only the fixes
-// in them, counted alone.
+// in them, counted alone. Without envId, the epochs of every environment in the
+// workspace; `search` matches an environment's or an agent's name.
 export async function listFixRuns(
   envId,
-  { page = 1, limit = FIX_RUNS_PAGE_SIZE, states = [] } = {},
+  { page = 1, limit = FIX_RUNS_PAGE_SIZE, states = [], search = "" } = {},
 ) {
-  const params = { environment_id: envId, page, limit };
+  const params = { page, limit };
+  if (envId) params.environment_id = envId;
   if (states.length) params.state = states.join(",");
+  if (search) params.search = search;
   const res = await axios.get(endpoints.agentFixRuns.list(), { params });
   return res.data;
 }
@@ -79,7 +106,7 @@ function useRefreshWhenAFixEnds(envId, results) {
     live.current = new Set(
       fixes.filter((f) => FIX_LIVE_STATES.has(f.state)).map((f) => f.id),
     );
-    if (ended) queryClient.invalidateQueries({ queryKey: fixRunsKey(envId) });
+    if (ended) refreshFixRuns(queryClient, envId);
   }, [envId, results, queryClient]);
 }
 
@@ -91,15 +118,60 @@ export function useEnvironmentFixRuns(
   envId,
   { page = 0, pageSize = FIX_RUNS_PAGE_SIZE, states = [] } = {},
 ) {
+  const key = fixRunsKey(envId, page, pageSize, states);
+  return useFixRunsList({
+    key,
+    envId,
+    page,
+    pageSize,
+    states,
+    enabled: !!envId,
+    // The environment and the states name the list; the page does not.
+    listOf: (k) => `${k[1]}|${k[4]}`,
+  });
+}
+
+// The Epochs page: the epochs of every environment in the workspace, or of
+// `envId` alone, as useEnvironmentFixRuns reads them. `environmentCounts` says
+// how many each environment on the page has across every page.
+export function useWorkspaceFixRuns({
+  envId = "",
+  page = 0,
+  pageSize = FIX_RUNS_PAGE_SIZE,
+  states = [],
+  search = "",
+} = {}) {
+  const key = workspaceFixRunsKey({ envId, page, pageSize, states, search });
+  return useFixRunsList({
+    key,
+    envId,
+    page,
+    pageSize,
+    states,
+    search,
+    enabled: true,
+    listOf: (k) => `${k[2]}|${k[5]}|${k[6]}`,
+  });
+}
+
+function useFixRunsList({
+  key,
+  envId,
+  page,
+  pageSize,
+  states,
+  search = "",
+  enabled,
+  listOf,
+}) {
   const { allowed, isLoading: capabilityLoading } = useFeatureAllowed(
     CAPABILITY.FIX_MY_AGENT,
   );
-  const key = fixRunsKey(envId, page, pageSize, states);
   const { data, isLoading, error } = useQuery({
     queryKey: key,
     queryFn: () =>
-      listFixRuns(envId, { page: page + 1, limit: pageSize, states }),
-    enabled: allowed && !!envId,
+      listFixRuns(envId, { page: page + 1, limit: pageSize, states, search }),
+    enabled: allowed && enabled,
     // The list says why it failed, and steps back from a page past the end
     // at once: no toast, and no retry of a 404.
     meta: { errorHandled: true },
@@ -107,8 +179,7 @@ export function useEnvironmentFixRuns(
     // Another page keeps the last one on screen while it loads; another
     // environment or filter never shows the last one's fixes.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === key[1] &&
-      previousQuery?.queryKey[4] === key[4]
+      previousQuery && listOf(previousQuery.queryKey) === listOf(key)
         ? previous
         : undefined,
     refetchInterval: (query) =>
@@ -123,6 +194,7 @@ export function useEnvironmentFixRuns(
   return {
     fixes,
     count: data?.count ?? 0,
+    environmentCounts: data?.environment_counts ?? {},
     isLoading: capabilityLoading || isLoading,
     // A page past the end answers 404: the list's page can step back.
     error,
@@ -208,7 +280,7 @@ export async function fetchCandidatePatch(fixId, candidateId) {
 
 const refreshFix = (queryClient, fix) => {
   queryClient.invalidateQueries({ queryKey: fixRunKey(fix.id) });
-  queryClient.invalidateQueries({ queryKey: fixRunsKey(fix.environment_id) });
+  refreshFixRuns(queryClient, fix.environment_id);
 };
 
 export function useStopFixRun(fixId) {
@@ -370,7 +442,6 @@ export function useLaunchFix(envId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (body) => launchFix(body),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: fixRunsKey(envId) }),
+    onSuccess: () => refreshFixRuns(queryClient, envId),
   });
 }

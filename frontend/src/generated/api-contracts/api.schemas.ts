@@ -27338,6 +27338,11 @@ export interface AgentFixIssueRunApi {
   case_ids: string[];
 }
 
+/**
+ * For each environment on this page, by id, how many of the listed epochs it has across every page.
+ */
+export type AgentFixRunListApiEnvironmentCounts = { [key: string]: number };
+
 export interface AgentFixEnvironmentApi {
   /** @minLength 1 */
   name: string;
@@ -27515,6 +27520,8 @@ export interface AgentFixRunListApi {
   total_pages: number;
   current_page: number;
   results: AgentFixRunApi[];
+  /** For each environment on this page, by id, how many of the listed epochs it has across every page. */
+  environment_counts: AgentFixRunListApiEnvironmentCounts;
 }
 
 export type AgentFixLaunchApiSurfacesItem =
@@ -58696,7 +58703,16 @@ export type SimulateApiAgentFixIssuesPlanParams = {
 };
 
 export type SimulateApiAgentFixRunsListParams = {
-  environment_id: string;
+  /**
+   * The environment whose epochs to list; left out, the epochs of every environment in the workspace.
+   */
+  environment_id?: string;
+  /**
+   * Only the epochs whose environment's name or agent's name holds it.
+   * @minLength 1
+   * @maxLength 255
+   */
+  search?: string;
   /**
    * @minimum 1
    */
