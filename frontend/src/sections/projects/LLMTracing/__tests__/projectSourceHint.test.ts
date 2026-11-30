@@ -41,18 +41,33 @@ describe("projectSourceHint", () => {
   });
 
   it("keeps only the 50 most recently read projects", () => {
-    for (let i = 0; i < 55; i += 1) {
+    for (let i = 0; i < 50; i += 1) {
       rememberProjectSource(`project-${i}`, "observe");
     }
-    // Reading an old project again makes it the newest.
-    rememberProjectSource("project-5", "prototype");
-    rememberProjectSource("project-56", "observe");
+    // Reading the oldest project again with the same source makes it the
+    // newest, so the next new project evicts project-1 instead.
+    rememberProjectSource("project-0", "observe");
+    rememberProjectSource("project-50", "observe");
     const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}");
     expect(Object.keys(stored)).toHaveLength(50);
-    expect(readRememberedProjectSource("project-6")).toBeNull();
-    expect(readRememberedProjectSource("project-7")).toBe("observe");
-    expect(readRememberedProjectSource("project-5")).toBe("prototype");
-    expect(readRememberedProjectSource("project-56")).toBe("observe");
+    expect(Object.keys(stored).slice(-2)).toEqual(["project-0", "project-50"]);
+    expect(readRememberedProjectSource("project-0")).toBe("observe");
+    expect(readRememberedProjectSource("project-1")).toBeNull();
+    expect(readRememberedProjectSource("project-2")).toBe("observe");
+    expect(readRememberedProjectSource("project-50")).toBe("observe");
+  });
+
+  it("does not rewrite storage when the newest project is read again", () => {
+    rememberProjectSource("project-1", "observe");
+    rememberProjectSource("project-2", "demo");
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    rememberProjectSource("project-2", "demo");
+    expect(setItem).not.toHaveBeenCalled();
+    rememberProjectSource("project-1", "observe");
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(
+      Object.keys(JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}")),
+    ).toEqual(["project-2", "project-1"]);
   });
 
   it("treats unreadable storage as nothing remembered", () => {

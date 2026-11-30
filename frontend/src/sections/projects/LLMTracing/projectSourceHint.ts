@@ -36,9 +36,13 @@ export const rememberProjectSource = (
   if (!projectId || typeof source !== "string" || !source) return;
   try {
     const sources = readSources();
-    if (sources[projectId] === source) return;
-    // Re-insert so the most recently read project is last, then keep the
-    // newest MAX_PROJECTS entries.
+    const ids = Object.keys(sources);
+    // Already the most recently read project with this source: nothing moves.
+    if (ids[ids.length - 1] === projectId && sources[projectId] === source) {
+      return;
+    }
+    // Re-insert so the most recently read project is last, even when its
+    // source is unchanged, then keep the newest MAX_PROJECTS entries.
     delete sources[projectId];
     sources[projectId] = source;
     const kept = Object.entries(sources).slice(-MAX_PROJECTS);
