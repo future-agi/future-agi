@@ -673,13 +673,15 @@ type StreamingGuardrailConfig struct {
 
 // GuardrailRuleConfig defines a single guardrail rule.
 type GuardrailRuleConfig struct {
-	Name      string                 `yaml:"name" json:"name"`
-	Stage     string                 `yaml:"stage" json:"stage"`   // "pre" or "post"
-	Mode      string                 `yaml:"mode" json:"mode"`     // "sync" or "async"
-	Action    string                 `yaml:"action" json:"action"` // "block", "warn", "log"
-	Threshold float64                `yaml:"threshold" json:"threshold"`
-	Timeout   time.Duration          `yaml:"timeout" json:"timeout"`
-	Config    map[string]interface{} `yaml:"config" json:"config"`
+	Name      string        `yaml:"name" json:"name"`
+	Stage     string        `yaml:"stage" json:"stage"`   // "pre" or "post"
+	Mode      string        `yaml:"mode" json:"mode"`     // "sync" or "async"
+	Action    string        `yaml:"action" json:"action"` // "block", "warn", "log"
+	Threshold float64       `yaml:"threshold" json:"threshold"`
+	Timeout   time.Duration `yaml:"timeout" json:"timeout"`
+	// Config contains provider-specific options (for example, max_new_tokens
+	// for the ibm_ai external guardrail adapter).
+	Config map[string]interface{} `yaml:"config" json:"config"`
 }
 
 // RoutingConfig controls load balancing and multi-provider routing.

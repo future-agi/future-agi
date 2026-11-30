@@ -53,6 +53,8 @@ func newRedisClient(addr, password string, getenv func(string) string) (*redis.C
 	if opts.TLSConfig != nil && opts.TLSConfig.MinVersion < tls.VersionTLS12 {
 		opts.TLSConfig.MinVersion = tls.VersionTLS12
 	}
+	// Quota and billing deadlines must cancel socket I/O, not only Redis command context.
+	opts.ContextTimeoutEnabled = true
 	return redis.NewClient(opts), nil
 }
 

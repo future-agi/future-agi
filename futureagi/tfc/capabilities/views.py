@@ -50,6 +50,9 @@ class CapabilitiesView(APIView):
             "display_mode": display_mode.value,
             "license_state": license_state.value,
             "features": features,
+            "run_limits": {
+                "max_executions_per_run": settings.HARNESS_MAX_EXECUTIONS_PER_RUN
+            },
             "metrics_enabled": metrics_enabled(org=org),
             "coding_agent_attempts_enabled": (
                 settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED

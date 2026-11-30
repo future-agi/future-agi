@@ -9348,6 +9348,11 @@ export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
+  run_limits: zod
+    .object({
+      max_executions_per_run: zod.number(),
+    })
+    .optional(),
   deployment_flavor: zod.enum([
     "oss_image",
     "self_hosted_ee_image",
@@ -9422,8 +9427,7 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Returns ``{"mode": "oss"|"ee"|"cloud"}``. No auth — public config.
- * @summary Public deployment-mode probe used by the frontend to gate UI.
+ * Public deployment mode and host update status capability for the frontend.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9431,6 +9435,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
   status: zod.boolean().default(apiDeploymentInfoListResponseStatusDefault),
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
+    host_update_status: zod.boolean(),
   }),
 });
 
@@ -54634,6 +54639,7 @@ export const SimulateAgentDefinitionsListResponseItem = zod.object({
   source: zod.string().min(1).optional(),
   version_count: zod.number().optional(),
   environment_count: zod.number().optional(),
+  tested_by_environment: zod.boolean().optional(),
   environments: zod
     .array(
       zod.object({
@@ -54883,6 +54889,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
   agent_kind: zod.string().min(1).optional(),
   source: zod.string().min(1).optional(),
   environment_count: zod.number().optional(),
+  tested_by_environment: zod.boolean().optional(),
   observability_enabled: zod.boolean().optional(),
   observe_project: zod
     .object({
@@ -54897,6 +54904,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
       name: zod.string().min(1),
     })
     .optional(),
+  managed_by_environment: zod.boolean().optional(),
   found_check: zod
     .object({
       required: zod.boolean(),
@@ -55996,6 +56004,14 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
       source: zod.object({
         subfolder: zod.string().optional(),
       }),
+      model_source: zod.union([
+        zod.object({
+          setting: zod.string().min(1),
+          path: zod.union([zod.string().min(1), zod.null()]),
+          line: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
     }),
   }),
   sdk_version: zod.string().min(1),
@@ -70462,6 +70478,20 @@ export const SimulateApiHarnessEnvironmentsCompareResponse = zod.object({
           label: zod.string().min(1).nullish(),
         })
         .nullable(),
+      split: zod
+        .enum(["train", "test"])
+        .nullable()
+        .describe("The split the run runs; null for the scenarios selected."),
+      locked_version: zod
+        .object({
+          id: zod.string().uuid().optional(),
+          label: zod.string().min(1).nullish(),
+          locked: zod.boolean().optional(),
+        })
+        .nullable()
+        .describe(
+          "The locked version the run of a split runs under; null without a split.",
+        ),
     }),
     against: zod
       .object({
@@ -70483,8 +70513,30 @@ export const SimulateApiHarnessEnvironmentsCompareResponse = zod.object({
             label: zod.string().min(1).nullish(),
           })
           .nullable(),
+        split: zod
+          .enum(["train", "test"])
+          .nullable()
+          .describe("The split the run runs; null for the scenarios selected."),
+        locked_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).nullish(),
+            locked: zod.boolean().optional(),
+          })
+          .nullable()
+          .describe(
+            "The locked version the run of a split runs under; null without a split.",
+          ),
       })
       .nullable(),
+  }),
+  comparability: zod.object({
+    comparable: zod
+      .boolean()
+      .describe(
+        "False when either run ran a split and the two differ in environment version, suite version or split; every verdict is then null.",
+      ),
+    reasons: zod.array(zod.enum(["different_versions", "different_split"])),
   }),
 });
 
@@ -75515,6 +75567,12 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .describe(
       "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "The split of the locked version the run would run; absent previews the scenarios selected.",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
@@ -75539,6 +75597,20 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
         label: zod.string().min(1).nullish(),
       })
       .nullable(),
+    split: zod
+      .enum(["train", "test"])
+      .nullable()
+      .describe("The split the run runs; null for the scenarios selected."),
+    locked_version: zod
+      .object({
+        id: zod.string().uuid().optional(),
+        label: zod.string().min(1).nullish(),
+        locked: zod.boolean().optional(),
+      })
+      .nullable()
+      .describe(
+        "The locked version the run of a split runs under; null without a split.",
+      ),
   }),
   warnings: zod.array(
     zod.object({
@@ -75585,12 +75657,19 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     ),
   blocked_code: zod
     .enum(["production_only"])
+    .nullable()
     .describe("Why the run would be refused; null when it is runnable."),
   held_back: zod
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
       "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+    ),
+  scenario_keys: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe(
+      "The scenarios a run of the split would run, in suite order; absent without a split.",
     ),
 });
 
@@ -75619,7 +75698,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .max(simulateApiHarnessEnvironmentsRunBodyScenarioIdsMax)
     .optional()
     .describe(
-      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
     ),
   trials: zod
     .number()
@@ -79139,6 +79224,8 @@ export const simulateApiHarnessJobsCreateBodySourceRefRegExp = new RegExp(
 export const simulateApiHarnessJobsCreateBodySourceCommitShaRegExp = new RegExp(
   "^[0-9a-fA-F]{40}$",
 );
+export const simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsCreateBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
@@ -79258,6 +79345,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsCreateBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsCreateBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
@@ -79503,6 +79595,8 @@ export const simulateApiHarnessJobsPreflightBodySourceRefRegExp = new RegExp(
 
 export const simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp =
   new RegExp("^[0-9a-fA-F]{40}$");
+export const simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault =
+  false;
 export const simulateApiHarnessJobsPreflightBodySourceInstallationIdMax = 255;
 
 export const simulateApiHarnessJobsPreflightBodySourceSubfolderMax = 512;
@@ -79623,6 +79717,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .min(1)
         .regex(simulateApiHarnessJobsPreflightBodySourceCommitShaRegExp)
         .optional(),
+      commit_sha_explicit: zod
+        .boolean()
+        .default(
+          simulateApiHarnessJobsPreflightBodySourceCommitShaExplicitDefault,
+        ),
       installation_id: zod
         .string()
         .min(1)
@@ -80720,7 +80819,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .max(simulateApiHarnessJobsRunsBodyScenarioIdsMax)
     .optional()
     .describe(
-      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
     ),
   trials: zod
     .number()
@@ -89224,6 +89329,20 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "The run's Stop and how far it got confirmed; null for a run never stopped.",
           ),
+        split: zod
+          .enum(["train", "test"])
+          .nullish()
+          .describe("The split the run ran; null for the scenarios selected."),
+        locked_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).optional(),
+            locked: zod.boolean().optional(),
+          })
+          .nullish()
+          .describe(
+            "The locked version the run of a split runs under; null without a split.",
+          ),
       }),
     )
     .optional(),
@@ -94634,6 +94753,20 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .optional()
       .describe(
         "The cases readiness held back from this run and why; null when runs are not pinned to versions, and for a coding agent's key.",
+      ),
+    split: zod
+      .enum(["train", "test"])
+      .nullish()
+      .describe("The split the run ran; null for the scenarios selected."),
+    locked_version: zod
+      .object({
+        id: zod.string().uuid().optional(),
+        label: zod.string().min(1).optional(),
+        locked: zod.boolean().optional(),
+      })
+      .nullish()
+      .describe(
+        "The locked version the run of a split runs under; null without a split.",
       ),
     build_notice: zod
       .string()
@@ -134053,7 +134186,7 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
         updated_at: zod.string().datetime({ offset: true }),
         metric_type: zod.string().min(1),
         filters: zod.object({}).passthrough(),
-        status: zod.enum(["triggered", "healthy"]),
+        status: zod.enum(["triggered", "healthy", "needs_project"]),
         no_of_alerts: zod
           .number()
           .min(
