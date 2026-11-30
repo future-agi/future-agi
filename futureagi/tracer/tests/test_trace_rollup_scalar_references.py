@@ -1,0 +1,247 @@
+"""The trace-list rollup join names each WITH scalar once in its final SELECT.
+
+ClickHouse's analyzer resolves a ``WITH (subquery) AS name`` scalar again at
+every reference: the value is cached, the analysis of the subquery is not.
+``first_llm_contents`` nests ``trace_rollup_rows``, whose usage proof is a large
+lambda tree, so each extra reference in the final SELECT cost a full analysis
+of both. The page's content statement now reads ``first_llm_contents`` as a
+column of its FROM subquery, which keeps every value and resolves each scalar
+the minimum number of times.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from tracer.selectors.trace_filter_reads import read_bounded_filter_page
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.tests._ch_seed import _get_ch_client
+from tracer.views.trace import TRACE_LIST_READ_SETTINGS
+
+SHAPE_PROJECT_ID = "00000000-0000-4000-8000-0000000000f1"
+SHAPE_START_US = 1_772_323_200_000_000  # 2026-03-01T00:00:00Z
+# Scalar subquery resolutions (cache misses plus cache hits) that the content
+# statement needed before this change, on the CI ClickHouse image.
+SCALAR_RESOLUTIONS_BEFORE = 13
+
+
+def _time_filter(start: datetime, end: datetime) -> dict[str, Any]:
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start.isoformat(), end.isoformat()],
+        },
+    }
+
+
+def _identifier_count(sql: str, name: str) -> int:
+    return len(re.findall(rf"\b{name}\b", sql))
+
+
+def _final_select(sql: str) -> str:
+    """The rollup join's final SELECT: everything after the last scalar."""
+
+    marker = ") AS first_llm_contents"
+    assert sql.count(marker) == 1
+    return sql.split(marker, 1)[1].split(") AS trace_rollup", 1)[0]
+
+
+def test_rollup_final_select_names_each_scalar_once() -> None:
+    builder = TraceListQueryBuilderV2(
+        project_id=SHAPE_PROJECT_ID,
+        filters=[
+            _time_filter(datetime(2026, 2, 28), datetime(2026, 3, 2)),
+        ],
+    )
+    trace_id = "00000000-0000-4000-8000-0000000000f2"
+    sql, _params = builder.build_content_query(
+        [trace_id],
+        root_identities=[
+            (
+                SHAPE_PROJECT_ID,
+                trace_id,
+                "00000000-0000-4000-8000-0000000000f3",
+                SHAPE_START_US,
+                "chain",
+                "svc",
+                SHAPE_START_US,
+                1,
+            )
+        ],
+        include_trace_rollup=True,
+    )
+
+    final_select = _final_select(sql)
+    assert _identifier_count(final_select, "first_llm_contents") == 1
+    assert _identifier_count(final_select, "trace_rollup_rows") == 1
+    # The definition, the content key lookup inside first_llm_contents, and
+    # the final SELECT's one row source.
+    assert _identifier_count(sql, "trace_rollup_rows") == 3
+    assert _identifier_count(sql, "first_llm_contents") == 2
+
+
+def _span(name, trace_id, span_id, parent, project_id, org_id, started, **extra):
+    row = {
+        "id": span_id,
+        "trace_id": trace_id,
+        "project_id": project_id,
+        "org_id": org_id,
+        "parent_span_id": parent,
+        "name": name,
+        "observation_type": "llm" if parent else "chain",
+        "start_time": started,
+        "end_time": started + timedelta(seconds=1),
+        "created_at": started,
+        "input": "",
+        "output": "",
+    }
+    row.update(extra)
+    return row
+
+
+def _scalar_resolutions(project_id: str) -> int:
+    client = _get_ch_client()
+    try:
+        client.command("SYSTEM FLUSH LOGS")
+        rows = client.query(
+            "SELECT ProfileEvents['ScalarSubqueriesCacheMiss'] "
+            "+ ProfileEvents['ScalarSubqueriesGlobalCacheHit'] "
+            "+ ProfileEvents['ScalarSubqueriesLocalCacheHit'] "
+            "FROM system.query_log "
+            "WHERE type = 'QueryFinish' AND event_date >= yesterday() "
+            "AND is_initial_query "
+            "AND position(query, 'first_llm_contents') > 0 "
+            "AND position(query, {project_id:String}) > 0 "
+            "ORDER BY event_time_microseconds DESC LIMIT 1",
+            parameters={"project_id": project_id},
+        ).result_rows
+    finally:
+        client.close()
+    assert rows, "the content statement was not found in system.query_log"
+    return int(rows[0][0])
+
+
+@pytest.mark.django_db
+def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
+    project_id = str(uuid.uuid4())
+    org_id = str(uuid.uuid4())
+    now = datetime.now(UTC).replace(microsecond=0)
+    window_start = now - timedelta(days=2)
+    window_end = now - timedelta(days=1)
+    empty_root_trace = str(uuid.uuid4())
+    content_root_trace = str(uuid.uuid4())
+    empty_root = uuid.uuid4().hex[:16]
+    content_root = uuid.uuid4().hex[:16]
+    ch_seed(
+        [
+            _span(
+                "empty-root",
+                empty_root_trace,
+                empty_root,
+                None,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=2),
+            ),
+            _span(
+                "first-generation",
+                empty_root_trace,
+                uuid.uuid4().hex[:16],
+                empty_root,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=2, seconds=1),
+                input="first question",
+                output="first answer",
+                model="gpt-4o",
+            ),
+            _span(
+                "second-generation",
+                empty_root_trace,
+                uuid.uuid4().hex[:16],
+                empty_root,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=2, seconds=5),
+                input="second question",
+                output="second answer",
+                model="gpt-4o",
+            ),
+            _span(
+                "content-root",
+                content_root_trace,
+                content_root,
+                None,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=3),
+                input="root question",
+                output="root answer",
+            ),
+            _span(
+                "generation",
+                content_root_trace,
+                uuid.uuid4().hex[:16],
+                content_root,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=3, seconds=1),
+                input="child question",
+                output="child answer",
+            ),
+        ]
+    )
+    request_start = window_start.replace(tzinfo=None)
+    request_end = window_end.replace(tzinfo=None)
+    filters = [_time_filter(request_start, request_end)]
+    analytics = V2AnalyticsQueryService()
+    builder = TraceListQueryBuilderV2(project_id=project_id, filters=filters)
+    page = read_bounded_filter_page(
+        builder=builder,
+        analytics=analytics,
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=30,
+        deadline_ms=30_000,
+        read_settings=TRACE_LIST_READ_SETTINGS,
+    )
+    assert {str(row["trace_id"]) for row in page.rows} == {
+        empty_root_trace,
+        content_root_trace,
+    }
+
+    sql, params = builder.build_content_query(
+        [str(row["trace_id"]) for row in page.rows],
+        root_identities=builder.content_root_identities_for_rows(page.rows),
+        include_trace_rollup=True,
+    )
+    rows = {
+        str(row["trace_id"]): row
+        for row in analytics.execute_ch_query(sql, params, timeout_ms=30_000).data
+    }
+
+    empty = rows[empty_root_trace]
+    assert (empty["input"], empty["output"]) == ("", "")
+    assert empty["trace_rollup_present"] == 1
+    assert empty["first_llm_model"] == "gpt-4o"
+    assert (empty["first_llm_input"], empty["first_llm_output"]) == (
+        "first question",
+        "first answer",
+    )
+    # A root with its own content does not read child content.
+    content = rows[content_root_trace]
+    assert (content["input"], content["output"]) == ("root question", "root answer")
+    assert (content["first_llm_input"], content["first_llm_output"]) == ("", "")
+
+    assert _scalar_resolutions(project_id) < SCALAR_RESOLUTIONS_BEFORE
