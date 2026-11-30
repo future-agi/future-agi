@@ -20,7 +20,7 @@ from enum import Enum
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -31,8 +31,14 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.selectors.agent_environments import (
+    environment_jobs,
+    in_scope,
+    owned_by,
+)
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, present_provider_aliases
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
+    ANY_WORKSPACE,
     agent_version_secret_ref,
     is_credential_file_ref,
     is_names_only_ref,
@@ -646,14 +652,18 @@ def _legacy_values(
     name; a legacy side row is shared by environments whose refs may differ. Names in
     ``replaced`` are given new values, so their stored secrets are not read."""
     refs = ((environment.payload or {}).get("agent") or {}).get("secret_refs") or {}
-    return _resolve_refs(organization, refs, replaced)
+    return _resolve_refs(organization, refs, replaced, environment.workspace)
 
 
 def _resolve_refs(
-    organization: Any, refs: Mapping[str, Mapping[str, Any]], skipped: Iterable[str]
+    organization: Any,
+    refs: Mapping[str, Mapping[str, Any]],
+    skipped: Iterable[str],
+    workspace: Any = ANY_WORKSPACE,
 ) -> tuple[CredentialSet, dict[str, str]]:
     """The values the stored secrets these refs name hold, as a set and provider keys;
     names in ``skipped`` are not read."""
+    from simulate.services.harness_credentials import staged_file_in_workspace
     from simulate.services.hosted_harness_gateway import resolve_secret_reference
 
     secret_set = CredentialSet()
@@ -662,8 +672,17 @@ def _resolve_refs(
     for alias, ref in sorted(refs.items()):
         if alias in skipped:
             continue
+        if not staged_file_in_workspace(ref, workspace):
+            # Decided from the ref alone: a file staged in another workspace.
+            raise HostedHarnessError(
+                "secret_not_found",
+                f"platform secret not found for alias {alias}",
+                status_code=422,
+            )
         try:
-            secret_value = resolve_secret_reference(organization, alias, ref)
+            secret_value = resolve_secret_reference(
+                organization, alias, ref, workspace=workspace
+            )
         except HostedHarnessError as exc:
             if exc.code != "secret_not_found":
                 raise
@@ -1258,10 +1277,10 @@ def _agent_versions_unavailable() -> HostedHarnessError:
 
 
 def staged_credential_files(
-    organization: Any, refs: Iterable[Mapping[str, Any]]
+    organization: Any, refs: Iterable[Mapping[str, Any]], *, workspace: Any
 ) -> list[CredentialFile]:
-    """The files staged through ``secret-files/``, read from their stored secrets; the
-    staged rows are kept."""
+    """The files staged through ``secret-files/`` in ``workspace``, read from their stored
+    secrets; the staged rows are kept."""
     from simulate.services.harness_credentials import HOSTED_FILE_KEY_PREFIX
     from simulate.services.hosted_harness_gateway import (
         TARGET_GOOGLE_ADC_ALIAS,
@@ -1277,7 +1296,7 @@ def staged_credential_files(
                 status_code=422,
             )
         secret_value = resolve_secret_reference(
-            organization, TARGET_GOOGLE_ADC_ALIAS, ref
+            organization, TARGET_GOOGLE_ADC_ALIAS, ref, workspace=workspace
         )
         secret_files.append(
             CredentialFile(
@@ -2506,14 +2525,19 @@ POLICY_PINNED = "pinned"
 
 
 def bound_environments(definition_id: Any) -> list[HostedHarnessJob]:
-    """The live environments that test this agent, oldest first."""
+    """The live environments that test this agent, oldest first: a build not yet
+    linked to a test included, through the version it was made from, in the agent's
+    own scope as its count and list have it."""
+    workspace_id = (
+        AgentDefinition._base_manager.filter(id=definition_id)
+        .values_list("workspace_id", flat=True)
+        .first()
+    )
     return list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            run_test__agent_definition_id=definition_id,
-            run_test__deleted=False,
-            environment__isnull=True,
-            deleted=False,
-        ).order_by("created_at")
+        environment_jobs()
+        .filter(owned_by(definition_id))
+        .filter(Q(run_test__isnull=False) | in_scope(workspace_id))
+        .order_by("created_at")
     )
 
 
@@ -2825,6 +2849,7 @@ def submitted_credentials(
     organization: Any,
     secret_refs: Mapping[str, Mapping[str, Any]],
     secret_values: Mapping[str, str],
+    workspace: Any = ANY_WORKSPACE,
 ) -> SubmittedCredentials:
     """A creation's values, over what its stored refs (staged files, an older client's
     vault refs) hold. A names-only ref without a value is refused."""
@@ -2839,7 +2864,9 @@ def submitted_credentials(
     stored = {
         alias: ref for alias, ref in secret_refs.items() if not is_names_only_ref(ref)
     }
-    secret_set, provider_secrets = _resolve_refs(organization, stored, secret_values)
+    secret_set, provider_secrets = _resolve_refs(
+        organization, stored, secret_values, workspace
+    )
     _overlay(secret_set, provider_secrets, secret_values, ())
     return SubmittedCredentials(
         secret_set=secret_set, provider_secrets=provider_secrets

@@ -872,37 +872,21 @@ async def _handle_room_finished(event) -> None:
 
 
 async def _handle_egress_ended(event) -> None:
-    """Store recording file URL in provider_call_data."""
+    """Finalize webhook metadata without exposing raw egress output."""
     egress = event.egress_info
     if not egress:
         return
-
-    room_name = egress.room_name or (event.room.name if event.room else "")
+    event_room = event.room.name if event.room else ""
+    if event_room and egress.room_name and event_room != egress.room_name:
+        return
+    room_name = egress.room_name or event_room
     call_id = _extract_call_id(room_name)
-    # Fallback for SIP rooms (outbound calls)
-    if not call_id:
-        call_id = await CallExecutionRepository.get_call_id_by_room_name(room_name)
-    if not call_id:
-        logger.debug("livekit_webhook_egress_no_call_id", room=room_name)
+    if not call_id and not room_name.startswith("sip_"):
         return
-
-    # Extract file URLs from egress results
-    file_urls = []
-    for f in egress.file_results:
-        if f.filename:
-            file_urls.append(f.filename)
-
-    updated = await CallExecutionRepository.update_egress_files(
-        call_id, egress_id=egress.egress_id, recording_files=file_urls
-    )
-    if not updated:
-        return
-    logger.info(
-        "livekit_webhook_egress_ended_ok",
-        call_id=call_id,
-        egress_id=egress.egress_id,
-        file_count=len(file_urls),
-    )
+    if await CallExecutionRepository.update_egress_files(
+        call_id, room_name=room_name, egress_id=egress.egress_id
+    ):
+        logger.info("livekit_webhook_egress_ended_ok", egress_id=egress.egress_id)
 
 
 def _handle_participant_event(event, action: str) -> None:
