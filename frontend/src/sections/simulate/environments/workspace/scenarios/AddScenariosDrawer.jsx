@@ -76,11 +76,8 @@ export default function AddScenariosDrawer({
       key: (prev?.key ?? 0) + 1,
     }));
 
-  // One drawer at a time: this one closes as the review opens.
-  const review = (importId) => {
-    onClose();
-    onImported(importId);
-  };
+  // One drawer at a time: onImported closes this one as the review opens.
+  const review = (importId) => onImported(importId);
 
   const selected = SOURCES.find((source) => source.id === panel?.source);
   const Panel = selected?.Panel;
@@ -172,25 +169,28 @@ export default function AddScenariosDrawer({
           </Box>
         )}
 
-        <Stack
-          direction="row"
-          justifyContent="flex-end"
-          sx={{
-            px: 2.5,
-            py: 1.75,
-            borderTop: "1px solid",
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Button
-            size="small"
-            onClick={onClose}
-            sx={{ color: "text.secondary" }}
+        {/* The drafting view has its own footer. */}
+        {draftingId ? null : (
+          <Stack
+            direction="row"
+            justifyContent="flex-end"
+            sx={{
+              px: 2.5,
+              py: 1.75,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
           >
-            Cancel
-          </Button>
-        </Stack>
+            <Button
+              size="small"
+              onClick={onClose}
+              sx={{ color: "text.secondary" }}
+            >
+              Cancel
+            </Button>
+          </Stack>
+        )}
       </Stack>
     </SideDrawer>
   );
@@ -204,7 +204,7 @@ AddScenariosDrawer.propTypes = {
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
   }).isRequired,
-  // Opens the review of an import: (importId).
+  // Closes this drawer and opens the review of an import: (importId).
   onImported: PropTypes.func.isRequired,
   // Opens on this import's drafting (Resume in Draft imports).
   resumeImportId: PropTypes.string,

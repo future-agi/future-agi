@@ -192,7 +192,12 @@ export function useCreateEvidenceImport() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ envId, ...body }) => createEvidenceImport(envId, body),
+    mutationFn: (
+      /** @type {{envId: string} & Record<string, unknown>} */ {
+        envId,
+        ...body
+      },
+    ) => createEvidenceImport(envId, body),
     onSuccess: async (data, { envId }) => {
       // A new import can change another's cases, as a retry supersedes an
       // earlier import's blocked case. Ask again for every review first, then
@@ -245,7 +250,7 @@ export function useDraftAllPending(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (importId) =>
+    mutationFn: (/** @type {string} */ importId) =>
       draftEvidenceCases(envId, importId, { allPending: true }),
     // The reply is the review's shape, not this import's: read it again. A
     // failed start still leaves the import in Draft imports.

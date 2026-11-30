@@ -404,7 +404,7 @@ function GoalCards({
 // A dataset's production tag decides regression tests; anyone who may edit
 // the dataset can set it here.
 function ProductionLine({ picks }: { picks: DatasetPicks }) {
-  const { role } = useAuthContext() as { role: string };
+  const { role } = useAuthContext() as unknown as { role: string };
   const queryClient = useQueryClient();
   const [tagged, setTagged] = useState(picks.isProduction);
   const tag = useMutation({
