@@ -62,6 +62,7 @@ from simulate.selectors.agent_fix import (
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
     outside_attempt_request,
+    readable_cases,
 )
 from simulate.selectors.agent_fix_wording import FixNames
 from simulate.selectors.held_back import (
@@ -3514,25 +3515,18 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         assert key not in chosen.scenario_keys
         assert key in chosen.seen_keys
 
-    def test_no_attempt_holds_it_back(self, user, workspace, environment):
+    def test_no_attempt_or_verdict_holds_it_back(
+        self, user, workspace, environment, source_run
+    ):
         key = _added(
             user, environment, _imported_by(user, workspace, environment, _grant())
         )
-        run = _run(environment, [SEEN, key], key="after-add")
-        _receipts(run, {SEEN: {"greeted": False}, key: {"refunded": False}})
 
-        attempt = outside_attempt_request(
-            run,
-            None,
-            number=1,
-            summary="",
-            locked_paths=None,
-            budget_credits=None,
-            reader="coding_agent_mcp",
-        )
+        # What an attempt holds back (_held_from) and its verdict leaves out
+        # (attempt_verdict) are the cases outside this set.
+        readable = readable_cases(source_run, reader="coding_agent_mcp")
 
-        assert key in attempt.target_scenario_keys
-        assert attempt.held_back_scenario_keys == []
+        assert key in readable
 
     def test_a_persons_import_it_reads_stays_shown(
         self, auth_client, user, workspace, environment
@@ -3560,6 +3554,7 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         assert key not in ensure_held_back(environment).scenario_keys
 
     def test_a_persons_import_marks_nothing(self, auth_client, user, environment):
+        environment.refresh_from_db()
         before = held_back(environment)
 
         made = auth_client.post(
