@@ -32,6 +32,7 @@ import ScenarioDrawer from "./ScenarioDrawer";
 import EvidenceReviewDrawer from "../../evidence/EvidenceReviewDrawer";
 import DraftImports from "../../evidence/DraftImports";
 import { IMPORT_PARAM } from "../../evidence/evidence.constants";
+import { ADD_PARAM, HANDOFF_PARAMS } from "../../evidence/sourcePanel";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -178,7 +179,23 @@ export default function ScenariosStep({
       listFilters: state ? { ...rest, lifecycle: state.value } : rest,
     };
   }, [filters]);
-  const [adding, setAdding] = useState(false);
+  // The Observe and Datasets shortcuts land with `?add=`, the drawer open.
+  const [adding, setAdding] = useState(() => searchParams.has(ADD_PARAM));
+  // Resume on an import still drafting opens its progress in the drawer.
+  const [resumeId, setResumeId] = useState(null);
+  const resumeImport = (id, state) => {
+    if (!state?.drafting) return openImport(id);
+    setResumeId(id);
+    setAdding(true);
+  };
+  const closeAdding = () => {
+    setAdding(false);
+    setResumeId(null);
+    if (!HANDOFF_PARAMS.some((key) => searchParams.has(key))) return;
+    const next = new URLSearchParams(searchParams);
+    HANDOFF_PARAMS.forEach((key) => next.delete(key));
+    setSearchParams(next, { replace: true });
+  };
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -809,7 +826,7 @@ export default function ScenariosStep({
               }}
             >
               {!editLocked && env?.id ? (
-                <DraftImports envId={env.id} onResume={openImport} />
+                <DraftImports envId={env.id} onResume={resumeImport} />
               ) : null}
               <PagedScenarioViews
                 pageData={pageData}
@@ -858,9 +875,10 @@ export default function ScenariosStep({
       ) : null}
       <AddScenariosDrawer
         open={adding}
-        onClose={() => setAdding(false)}
-        envId={env.id}
+        onClose={closeAdding}
+        env={env}
         onImported={openImport}
+        resumeImportId={resumeId}
       />
       <ScenarioDrawer
         envId={env?.id}

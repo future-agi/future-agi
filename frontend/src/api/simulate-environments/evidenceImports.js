@@ -65,30 +65,56 @@ const refreshReviews = async (queryClient, envId) => {
   return queryClient.invalidateQueries({ queryKey });
 };
 
-// An Observe import names its project and ids. A dataset import names its
-// dataset, row ids and columns ({conversation, labels, expected}); a transcript
-// import carries its transcripts ({name, format, text}). Both say whether the
-// person says they come from production.
+// An Observe import names its project and ids, or the filter selection of
+// every source matching it. A dataset import names its dataset, its row ids
+// (the rows left out when selectedAllRows) and each column's role; a
+// transcript import carries its transcripts ({name, format, text}) and whether
+// the person says they come from production. A dataset's production tag lives
+// on the dataset. Every import says what to draft and where the drafts go.
 const createBody = ({
   projectId,
   datasetId,
   sourceKind,
   ids,
-  columns,
+  selection,
+  selectedAllRows,
+  roles,
   transcripts,
   production,
+  goal,
+  startingData,
+  suite,
+  tags,
 }) => {
+  const settings = {
+    starting_data: startingData,
+    suite: suite || undefined,
+    tags: tags?.length ? tags : undefined,
+  };
   if (sourceKind === "transcript")
-    return { source_kind: sourceKind, transcripts, production };
+    return {
+      source_kind: sourceKind,
+      transcripts,
+      production,
+      goal,
+      ...settings,
+    };
   if (sourceKind === "dataset")
     return {
       source_kind: sourceKind,
       dataset_id: datasetId,
       ids,
-      columns,
-      production,
+      selected_all_rows: selectedAllRows,
+      columns: { roles },
+      ...settings,
     };
-  return { project_id: projectId, source_kind: sourceKind, ids };
+  return {
+    project_id: projectId,
+    source_kind: sourceKind,
+    ...(selection ? { selection } : { ids }),
+    goal,
+    ...settings,
+  };
 };
 
 export const createEvidenceImport = async (envId, body) =>
@@ -105,9 +131,18 @@ export const listEvidenceImports = async (envId) =>
 export const discardEvidenceImport = async (envId, importId) =>
   (await axios.delete(importPath(envId, importId))).data;
 
-export const draftEvidenceCases = async (envId, importId, { caseIds, shows }) =>
-  (await axios.post(draftPath(envId, importId), { case_ids: caseIds, shows }))
-    .data;
+// Every waiting case at once (allPending), or the cases named.
+export const draftEvidenceCases = async (
+  envId,
+  importId,
+  { caseIds, shows, allPending },
+) =>
+  (
+    await axios.post(
+      draftPath(envId, importId),
+      allPending ? { all_pending: true } : { case_ids: caseIds, shows },
+    )
+  ).data;
 
 export const addEvidenceCases = async (
   envId,
@@ -176,10 +211,14 @@ const staleReviewCodes = new Set([
 ]);
 
 const isStaleReview = (error, status) =>
-  status === 409 && staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+  status === 409 &&
+  staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
 
 const refreshReview = (client, envId, importId) =>
-  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId), exact: true });
+  client.invalidateQueries({
+    queryKey: evidenceImportKey(envId, importId),
+    exact: true,
+  });
 
 export function useDraftEvidenceCases(envId, importId) {
   const queryClient = useQueryClient();
@@ -188,12 +227,30 @@ export function useDraftEvidenceCases(envId, importId) {
     mutationFn: (body) => draftEvidenceCases(envId, importId, body),
     onError: (error) => {
       const status = error?.statusCode ?? error?.response?.status;
-      if (status >= 400 && status < 500 && !isStaleReview(error, status)) return;
+      if (status >= 400 && status < 500 && !isStaleReview(error, status))
+        return;
       // The server may already be drafting. Read the review, not another POST.
       return refreshReview(queryClient, envId, importId);
     },
     onSuccess: (data) => {
       queryClient.setQueryData(evidenceImportKey(envId, importId), data);
+      refreshImports(queryClient, envId);
+    },
+  });
+}
+
+// The Draft settings step's second call: every case of a just-created import
+// is drafted, 20 at a time, in the background.
+export function useDraftAllPending(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (importId) =>
+      draftEvidenceCases(envId, importId, { allPending: true }),
+    // The reply is the review's shape, not this import's: read it again. A
+    // failed start still leaves the import in Draft imports.
+    onSettled: (_data, _error, importId) => {
+      refreshReview(queryClient, envId, importId);
       refreshImports(queryClient, envId);
     },
   });
@@ -232,7 +289,8 @@ export function useAddEvidenceCases(envId, importId) {
       const status = error?.statusCode ?? error?.response?.status;
       if (status >= 400 && status < 500) pending.current = null;
       if (error?.error === "draft_changed") refreshDrafts(queryClient, envId);
-      if (isStaleReview(error, status)) return refreshReview(queryClient, envId, importId);
+      if (isStaleReview(error, status))
+        return refreshReview(queryClient, envId, importId);
     },
   });
 }
