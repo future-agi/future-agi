@@ -236,6 +236,8 @@ class AgentMove(TypedDict):
     # A follower's move to production: it waits on production staying this version.
     # Missing on moves stored before it was kept.
     production: NotRequired[bool]
+    # A production move that changes only the environment's values.
+    quiet: NotRequired[bool]
 
 
 class ValidationView(TypedDict):
@@ -431,6 +433,7 @@ def agent_move(
     explicit: bool = False,
     from_environment_version_id: Any = None,
     production: bool = False,
+    quiet: bool = False,
 ) -> AgentMove:
     """The move to make once the pairing of ``version`` with the defaults validates."""
     return {
@@ -448,6 +451,7 @@ def agent_move(
             str(from_environment_version_id) if from_environment_version_id else None
         ),
         "production": production,
+        "quiet": quiet,
     }
 
 
@@ -1351,15 +1355,12 @@ def _replay_after_move(
 ) -> None:
     """The steps each caller takes after a move of its own."""
     from simulate.services.harness_agent_versions import _record_activation
-    from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.nudges import nudge_after_move
 
     caller = move["caller"]
     if caller in ("activation", "hand"):
-        schedule_environment_nudge(
-            locked.id,
-            version.id,
-            default_moved=True,
-            outgoing_agent_version_id=outgoing,
+        nudge_after_move(
+            locked, version, outgoing=outgoing, quiet=bool(move.get("quiet"))
         )
     if caller == "land":
         from simulate.services.harness_versioning.rebuild import _record_agent_move

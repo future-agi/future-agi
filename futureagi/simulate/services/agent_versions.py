@@ -28,6 +28,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    bound_environments,
     create_agent_version,
     discard_agent_version,
     environment_owned,
@@ -42,6 +43,7 @@ from simulate.services.harness_agent_versions import (
     stamp_requested_at,
     values_made_by_environment,
     version_credential_names,
+    version_provider_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -573,7 +575,13 @@ def credentials_version(
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
     value under a name the test environment makes itself is refused; removing one
-    is always allowed."""
+    is always allowed. An agent an environment made takes its values there."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its values from there",
+            status_code=409,
+        )
     parent = _parent(definition)
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     version = create_agent_version(
@@ -739,10 +747,7 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
     runtime = _runtime(version)
     if runtime is None:
         return {"names": [], "missing_required_names": [], "made_by_environment": []}
-    from simulate.services.harness_versioning.hashing import (
-        PROVIDER_CREDENTIAL_ALIASES,
-    )
-
+    provider_keys = version_provider_keys(runtime)
     required = {str(name) for name in runtime.required_variable_names or []}
     generated = generated_value_names(version.id)
     names = version_credential_names(runtime)
@@ -752,13 +757,44 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
                 "name": name,
                 "required": name in required,
                 "made_by_environment": name in generated,
-                "provider_key": name in PROVIDER_CREDENTIAL_ALIASES,
+                "provider_key": name in provider_keys,
             }
             for name in names
         ],
         "missing_required_names": missing_required_names(runtime),
         "made_by_environment": sorted(generated),
     }
+
+
+def followers_to_rebuild(version: AgentVersion) -> int:
+    """How many built environments following production keep their values although
+    ``version`` becomes production: nothing is prepared for it there and preparing
+    is turned off, so each moves only when it is rebuilt. A number: the agent's
+    environments may be in workspaces the caller does not see."""
+    from simulate.services.harness_versioning.assembly import (
+        bundle_ready,
+        certify_enabled,
+    )
+    from simulate.services.hosted_harness import replays_default_pair
+
+    runtime = _runtime(version)
+    if runtime is None or certify_enabled():
+        return 0
+    left = 0
+    for environment in bound_environments(version.agent_definition_id):
+        pair = (environment.environment_version, environment.suite_version)
+        if (
+            environment.agent_version_id == version.id
+            or environment_policy(environment) != POLICY_FOLLOW
+            or None in pair
+        ):
+            continue
+        ids = (one.id for one in pair)
+        left += not (
+            replays_default_pair(environment, version.id, *ids)
+            or bundle_ready(environment, runtime, *pair)
+        )
+    return left
 
 
 def missing_required(version: AgentVersion) -> list[str]:

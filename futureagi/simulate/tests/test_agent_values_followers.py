@@ -1,0 +1,748 @@
+"""A values-only change on built environments: the followers it moves get no rebuild
+card, now or at a later reconcile; an open card never outlives the values it names;
+and production, once moved by hand, stays where it was put."""
+
+import copy
+from unittest.mock import patch
+
+import pytest
+
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HarnessEnvironmentVersion,
+    HarnessNudge,
+    HostedHarnessJob,
+    RunTest,
+)
+from simulate.services import harness_agent_versions as versions
+from simulate.services.harness_agent_changes import HeadResult
+from simulate.services.harness_versioning import nudges, rebuild, validation
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.tests.harness_validation import (
+    prove_pair,
+    running_validations,
+    settle_validations,
+)
+from simulate.tests.test_agent_values import _set, _store_reading
+from simulate.tests.test_agent_versions_api import NUDGE, _change
+from simulate.tests.test_harness_agent_versions import _preflight
+from simulate.tests.test_harness_connected_versions import (
+    _connect,
+    _following,
+    _pinned,
+)
+from simulate.tests.test_harness_nudges import _answer
+from simulate.tests.test_harness_nudges import (
+    started as started,  # noqa: F401 - fixture
+)
+from simulate.tests.test_harness_versioning_assembly import _environment
+from simulate.tests.test_harness_versioning_backfill import (
+    storage as storage,  # noqa: F401 - fixture
+)
+
+pytestmark = pytest.mark.django_db
+
+START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+CHECK = (
+    "simulate.tasks.harness_agent_versions.preflight_harness_agent_version.apply_async"
+)
+HEAD = "simulate.services.harness_agent_changes.github_head"
+State = HarnessNudge.State
+
+
+@pytest.fixture(autouse=True)
+def nudges_and_certify_on(settings, monkeypatch):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_VERSIONING_NUDGES_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+    monkeypatch.setattr(validation, "unread", lambda _agent, _runtime: False)
+    with patch(START), patch(CHECK):
+        yield
+
+
+@pytest.fixture
+def agent(organization, workspace):
+    return AgentDefinition.objects.create(
+        agent_name="support",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.fixture
+def world(
+    auth_client,
+    user,
+    workspace,
+    storage,
+    agent,
+    started,
+    settings,
+    django_capture_on_commit_callbacks,
+):
+    return World(
+        auth_client,
+        user,
+        workspace,
+        storage,
+        agent,
+        settings,
+        django_capture_on_commit_callbacks,
+    )
+
+
+class World:
+    """A connected agent in production and a versioned, built environment on it."""
+
+    def __init__(self, client, user, workspace, storage, agent, settings, committed):
+        self.client, self.agent = client, agent
+        self.settings, self.committed = settings, committed
+        self.first = _connect(agent)
+        with patch(NUDGE):
+            _preflight(self.first)
+        _store_reading(self.first)
+        self.env = self.build(user, workspace, storage, "values-world")
+        # Built with a value the later changes keep, change or remove.
+        self.base = self.values(secret_values={"DB_URL": "pg://one"})
+        self.built_with(self.base)
+        HarnessNudge.no_workspace_objects.filter(job=self.env).delete()
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+
+    def build(self, user, workspace, storage, key):
+        env = _environment(user, workspace, key, storage)
+        RunTest.objects.filter(id=env.run_test_id).update(
+            agent_definition=self.agent, agent_version=self.first
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            agent_version_id=self.first.id
+        )
+        env.refresh_from_db()
+        _following(env)
+        prove_pair(env)
+        self.env = env
+        self.built_with(self.first.id)
+        return env
+
+    def built_with(self, version_id):
+        HarnessEnvironmentVersion.no_workspace_objects.filter(
+            id=self.env.environment_version_id
+        ).update(agent_version_id=version_id)
+        self.env.refresh_from_db()
+
+    def version(self, version_id):
+        return AgentVersion.objects.get(id=version_id)
+
+    def check(self, version_id, *, read=True):
+        """The version's check passes, and every validation it started passes."""
+        if read:
+            _store_reading(self.version(version_id))
+        with self.committed(execute=True):
+            _preflight(self.version(version_id))
+        with self.committed(execute=True):
+            settle_validations(self.env)
+        self.env.refresh_from_db()
+
+    def values(self, *, read=True, **body):
+        with self.committed(execute=True):
+            saved = _set(self.client, self.agent, **body)
+        version_id = saved["version"]["id"]
+        self.check(version_id, read=read)
+        return version_id
+
+    def code(self, *, production=True, document=None):
+        with patch(HEAD, return_value=HeadResult("ok", "b" * 40)):
+            synced = _change(self.client, self.agent, kind="sync").json()
+        version_id = synced["version"]["id"]
+        if document is None:
+            _store_reading(self.version(version_id))
+        else:
+            _store(version_id, document)
+        with self.committed(execute=True):
+            _preflight(self.version(version_id))
+        if production:
+            with self.committed(execute=True):
+                versions.promote_to_production(self.version(version_id))
+            with self.committed(execute=True):
+                settle_validations(self.env)
+        self.env.refresh_from_db()
+        return version_id
+
+    def reconcile(self):
+        with self.committed(execute=True):
+            nudges.reconcile_environment_nudges(self.env.id)
+
+    def cards(self, *states):
+        rows = HarnessNudge.no_workspace_objects.filter(
+            job=self.env, target=HarnessNudge.Target.ENVIRONMENT
+        ).order_by("created_at")
+        if states:
+            rows = rows.filter(state__in=states)
+        return [(str(row.trigger_agent_version_id), row.state) for row in rows]
+
+    @property
+    def open_cards(self):
+        return self.cards(State.PENDING, State.FAILED)
+
+    @property
+    def default(self):
+        self.env.refresh_from_db()
+        return str(self.env.agent_version_id)
+
+
+def _store(version_id, document):
+    from simulate.services.agent_setup import store_agent
+
+    assert store_agent(agent_version_id=version_id, agent=document, sdk_version="0.2.3")
+
+
+def _with_a_new_tool():
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    document = copy.deepcopy(source_agent())
+    tool = copy.deepcopy(document["tools"][0])
+    tool["name"] = "brand_new_tool"
+    document["tools"].append(tool)
+    return document
+
+
+CHANGES = {
+    "change": {"secret_values": {"DB_URL": "pg://two"}},
+    "add": {"secret_values": {"MORE": "more"}},
+    "remove": {"remove_names": ["DB_URL"]},
+}
+
+
+# --- a follower moves with no card, and none comes later ----------------------------
+
+
+@pytest.mark.parametrize("change", sorted(CHANGES))
+def test_a_built_follower_moves_with_no_card_and_none_at_a_reconcile(world, change):
+    version_id = world.values(**CHANGES[change])
+
+    assert world.version(version_id).status == "active"
+    assert world.default == version_id
+    assert world.cards() == []
+
+    world.reconcile()
+
+    assert world.cards() == []
+
+
+def test_with_certifying_off_a_changed_value_moves_it_with_no_card_either(world):
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+
+    version_id = world.values(**CHANGES["change"])
+    world.reconcile()
+
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_a_follower_waiting_for_its_validation_gets_no_card_once_moved(world):
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["add"])
+    version_id = saved["version"]["id"]
+    _store_reading(world.version(version_id))
+    with world.committed(execute=True):
+        _preflight(world.version(version_id))
+    assert world.default == world.base
+    assert len(running_validations(world.env)) == 1
+
+    with world.committed(execute=True):
+        settle_validations(world.env)
+
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_two_values_changes_in_a_row_raise_no_card(world):
+    world.values(**CHANGES["change"])
+    version_id = world.values(**CHANGES["add"])
+    world.reconcile()
+
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_a_version_never_read_still_moves_its_followers(world):
+    # The code is the follower's own, so there is nothing to compare.
+    version_id = world.values(read=False, **CHANGES["change"])
+
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_a_follower_moved_by_hand_to_the_new_code_moves_with_its_values(world):
+    code = world.code(production=False, document=_with_a_new_tool())
+    with world.committed(execute=True):
+        versions.promote_to_production(world.version(code))
+    with world.committed(execute=True):
+        versions.make_default(world.version(code), world.env, user=None)
+        settle_validations(world.env)
+    assert world.default == code
+
+    # Its world was built from the older code; its default is the production code.
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    _store(version_id, _with_a_new_tool())
+    world.check(version_id, read=False)
+
+    assert world.default == version_id
+
+
+def test_a_follower_left_on_older_code_is_not_moved_by_a_values_change(world):
+    # The code change was too big to apply, so it was only offered here.
+    code = world.code(document=_with_a_new_tool())
+    assert world.default == world.base
+    assert world.open_cards == [(code, State.PENDING)]
+
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    _store(version_id, _with_a_new_tool())
+    world.check(version_id, read=False)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    # The open offer names the version with today's values, not the older one.
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
+def test_a_follower_on_older_code_that_still_fits_moves_with_a_card(world):
+    # What changed for this one is the code too, so its rebuild is still offered.
+    code = world.code(production=False)
+    with world.committed(execute=True):
+        versions.make_production(world.version(code))
+    assert world.default == world.base
+
+    version_id = world.values(**CHANGES["change"])
+
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
+# --- an open card does not outlive the values it names --------------------------------
+
+
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_an_open_code_card_names_the_version_with_todays_values(world, state):
+    code = world.code()
+    assert world.default == code
+    assert world.open_cards == [(code, State.PENDING)]
+    HarnessNudge.no_workspace_objects.filter(job=world.env).update(state=state)
+
+    version_id = world.values(**CHANGES["change"])
+
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
+    assert (code, State.REPLACED) in world.cards()
+
+
+def test_the_old_card_is_closed_with_the_move_not_by_a_later_task(world):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+
+    # Nothing scheduled after the move runs.
+    with patch.object(nudges, "_start"):
+        version_id = world.values(**CHANGES["change"])
+
+    assert world.default == version_id
+    card.refresh_from_db()
+    assert (str(card.trigger_agent_version_id), card.state) == (code, State.REPLACED)
+    response = _answer(world.client, world.env, card, "yes")
+    assert response.status_code == 409, response.content
+    assert world.default == version_id
+
+
+def test_a_rebuild_already_running_does_not_take_the_older_version_back(world):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        answered = _answer(world.client, world.env, card, "yes")
+    assert answered.status_code == 200, answered.content
+    card.refresh_from_db()
+    assert card.state == State.QUEUED
+
+    version_id = world.values(**CHANGES["change"])
+    assert world.default == version_id
+
+    locked = HostedHarnessJob.no_workspace_objects.get(id=world.env.id)
+    card.refresh_from_db()
+    assert str(card.trigger_agent_version_id) == code
+    assert (
+        rebuild._agent_move_refusal(locked, card, world.version(code))
+        == "default_moved_by_hand"
+    )
+
+
+@pytest.mark.parametrize("certify", [True, False])
+def test_a_code_card_turned_down_is_not_asked_again_by_a_values_change(world, certify):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    assert _answer(world.client, world.env, card, "no").status_code == 200
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = certify
+
+    version_id = world.values(**CHANGES["change"])
+    world.reconcile()
+
+    assert world.default == version_id
+    assert world.cards() == [(code, State.ANSWERED_NO)]
+
+
+def test_a_pinned_environment_stays_and_is_offered_nothing(world):
+    _pinned(world.env)
+
+    version_id = world.values(**CHANGES["change"])
+    world.reconcile()
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    assert world.cards() == []
+
+
+def test_an_offer_open_on_a_pinned_environment_names_todays_values(world):
+    _pinned(world.env)
+    code = world.code()
+    assert world.default == world.base
+    assert world.open_cards == [(code, State.PENDING)]
+
+    version_id = world.values(**CHANGES["change"])
+
+    assert world.default == world.base
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
+def test_a_card_that_names_the_pinned_version_itself_stays(world):
+    code = world.code()
+    assert world.open_cards == [(code, State.PENDING)]
+    _pinned(world.env)
+
+    world.values(**CHANGES["change"])
+
+    assert world.default == code
+    assert world.open_cards == [(code, State.PENDING)]
+
+
+# --- made production or the default by hand: cards as before ---------------------------
+
+
+def test_a_version_made_production_by_hand_raises_its_card(world):
+    version_id = world.values(**CHANGES["change"])
+    assert world.cards() == []
+
+    for one in (world.base, version_id):
+        with world.committed(execute=True):
+            versions.promote_to_production(world.version(one))
+        with world.committed(execute=True):
+            settle_validations(world.env)
+
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
+def test_a_default_moved_by_hand_raises_its_card(world):
+    version_id = world.values(**CHANGES["change"])
+    for one in (world.base, version_id):
+        with world.committed(execute=True):
+            versions.make_default(world.version(one), world.env, user=None)
+        with world.committed(execute=True):
+            settle_validations(world.env)
+    world.reconcile()
+
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
+# --- a move that did not go through at once -------------------------------------------
+
+
+def test_a_retry_after_one_follower_failed_moves_it_with_no_card(world):
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    _store_reading(world.version(version_id))
+    real = versions._activate_on
+    calls = []
+
+    def failing_once(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("blip")
+        return real(*args, **kwargs)
+
+    with patch.object(versions, "_activate_on", side_effect=failing_once):
+        with pytest.raises(RuntimeError), world.committed(execute=True):
+            _preflight(world.version(version_id))
+        with world.committed(execute=True):
+            versions.preflight_agent_version(world.version(version_id))
+        with world.committed(execute=True):
+            settle_validations(world.env)
+    world.reconcile()
+
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_a_busy_follower_moves_with_no_card_once_free(world):
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
+    version_id = world.values(**CHANGES["change"])
+    assert world.default == world.base
+
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    # Saved again meanwhile: the same values change nothing.
+    with world.committed(execute=True):
+        _set(world.client, world.agent, **CHANGES["change"])
+    with world.committed(execute=True):
+        outcome = rebuild.retry_deferred_activations(version_id)
+    with world.committed(execute=True):
+        settle_validations(world.env)
+    world.reconcile()
+
+    assert set(outcome) == {str(world.env.id)}
+    assert world.default == version_id
+    assert world.cards() == []
+
+
+def test_a_follower_pinned_while_its_move_waits_stays_and_gets_no_card(world):
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["add"])
+    version_id = saved["version"]["id"]
+    _store_reading(world.version(version_id))
+    with world.committed(execute=True):
+        _preflight(world.version(version_id))
+    assert len(running_validations(world.env)) == 1
+    world.env.refresh_from_db()
+    _pinned(world.env)
+
+    with world.committed(execute=True):
+        settle_validations(world.env)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    assert world.cards() == []
+
+
+# --- production, once moved by hand, stays --------------------------------------------
+
+
+@pytest.mark.parametrize("environment", [True, False])
+def test_a_late_second_activation_leaves_a_rollback_by_hand_alone(world, environment):
+    if not environment:
+        HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+            deleted=True
+        )
+    version_id = world.values(**CHANGES["change"])
+    with world.committed(execute=True):
+        versions.promote_to_production(world.version(world.base))
+
+    with world.committed(execute=True):
+        versions.preflight_agent_version(world.version(version_id))
+
+    assert world.version(world.base).status == "active"
+    assert world.version(version_id).status == "archived"
+
+
+# --- an earlier value brought back -------------------------------------------------
+
+
+def test_an_earlier_value_brought_back_moves_followers_with_no_card(world):
+    earlier = world.values(**CHANGES["change"])
+    world.values(secret_values={"DB_URL": "pg://three"})
+
+    restored = world.values(**CHANGES["change"])
+    world.reconcile()
+
+    assert restored == earlier
+    assert world.version(earlier).status == "active"
+    assert world.default == earlier
+    assert world.cards() == []
+
+
+def test_a_version_still_being_checked_becomes_production_when_asked_for_again(world):
+    with world.committed(execute=True):
+        pending = _set(world.client, world.agent, **CHANGES["change"])["version"]["id"]
+    other = world.values(secret_values={"DB_URL": "pg://three"})
+    assert world.version(other).status == "active"
+
+    with world.committed(execute=True):
+        again = _set(world.client, world.agent, **CHANGES["change"])
+    assert again["version"]["id"] == pending
+    world.check(pending)
+
+    assert world.version(pending).status == "active"
+    assert world.default == pending
+    assert world.cards() == []
+
+
+def test_bringing_a_value_back_is_tried_again_after_a_failure(world):
+    earlier = world.values(**CHANGES["change"])
+    other = world.values(secret_values={"DB_URL": "pg://three"})
+
+    with (
+        patch.object(versions, "_activate_on", side_effect=RuntimeError("blip")),
+        patch(
+            "simulate.tasks.harness_agent_versions.schedule_agent_preflight"
+        ) as again,
+        world.committed(execute=True),
+    ):
+        _set(world.client, world.agent, **CHANGES["change"])
+    assert world.default == other
+    again.assert_called_once_with(world.version(earlier).id)
+
+    with world.committed(execute=True):
+        versions.preflight_agent_version(world.version(earlier))
+    with world.committed(execute=True):
+        settle_validations(world.env)
+    world.reconcile()
+
+    assert world.version(earlier).status == "active"
+    assert world.default == earlier
+    assert world.cards() == []
+
+
+@pytest.mark.parametrize(
+    "body", [CHANGES["change"], {"remove_names": ["NOT_THERE"]}], ids=["same", "none"]
+)
+def test_saving_todays_values_again_does_nothing(world, body):
+    # Pinned to the older version, so there is something to offer it.
+    _pinned(world.env)
+    version_id = world.values(**CHANGES["change"])
+    assert world.default == world.base
+    before = HarnessAgentVersionRuntime.objects.get(agent_version_id=version_id)
+
+    with world.committed(execute=True):
+        again = _set(world.client, world.agent, **body)
+
+    assert again["created"] is False
+    assert again["version"]["id"] == version_id
+    assert world.cards() == []
+    after = HarnessAgentVersionRuntime.objects.get(agent_version_id=version_id)
+    assert after.agent_payload == before.agent_payload
+    assert after.preflight_report == before.preflight_report
+
+
+# --- what the save says about followers that can't be prepared -------------------------
+
+
+@pytest.mark.parametrize("change, left", [("add", 1), ("remove", 1), ("change", 0)])
+def test_with_preparing_off_the_save_counts_the_followers_left_behind(
+    world, change, left
+):
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES[change])
+    assert saved["followers_to_rebuild"] == left
+    version_id = saved["version"]["id"]
+
+    world.check(version_id)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == (world.base if left else version_id)
+
+
+@pytest.mark.parametrize("left_out", ["certify", "pinned", "not_built", "another_kind"])
+def test_a_follower_that_is_not_left_behind_is_not_counted(world, left_out):
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = left_out == "certify"
+    if left_out == "pinned":
+        _pinned(world.env)
+    if left_out == "not_built":
+        HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+            environment_version=None, suite_version=None
+        )
+    if left_out == "another_kind":
+        with patch(HEAD, return_value=HeadResult("ok", "b" * 40)):
+            body = _change(world.client, world.agent, kind="sync").json()
+    else:
+        body = _set(world.client, world.agent, **CHANGES["add"])
+
+    assert body["followers_to_rebuild"] == 0
+
+
+# --- a rebuild and the environment's own panel ------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["missing", "source", "made", "complete"])
+def test_a_rebuild_is_gated_on_the_values_of_its_version(world, case):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    required = ["DB_URL"] if case == "complete" else ["DB_URL", "KEY"]
+    HarnessAgentVersionRuntime.objects.filter(agent_version_id=code).update(
+        required_variable_names=[] if case == "made" else required
+    )
+    if case == "source":
+        # These never reach the agent, so they don't count.
+        payload = copy.deepcopy(world.env.payload)
+        payload["source"]["environment_values"] = {"KEY": "k"}
+        HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+            payload=payload
+        )
+    made = {"DB_URL"} if case == "made" else set()
+
+    with (
+        patch.object(versions, "generated_value_names", return_value=made),
+        patch.object(nudges, "nudge_facts", return_value=dict(card.facts)),
+    ):
+        response = _answer(world.client, world.env, card, "yes")
+
+    card.refresh_from_db()
+    if case == "complete":
+        assert response.status_code == 200, response.content
+        assert card.state == State.QUEUED
+        return
+    assert response.status_code == 422, response.content
+    assert response.json()["error"] == (
+        "value_made_by_environment" if case == "made" else "required_values_missing"
+    )
+    assert card.state == State.PENDING
+
+
+def test_the_environments_panel_refuses_a_value_the_environment_makes(world):
+    before = AgentVersion.objects.filter(agent_definition=world.agent).count()
+
+    with patch.object(versions, "generated_value_names", return_value={"MADE"}):
+        with pytest.raises(HostedHarnessError) as refused:
+            versions.change_credentials(world.env, secret_values={"MADE": "mine"})
+
+    assert refused.value.code == "value_made_by_environment"
+    assert AgentVersion.objects.filter(agent_definition=world.agent).count() == before
+
+
+# --- nothing internal is an agent setting --------------------------------------------
+
+
+def test_a_child_takes_none_of_the_marks_of_its_parent(world):
+    version_id = world.values(**CHANGES["change"])
+    marks = {"requested_quietly", "values_restored_from", "values_only_production"}
+    quiet = HarnessAgentVersionRuntime.objects.get(agent_version_id=version_id)
+    assert str(world.env.id) in quiet.agent_payload["requested_quietly"]
+
+    code = world.code(production=False)
+
+    child = HarnessAgentVersionRuntime.objects.get(agent_version_id=code)
+    assert not marks & set(child.agent_payload)
+    assert nudges._settings(quiet, child) == []
+    assert nudges._settings(child, quiet) == []
+
+
+def test_a_change_of_source_access_is_not_only_values(world):
+    version_id = world.values(**CHANGES["change"])
+    runtime = HarnessAgentVersionRuntime.objects.get(agent_version_id=version_id)
+    base = HarnessAgentVersionRuntime.objects.get(agent_version_id=world.base)
+    assert versions.values_only(runtime, base)
+
+    runtime.agent_payload = {
+        **runtime.agent_payload,
+        "source_access": {"visibility": "private", "installation_id": 7},
+    }
+
+    assert not versions.values_only(runtime, base)

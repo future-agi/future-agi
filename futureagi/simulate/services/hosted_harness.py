@@ -469,21 +469,6 @@ def create_selected_harness_run(
         values_gate,
     )
 
-    # Read from storage before the environment is locked: the names the test
-    # environment makes for each version this run may resolve to.
-    picked = getattr(picks, "agent_version_id", None)
-    if picked and not agent_version_pickable(environment, picked):
-        # Refused when the pins resolve; nothing of it is read before then.
-        picked = None
-    generated = {
-        str(version_id): generated_value_names(version_id)
-        for version_id in {
-            environment.agent_version_id,
-            getattr(rerun_of, "agent_version_id", None),
-            picked,
-        }
-        if version_id
-    }
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
     unreadable: HostedHarnessError | None = None
@@ -514,7 +499,11 @@ def create_selected_harness_run(
             else idempotency_key,
         ),
     ).exists()
-    if planned is not None and not repeated:
+    # Of the version the run resolves to: the names the test environment makes for it,
+    # read from storage before the environment is locked.
+    gated: Any = None
+    generated: set[str] | None = None
+    if not repeated:
         early = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
@@ -523,9 +512,18 @@ def create_selected_harness_run(
                 require_pair_runnable,
             )
 
-            # A failed or validating pairing is refused before any validation starts.
-            require_pair_runnable(environment, early)
-        released = _validate_unproved_pair(environment, planned, early, scenario_keys)
+            if early.runtime is not None:
+                gated = early.runtime.agent_version_id
+                generated = generated_value_names(gated)
+            # Refused before any validation starts, as a failed or validating
+            # pairing is.
+            values_gate(early.runtime, generated=generated, required=False)
+            if planned is not None:
+                require_pair_runnable(environment, early)
+        if planned is not None:
+            released = _validate_unproved_pair(
+                environment, planned, early, scenario_keys
+            )
 
     with transaction.atomic():
         try:
@@ -575,16 +573,15 @@ def create_selected_harness_run(
             if replayed is not None:
                 return replayed, False
             runtime = resolved.runtime
-            values_gate(
-                runtime,
-                generated=(
-                    generated.get(str(runtime.agent_version_id))
-                    if runtime is not None
-                    else None
-                ),
-                # Until TH-10773, a missing required value warns on a run, not refuses.
-                required=False,
-            )
+            if runtime is not None and runtime.agent_version_id != gated:
+                # Its names were not read, and are not read under the lock.
+                raise HostedHarnessError(
+                    "environment_not_ready",
+                    "environment changed while submitting this Run",
+                    status_code=409,
+                )
+            # Until runs refuse a missing required value too, it only warns.
+            values_gate(runtime, generated=generated, required=False)
         if unreadable is not None:
             raise unreadable
         if resolved is not None:
@@ -2080,6 +2077,8 @@ def rerun_calls_in_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.temporal.client import (
         hosted_harness_gateway_workflow_running,
         start_hosted_harness_gateway_workflow,
@@ -2125,6 +2124,17 @@ def rerun_calls_in_run(
             "rerun_in_progress",
             "this run is still running or grading; re-run its calls once it finishes",
             status_code=409,
+        )
+    pinned = HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id,
+        environment_version_id__isnull=False,
+        agent_version_id__isnull=False,
+    ).first()
+    if pinned is not None:
+        # The re-run keeps its run's versions, so this needs no lock.
+        values_gate(
+            effective_runtime(pinned, _side_row(pinned.agent_version_id)),
+            required=False,
         )
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)

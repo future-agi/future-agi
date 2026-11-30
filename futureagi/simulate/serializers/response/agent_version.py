@@ -339,10 +339,13 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     created = serializers.BooleanField(read_only=True)
     up_to_date = serializers.BooleanField(read_only=True)
     # Names the reading lists as required that the version has no value for: a
-    # build is refused until each has one; a run warns (until TH-10773).
+    # build is refused until each has one; a run only warns.
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
     )
+    # For a values change: how many environments that follow production keep their
+    # values until they are rebuilt, because nothing can be prepared for them here.
+    followers_to_rebuild = serializers.IntegerField(read_only=True)
 
 
 class AgentValueNameSerializer(serializers.Serializer):
@@ -351,7 +354,7 @@ class AgentValueNameSerializer(serializers.Serializer):
     required = serializers.BooleanField(read_only=True)  # type: ignore[assignment]  # the API field is named required, as Field's own
     # The test environment makes this value itself; a value of the user's is refused.
     made_by_environment = serializers.BooleanField(read_only=True)
-    # A voice provider's key (Vapi, Retell, LiveKit): changed, never removed here.
+    # A voice provider's key this agent is reached with: changed, never removed.
     provider_key = serializers.BooleanField(read_only=True)
 
 

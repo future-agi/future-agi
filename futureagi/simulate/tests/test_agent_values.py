@@ -16,9 +16,13 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_agent_versions import (
+    _flat_values,
+    _own_provider_row,
+    _row_values,
     _side_row,
     credential_set,
     values_gate,
+    version_credential_names,
 )
 from simulate.services.harness_versioning import hashing
 from simulate.services.hosted_harness import HostedHarnessError
@@ -152,13 +156,137 @@ def test_names_to_remove_belong_to_a_values_change_only(auth_client, agent, prod
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-def test_a_provider_key_is_not_removed_here(auth_client, agent, production):
-    alias = sorted(hashing.PROVIDER_CREDENTIAL_ALIASES)[0]
+def _retargeted(version, connector, kind=None):
+    runtime = HarnessAgentVersionRuntime.objects.get(agent_version=version)
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": connector}
+    runtime.source_kind = kind or runtime.source_kind
+    runtime.save(update_fields=["agent_payload", "source_kind"])
 
-    response = _change(auth_client, agent, kind="credentials", remove_names=[alias])
 
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+Kind = HarnessAgentVersionRuntime.SourceKind
+
+
+@pytest.mark.parametrize(
+    "connector, kind, removable",
+    [
+        # Reached with its provider's keys; another provider's are its own values.
+        ("livekit", Kind.GITHUB, {"VAPI_API_KEY", "RETELL_API_KEY"}),
+        ("vapi", Kind.PROVIDER, set()),
+        ("phone", Kind.PHONE, set()),
+        ("http", Kind.GITHUB, set(hashing.PROVIDER_CREDENTIAL_ALIASES)),
+        ("http", Kind.ARCHIVE, set(hashing.PROVIDER_CREDENTIAL_ALIASES)),
+    ],
+)
+def test_only_the_keys_an_agent_is_reached_with_stay(
+    auth_client, agent, production, connector, kind, removable
+):
+    _retargeted(production, connector, kind)
+    aliases = sorted(hashing.PROVIDER_CREDENTIAL_ALIASES)
+    HarnessAgentVersionRuntime.objects.filter(agent_version=production).update(
+        credential_names=[*aliases, "DB_URL"]
+    )
+
+    page = auth_client.get(f"{AGENTS}{agent.id}/versions/{production.id}/values/")
+    kept = {one["name"] for one in page.json()["names"] if one["provider_key"]}
+    assert kept == set(aliases) - removable
+
+    for alias in aliases:
+        response = _change(auth_client, agent, kind="credentials", remove_names=[alias])
+        if alias in removable:
+            assert response.status_code != 422, response.content
+        else:
+            assert response.status_code == 422, response.content
+            assert response.json()["code"] == "provider_key_not_removable"
+
+
+def _held(version_id):
+    runtime = _side_row(version_id, blob=True)
+    values = version_values_of(runtime)
+    return values, version_credential_names(runtime)
+
+
+def version_values_of(runtime):
+    return _flat_values(
+        credential_set(runtime),
+        _row_values(_own_provider_row(runtime.agent_version_id)),
+    )
+
+
+def test_a_code_agent_removes_a_provider_key_it_holds_and_adds_it_back(
+    auth_client, agent, production
+):
+    keys = {"LIVEKIT_URL": "wss://x", "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": "s"}
+    first = _set(auth_client, agent, secret_values={**keys, "DB_URL": "pg://x"})
+    _passed(first["version"]["id"])
+
+    second = _set(auth_client, agent, remove_names=["LIVEKIT_API_KEY"])
+    _passed(second["version"]["id"])
+
+    values, names = _held(second["version"]["id"])
+    left = {"LIVEKIT_URL": "wss://x", "LIVEKIT_API_SECRET": "s", "DB_URL": "pg://x"}
+    assert values == left
+    assert set(names) == set(left)
+
+    third = _set(auth_client, agent, secret_values={"LIVEKIT_API_KEY": "new"})
+
+    values, names = _held(third["version"]["id"])
+    assert values == {**left, "LIVEKIT_API_KEY": "new"}
+    assert set(names) == {*left, "LIVEKIT_API_KEY"}
+
+
+def test_a_provider_key_changed_while_held_by_name_has_one_value(
+    auth_client, agent, production
+):
+    first = _set(auth_client, agent, secret_values={"VAPI_API_KEY": "one", "KEEP": "k"})
+    _passed(first["version"]["id"])
+    second = _set(auth_client, agent, remove_names=["VAPI_API_KEY"])
+    _passed(second["version"]["id"])
+    assert _held(second["version"]["id"]) == ({"KEEP": "k"}, ["KEEP"])
+
+    third = _set(auth_client, agent, secret_values={"VAPI_API_KEY": "two"})
+
+    assert _held(third["version"]["id"]) == (
+        {"KEEP": "k", "VAPI_API_KEY": "two"},
+        ["KEEP", "VAPI_API_KEY"],
+    )
+
+
+def test_a_key_of_a_row_that_names_an_agent_stays(auth_client, agent, production):
+    first = _set(auth_client, agent, secret_values={"VAPI_API_KEY": "one"})
+    row = _own_provider_row(first["version"]["id"])
+    row.assistant_id = "assistant"
+    row.save(update_fields=["assistant_id"])
+    _passed(first["version"]["id"])
+
+    response = _change(
+        auth_client, agent, kind="credentials", remove_names=["VAPI_API_KEY"]
+    )
+
+    assert response.status_code == 422, response.content
     assert response.json()["code"] == "provider_key_not_removable"
+
+
+# --- an agent an environment made -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body", [{"secret_values": {"DB_URL": "pg://x"}}, {"remove_names": ["DB_URL"]}]
+)
+def test_the_values_of_an_agent_an_environment_made_are_not_changed_here(
+    auth_client, agent, production, body
+):
+    runtime = HarnessAgentVersionRuntime.objects.get(agent_version=production)
+    runtime.agent_payload = {
+        **(runtime.agent_payload or {}),
+        "definition_owner": "environment",
+    }
+    runtime.save(update_fields=["agent_payload"])
+
+    response = _change(auth_client, agent, kind="credentials", **body)
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "managed_by_environment"
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
 
 
 # --- a value the test environment makes itself -------------------------------------
@@ -240,16 +368,6 @@ def test_the_gate_refuses_a_value_the_environment_makes(agent, production):
     assert caught.value.details == {"names": ["AGENT_API_TOKEN"]}
 
 
-def test_the_gate_counts_values_the_request_brings(agent, production):
-    runtime = _runtime(production, credential_names=["DB_URL"])
-
-    with patch(CONTRACT, return_value=LOCAL_AUTH):
-        with pytest.raises(HostedHarnessError) as caught:
-            values_gate(runtime, extra_names=["agent_api_token"])
-
-    assert caught.value.code == "value_made_by_environment"
-
-
 def test_the_gate_refuses_a_missing_required_value(agent, production):
     runtime = _runtime(
         production,
@@ -262,14 +380,12 @@ def test_the_gate_refuses_a_missing_required_value(agent, production):
 
     assert caught.value.code == "required_values_missing"
     assert caught.value.details == {"names": ["KEY"]}
-    # A value the request brings meets it.
-    values_gate(runtime, extra_names=["KEY"])
 
 
 def test_a_run_gate_lets_a_missing_required_value_through_but_not_a_made_one(
     agent, production
 ):
-    # Until TH-10773 a run only warns of a missing required value (required=False).
+    # Until runs refuse it too, a run only warns of a missing required value (required=False).
     values_gate(
         _runtime(
             production,
@@ -314,8 +430,7 @@ def test_a_values_only_change_becomes_production_and_moves_followers(
 
     body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
     _store_reading(AgentVersion.objects.get(id=body["version"]["id"]))
-    with patch(NUDGE) as nudge:
-        _passed(body["version"]["id"])
+    _passed(body["version"]["id"])
 
     version = AgentVersion.objects.get(id=body["version"]["id"])
     production.refresh_from_db()
@@ -325,15 +440,9 @@ def test_a_values_only_change_becomes_production_and_moves_followers(
     assert production.status == "archived"
     assert following.agent_version_id == version.id
     assert pinned.agent_version_id == production.id
-    # No rebuild card, neither for the environment that moved nor the pinned one.
-    carded = {str(one.args[0]) for one in nudge.call_args_list}
-    assert str(following.id) not in carded
-    assert str(pinned.id) not in carded
 
 
-def test_a_follower_busy_at_the_move_gets_no_card_once_moved(
-    auth_client, agent, production
-):
+def test_a_follower_busy_at_the_move_is_moved_once_free(auth_client, agent, production):
     from simulate.services.harness_versioning.rebuild import (
         retry_deferred_activations,
     )
@@ -350,35 +459,12 @@ def test_a_follower_busy_at_the_move_gets_no_card_once_moved(
     assert following.agent_version_id == production.id
 
     _completed(following, production)
-    with patch(NUDGE) as nudge:
+    with patch(NUDGE):
         outcome = retry_deferred_activations(body["version"]["id"])
 
     assert outcome == {str(following.id): "activated"}
     following.refresh_from_db()
     assert str(following.agent_version_id) == body["version"]["id"]
-    assert nudge.call_args_list == []
-
-
-def test_made_production_by_hand_later_the_cards_come_back(
-    auth_client, agent, production
-):
-    from simulate.services.harness_agent_versions import quiet_production
-
-    _store_reading(production)
-    _following(_completed(_environment(agent, 1), production))
-    body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
-    _store_reading(AgentVersion.objects.get(id=body["version"]["id"]))
-    _passed(body["version"]["id"])
-    assert quiet_production(body["version"]["id"])
-
-    # Production moved back by hand, then forward by hand: a plain move.
-    from simulate.services.harness_agent_versions import promote_to_production
-
-    with patch(NUDGE):
-        promote_to_production(production)
-        promote_to_production(AgentVersion.objects.get(id=body["version"]["id"]))
-
-    assert not quiet_production(body["version"]["id"])
 
 
 def test_the_next_build_after_a_failed_one_takes_the_new_values(
@@ -572,12 +658,13 @@ def test_a_build_with_a_value_the_environment_makes_is_refused_before_any_job(
     usage.assert_not_called()
 
 
-def _build_with(auth_client, agent, workspace, key, **source):
+def _build_with(auth_client, agent, workspace, key, *, source=None, **body):
     from simulate.tests.test_harness_provider import _v1_payload
 
     payload = _v1_payload()
     payload["metadata"] = {"agent_definition_id": str(agent.id)}
-    payload["source"] = {**payload["source"], **source}
+    payload["source"] = {**payload["source"], **(source or {})}
+    payload.update(body)
     with (
         patch(
             "simulate.temporal.client.start_hosted_harness_gateway_workflow"
@@ -594,19 +681,38 @@ def _build_with(auth_client, agent, workspace, key, **source):
     return response, start, usage
 
 
-def test_a_build_counts_a_required_value_the_source_brings(
-    auth_client, agent, production, workspace
+@pytest.mark.parametrize("brought", ["nothing", "source", "request"])
+def test_a_build_counts_only_the_values_its_job_carries(
+    auth_client, agent, production, workspace, brought
 ):
-    _runtime(production, credential_names=["DB_URL"], required_variable_names=["KEY"])
+    # Neither the request's values nor the source's reach a connected agent.
+    _runtime(
+        production, credential_names=["DB_URL"], required_variable_names=["OPENAI_KEY"]
+    )
+    body = {
+        "nothing": {},
+        "source": {"source": {"environment_values": {"OPENAI_KEY": "k"}}},
+        "request": {"credential_values": {"OPENAI_KEY": "k"}},
+    }[brought]
 
-    refused, start, _ = _build_with(auth_client, agent, workspace, "values-none")
+    refused, start, usage = _build_with(
+        auth_client, agent, workspace, f"values-{brought}", **body
+    )
+
     assert refused.status_code == 422, refused.content
     assert refused.json()["error"] == "required_values_missing"
     start.assert_not_called()
+    usage.assert_not_called()
 
-    response, _, usage = _build_with(
-        auth_client, agent, workspace, "values-source", environment_values={"KEY": "k"}
+
+def test_a_build_with_every_required_value_passes_the_gate(
+    auth_client, agent, production, workspace
+):
+    _runtime(
+        production, credential_names=["DB_URL"], required_variable_names=["DB_URL"]
     )
+
+    response, _, usage = _build_with(auth_client, agent, workspace, "values-complete")
 
     assert response.json().get("error") != "required_values_missing", response.content
     usage.assert_called_once()
@@ -632,19 +738,23 @@ def test_a_run_with_a_value_the_environment_makes_is_refused_and_reads_once(
     environment.refresh_from_db()
     before = HostedHarnessJob.no_workspace_objects.count()
 
-    with patch(CONTRACT, return_value=LOCAL_AUTH) as contract:
-        with pytest.raises(HostedHarnessError) as caught:
-            create_selected_harness_run(
-                environment,
-                scenario_keys=[_key(NAMES[0])],
-                trials=1,
-                idempotency_key="values-gate-run",
-            )
+    with (
+        patch(CONTRACT, return_value=LOCAL_AUTH) as contract,
+        patch("simulate.services.hosted_harness._validate_unproved_pair") as validation,
+        pytest.raises(HostedHarnessError) as caught,
+    ):
+        create_selected_harness_run(
+            environment,
+            scenario_keys=[_key(NAMES[0])],
+            trials=1,
+            idempotency_key="values-gate-run",
+        )
 
     assert caught.value.code == "value_made_by_environment"
     assert HostedHarnessJob.no_workspace_objects.count() == before
-    # Read once, before the environment was locked; not again under the lock.
+    # Read once, and refused before a validation could start.
     assert contract.call_count == 1
+    validation.assert_not_called()
 
 
 # --- the agent page's list of names ------------------------------------------------
@@ -685,18 +795,6 @@ def test_the_page_lists_names_never_values(auth_client, agent, production):
         "missing_required_names": ["KEY"],
         "made_by_environment": ["AGENT_API_TOKEN", "agent_api_token"],
     }
-
-
-def test_the_page_marks_a_provider_key(auth_client, agent, production):
-    alias = sorted(hashing.PROVIDER_CREDENTIAL_ALIASES)[0]
-    HarnessAgentVersionRuntime.objects.filter(agent_version=production).update(
-        credential_names=[alias, "DB_URL"]
-    )
-
-    response = auth_client.get(f"{AGENTS}{agent.id}/versions/{production.id}/values/")
-
-    flags = {one["name"]: one["provider_key"] for one in response.json()["names"]}
-    assert flags == {alias: True, "DB_URL": False}
 
 
 def test_an_unknown_version_is_not_found(auth_client, agent, production):

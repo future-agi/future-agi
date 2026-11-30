@@ -420,6 +420,75 @@ class TestAgentPicks:
             422,
         )
 
+    @pytest.mark.parametrize("moved", [True, False])
+    def test_a_version_that_changed_while_the_run_was_submitted_is_not_run(
+        self, user, workspace, storage, scheduled, moved
+    ):
+        from simulate.services import hosted_harness
+
+        environment, a2, a3 = self._two(user, workspace, storage, "ar-moved")
+        for version in (a2, a3):
+            _ready(environment, version.id, *_pair(environment))
+        read = []
+
+        def move(*_args, **_kwargs):
+            if moved:
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+                    agent_version=a2
+                )
+            return set()
+
+        def names(version_id):
+            read.append(version_id)
+            return set()
+
+        with (
+            patch.object(hosted_harness, "_validate_unproved_pair", side_effect=move),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                side_effect=names,
+            ),
+        ):
+            if moved:
+                with pytest.raises(HostedHarnessError) as refused:
+                    _run(environment)
+                assert refused.value.code == "environment_not_ready"
+                assert refused.value.status_code == 409
+            else:
+                assert _run(environment).agent_version_id == a3.id
+
+        # Read once, before the environment was locked; never under the lock.
+        assert read == [a3.id]
+
+    def test_calls_are_not_run_again_with_a_value_the_environment_makes(
+        self, user, workspace, storage, scheduled
+    ):
+        from simulate.services.hosted_harness import rerun_calls_in_run
+
+        environment, a2, _ = self._two(user, workspace, storage, "ar-calls")
+        _ready(environment, a2.id, *_pair(environment))
+        run = _run(environment, VersionPicks(agent_version_id=a2.id))
+        call = CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).first()
+
+        with (
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                return_value={"OPENAI_API_KEY"},
+            ) as names,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            rerun_calls_in_run(run.test_execution, [call.id])
+
+        assert refused.value.code == "value_made_by_environment"
+        # Of the version the run used, not today's default.
+        names.assert_called_once_with(a2.id)
+
     def _refused_unread(self, environment, version):
         from simulate.services import agent_contracts
 
@@ -559,7 +628,7 @@ class TestWarnings:
     def test_a_run_missing_a_required_value_is_created_and_the_preview_warns(
         self, user, workspace, storage, scheduled
     ):
-        # Until TH-10773 a missing required value warns on a run; builds refuse it.
+        # A missing required value warns on a run; builds refuse it.
         environment = _cached(user, workspace, "ar-w-var-run", storage)
         a2 = _a2(environment)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=a2).update(
