@@ -20,7 +20,11 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models import TestExecution as Execution
-from simulate.models.harness_versioning import HarnessLockedVersion, VersionStatus
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    VersionStatus,
+)
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
@@ -420,6 +424,44 @@ class TestOnALockedPair:
         assert chosen.scenario_keys == tuple(sorted([KEYS[0], "dropped_case"]))
         assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
 
+    def test_a_lock_before_any_set_holds_back_its_test_split(self, environment):
+        _lock(environment, test=[KEYS[1]], train=[KEYS[0]])
+
+        assert ensure_held_back(environment).scenario_keys == (KEYS[1],)
+
+    def test_a_relock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        first = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=first.id).update(
+            unlocked_at=now
+        )
+        ensure_held_back(environment)
+        # Locking the same versions again: a new lock with the same splits.
+        second = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=1,
+            test_count=1,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=second,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id == second.id
+
     def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
         _hold(environment, [KEYS[1]])
         _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
@@ -454,6 +496,7 @@ class TestOnALockedPair:
 
         detail = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/")
         listed = _as(api_client, keys.coder, "get", members)
+        plan = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/run-plan/")
         named = _as(
             api_client,
             keys.coder,
@@ -474,7 +517,10 @@ class TestOnALockedPair:
         assert detail.status_code == listed.status_code == 200, detail.content
         assert [row["scenario_key"] for row in detail.json()["scenarios"]] == [KEYS[1]]
         assert [row["scenario_key"] for row in listed.json()] == [KEYS[1]]
-        assert KEYS[0] not in detail.content.decode() + listed.content.decode()
+        assert plan.status_code == 200, plan.content
+        assert KEYS[1] in plan.content.decode()
+        for read in (detail, listed, plan):
+            assert KEYS[0] not in read.content.decode()
         assert named.status_code == 400, named.content
         assert named.json()["error"] == "scenario_selection_unknown"
         assert every.status_code == 202, every.content
