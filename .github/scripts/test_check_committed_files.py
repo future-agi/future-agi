@@ -105,9 +105,9 @@ class CommittedFilesTest(unittest.TestCase):
         )
 
     def test_trusted_allowlist(self):
-        self.write(ALLOWLIST, b"retained artifact\treviewed fixture\n")
+        self.write(ALLOWLIST, b"# Reviewed entries\n#artifact\treviewed fixture\n")
         base = self.save()
-        self.write("retained artifact", ELF)
+        self.write("#artifact", ELF)
         self.save()
         result = self.check(base=base)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -120,6 +120,13 @@ class CommittedFilesTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("'retained artifact'", result.stdout)
+
+    def test_rejects_invalid_candidate_allowlist(self):
+        self.write(ALLOWLIST, b"artifact with no reason\n")
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("tab-separated reason", result.stderr)
 
     def test_deleted_binary_is_ignored(self):
         self.write("old binary", ELF)

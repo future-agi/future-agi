@@ -29,7 +29,7 @@ MAGICS = (
 
 
 def git(*args, **kwargs):
-    return subprocess.check_output(["git", *args], **kwargs)
+    return subprocess.check_output(["git", "--no-replace-objects", *args], **kwargs)
 
 
 def commit(ref):
@@ -40,17 +40,17 @@ def commit(ref):
     )
 
 
-def allowlist(base):
-    entry = git("ls-tree", "-z", base, "--", ALLOWLIST)
+def allowlist(ref):
+    entry = git("ls-tree", "-z", ref, "--", ALLOWLIST)
     if not entry:
         return set()
     if not entry.startswith((b"100644 blob ", b"100755 blob ")):
         raise ValueError(f"{ALLOWLIST} must be a regular file")
     paths = set()
-    for lineno, line in enumerate(git("show", f"{base}:{ALLOWLIST}").split(b"\n"), 1):
-        if not line.strip() or line.startswith(b"#"):
+    for lineno, line in enumerate(git("show", f"{ref}:{ALLOWLIST}").split(b"\n"), 1):
+        path, separator, reason = line.partition(b"\t")
+        if not line.strip() or (line.startswith(b"#") and not separator):
             continue
-        path, _, reason = line.partition(b"\t")
         if not path or not reason.strip() or path in paths:
             raise ValueError(
                 f"{ALLOWLIST}:{lineno}: expected a unique path and tab-separated reason"
@@ -99,7 +99,7 @@ def blob_sizes(oids):
 
 def blob_magic(oid, size):
     # Stop after the magic even for an oversized blob. Never load or execute it.
-    command = ["git", "cat-file", "blob", oid.decode("ascii")]
+    command = ["git", "--no-replace-objects", "cat-file", "blob", oid.decode("ascii")]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         prefix = process.stdout.read(min(size, 4))
         process.stdout.close()
@@ -123,6 +123,7 @@ def main(argv=None):
         if len(bases) != 1:
             raise ValueError("Expected a unique merge base")
         allowed = allowlist(base)
+        allowlist(head)  # Validate proposed entries without granting exemptions.
         changes = list(changed_blobs(bases[0].decode("ascii"), head))
         oids = dict.fromkeys(oid for path, oid in changes if path not in allowed)
         sizes = blob_sizes(oids)

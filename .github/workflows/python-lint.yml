@@ -130,6 +130,7 @@ jobs:
             # A rewritten branch cannot substitute an older common ancestor for before.
             [[ $base == "$trusted_ref" ]] || { echo "::error::Event base is not an ancestor of head."; exit 1; }
           fi
+          file_policy_rc=0
           if [[ $GITHUB_EVENT_NAME != push ]]; then
             file_base=$trusted_ref
             if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
@@ -154,9 +155,9 @@ jobs:
               # Bootstrap targets predating the checker with the reviewed
               # initial bytes, not arbitrary code from the candidate.
               git show "$HEAD_SHA:$file_gate_path" > "$file_gate"
-              printf '%s  %s\n' 9aaacf3c7e0e467d2f95d23ab05f3b9617451cdfed84c97efc35e24fdc3a42ee "$file_gate" | sha256sum --check --status
+              printf '%s  %s\n' 105a7f084aaf17f6c178c995a9187799e35cf9dc26979a51608144b7c6ce71c5 "$file_gate" | sha256sum --check --status
             fi
-            python3 -I "$file_gate" --base "$file_base" --head "$HEAD_SHA"
+            python3 -I "$file_gate" --base "$file_base" --head "$HEAD_SHA" || file_policy_rc=$?
           fi
           # Take the gate AND its Ruff pin from the same base-branch commit.
           # Head self-tests run in a different job; an upgrade must not run the
@@ -184,6 +185,7 @@ jobs:
             exit 1
           fi
           python3 -I "$gate" --base "$base" "${config_args[@]}" --ruff "$venv/bin/ruff" --expect-ruff-version "$RUFF_VERSION"
+          exit "$file_policy_rc"
 
   python-lint-pass:
     name: Python Lint Pass
