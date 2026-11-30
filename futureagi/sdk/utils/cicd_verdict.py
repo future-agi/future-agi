@@ -94,11 +94,18 @@ def resolve_run(project, version):
     )
 
 
+# Results of a soft-deleted eval template are left out everywhere the verdict reads, because the score
+# summaries it gates on (get_evaluation_runs_summaries) read templates through a manager that hides
+# deleted rows. The output-type check and the sample counts must cover exactly the results that are scored.
+LIVE_TEMPLATE = {"eval_template__deleted": False}
+
+
 def _project_evaluations(project):
     return Evaluation.no_workspace_objects.filter(
         ci_cd_result__evaluation_run__project=project,
         ci_cd_result__evaluation_run__deleted=False,
         ci_cd_result__deleted=False,
+        **LIVE_TEMPLATE,
     )
 
 
@@ -158,6 +165,7 @@ def run_sample_counts(runs, template_names):
             ci_cd_result__evaluation_run__in=[run.id for run in runs],
             ci_cd_result__deleted=False,
             eval_template__name__in=set(template_names),
+            **LIVE_TEMPLATE,
         )
         .values("ci_cd_result__evaluation_run_id", "eval_template__name")
         .annotate(

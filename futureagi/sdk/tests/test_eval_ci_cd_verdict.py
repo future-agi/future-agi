@@ -410,39 +410,84 @@ class TestVerdictOutputTypeQuery:
             SCORE_TEMPLATE: "score"
         }
 
-    def test_same_named_templates_of_different_types_are_refused(
+    @staticmethod
+    def _organization_template(project, name, output, eval_id, **extra):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        return EvalTemplate(
+            name=name,
+            description=f"{output} output",
+            eval_id=eval_id,
+            eval_tags=["test", "cicd"],
+            config={
+                "eval_type_id": "TestEval",
+                "required_keys": ["output"],
+                "optional_keys": [],
+                "output": output,
+            },
+            owner="user",
+            organization=project.organization,
+            **extra,
+        )
+
+    def test_a_soft_deleted_template_is_left_out_as_the_summaries_leave_it_out(
+        self, sdk_client, project, user
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from sdk.utils.cicd_verdict import (
+            project_template_output_types,
+            run_sample_counts,
+            template_output_rows,
+        )
+
+        # EvalTemplate.clean() keeps a live organization template's name unique, but not against a
+        # soft-deleted one (the product never hard-deletes), whose results stay in the run. The score
+        # summaries read templates through a manager that hides deleted rows, so the verdict leaves the
+        # retired template's results out of its type check and its sample counts as well.
+        shared = "verdict-shared-template"
+        retired = self._organization_template(
+            project, shared, "choices", 999105, choices=["a", "b"]
+        )
+        retired.save()
+        EvalTemplate.objects.filter(id=retired.id).update(deleted=True)
+        current = self._organization_template(project, shared, "score", 999106)
+        current.save()
+        run = _make_run(
+            project, "v2", _done(retired, ["a"], ["b"]) + _done(current, 0.9, 0.7), user
+        )
+
+        assert len(list(template_output_rows(project, [shared]))) == 1
+        assert project_template_output_types(project, [shared]) == {shared: "score"}
+        assert run_sample_counts([run], [shared]) == {(run.id, shared): (2, 2)}
+        result = _result(
+            _post(
+                sdk_client,
+                project_name=project.name,
+                candidate_version="v2",
+                gates=[{"eval_template": shared, "min": 50}],
+            )
+        )
+        assert result["verdict"] == "pass"
+        assert result["gates"][0]["candidate"] == 80.0
+
+    def test_same_named_live_templates_of_different_types_are_refused(
         self, sdk_client, project, user
     ):
         from model_hub.models.evals_metric import EvalTemplate
         from sdk.utils.cicd_verdict import template_output_rows
 
-        # EvalTemplate.clean() keeps a live organization template's name unique, but not against a
-        # soft-deleted one (the product never hard-deletes), whose evaluations stay in the project. Here
-        # a choices template is used, soft-deleted, and its name reused by a score template.
-        shared = "verdict-shared-template"
-
-        def organization_template(output, eval_id, **extra):
-            return EvalTemplate.objects.create(
-                name=shared,
-                description=f"{output} output",
-                eval_id=eval_id,
-                eval_tags=["test", "cicd"],
-                config={
-                    "eval_type_id": "TestEval",
-                    "required_keys": ["output"],
-                    "optional_keys": [],
-                    "output": output,
-                },
-                owner="user",
-                organization=project.organization,
-                **extra,
-            )
-
-        retired = organization_template("choices", 999105, choices=["a", "b"])
-        _make_run(project, "v1", _done(retired, ["a"], ["b"]), user)
-        EvalTemplate.objects.filter(id=retired.id).update(deleted=True)
-        current = organization_template("score", 999106)
-        _make_run(project, "v2", _done(current, 0.9, 0.7), user)
+        # Two live templates under one name: rows from before EvalTemplate.clean() enforced unique names
+        # (bulk_create skips clean(), as those rows did). Their types differ, so the name is not gateable.
+        shared = "verdict-legacy-template"
+        score, choices = EvalTemplate.objects.bulk_create(
+            [
+                self._organization_template(project, shared, "score", 999107),
+                self._organization_template(
+                    project, shared, "choices", 999108, choices=["a"]
+                ),
+            ]
+        )
+        _make_run(project, "v2", _done(score, 0.9) + _done(choices, ["a"]), user)
 
         assert len(list(template_output_rows(project, [shared]))) == 2
         response = _post(
