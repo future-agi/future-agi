@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import hashlib
 import io
 import json
@@ -16,7 +15,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -918,6 +917,21 @@ def build_turn_context(conversation: HostedHarnessConversation) -> dict[str, Any
     }
 
 
+def _transcript_archive_key(
+    project_key: str, provider_session_id: str, subpath: str
+) -> dict[str, str]:
+    # Empty project keys are not valid public keys. Keep segment ordinals in
+    # that private namespace, never in the caller's (possibly full-length) path.
+    if not project_key:
+        raise HostedHarnessError(
+            "validation_error", "A transcript project key is required"
+        )
+    digest = hashlib.sha256(
+        json.dumps([project_key, provider_session_id, subpath]).encode()
+    ).hexdigest()
+    return {"project_key": "", "provider_session_id": digest}
+
+
 def load_provider_transcript(
     conversation: HostedHarnessConversation,
     *,
@@ -925,30 +939,40 @@ def load_provider_transcript(
     provider_session_id: str,
     subpath: str,
 ) -> dict[str, Any]:
-    transcript = (
-        HostedHarnessConversationTranscript.no_workspace_objects.filter(
-            conversation=conversation,
-            project_key=project_key,
-            provider_session_id=provider_session_id,
-            subpath=subpath,
-        )
-        .only("entries")
-        .first()
+    rows = HostedHarnessConversationTranscript.no_workspace_objects.filter(
+        conversation=conversation
     )
-    subkeys = list(
-        HostedHarnessConversationTranscript.no_workspace_objects.filter(
-            conversation=conversation,
-            project_key=project_key,
-            provider_session_id=provider_session_id,
-        )
-        .exclude(subpath="")
-        .order_by("subpath")
-        .values_list("subpath", flat=True)
+    public = Q(project_key=project_key, provider_session_id=provider_session_id)
+    archive = _transcript_archive_key(project_key, provider_session_id, subpath)
+    # Read sealed segments and the mutable public tail in one DB snapshot.
+    segments = (
+        rows.filter((public & Q(subpath=subpath)) | Q(**archive))
+        .alias(is_tail=public)
+        .order_by("is_tail", "subpath")
+        .values_list("entries", flat=True)
     )
+    combined: list[dict[str, Any]] | None = None
+    for segment in segments.iterator(chunk_size=1):
+        if combined is None:
+            combined = []
+        combined.extend(segment)
     return {
-        "entries": copy.deepcopy(transcript.entries) if transcript else None,
-        "subkeys": subkeys,
+        "entries": combined,
+        "subkeys": list(
+            rows.filter(public)
+            .exclude(subpath="")
+            .order_by("subpath")
+            .values_list("subpath", flat=True)
+        ),
     }
+
+
+def _transcript_size(value: Any) -> int:
+    return len(
+        json.dumps(
+            value, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode()
+    )
 
 
 def append_provider_transcript(
@@ -963,55 +987,78 @@ def append_provider_transcript(
     validate_jsonb_strings(
         [project_key, provider_session_id, subpath], field="transcript key"
     )
+    archive = _transcript_archive_key(project_key, provider_session_id, subpath)
     with transaction.atomic():
         HostedHarnessConversation.no_workspace_objects.select_for_update().only(
             "id"
         ).get(id=conversation.id)
-        transcript, _ = (
-            HostedHarnessConversationTranscript.no_workspace_objects.get_or_create(
-                conversation=conversation,
-                project_key=project_key,
-                provider_session_id=provider_session_id,
-                subpath=subpath,
-                defaults={"entries": []},
-            )
+        rows = HostedHarnessConversationTranscript.no_workspace_objects
+        transcript, _ = rows.get_or_create(
+            conversation=conversation,
+            project_key=project_key,
+            provider_session_id=provider_session_id,
+            subpath=subpath,
+            defaults={"entries": []},
         )
-        transcript = HostedHarnessConversationTranscript.no_workspace_objects.select_for_update().get(
-            id=transcript.id
-        )
-        stored = list(transcript.entries or [])
+        stored = transcript.entries
         seen = {
             str(entry["uuid"])
             for entry in stored
             if isinstance(entry, dict) and entry.get("uuid")
         }
+        archives = rows.filter(conversation=conversation, **archive)
+        requested = {
+            str(entry["uuid"]) for entry in entries if entry.get("uuid")
+        } - seen
+        if requested:
+            # Fetch UUIDs, not the archived payloads. Only retain replay hits.
+            archived_ids = archives.values_list(
+                Func(
+                    "entries",
+                    Value("$[*].uuid"),
+                    function="jsonb_path_query_array",
+                    output_field=JSONField(),
+                ),
+                flat=True,
+            )
+            for ids in archived_ids.iterator(chunk_size=1):
+                seen.update(requested.intersection(str(key) for key in ids if key))
+        size = _transcript_size(stored)
+        ordinal = None
         appended = 0
         for entry in entries:
-            entry_uuid = str(entry.get("uuid") or "")
-            if entry_uuid and entry_uuid in seen:
+            key = str(entry.get("uuid") or "")
+            if key and key in seen:
                 continue
-            stored.append(copy.deepcopy(entry))
+            entry_size = _transcript_size(entry)
+            if entry_size + 2 > TRANSCRIPT_BYTES_LIMIT:
+                raise HostedHarnessError(
+                    "conversation_transcript_too_large",
+                    "Reduce the oversized transcript entry before resubmitting it.",
+                    status_code=413,
+                    retryable=False,
+                    details={"recovery_action": "reduce_entry_size"},
+                )
+            if (
+                len(stored) >= TRANSCRIPT_ENTRY_LIMIT
+                or size + bool(stored) + entry_size > TRANSCRIPT_BYTES_LIMIT
+            ):
+                if ordinal is None:
+                    ordinal = archives.count()
+                rows.create(
+                    conversation=conversation,
+                    **archive,
+                    subpath=f"{ordinal:020d}",
+                    entries=stored,
+                )
+                ordinal += 1
+                stored = []
+                size = 2
+            size += bool(stored) + entry_size
+            stored.append(entry)
             appended += 1
-            if entry_uuid:
-                seen.add(entry_uuid)
-        encoded_size = len(
-            json.dumps(
-                stored,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-                allow_nan=False,
-            ).encode()
-        )
-        if (
-            len(stored) > TRANSCRIPT_ENTRY_LIMIT
-            or encoded_size > TRANSCRIPT_BYTES_LIMIT
-        ):
-            raise HostedHarnessError(
-                "conversation_transcript_too_large",
-                "The hosted model transcript exceeded its bounded retention window",
-                status_code=413,
-            )
+            if key:
+                seen.add(key)
         if appended:
             transcript.entries = stored
             transcript.save(update_fields=["entries", "updated_at"])
@@ -2072,7 +2119,7 @@ def conversation_runs(
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=run).select_related(
-        "scenario"
+        "scenario", "execution"
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
@@ -2083,7 +2130,9 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
-                "trial": body.get("scenario_attempt") or receipt.attempt_number,
+                "trial": receipt.execution.trial_index if receipt.execution else 1,
+                "scenario_attempt": body.get("scenario_attempt"),
+                "attempt_number": receipt.attempt_number,
                 "turns": call.get("turns"),
                 "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
                 "stop_reason": call.get("stop_reason"),
