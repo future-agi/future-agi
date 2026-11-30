@@ -47,11 +47,10 @@ export const workspaceFixRunsKey = ({
   search,
 }) => [
   ...WORKSPACE_FIX_RUNS_KEY,
-  envId || "",
+  // The filters, which name the list; then the page within it.
+  { envId: envId || "", states: states.join(","), search },
   page,
   pageSize,
-  states.join(","),
-  search,
 ];
 
 // An epoch started, stopped or ended: its environment's lists and the Epochs
@@ -95,18 +94,22 @@ export const isNotFound = (error) =>
 // Only a list showing a live fix polls, so a list of other statuses (Ready for
 // review, say) would miss the fix that just reached it. The list that saw it
 // live refreshes every list of the environment once it ends.
+// The Epochs page lists several environments, so there each ended fix refreshes
+// its own.
 function useRefreshWhenAFixEnds(envId, results) {
   const queryClient = useQueryClient();
   const live = useRef(new Set());
   useEffect(() => {
     const fixes = results ?? [];
-    const ended = fixes.some(
-      (f) => live.current.has(f.id) && !FIX_LIVE_STATES.has(f.state),
+    const ended = new Set(
+      fixes
+        .filter((f) => live.current.has(f.id) && !FIX_LIVE_STATES.has(f.state))
+        .map((f) => envId || f.environment_id),
     );
     live.current = new Set(
       fixes.filter((f) => FIX_LIVE_STATES.has(f.state)).map((f) => f.id),
     );
-    if (ended) refreshFixRuns(queryClient, envId);
+    ended.forEach((one) => refreshFixRuns(queryClient, one));
   }, [envId, results, queryClient]);
 }
 
@@ -150,7 +153,8 @@ export function useWorkspaceFixRuns({
     states,
     search,
     enabled: true,
-    listOf: (k) => `${k[2]}|${k[5]}|${k[6]}`,
+    // The filters name the list (workspaceFixRunsKey); the page does not.
+    listOf: (k) => JSON.stringify(k[WORKSPACE_FIX_RUNS_KEY.length]),
   });
 }
 

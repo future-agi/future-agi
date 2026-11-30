@@ -247,7 +247,8 @@ export default function EpochsPage() {
           />
         )}
       </Box>
-      <NewEpochDrawer open={creating} onClose={() => setCreating(false)} />
+      {/* Mounted only while open: its agent list is read when someone starts one. */}
+      {creating && <NewEpochDrawer open onClose={() => setCreating(false)} />}
     </Box>
   );
 }
