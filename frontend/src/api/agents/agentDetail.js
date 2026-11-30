@@ -367,6 +367,8 @@ export function useChangeVersion(agentId) {
           body,
         )
       ).data,
+    // The values sent are not kept once the form is gone.
+    gcTime: 0,
     onSuccess: () => invalidateVersions(queryClient, agentId),
   });
 }

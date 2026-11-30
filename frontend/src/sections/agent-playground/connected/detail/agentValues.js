@@ -24,6 +24,17 @@ export const undoName = (draft, name) => {
   return { set, remove: draft.remove.filter((one) => one !== name) };
 };
 
+// The draft once `saved` went through: what was typed while it was being saved
+// stays, the rest is done.
+export const withoutSaved = (draft, saved) => ({
+  set: Object.fromEntries(
+    Object.entries(draft.set).filter(
+      ([name, value]) => saved.set[name] !== value,
+    ),
+  ),
+  remove: draft.remove.filter((name) => !saved.remove.includes(name)),
+});
+
 // What is wrong with a name typed for a new value, or null.
 export function newNameProblem(name, rows, madeByEnvironment = []) {
   const trimmed = name.trim();
@@ -63,6 +74,25 @@ export function draftSummary(draft, rows) {
     namesChange: added.length > 0 || removed.length > 0,
     removedRequired: removed.filter((name) => required.has(name)),
   };
+}
+
+// What the save says: a new version, the production version's own values, or an
+// earlier version with exactly these, which becomes production again.
+export function savedMessage(data, productionId) {
+  const label = data?.version?.version_name_display;
+  if (data?.created)
+    return `${label || "A new version"} saved and is being checked`;
+  if (data?.version?.id === productionId)
+    return "The production version already has exactly these values";
+  return `${label || "An earlier version"} already has exactly these values, so it becomes production again`;
+}
+
+// How many followers keep their values until they are rebuilt, or null for none.
+export function leftBehindMessage(count) {
+  if (!count) return null;
+  return count === 1
+    ? "1 environment that follows production keeps its old values until it is rebuilt"
+    : `${count} environments that follow production keep their old values until they are rebuilt`;
 }
 
 const list = (names) => names.join(", ");

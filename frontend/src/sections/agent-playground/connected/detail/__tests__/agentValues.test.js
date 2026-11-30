@@ -4,11 +4,14 @@ import {
   draftEmpty,
   draftSummary,
   emptyDraft,
+  leftBehindMessage,
   newNameProblem,
   removeName,
+  savedMessage,
   setValue,
   summaryLines,
   undoName,
+  withoutSaved,
 } from "../agentValues";
 
 const rows = [
@@ -55,6 +58,41 @@ describe("agentValues", () => {
     ]);
     const rotate = draftSummary(setValue(emptyDraft(), "DB_URL", "3"), rows);
     expect(rotate.namesChange).toBe(false);
+  });
+
+  it("keeps what was typed while the save went through", () => {
+    const saved = removeName(setValue(emptyDraft(), "A", "1"), "B");
+    let draft = setValue(saved, "A", "2");
+    draft = removeName(setValue(draft, "C", "3"), "D");
+    expect(withoutSaved(draft, saved)).toEqual({
+      set: { A: "2", C: "3" },
+      remove: ["D"],
+    });
+    expect(draftEmpty(withoutSaved(saved, saved))).toBe(true);
+  });
+
+  it.each([
+    [
+      { created: true, version: { id: "v3", version_name_display: "v3" } },
+      "v3 saved and is being checked",
+    ],
+    [
+      { created: false, version: { id: "v2", version_name_display: "v2" } },
+      "The production version already has exactly these values",
+    ],
+    [
+      { created: false, version: { id: "v1", version_name_display: "v1" } },
+      "v1 already has exactly these values, so it becomes production again",
+    ],
+  ])("says what the save did %#", (data, message) => {
+    expect(savedMessage(data, "v2")).toBe(message);
+  });
+
+  it("says how many followers are left behind, if any", () => {
+    expect(leftBehindMessage(undefined)).toBeNull();
+    expect(leftBehindMessage(0)).toBeNull();
+    expect(leftBehindMessage(1)).toMatch(/^1 environment that follows/);
+    expect(leftBehindMessage(2)).toMatch(/^2 environments that follow /);
   });
 
   it("names a required value being removed", () => {

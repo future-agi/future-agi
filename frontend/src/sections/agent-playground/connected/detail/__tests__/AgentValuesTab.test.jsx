@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
+import { useState } from "react";
+import { Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import AgentValuesTab from "../AgentValuesTab";
 
 const auth = { role: "Owner" };
@@ -246,6 +248,115 @@ describe("AgentValuesTab", () => {
 
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  it("has nothing to change before there is a production version", () => {
+    route.agent = { ...route.agent, activeVersionId: null };
+    state.values = { isLoading: false, data: undefined };
+    render(<AgentValuesTab />);
+
+    expect(
+      screen.getByText(/has no production version yet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No values yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  });
+
+  it("offers nothing to change after a failed read, only another try", () => {
+    const refetch = vi.fn();
+    state.values = {
+      isLoading: false,
+      isError: true,
+      error: new Error("boom"),
+      data: undefined,
+      refetch,
+    };
+    render(<AgentValuesTab />);
+
+    expect(
+      screen.getByText("Couldn't load this agent's values"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No values yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("says no values yet, with the form, when the agent has none", () => {
+    state.values = loaded([]);
+    render(<AgentValuesTab />);
+
+    expect(screen.getByText("No values yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
+  });
+
+  it("keeps a removal made while the save went through", () => {
+    render(<AgentValuesTab />);
+    const remove = (name) =>
+      fireEvent.click(
+        within(screen.getByTestId(`agent-value-${name}`)).getByRole("button", {
+          name: "Remove",
+        }),
+      );
+    remove("AGENT_API_TOKEN");
+    fireEvent.click(screen.getByRole("button", { name: "Save values" }));
+    remove("DB_URL");
+
+    act(() =>
+      mutate.mock.calls[0][1].onSuccess({
+        created: true,
+        version: { id: "v3", version_name_display: "v3" },
+      }),
+    );
+
+    expect(screen.getByText("Removes DB_URL")).toBeInTheDocument();
+  });
+
+  it("warns how many environments keep their old values", () => {
+    render(<AgentValuesTab />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save values" }));
+    act(() =>
+      mutate.mock.calls[0][1].onSuccess({
+        created: true,
+        version: { id: "v3" },
+        followers_to_rebuild: 2,
+      }),
+    );
+
+    expect(snackbar).toHaveBeenCalledWith(
+      "2 environments that follow production keep their old values until they are rebuilt",
+      { variant: "warning" },
+    );
+  });
+
+  it("keeps the draft over a change of tab", () => {
+    function Page() {
+      const valuesDraft = useState(null);
+      const navigate = useNavigate();
+      return (
+        <>
+          <button onClick={() => navigate("/other")}>to other</button>
+          <button onClick={() => navigate("/values")}>to values</button>
+          <Outlet context={{ valuesDraft }} />
+        </>
+      );
+    }
+    render(
+      <Routes>
+        <Route element={<Page />}>
+          <Route path="/values" element={<AgentValuesTab />} />
+          <Route path="*" element={<p>other tab</p>} />
+        </Route>
+      </Routes>,
+    );
+    fireEvent.click(screen.getByText("to values"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    fireEvent.click(screen.getByText("to other"));
+    expect(screen.getByText("other tab")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("to values"));
+
+    expect(screen.getByText("Removes DB_URL")).toBeInTheDocument();
   });
 
   it("names the required values the agent has none for", () => {

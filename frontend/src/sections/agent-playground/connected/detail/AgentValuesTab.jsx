@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useSnackbar } from "notistack";
+import { useOutletContext } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -26,11 +27,14 @@ import {
   draftEmpty,
   draftSummary,
   emptyDraft,
+  leftBehindMessage,
   newNameProblem,
   removeName,
+  savedMessage,
   setValue,
   summaryLines,
   undoName,
+  withoutSaved,
 } from "./agentValues";
 import useAgentRoute from "./useAgentRoute";
 
@@ -150,7 +154,7 @@ ValueRow.propTypes = {
     name: PropTypes.string.isRequired,
     required: PropTypes.bool,
     madeByEnvironment: PropTypes.bool,
-    // A voice provider's key (Vapi, Retell, LiveKit): changed, never removed.
+    // A provider's key this agent is reached with: changed, never removed.
     providerKey: PropTypes.bool,
     // Added in this draft, not yet saved.
     added: PropTypes.bool,
@@ -243,6 +247,19 @@ export default function AgentValuesTab() {
   return <AgentValues key={agentId ?? ""} />;
 }
 
+// The draft, held by the agent page when there is one so it outlives a change of
+// tab. It belongs to one agent: another agent's starts empty.
+function useDraft(agentId) {
+  const page = useOutletContext();
+  const own = useState(null);
+  const [held, setHeld] = page?.valuesDraft ?? own;
+  const of = (one) => (one?.agentId === agentId ? one.draft : emptyDraft());
+  return [
+    of(held),
+    (change) => setHeld((current) => ({ agentId, draft: change(of(current)) })),
+  ];
+}
+
 function AgentValues() {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
@@ -263,7 +280,7 @@ function AgentValues() {
         .find((v) => v.check === "pending") ?? null,
     [versions.data],
   );
-  const [draft, setDraft] = useState(emptyDraft);
+  const [draft, setDraft] = useDraft(agentId);
   const managed = !!agent?.managedBy;
   const canEdit =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] && !managed;
@@ -275,16 +292,13 @@ function AgentValues() {
   const added = summary.added.map((name) => ({ name, added: true }));
 
   const save = () => {
-    change.mutate(changeBody(draft), {
+    const saved = draft;
+    change.mutate(changeBody(saved), {
       onSuccess: (data) => {
-        setDraft(emptyDraft());
-        const label = data?.version?.version_name_display;
-        enqueueSnackbar(
-          data?.created
-            ? `${label || "A new version"} saved and is being checked`
-            : `${label || "An earlier version"} already has exactly these values`,
-          { variant: "success" },
-        );
+        setDraft((current) => withoutSaved(current, saved));
+        enqueueSnackbar(savedMessage(data, productionId), {
+          variant: "success",
+        });
         const stillMissing = data?.missing_required_names ?? [];
         if (stillMissing.length) {
           enqueueSnackbar(
@@ -294,6 +308,8 @@ function AgentValues() {
             { variant: "warning" },
           );
         }
+        const leftBehind = leftBehindMessage(data?.followers_to_rebuild);
+        if (leftBehind) enqueueSnackbar(leftBehind, { variant: "warning" });
       },
       onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
     });
@@ -305,6 +321,17 @@ function AgentValues() {
     return null;
   };
   const loading = !agent || values.isLoading;
+  const noProduction = !!agent && !productionId;
+  // Only what was read can be changed: not after a failed read, nor before there
+  // is a production version to change.
+  const failed = values.isError && !values.data;
+  const editable = canEdit && !loading && !noProduction && !failed;
+  let empty = null;
+  if (noProduction)
+    empty =
+      "This agent has no production version yet. Its values can be changed once it has one.";
+  else if (failed) empty = "Couldn't load this agent's values";
+  else if (!rows.length && !added.length) empty = "No values yet";
 
   return (
     <Stack spacing={3}>
@@ -337,20 +364,29 @@ function AgentValues() {
         </Alert>
       )}
       {values.isError && (
-        <Alert severity="error">{errorMessage(values.error)}</Alert>
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={() => values.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {errorMessage(values.error)}
+        </Alert>
       )}
       <Card title="Values">
         {loading ? (
           <Box sx={{ px: 1.5, py: 1 }}>
             <LineSkeleton width={160} />
           </Box>
-        ) : rows.length || added.length ? (
+        ) : !empty ? (
           [...rows, ...added].map((row) => (
             <ValueRow
               key={row.name}
               row={row}
               pending={pendingOf(row.name)}
-              canEdit={canEdit}
+              canEdit={editable}
               onChange={(name, value) =>
                 setDraft((current) => setValue(current, name, value))
               }
@@ -364,10 +400,10 @@ function AgentValues() {
           <Typography
             sx={{ px: 1.5, py: 1, typography: "s2", color: "text.secondary" }}
           >
-            No values yet
+            {empty}
           </Typography>
         )}
-        {canEdit && !loading && (
+        {editable && (
           <AddValue
             rows={rows}
             madeByEnvironment={madeByEnvironment}
@@ -378,7 +414,7 @@ function AgentValues() {
           />
         )}
       </Card>
-      {canEdit && !draftEmpty(draft) && (
+      {editable && !draftEmpty(draft) && (
         <Card title="Save as a new version">
           <Stack spacing={1} sx={{ px: 1.5, py: 1.5 }}>
             {summaryLines(summary).map((line) => (
@@ -389,12 +425,15 @@ function AgentValues() {
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               Saving makes a new version. Nothing is read again and nothing is
               rebuilt. Once its check passes it becomes the production version,
-              and the environments that follow production move to it.
+              and the environments that follow production move to it. One still
+              on older code may only be offered it.
             </Typography>
             {summary.namesChange && (
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 A name added or removed: each environment is prepared again
                 before its next run. That uses sandbox time, no model calls.
+                Where preparing is turned off, an environment keeps its old
+                values until it is rebuilt.
               </Typography>
             )}
             {checking && (
@@ -413,7 +452,7 @@ function AgentValues() {
               >
                 Save values
               </Button>
-              <Button size="small" onClick={() => setDraft(emptyDraft())}>
+              <Button size="small" onClick={() => setDraft(() => emptyDraft())}>
                 Discard changes
               </Button>
             </Stack>
