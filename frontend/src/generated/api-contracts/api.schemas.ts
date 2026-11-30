@@ -25017,6 +25017,7 @@ export type AgentBuildPreflightCheckApiStatus =
 
 export const AgentBuildPreflightCheckApiStatus = {
   ok: "ok",
+  warning: "warning",
   blocked: "blocked",
 } as const;
 
@@ -32849,6 +32850,8 @@ export interface HarnessNudgeApi {
   target: HarnessNudgeApiTarget;
   state: HarnessNudgeApiState;
   facts: HarnessNudgeFactsApi;
+  /** Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered. */
+  missing_values?: string[];
   trigger_agent_version: RunVersionLabelApi | null;
   base_agent_version: RunVersionLabelApi | null;
   base_environment_version: RunVersionLabelApi | null;

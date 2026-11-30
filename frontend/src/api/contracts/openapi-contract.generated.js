@@ -83590,6 +83590,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         facts: {
           $ref: "#/definitions/HarnessNudgeFacts",
         },
+        missing_values: {
+          description:
+            "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         trigger_agent_version: {
           $ref: "#/definitions/RunVersionLabel",
         },
@@ -115282,7 +115291,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["ok", "blocked"],
+          enum: ["ok", "warning", "blocked"],
           readOnly: true,
         },
         message: {

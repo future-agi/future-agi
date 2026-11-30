@@ -54935,7 +54935,7 @@ export const SimulateAgentDefinitionsBuildPreflightListResponse = zod.object({
     .array(
       zod.object({
         name: zod.string().min(1).optional(),
-        status: zod.enum(["ok", "blocked"]).optional(),
+        status: zod.enum(["ok", "warning", "blocked"]).optional(),
         message: zod.string().min(1).optional(),
       }),
     )
@@ -75112,6 +75112,12 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
     environment_summary: zod.string().optional(),
     from_environment_version_id: zod.string().uuid().nullable().optional(),
   }),
+  missing_values: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe(
+      "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+    ),
   trigger_agent_version: zod
     .object({
       id: zod.string().uuid().optional(),
@@ -75296,6 +75302,12 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
     }),
+    missing_values: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+      ),
     trigger_agent_version: zod
       .object({
         id: zod.string().uuid().optional(),
@@ -75473,6 +75485,12 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
     }),
+    missing_values: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+      ),
     trigger_agent_version: zod
       .object({
         id: zod.string().uuid().optional(),
