@@ -76667,6 +76667,21 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   limited_validation: zod
     .boolean()
     .describe("Too few cases were held back to call a version verified."),
+  held_back_by: zod
+    .enum(["sample", "lock"])
+    .describe(
+      "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+    ),
+  locked_version: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      label: zod.string().min(1).optional(),
+      locked: zod.boolean().optional(),
+    })
+    .nullable()
+    .describe(
+      "The locked version the run of a split runs under; null without a split.",
+    ),
 });
 
 /**

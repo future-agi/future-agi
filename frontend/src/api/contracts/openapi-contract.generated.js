@@ -85268,6 +85268,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials",
         "held_back_pass_rate",
         "limited_validation",
+        "held_back_by",
+        "locked_version",
       ],
       type: "object",
       properties: {
@@ -85327,6 +85329,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Too few cases were held back to call a version verified.",
           type: "boolean",
+        },
+        held_back_by: {
+          title: "Held back by",
+          description:
+            "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+          type: "string",
+          enum: ["sample", "lock"],
+        },
+        locked_version: {
+          $ref: "#/definitions/RunLockedVersionLabel",
         },
       },
     },
@@ -133996,6 +134008,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunLockedVersionLabel: {
+      description:
+        "The locked version the run of a split runs under; null without a split.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        locked: {
+          title: "Locked",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessLockedVersion: {
       required: [
         "id",
@@ -165327,31 +165364,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 255,
           minLength: 1,
-        },
-      },
-      "x-nullable": true,
-    },
-    RunLockedVersionLabel: {
-      description:
-        "The locked version the run of a split runs under; null without a split.",
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-        },
-        label: {
-          title: "Label",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        locked: {
-          title: "Locked",
-          type: "boolean",
-          readOnly: true,
         },
       },
       "x-nullable": true,
