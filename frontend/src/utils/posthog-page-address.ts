@@ -94,10 +94,32 @@ const pathOf = (path: string): string => {
   }
 };
 
+// A pathname value taken literally, so that "//a/b" stays the path "//a/b"
+// instead of being read as the host "a".
+const literalPathOf = (path: string): string => {
+  try {
+    return new URL(`${PARSE_BASE}${path}`).pathname;
+  } catch {
+    return "";
+  }
+};
+
 // The reported path of an http(s) address: a template on this origin, ""
 // on any other origin.
 const reportedPath = (url: URL): string =>
   url.origin === currentOrigin() ? projectPathname(url.pathname) : "";
+
+// Text that claims to be an http(s) or protocol-relative address. When it
+// cannot be parsed, nothing of it is sent.
+const HTTP_ADDRESS = /^(?:https?:|\/\/)/i;
+
+/**
+ * Returns a pathname value (such as $pathname or $prev_pageview_pathname) as
+ * PostHog may receive it: its route template, or "" when it is not a path or
+ * matches no registered route.
+ */
+export const projectPathnameValue = (pathname: string): string =>
+  pathname.startsWith("/") ? projectPathname(literalPathOf(pathname)) : "";
 
 /**
  * Returns a page address as PostHog may receive it:
@@ -105,15 +127,16 @@ const reportedPath = (url: URL): string =>
  * "/dashboard/users/a%40b.c?x=1" -> "/dashboard/users/:id",
  * "https://other.example/a?b" -> "https://other.example".
  * Without a matching registered route the path is dropped ("<this origin>",
- * or "" for a path). Text that is not an http(s) URL or a path (such as
- * "$direct") is returned unchanged.
+ * or "" for a path). An http(s) or "//" address that cannot be parsed is
+ * dropped (""). Other text that is not an address (such as "$direct") is
+ * returned unchanged.
  */
 export const projectPageAddress = (address: string): string => {
   if (address.startsWith("/") && !address.startsWith("//")) {
     return projectPathname(pathOf(address));
   }
   const url = parseHttpUrl(address);
-  if (!url) return address;
+  if (!url) return HTTP_ADDRESS.test(address) ? "" : address;
   const path = reportedPath(url);
   return address.startsWith("//")
     ? `//${url.host}${path}`
@@ -142,6 +165,8 @@ const projectLinkAddress = (href: string): string => {
 // $initial_current_url, $session_entry_url, $prev_pageview_pathname,
 // $external_click_url, and the same names inside $set / $set_once.
 const ADDRESS_KEY = /(?:^|[$_])(?:url|referrer|pathname)$/i;
+// The pathname-only keys among them, always projected as a path.
+const PATHNAME_KEY = /(?:^|[$_])pathname$/i;
 // Link targets in autocapture element data: href and attr__href.
 const LINK_KEY = /(?:^|_)href$/i;
 // href="..." and attr__href="..." in $elements_chain, where quotes inside a
@@ -263,6 +288,7 @@ const projectValue = (key: string, value: unknown, depth: number): unknown => {
   if (typeof value === "string") {
     if (key === "$elements_chain") return projectElementsChain(value);
     if (LINK_KEY.test(key)) return projectLinkAddress(value);
+    if (PATHNAME_KEY.test(key)) return projectPathnameValue(value);
     if (ADDRESS_KEY.test(key)) return projectPageAddress(value);
     return value;
   }
