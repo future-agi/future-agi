@@ -53541,6 +53541,7 @@ export type UserAlertMonitorListItemApiStatus =
 export const UserAlertMonitorListItemApiStatus = {
   triggered: "triggered",
   healthy: "healthy",
+  needs_project: "needs_project",
 } as const;
 
 export interface UserAlertMonitorTrendApi {
