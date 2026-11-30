@@ -52,7 +52,7 @@ def submit_outside_attempt(
     moved, and a tree that cannot be read, changes nothing, changes or deletes a locked
     file, or makes too large a patch. A file left out of the tree is deleted, and new
     files are allowed. ``coding_agent``: sent with a coding agent's key, the only caller
-    an attempt holds cases back from (unreadable_cases)."""
+    an attempt holds cases back from (readable_cases)."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(

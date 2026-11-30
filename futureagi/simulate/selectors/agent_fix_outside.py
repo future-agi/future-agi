@@ -2,10 +2,10 @@
 verifies. The brief the coding agent fixes from, the request an attempt runs on, the
 attempt's verdict, and an Epoch read with no held-back case named in it.
 
-An attempt holds back only the cases its caller cannot read (unreadable_cases): with a
-coding agent's key, its environment's held-back cases; with any other credential, none, and
-the brief and the verdict say so. Nothing these reads give a coding agent names a held-back
-case, and Future AGI runs every candidate and computes its verdict."""
+An attempt holds back only the cases its caller cannot read (readable_cases): with a
+coding agent's key, every case its environment does not show it; with any other credential,
+none, and the brief and the verdict say so. Nothing these reads give a coding agent names a
+held-back case, and Future AGI runs every candidate and computes its verdict."""
 
 import math
 from collections.abc import Iterable, Mapping
@@ -120,23 +120,26 @@ def attempts_used(attempts: int) -> HostedHarnessError | None:
     )
 
 
-def unreadable_cases(
+def readable_cases(
     environment: HostedHarnessJob, *, coding_agent: bool
-) -> frozenset[str]:
-    """The cases the caller of an outside attempt's routes cannot read: the only ones an
-    attempt may hold back from it, or its verdict would claim a check on cases its coding
-    agent read. A coding agent's key cannot read its environment's held-back cases
-    (selectors/held_back.py); any other caller can read every call of the run, so none."""
+) -> frozenset[str] | None:
+    """The cases the caller of an outside attempt's routes can read, ``None`` for every
+    case. An attempt holds back only the others, or its verdict would claim a check on
+    cases its coding agent read. A coding agent's key reads only the cases of its
+    environment's default suite that are not held back from it (selectors/held_back.py):
+    the set's ``seen_keys``. Any other caller can read every call of the run."""
     if not coding_agent:
-        return frozenset()
-    return frozenset(require_held_back(environment).scenario_keys)
+        return None
+    return frozenset(require_held_back(environment).seen_keys)
 
 
-def _held_from(scope: FixRequest, hidden: frozenset[str]) -> FixRequest:
-    """``scope`` holding back its targets in ``hidden`` and protecting none of the others
-    there: its caller may not read them. Refused when every target is hidden, as the
-    coding agent would have nothing to fix."""
-    held = [key for key in scope.target_scenario_keys if key in hidden]
+def _held_from(scope: FixRequest, readable: frozenset[str] | None) -> FixRequest:
+    """``scope`` holding back its targets its caller cannot read (``readable``), and
+    protecting none of the other cases it cannot read. Refused when every target is
+    held back, as the coding agent would have nothing to fix."""
+    if readable is None:
+        return scope.model_copy(update={"held_back_scenario_keys": []})
+    held = [key for key in scope.target_scenario_keys if key not in readable]
     if len(held) == len(scope.target_scenario_keys):
         raise HostedHarnessError(
             "fix_targets_held_back",
@@ -148,7 +151,7 @@ def _held_from(scope: FixRequest, hidden: frozenset[str]) -> FixRequest:
         update={
             "held_back_scenario_keys": held,
             "protected_scenario_keys": [
-                key for key in scope.protected_scenario_keys if key not in hidden
+                key for key in scope.protected_scenario_keys if key in readable
             ],
         }
     )
@@ -157,16 +160,16 @@ def _held_from(scope: FixRequest, hidden: frozenset[str]) -> FixRequest:
 def _attempt_scope(
     source_run: HostedHarnessJob,
     previous: AgentFixRun | None,
-    hidden: frozenset[str],
+    readable: frozenset[str] | None,
 ) -> FixRequest:
     """The cases an outside attempt is checked on. A later attempt keeps the targets and
     protected cases of the one before it, so it reads that one's baseline again. The first
     takes the run's failing cases as targets and its passing ones as protected,
-    SCENARIOS_MAX of each at most. Each attempt holds back the targets in ``hidden``
-    (unreadable_cases, _held_from), so a caller that can read every case gets none held
-    back. Its budget is sized by outside_attempt_request."""
+    SCENARIOS_MAX of each at most. Each attempt holds back the targets its caller cannot
+    read (readable_cases, _held_from), so a caller that can read every case gets none
+    held back. Its budget is sized by outside_attempt_request."""
     if previous is not None:
-        return _held_from(FixRequest.model_validate(previous.request), hidden)
+        return _held_from(FixRequest.model_validate(previous.request), readable)
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -189,7 +192,12 @@ def _attempt_scope(
         scope = FixRequest(
             target_scenario_keys=targets,
             protected_scenario_keys=_capped(
-                [one.key for one in ran if one.passed and one.key not in hidden], seed
+                [
+                    one.key
+                    for one in ran
+                    if one.passed and (readable is None or one.key in readable)
+                ],
+                seed,
             ),
             failing_sub_goals=list(
                 dict.fromkeys(name for names in by_scenario.values() for name in names)
@@ -206,7 +214,7 @@ def _attempt_scope(
         )
     except ValidationError as exc:
         raise _scope_refused() from exc
-    return _held_from(scope, hidden)
+    return _held_from(scope, readable)
 
 
 def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]:
@@ -293,7 +301,7 @@ def outside_attempt_request(
     scope = _attempt_scope(
         source_run,
         previous,
-        unreadable_cases(source_run.environment, coding_agent=coding_agent),
+        readable_cases(source_run.environment, coding_agent=coding_agent),
     )
     budget_credits = attempt_budget_credits(source_run, scope, previous, budget_credits)
     try:
@@ -368,7 +376,7 @@ def coding_agent_brief(
             request = _attempt_scope(
                 source_run,
                 previous,
-                unreadable_cases(source_run.environment, coding_agent=coding_agent),
+                readable_cases(source_run.environment, coding_agent=coding_agent),
             )
             attempt_budget_credits(source_run, request, previous)
         files = sorted(archive_files(run_source_archive(source_run)))

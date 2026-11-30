@@ -176,20 +176,27 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         # never a run it started: it read every call of those, so none of their cases
         # is held back from it.
         environment_id = key.simulation_environment_id
+        # By id: a key lookup on a payload with no metadata is NULL, which an exclude
+        # would drop too.
+        started = HostedHarnessJob.no_workspace_objects.filter(
+            environment_id=environment_id,
+            payload__metadata__has_key="coding_agent_key_id",
+        ).values("id")
         return jobs.filter(
             Q(id=environment_id) | Q(environment_id=environment_id)
-        ).exclude(payload__metadata__has_key="coding_agent_key_id")
+        ).exclude(id__in=started)
 
     def _fix_run(self, request, pk):
-        return (
-            fix_runs_for_read(
-                AgentFixRun.no_workspace_objects.filter(
-                    id=pk, environment__in=self._jobs(request)
-                )
-            )
-            .select_related("environment")
-            .first()
+        fix_runs = AgentFixRun.no_workspace_objects.filter(
+            id=pk, environment__in=self._jobs(request)
         )
+        if coding_agent_key(request) is not None:
+            # Another caller's attempt holds back nothing from it, so its verdict can
+            # name a case the key may not read.
+            fix_runs = fix_runs.filter(
+                request__outside_candidate__coding_agent_key=True
+            )
+        return fix_runs_for_read(fix_runs).select_related("environment").first()
 
     def _source_run(self, request, test_execution_id):
         """A user run of one of the caller's environments, by its test execution. An
