@@ -604,6 +604,27 @@ def test_pinned_while_its_move_waits_an_open_offer_names_todays_values(
     assert world.open_cards == ([(version_id, State.PENDING)] if offer else [])
 
 
+def test_pinned_while_busy_an_offer_of_its_code_with_older_values_is_replaced(world):
+    # Preparing was off, so a name added could only be offered here.
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    offered = world.values(**CHANGES["add"])
+    assert world.open_cards == [(offered, State.PENDING)]
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    rows = HostedHarnessJob.no_workspace_objects.filter(id=world.env.id)
+    rows.update(state=HostedHarnessJob.State.RUNNING)
+    version_id = world.values(**CHANGES["change"])
+    assert str(world.env.id) in versions.quiet_requests(version_id)
+    rows.update(state=HostedHarnessJob.State.COMPLETED)
+    world.env.refresh_from_db()
+    _pinned(world.env)
+
+    with world.committed(execute=True):
+        rebuild.retry_deferred_activations(version_id)
+
+    assert world.default == world.base
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+
 @pytest.mark.parametrize("wait", ["failed", "busy"])
 def test_a_move_made_late_closes_the_old_card_with_it(world, wait):
     code = world.code()
