@@ -30,6 +30,7 @@ export function useSamplingPreview(control) {
 
 // Shared invalidation scope; this is not a reservation or a saved task field.
 export const SAMPLING_PREVIEW_SCOPE = [
+  "samplingTaskId",
   "project",
   "rowType",
   "filters",

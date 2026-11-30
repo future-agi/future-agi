@@ -54,7 +54,9 @@ def parse_stratum(label: str) -> tuple[str, list[tuple[bool, str | None]]]:
         parts = []
         for encoded in groups:
             present, value = json.loads(encoded)
-            parts.append((bool(present), str(value) if present else None))
+            parts.append(
+                (bool(present), str(value) if present and value is not None else None)
+            )
         if isinstance(name, str):
             return name, parts
     except (TypeError, ValueError):

@@ -50,6 +50,11 @@ class SamplingWindowSerializer(StrictInputSerializer):
 
 
 class SamplingPolicySerializer(StrictInputSerializer):
+    attribute_semantics = serializers.ChoiceField(
+        choices=("overflow-v1",),
+        required=False,
+        help_text="Server-selected semantics for top-level span attribute keys. Preserve this field when editing a saved policy.",
+    )
     version = serializers.IntegerField(min_value=1, max_value=1)
     sampling_unit = serializers.ChoiceField(
         choices=("span", "trace", "session", "user", "attribute")
@@ -88,6 +93,10 @@ class SamplingPolicySerializer(StrictInputSerializer):
 
 
 class SamplingPreviewRequestSerializer(StrictInputSerializer):
+    task = serializers.UUIDField(
+        required=False,
+        help_text="Task being edited, in this project. Omit for a new task.",
+    )
     project = serializers.UUIDField()
     row_type = serializers.ChoiceField(
         choices=("spans", "traces", "sessions"), default="spans"
@@ -126,6 +135,7 @@ class SamplingPrecisionSerializer(serializers.Serializer):
 
 
 class SamplingPreviewResultSerializer(serializers.Serializer):
+    attribute_semantics = serializers.ChoiceField(choices=("legacy", "overflow-v1"))
     policy_version = serializers.CharField()
     sampling_unit = serializers.CharField()
     mode = serializers.CharField()
@@ -206,7 +216,7 @@ class SamplingBalanceCategorySerializer(serializers.Serializer):
     value = serializers.CharField(
         allow_null=True,
         allow_blank=True,
-        help_text="The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty.",
+        help_text="The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true).",
     )
     present = serializers.BooleanField()
     population_size = serializers.IntegerField()

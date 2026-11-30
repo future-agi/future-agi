@@ -142,6 +142,7 @@ export default function SamplingPolicyEditor({ control, getValues }) {
       const values = getValues();
       const { filters, attributeFilters } = getNewTaskFilters(values, project);
       const response = await axios.post(endpoints.project.samplingPreview(), {
+        ...(values.samplingTaskId && { task: values.samplingTaskId }),
         project,
         row_type: rowType,
         sampling_policy: samplingPolicyForApi(policy),

@@ -97,6 +97,7 @@ from tracer.services.eval_tasks.sampling.policy import (
     normalize_policy_update,
     population_changed,
 )
+from tracer.services.eval_tasks.sampling.semantics import resolve_policy_update
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
@@ -1829,6 +1830,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
         if eval_task_id:
             queryset = queryset.filter(id=eval_task_id)
+            if getattr(self, "_locking_detail_edit", False):
+                queryset = queryset.select_for_update(of=("self",))
 
         project_id = self.request.query_params.get("project_id")
         if project_id:
@@ -1910,19 +1913,33 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     # serialization. Keep primary_required outside validated_request; browsing
     # deliberately retains replica-eligible prefetches.
     @primary_required
-    @validated_request(request_serializer=EvalTaskSerializer)
+    @validated_request(
+        request_serializer=EvalTaskSerializer,
+        serializer_context={"sampling_edit_preflight": True},
+    )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
+
+    def _locked_detail_edit(self, request, *args, **kwargs):
+        # Validation resolves the pin and checks queued work against this exact
+        # revision. A concurrent edit/freeze must not slip in before save.
+        with transaction.atomic():
+            self._locking_detail_edit = True
+            try:
+                return super().update(request, *args, **kwargs)
+            finally:
+                self._locking_detail_edit = False
 
     @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
         partial_request_validation=True,
         strict_request_validation=False,
+        serializer_context={"sampling_edit_preflight": True},
     )
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
@@ -3136,6 +3153,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 update_fields = self._extract_update_fields(validated_data)
                 try:
                     normalize_policy_update(eval_task, update_fields)
+                    resolve_policy_update(eval_task, update_fields)
                 except InvalidSamplingPolicy as exc:
                     return self._gm.bad_request(str(exc))
 

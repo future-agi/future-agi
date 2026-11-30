@@ -21,6 +21,11 @@ from tfc.settings.runtime_setting_specs import (
 )
 
 
+def test_sampling_attribute_semantics_rollout_is_dark_by_default():
+    spec = RUNTIME_NUMERIC_SETTING_SPECS["EVAL_SAMPLING_ATTRIBUTE_SEMANTICS"]
+    assert (spec.default, spec.minimum, spec.maximum) == (1, 1, 2)
+
+
 def test_all_runtime_numeric_defaults_are_valid():
     values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
 

@@ -135,9 +135,9 @@ const TaskDetailPage = () => {
   // Populate form once task is loaded
   useEffect(() => {
     if (taskDetails) {
-      reset(getDefaultTaskValues(taskDetails, null));
+      reset({ ...getDefaultTaskValues(taskDetails, null), samplingTaskId: taskId });
     }
-  }, [taskDetails, reset]);
+  }, [taskDetails, taskId, reset]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({

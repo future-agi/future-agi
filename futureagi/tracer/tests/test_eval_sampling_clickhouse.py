@@ -2249,3 +2249,232 @@ def test_large_integer_ids_never_match_their_rounded_neighbour(project, ch_seed,
     members = _rows(SamplingQuery(task, policy, version, sampling_clock()).members())
     expected = {"in": "exact", "not_in": "neighbour"}[op]
     assert {row[0] for row in members} == {sessions[expected]}
+
+
+@pytest.fixture
+def overflow_shapes(observe_project, ch_seed):
+    """Flat overflow keys, typed twins, missing, and nested-only on real rows."""
+    key = "input.value"
+    values = {
+        "empty": "",
+        "literal": "null",
+        "number": 42,
+        "zero": 0,
+        "false": False,
+        "decimal": 3.5,
+        "big": 9007199254740993,
+        "textnum": "42.0",
+        "escaped": 'a"é\\\n',
+        "null": None,
+        "object": {},
+        "array": [],
+    }
+    attrs = {label: {key: value, "twin": value} for label, value in values.items()}
+    attrs.update(absent={}, nested={"input": {"value": 42}})
+    # The backfill can attach a secondary JSON object even if a typed string
+    # with its key is already present: typed-map precedence must survive.
+    at = timezone.now() - timedelta(minutes=10)
+    ids = {label: uuid.uuid4().hex[:16] for label in attrs}
+    seed_ch_spans(
+        [
+            {
+                "project_id": str(observe_project.id),
+                "org_id": str(observe_project.organization_id),
+                "trace_id": str(uuid.uuid4()),
+                "id": ids[label],
+                "name": label,
+                "observation_type": "llm",
+                "start_time": at,
+                "created_at": at,
+                "span_attributes": {**attributes, "model_parameters": "typed"},
+                "model_parameters": {"extra": True},
+            }
+            for label, attributes in attrs.items()
+        ]
+    )
+    return observe_project, ids
+
+
+def _overflow_query(project, *, marked=True, live=False, filters=None, **policy):
+    config = make_policy(**policy)
+    if marked:
+        config["attribute_semantics"] = "overflow-v1"
+    if live:
+        config.update(mode="live", window={**config["window"], "end": None})
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        run_type="continuous" if live else "historical",
+        filters=filters or {},
+        sampling_policy=config,
+    )
+    snapshot = sampling_clock()
+    normalized, _ = task_policy(task, now=snapshot)
+    return SamplingQuery(task, normalized, "shared-test-seed", snapshot)
+
+
+@pytest.mark.parametrize(
+    "op,literals,expected",
+    [
+        ("in", [""], {"empty"}),
+        ("in", ["null"], {"literal"}),
+        ("in", ["{}", "[]"], set()),
+        ("in", [False], {"false"}),
+        ("in", [0], {"zero"}),
+        ("in", [42.0], {"number", "textnum"}),
+        ("in", [9007199254740993], {"big"}),
+        ("in", [9007199254740992], set()),
+        (
+            "not_in",
+            [""],
+            {
+                "literal",
+                "number",
+                "zero",
+                "false",
+                "decimal",
+                "big",
+                "textnum",
+                "escaped",
+                "null",
+                "object",
+                "array",
+            },
+        ),
+        (
+            "exists",
+            [],
+            {
+                "empty",
+                "literal",
+                "number",
+                "zero",
+                "false",
+                "decimal",
+                "big",
+                "textnum",
+                "escaped",
+                "null",
+                "object",
+                "array",
+            },
+        ),
+        ("missing", [], {"absent", "nested"}),
+        ("gt", [42], {"big"}),
+        ("gte", [42], {"number", "textnum", "big"}),
+        ("lt", [3.5], {"zero"}),
+        ("lte", [3.5], {"zero", "decimal"}),
+    ],
+)
+def test_flat_overflow_operator_truth_table(overflow_shapes, op, literals, expected):
+    project, ids = overflow_shapes
+
+    def query(key):
+        return _overflow_query(
+            project,
+            sampling_unit="span",
+            default={"rate": 0},
+            strata=[
+                {
+                    "name": "hit",
+                    "filters": [{"key": key, "op": op, "values": literals}],
+                    "rate": 100,
+                }
+            ],
+        )
+
+    wanted = {f"span:{ids[label]}" for label in expected}
+    assert {r[0] for r in _rows(query("input.value").members())} == wanted
+    assert {r[0] for r in _rows(query("twin").members())} == wanted
+
+
+def test_marked_group_labels_and_physical_identity_agree_across_readers(
+    overflow_shapes,
+):
+    project, ids = overflow_shapes
+    ref = {"key": "input.value"}
+    args = {
+        "sampling_unit": "attribute",
+        "unit_attribute": ref,
+        "missing_id": "row",
+        "group_by": [ref],
+        "default": {"rate": 100},
+    }
+
+    def query(**kw):
+        return _overflow_query(project, **args, **kw)
+
+    members = {
+        unit: json.loads(json.loads(label)[1][0])
+        for unit, label, _, _ in _rows(query().members())
+    }
+    scalars = {
+        "number": "42",
+        "zero": "0",
+        "false": "false",
+        "decimal": "3.5",
+        "big": "9007199254740993",
+        "textnum": "42.0",
+        "literal": "null",
+        "escaped": 'a"é\\\n',
+    }
+    expected = {f"attribute:{v}": [1, v] for v in scalars.values()}
+    expected.update({f"span:{ids[k]}": [1, None] for k in ("null", "object", "array")})
+    expected.update({f"span:{ids[k]}": [0, ""] for k in ("absent", "nested")})
+    expected[f"span:{ids['empty']}"] = [1, ""]
+    assert members == expected
+    cells = {
+        json.loads(label)[1][0]: units for label, units, *_ in _rows(query().preview())
+    }
+    assert cells["[1,null]"] == 3 and cells['[0,""]'] == 2 and cells['[1,""]'] == 1
+    units = list(members)
+    full = {(r[0], r[1]) for r in _rows(query().rows())}
+    assert {r[0] for r in full} == set(ids.values())
+    assert {(r[0], r[1]) for r in _rows(query().rows(unit_ids=units))} == full
+    # A scalar-only physical page has no span-ID fallback to conceal a bad seed.
+    assert _rows(query().rows(unit_ids=["attribute:false"]))[0][:2] == (
+        ids["false"],
+        "attribute:false",
+    )
+    assert set(_rows(query().current_rows(list(ids.values())))) == full
+    assert {r[0] for r in _rows(query(live=True).live_member_decisions(units))} == set(
+        units
+    )
+    legacy = _rows(query(marked=False).members())
+    assert {r[0] for r in legacy} == {f"span:{v}" for v in ids.values()}
+    assert all(json.loads(json.loads(r[1])[1][0]) == [0, ""] for r in legacy)
+    collisions = _overflow_query(
+        project,
+        group_by=[{"key": "model_parameters"}],
+        sampling_unit="span",
+        default={"rate": 100},
+    )
+    assert {json.loads(r[0])[1][0] for r in _rows(collisions.preview())} == {
+        '[1,"typed"]'
+    }
+
+
+def test_row_contains_does_not_adopt_the_slice_attribute_lookup(overflow_shapes):
+    project, _ = overflow_shapes
+    options = {
+        "filters": {
+            "filters": [
+                {
+                    "column_id": "input.value",
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "contains",
+                        "filter_value": "ull",
+                    },
+                }
+            ]
+        },
+        "sampling_unit": "span",
+        "default": {"rate": 100},
+    }
+    # The shared row-filter compiler owns contains. This rollout affects only
+    # strata, grouping and unit identity, not row eligibility.
+    legacy = _rows(_overflow_query(project, marked=False, **options).members())
+    marked = _rows(_overflow_query(project, **options).members())
+    assert sorted(marked) == sorted(legacy)
