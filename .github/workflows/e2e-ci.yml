@@ -705,9 +705,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -760,6 +764,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
@@ -1249,9 +1257,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -1301,6 +1313,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
@@ -1521,9 +1537,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -1573,6 +1593,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }

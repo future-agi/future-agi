@@ -32,6 +32,7 @@ from tracer.services.clickhouse.v2.span_reader import (
     _active_select_sql,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
+from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
 
 pytestmark = pytest.mark.unit
 
@@ -40,6 +41,8 @@ OWN = "11111111-1111-4111-8111-111111111111"
 FOREIGN = "99999999-9999-4999-8999-999999999999"
 SCOPE_ID = "22222222-2222-4222-8222-222222222222"
 TRACE = "33333333-3333-4333-8333-333333333333"
+OWN_MESSAGE = '{"role":"user","content":"own question"}'
+FOREIGN_MESSAGE = '{"role":"user","content":"foreign secret"}'
 
 
 class _RecordingClient:
@@ -209,7 +212,7 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
 
 
-def _items_v1_row(project_id, *, span_id, input_hash):
+def _items_v1_row(project_id, *, span_id, input_hash, content):
     """A full positional spans row (flag on) for an ``items_v1`` span whose
     input is one message held in ``trajectory_items``."""
     now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -240,7 +243,7 @@ def _items_v1_row(project_id, *, span_id, input_hash):
             "tool_def_hashes": [],
             "item_scope_id": SCOPE_ID,
             "payload_encoding": ENCODING_ITEMS_V1,
-            "payload_envelope": json.dumps({"v": 1, "in": {"f": "msg_array"}}),
+            "payload_envelope": single_message_envelope(content),
         }
     )
     return tuple(row[k] for k in span_reader._TRAJECTORY_DATA_KEYS)
@@ -254,10 +257,15 @@ def test_hydration_never_fills_a_row_outside_the_read_scope(settings, caplog):
     own_hash, foreign_hash = "a" * 32, "b" * 32
     client = _RecordingClient(
         rows=[
-            _items_v1_row(OWN, span_id="own", input_hash=own_hash),
-            _items_v1_row(FOREIGN, span_id="foreign", input_hash=foreign_hash),
+            _items_v1_row(OWN, span_id="own", input_hash=own_hash, content=OWN_MESSAGE),
+            _items_v1_row(
+                FOREIGN,
+                span_id="foreign",
+                input_hash=foreign_hash,
+                content=FOREIGN_MESSAGE,
+            ),
         ],
-        items=[(SCOPE_ID, own_hash, '{"role":"user","content":"own question"}')],
+        items=[(SCOPE_ID, own_hash, OWN_MESSAGE)],
     )
     with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
         spans = _reader(client).list_by_trace(TRACE, project_id=OWN)
@@ -275,7 +283,7 @@ def test_child_tree_rows_outside_the_scope_are_not_hydrated(settings, caplog):
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
     aliases = CHSpanReader._CHILD_TREE_TRAJ_ALIASES
 
-    def row(project_id, span_id, input_hash):
+    def row(project_id, span_id, input_hash, content):
         values = dict.fromkeys(aliases, "")
         values.update(
             {
@@ -290,14 +298,17 @@ def test_child_tree_rows_outside_the_scope_are_not_hydrated(settings, caplog):
                 "tool_def_hashes": [],
                 "item_scope_id": SCOPE_ID,
                 "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": json.dumps({"v": 1, "in": {"f": "msg_array"}}),
+                "payload_envelope": single_message_envelope(content),
             }
         )
         return tuple(values[a] for a in aliases)
 
     client = _RecordingClient(
-        rows=[row(OWN, "own", "a" * 32), row(FOREIGN, "foreign", "b" * 32)],
-        items=[(SCOPE_ID, "a" * 32, '{"role":"user","content":"own question"}')],
+        rows=[
+            row(OWN, "own", "a" * 32, OWN_MESSAGE),
+            row(FOREIGN, "foreign", "b" * 32, FOREIGN_MESSAGE),
+        ],
+        items=[(SCOPE_ID, "a" * 32, OWN_MESSAGE)],
     )
     with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
         tree = _reader(client).child_tree_spans_by_trace_ids([TRACE], project_id=OWN)
@@ -317,7 +328,7 @@ def test_org_scoped_dict_rows_from_another_org_are_not_hydrated(settings, caplog
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
     own_org, foreign_org = OWN, FOREIGN
 
-    def row(span_id, org_id, input_hash):
+    def row(span_id, org_id, input_hash, content):
         return {
             "id": span_id,
             "project_id": SCOPE_ID,
@@ -328,13 +339,14 @@ def test_org_scoped_dict_rows_from_another_org_are_not_hydrated(settings, caplog
             "tool_def_hashes": [],
             "item_scope_id": SCOPE_ID,
             "payload_encoding": ENCODING_ITEMS_V1,
-            "payload_envelope": json.dumps({"v": 1, "in": {"f": "msg_array"}}),
+            "payload_envelope": single_message_envelope(content),
         }
 
-    client = _RecordingClient(
-        items=[(SCOPE_ID, "a" * 32, '{"role":"user","content":"own question"}')]
-    )
-    rows = [row("own", own_org, "a" * 32), row("foreign", foreign_org, "b" * 32)]
+    client = _RecordingClient(items=[(SCOPE_ID, "a" * 32, OWN_MESSAGE)])
+    rows = [
+        row("own", own_org, "a" * 32, OWN_MESSAGE),
+        row("foreign", foreign_org, "b" * 32, FOREIGN_MESSAGE),
+    ]
     with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
         _reader(client)._hydrate_dict_rows(
             rows, scope=span_reader._ReadScope.of(org_id=own_org)
