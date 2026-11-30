@@ -23,6 +23,7 @@ import IssueStatusChip from "./IssueStatusChip";
 import ErrorStatusChip from "./ErrorStatusChip";
 import ErrorSeverityBadge from "./ErrorSeverityBadge";
 import ErrorTrendSparkline from "./ErrorTrendSparkline";
+import GroupHeaderLabel from "./GroupHeaderLabel";
 import {
   useErrorFeedList,
   useObserveProjectList,
@@ -102,8 +103,7 @@ const groupByProject = (rows) => {
   return [...groups].map(([project, items]) => ({ project, items }));
 };
 
-/* "{Project} · N issues" above the project's rows. No band fill; the name
-   is a link to the project, the count quiet beside it. */
+/* "{Project} · N issues" above the project's rows. */
 function ProjectGroupRow({ name, count, colSpan, onOpen }) {
   return (
     <TableRow>
@@ -117,39 +117,13 @@ function ProjectGroupRow({ name, count, colSpan, onOpen }) {
           borderColor: "divider",
         }}
       >
-        <Stack direction="row" alignItems="baseline" gap={0.75}>
-          <Tooltip
-            describeChild
-            arrow
-            placement="top-start"
-            title="Open this project in Tracing"
-          >
-            <Typography
-              component="span"
-              {...clickable(onOpen, { role: "link" })}
-              sx={{
-                ...focusRing,
-                typography: "s2",
-                fontWeight: 500,
-                color: "text.primary",
-                cursor: "pointer",
-                "&:hover": { textDecoration: "underline" },
-              }}
-            >
-              {name}
-            </Typography>
-          </Tooltip>
-          <Typography
-            component="span"
-            sx={{
-              typography: "s3",
-              color: "text.tertiary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {`· ${count} ${count === 1 ? "issue" : "issues"}`}
-          </Typography>
-        </Stack>
+        <GroupHeaderLabel
+          name={name}
+          count={count}
+          noun={["issue", "issues"]}
+          openHint="Open this project in Tracing"
+          onOpen={onOpen}
+        />
       </TableCell>
     </TableRow>
   );

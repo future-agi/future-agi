@@ -57,6 +57,8 @@ export default function DataTable({
 
       // Custom header (e.g. a select-all checkbox) — optional.
       if (col.renderHeader) muiCol.renderHeader = col.renderHeader;
+      // A cell that spans several columns (e.g. a group row) — optional.
+      if (col.colSpan) muiCol.colSpan = col.colSpan;
 
       // Cell renderer
       if (col.cell) {

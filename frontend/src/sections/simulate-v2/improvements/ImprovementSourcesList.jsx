@@ -31,6 +31,8 @@ import { ROW_HEIGHT as DS_ROW_HEIGHT } from "src/theme/sizes";
 import EpochMoreMenu from "./EpochMoreMenu";
 import ClosableDialog from "../components/ClosableDialog";
 import { agentIdOf, envAgentKey } from "../_mock/agentRegistry";
+import { paths } from "src/routes/paths";
+import GroupHeaderLabel from "src/pages/dashboard/error-feed/components/GroupHeaderLabel";
 
 const compactInputSx = {
   "& .MuiInputBase-root": { typography: "s2", height: 32 },
@@ -38,6 +40,34 @@ const compactInputSx = {
 };
 const ROW_HEIGHT = DS_ROW_HEIGHT.default;
 const HEADER_HEIGHT = 40;
+const GROUP_ID = "group:";
+
+/* Epochs under their environment, in the order the list puts them: an
+   environment comes where its newest epoch would — Error Feed's grouping
+   of issues by project. Each group leads with its own header row. */
+const withEnvGroups = (rows) => {
+  const groups = new Map();
+  rows.forEach((r) => {
+    const key = r.envId || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  });
+  return [...groups].flatMap(([envId, items]) => [
+    {
+      id: `${GROUP_ID}${envId}`,
+      group: {
+        envId,
+        name:
+          (items[0].envName || "No environment") +
+          (items[0].duplicate && items[0].agentId
+            ? ` (${items[0].agentId})`
+            : ""),
+        count: items.length,
+      },
+    },
+    ...items,
+  ]);
+};
 
 /**
  * Improvements, level 1 — every improvement: one trigger (an Error Feed
@@ -219,6 +249,21 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
     });
   }, [rows, query, filters]);
 
+  /* The Epochs page groups by environment, like the Error Feed groups by
+     project. An environment's or agent's tab lists one scope — no groups. */
+  const embedded = !!agent || !!run || !!inEnv;
+  const grouped = !embedded;
+  const listed = useMemo(
+    () => (grouped ? withEnvGroups(filtered) : filtered),
+    [grouped, filtered],
+  );
+  const openEnvEpochs = (envId) =>
+    navigate(
+      envId
+        ? `${paths.dashboard.simulate.environmentDetail(envId)}/improvements`
+        : paths.dashboard.simulate.environments,
+    );
+
   /* Level 2 comes back here — this page, or the agent's Improvements tab. */
   const back = {
     /* From a run's tab: back to that tab, whatever the URL said. */
@@ -233,7 +278,7 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
           ? agent.name
           : "Epochs",
   };
-  const openRow = (r) => navigate(r.href, { state: { back } });
+  const openRow = (r) => !r.group && navigate(r.href, { state: { back } });
 
   const toggleRow = (id) =>
     setSelectedIds((ids) =>
@@ -306,18 +351,29 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
       header: "",
       size: 44,
       enableSorting: false,
-      cell: ({ row }) => (
-        <Checkbox
-          size="small"
-          checked={selectedIds.includes(row.original.id)}
-          onChange={(e) => {
-            e.stopPropagation();
-            toggleRow(row.original.id);
-          }}
-          onClick={(e) => e.stopPropagation()}
-          sx={{ p: 0, ...neutralCheckboxSx }}
-        />
-      ),
+      /* A group row is one cell across the table. */
+      colSpan: ({ row }) => (row.group ? columns.length : undefined),
+      cell: ({ row }) =>
+        row.original.group ? (
+          <GroupHeaderLabel
+            name={row.original.group.name}
+            count={row.original.group.count}
+            noun={["epoch", "epochs"]}
+            openHint="Open this environment's epochs"
+            onOpen={() => openEnvEpochs(row.original.group.envId)}
+          />
+        ) : (
+          <Checkbox
+            size="small"
+            checked={selectedIds.includes(row.original.id)}
+            onChange={(e) => {
+              e.stopPropagation();
+              toggleRow(row.original.id);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            sx={{ p: 0, ...neutralCheckboxSx }}
+          />
+        ),
     },
     {
       id: "name",
@@ -335,7 +391,8 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
                 r.duplicate && r.agentId,
                 r.fromRun,
                 r.trigger && `${r.trigger.source} · ${r.trigger.label}`,
-                !inEnv && `in ${r.envName}`,
+                /* Grouped, the environment is the group row above. */
+                !inEnv && !grouped && `in ${r.envName}`,
               ]
                 .filter(Boolean)
                 .join(" · ");
@@ -583,7 +640,6 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
     },
   ];
 
-  const embedded = !!agent || !!run || !!inEnv;
   return (
     <Box
       sx={
@@ -775,13 +831,22 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
                   : "calc(100vh - 202px)",
                 minHeight: HEADER_HEIGHT + 3 * ROW_HEIGHT,
               }
-            : { flex: 1, minHeight: 0, display: "flex" }
+            : {
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                /* Group rows aren't rows you open: no hover, no pointer. */
+                [`& .MuiDataGrid-row[data-id^="${GROUP_ID}"]`]: {
+                  "&:hover": { bgcolor: "transparent" },
+                  "& .MuiDataGrid-cell": { cursor: "default" },
+                },
+              }
         }
       >
         <DataTable
           columns={columns}
-          data={filtered}
-          rowCount={filtered.length}
+          data={listed}
+          rowCount={listed.length}
           getRowId={(r) => r.id}
           onRowClick={openRow}
           rowHeight={ROW_HEIGHT}
