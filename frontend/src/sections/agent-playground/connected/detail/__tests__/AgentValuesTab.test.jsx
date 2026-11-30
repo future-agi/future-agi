@@ -368,19 +368,23 @@ describe("AgentValuesTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("is read-only for a viewer and for an agent an environment manages", () => {
+  it("is read-only for a viewer", () => {
     auth.role = "Viewer";
-    const view = render(<AgentValuesTab />);
-    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    view.unmount();
-
-    auth.role = "Owner";
-    route.agent = {
-      ...route.agent,
-      managedBy: { id: "e1", name: "Support env" },
-    };
     render(<AgentValuesTab />);
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(screen.getByText(/change its values from/)).toBeInTheDocument();
   });
+
+  it.each([
+    [{ id: "e1", name: "Support env" }, /change its values from Support env\./],
+    // An environment this page can't name manages it all the same.
+    [null, /change its values from that environment\./],
+  ])(
+    "is read-only for an agent an environment manages",
+    (managedBy, message) => {
+      route.agent = { ...route.agent, managedBy, managedByEnvironment: true };
+      render(<AgentValuesTab />);
+      expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+      expect(screen.getByText(message)).toBeInTheDocument();
+    },
+  );
 });

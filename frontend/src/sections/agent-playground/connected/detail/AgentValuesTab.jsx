@@ -281,7 +281,7 @@ function AgentValues() {
     [versions.data],
   );
   const [draft, setDraft] = useDraft(agentId);
-  const managed = !!agent?.managedBy;
+  const managed = !!agent?.managedByEnvironment;
   const canEdit =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] && !managed;
 
@@ -353,7 +353,7 @@ function AgentValues() {
       {managed && (
         <Alert severity="info">
           An environment manages this agent; change its values from{" "}
-          {agent.managedBy.name}.
+          {agent.managedBy?.name ?? "that environment"}.
         </Alert>
       )}
       {missing.length > 0 && (
