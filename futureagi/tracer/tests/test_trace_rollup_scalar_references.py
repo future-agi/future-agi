@@ -5,8 +5,8 @@ every reference: the value is cached, the analysis of the subquery is not.
 ``first_llm_contents`` nests ``trace_rollup_rows``, whose usage proof is a large
 lambda tree, so each extra reference in the final SELECT cost a full analysis
 of both. The page's content statement now reads ``first_llm_contents`` as a
-column of its FROM subquery, which keeps every value and resolves each scalar
-the minimum number of times.
+column of its FROM subquery, which keeps every value; for this test's fixture
+the statement resolves its scalars 3 times instead of 13.
 """
 
 from __future__ import annotations
@@ -28,9 +28,16 @@ from tracer.views.trace import TRACE_LIST_READ_SETTINGS
 
 SHAPE_PROJECT_ID = "00000000-0000-4000-8000-0000000000f1"
 SHAPE_START_US = 1_772_323_200_000_000  # 2026-03-01T00:00:00Z
-# Scalar subquery resolutions (cache misses plus cache hits) that the content
-# statement needed before this change, on the CI ClickHouse image.
-SCALAR_RESOLUTIONS_BEFORE = 13
+# The rollup join defines two WITH scalars: trace_rollup_rows and
+# first_llm_contents. Each is computed exactly once per statement (one cache
+# miss each); every further reference is a scalar cache hit, which ClickHouse
+# still re-analyzes.
+WITH_SCALARS = 2
+# Scalar resolutions (misses plus local and global cache hits) of this test's
+# content statement on the CI ClickHouse image, measured for this fixture:
+# before this change the statement needed 13 (2 misses, 11 global hits);
+# after it, 3 (2 misses, 1 global hit).
+SCALAR_RESOLUTIONS_AFTER = 3
 
 
 def _time_filter(start: datetime, end: datetime) -> dict[str, Any]:
@@ -53,7 +60,11 @@ def _final_select(sql: str) -> str:
 
     marker = ") AS first_llm_contents"
     assert sql.count(marker) == 1
-    return sql.split(marker, 1)[1].split(") AS trace_rollup", 1)[0]
+    after_scalars = sql.split(marker, 1)[1]
+    # The join's own alias, not the trace_rollup_* column aliases.
+    parts = re.split(r"\)\s+AS\s+trace_rollup\b", after_scalars, maxsplit=1)
+    assert len(parts) == 2
+    return parts[0]
 
 
 def test_rollup_final_select_names_each_scalar_once() -> None:
@@ -109,14 +120,16 @@ def _span(name, trace_id, span_id, parent, project_id, org_id, started, **extra)
     return row
 
 
-def _scalar_resolutions(project_id: str) -> int:
+def _scalar_subquery_events(project_id: str) -> tuple[int, int, int]:
+    """(cache misses, local hits, global hits) of the page's content statement."""
+
     client = _get_ch_client()
     try:
         client.command("SYSTEM FLUSH LOGS")
         rows = client.query(
-            "SELECT ProfileEvents['ScalarSubqueriesCacheMiss'] "
-            "+ ProfileEvents['ScalarSubqueriesGlobalCacheHit'] "
-            "+ ProfileEvents['ScalarSubqueriesLocalCacheHit'] "
+            "SELECT ProfileEvents['ScalarSubqueriesCacheMiss'], "
+            "ProfileEvents['ScalarSubqueriesLocalCacheHit'], "
+            "ProfileEvents['ScalarSubqueriesGlobalCacheHit'] "
             "FROM system.query_log "
             "WHERE type = 'QueryFinish' AND event_date >= yesterday() "
             "AND is_initial_query "
@@ -128,7 +141,8 @@ def _scalar_resolutions(project_id: str) -> int:
     finally:
         client.close()
     assert rows, "the content statement was not found in system.query_log"
-    return int(rows[0][0])
+    misses, local_hits, global_hits = (int(value) for value in rows[0])
+    return misses, local_hits, global_hits
 
 
 @pytest.mark.django_db
@@ -244,4 +258,15 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
     assert (content["input"], content["output"]) == ("root question", "root answer")
     assert (content["first_llm_input"], content["first_llm_output"]) == ("", "")
 
-    assert _scalar_resolutions(project_id) < SCALAR_RESOLUTIONS_BEFORE
+    misses, local_hits, global_hits = _scalar_subquery_events(project_id)
+    # Lower bound: both scalars were computed and counted. A missing log row
+    # or a renamed profile event reads as zero and fails here.
+    assert misses == WITH_SCALARS
+    # Upper bound: the final SELECT no longer resolves the scalars again for
+    # each use of the first_llm_content alias.
+    resolutions = misses + local_hits + global_hits
+    assert WITH_SCALARS <= resolutions <= SCALAR_RESOLUTIONS_AFTER, (
+        misses,
+        local_hits,
+        global_hits,
+    )
