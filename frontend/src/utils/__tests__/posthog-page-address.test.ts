@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaptureResult } from "posthog-js";
 import type { RouteObject } from "react-router-dom";
-import { setAnalyticsRoutes } from "../analyticsRouteRegistry";
+import {
+  setAnalyticsRoutes,
+  setStartupAnalyticsRoutes,
+} from "../analyticsRouteRegistry";
 import {
   projectEventPageAddresses,
   projectFlagPersonAddresses,
@@ -94,6 +97,30 @@ describe("projectPageAddress", () => {
   it("drops every path until the router has registered its routes", () => {
     unregister();
     expect(projectPageAddress(`${ORIGIN}/dashboard/develop?x=1`)).toBe(ORIGIN);
+    expect(projectPathname("/dashboard/develop")).toBe("");
+  });
+
+  it("uses the startup tree until the router has registered its routes", () => {
+    unregister();
+    const unsetStartup = setStartupAnalyticsRoutes([
+      { path: "/dashboard", children: [{ path: "users/:userId" }] },
+      { path: "*" },
+    ]);
+    try {
+      expect(projectPageAddress(`${ORIGIN}/dashboard/users/${USER_ID}`)).toBe(
+        `${ORIGIN}/dashboard/users/:id`,
+      );
+      expect(projectPathname("/dashboard/develop")).toBe("/:id");
+
+      // The committed tree takes over, and the startup tree is used again
+      // only if the router unregisters it.
+      const unregisterCommitted = setAnalyticsRoutes(ROUTES);
+      expect(projectPathname("/dashboard/develop")).toBe("/dashboard/develop");
+      unregisterCommitted();
+      expect(projectPathname("/dashboard/develop")).toBe("/:id");
+    } finally {
+      unsetStartup();
+    }
     expect(projectPathname("/dashboard/develop")).toBe("");
   });
 

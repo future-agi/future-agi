@@ -3,7 +3,6 @@
 // request carries the first page address stored before (here in
 // localStorage), so it is projected before any event is captured.
 import { describe, expect, it, vi } from "vitest";
-import { setAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
 import {
   ORIGIN,
   REFERRER,
@@ -85,9 +84,10 @@ describe("PostHog feature flag request before any event", () => {
       configurable: true,
       get: () => "1",
     });
-    setAnalyticsRoutes(WIRE_ROUTES);
 
-    initPostHog();
+    // As main.jsx starts it: with the startup tree, before the Router has
+    // registered its routes.
+    initPostHog({ routes: WIRE_ROUTES });
     const beforeHook = recordEventsBeforeHook(posthog);
     loadRemoteConfig();
     await wait(100);

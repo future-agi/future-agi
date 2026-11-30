@@ -1,30 +1,20 @@
-import React, { Suspense, useLayoutEffect, useMemo } from "react";
+import React, { useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import { setAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
-import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
-import { Navigate, useRoutes } from "react-router-dom";
+import { useRoutes } from "react-router-dom";
 
-import { mainRoutes } from "./main";
-import { authRoutes } from "./auth";
+import { appRoutes } from "./app-routes";
 import { dashboardRoutes } from "./dashboard";
 import { useAuthContext } from "src/auth/hooks";
-import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
-import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
-
-const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
-const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
-const OssSetupView = lazyWithRetry(
-  () => import("src/sections/oss-first-run/OssSetupView"),
-);
 
 // ----------------------------------------------------------------------
 
@@ -54,58 +44,7 @@ export default function Router() {
   // Stable between renders, so the GA binding below only rebinds when the
   // route tree actually changes.
   const routes = useMemo(
-    () => [
-      {
-        path: "/",
-        element: <Navigate to={rootTarget} replace />,
-      },
-      {
-        path: paths.ossSetup,
-        element: (
-          <Suspense fallback={<SplashScreen />}>
-            <OssSetupView />
-          </Suspense>
-        ),
-      },
-      {
-        path: "/sos",
-        element: <SOSLoginPage />,
-      },
-
-      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-      {
-        path: "/mcp/authorize",
-        element: (
-          <AuthGuard>
-            <Suspense fallback={<SplashScreen />}>
-              <OAuthConsent />
-            </Suspense>
-          </AuthGuard>
-        ),
-      },
-
-      // Auth routes
-      ...authRoutes,
-
-      // Dashboard routes
-      ...dashboardRoutesArray,
-
-      // Shared resource viewer (public — no dashboard layout, no auth guard)
-      {
-        path: "/shared/:token",
-        element: (
-          <Suspense fallback={<SplashScreen />}>
-            <SharedView />
-          </Suspense>
-        ),
-      },
-
-      // Main routes
-      ...mainRoutes,
-
-      // No match 404
-      { path: "*", element: <Navigate to="/404" replace /> },
-    ],
+    () => appRoutes(rootTarget, dashboardRoutesArray),
     [rootTarget, dashboardRoutesArray],
   );
   const element = useRoutes(routes);
@@ -117,7 +56,8 @@ export default function Router() {
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 
-  // PostHog reports pages by their template in this same committed tree.
+  // PostHog reports pages by their template in this same committed tree
+  // (until then, by the startup tree it was initialised with).
   useLayoutEffect(() => {
     if (!isDeploymentModeLoading) return setAnalyticsRoutes(routes);
     return undefined;

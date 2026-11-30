@@ -11,9 +11,10 @@ import { analyticsRouteTemplate } from "src/utils/analyticsRouteSegments";
 // as the GA4 page views do. Paths that carry a one-time code are reported by
 // their analyticsUrl pattern ("/shared/:token"), as Mixpanel does.
 //
-// A path is reported only when it matches the route tree the router has
-// registered (analyticsRouteRegistry). Until then, and for addresses on
-// another origin, only the origin is sent.
+// A path is reported only when it matches a registered route tree
+// (analyticsRouteRegistry): the router's committed tree, or before that the
+// startup tree PostHog was initialised with. Without one, and for addresses
+// on another origin, only the origin is sent.
 
 const PARSE_BASE = "https://page-address.invalid";
 

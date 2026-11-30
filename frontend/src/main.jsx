@@ -30,6 +30,7 @@ import {
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog } from "./utils/PostHog";
+import { analyticsStartupRoutes } from "./routes/sections/app-routes";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
 // loads from VITE_GA_ID (googleAnalytics.js) and Google Tag Manager from
 // VITE_GTM_ID (index.html). To restore a pixel, uncomment its import and call
@@ -153,8 +154,10 @@ Sentry.init({
   },
 });
 
-// Initialize PostHog (autocapture, session replay, web vitals)
-initPostHog();
+// Initialize PostHog (autocapture, session replay, web vitals). Its first page
+// view is sent before the Router has committed its routes, so it starts with
+// every route the app has, to report pages by their template from the start.
+initPostHog({ routes: analyticsStartupRoutes() });
 
 // Ad pixels are disabled (see the imports above).
 // initGoogleAds();

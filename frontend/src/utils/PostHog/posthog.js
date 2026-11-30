@@ -6,6 +6,7 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import { setStartupAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
 import {
   projectEventPageAddresses,
   projectFlagPersonAddresses,
@@ -23,7 +24,13 @@ const projectFlagAddresses = (ph) => {
   }
 };
 
-export const initPostHog = () => {
+/**
+ * Starts PostHog. `routes` is the route tree page addresses are reported by
+ * until the Router commits its own (see analyticsStartupRoutes): the library
+ * sends its first page view, and can send feature flag requests and other
+ * events, before the Router knows the deployment mode.
+ */
+export const initPostHog = ({ routes } = {}) => {
   if (initialized || !POSTHOG_KEY) {
     if (!POSTHOG_KEY) {
       logger.debug(
@@ -34,6 +41,7 @@ export const initPostHog = () => {
   }
 
   try {
+    setStartupAnalyticsRoutes(routes);
     posthog.init(POSTHOG_KEY, {
       api_host: posthogHost,
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app

@@ -1,11 +1,16 @@
 import type { ReactNode } from "react";
 import { render, waitFor } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
-import { MemoryRouter, Outlet } from "react-router-dom";
+import { MemoryRouter, Outlet, type RouteObject } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
-import { getAnalyticsRoutes } from "src/utils/analyticsRouteRegistry";
+import {
+  getAnalyticsRoutes,
+  setStartupAnalyticsRoutes,
+} from "src/utils/analyticsRouteRegistry";
 import { projectPageAddress } from "src/utils/posthog-page-address";
+import { analyticsStartupRoutes, appRoutes } from "../app-routes";
+import { dashboardRoutes } from "../dashboard";
 import Router from "../index";
 
 // The real Router with the real route tree: once it has committed, PostHog
@@ -37,6 +42,30 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 }));
 
 const ORIGIN = window.location.origin;
+
+// Every route's full path pattern ("/dashboard/users/:userId").
+const patternsOf = (routes: RouteObject[], base = ""): string[] =>
+  routes.flatMap((route) => {
+    let path = base;
+    if (route.path?.startsWith("/")) path = route.path;
+    else if (route.path) path = `${base.replace(/\/$/, "")}/${route.path}`;
+    const own = route.path || route.index ? [path || "/"] : [];
+    return [...own, ...patternsOf(route.children ?? [], path)];
+  });
+
+// Users whose trees differ: role-gated settings and keys, workspaces, and the
+// Simulate pages some organizations do not have.
+const USERS = [
+  null,
+  { organization_role: "Owner", ws_enabled: true },
+  { organization_role: "Admin", ws_enabled: false },
+  {
+    organization_role: "Member",
+    default_workspace_role: "workspace_member",
+    restrict_simulate_to_environments: true,
+  },
+  { organization_role: "Viewer", default_workspace_role: "workspace_admin" },
+];
 
 describe("Router route templates for PostHog", () => {
   it("registers its committed routes, so user and trace pages are sent by template", async () => {
@@ -71,6 +100,62 @@ describe("Router route templates for PostHog", () => {
     );
 
     unmount();
+    expect(getAnalyticsRoutes()).toBeUndefined();
+  });
+
+  it("starts PostHog with every route the Router can commit, in each deployment mode", () => {
+    const startup = new Set(patternsOf(analyticsStartupRoutes()));
+    [true, false].forEach((isCloud) => {
+      USERS.forEach((user) => {
+        const committed = patternsOf(
+          appRoutes("/", dashboardRoutes(user, null, { isCloud })),
+        );
+        expect(committed.length).toBeGreaterThan(100);
+        expect(
+          committed.filter((pattern) => !startup.has(pattern)),
+          `routes missing from the startup tree (isCloud ${isCloud})`,
+        ).toEqual([]);
+      });
+    });
+    // The cloud-only and self-hosted-only settings pages are both in it.
+    expect([...startup]).toEqual(
+      expect.arrayContaining([
+        "/dashboard/settings/billing",
+        "/dashboard/settings/pricing",
+        "/dashboard/settings/ee-licenses",
+        "/dashboard/settings/workspace/:workspaceId/general",
+        "/dashboard/keys",
+        "/*",
+      ]),
+    );
+  });
+
+  it("reports pages by the startup tree before the Router has committed", () => {
+    expect(getAnalyticsRoutes()).toBeUndefined();
+    const unsetStartup = setStartupAnalyticsRoutes(analyticsStartupRoutes());
+    try {
+      expect(
+        projectPageAddress(
+          `${ORIGIN}/dashboard/users/${encodeURIComponent(
+            "cust.USERMAILQ7@example.test",
+          )}?tab=1`,
+        ),
+      ).toBe(`${ORIGIN}/dashboard/users/:id`);
+      expect(
+        projectPageAddress(
+          `${ORIGIN}/dashboard/observe/synthetic-project/trace/trace-TRACEIDM4?x=1`,
+        ),
+      ).toBe(`${ORIGIN}/dashboard/observe/:id/trace/:id`);
+      expect(
+        projectPageAddress(`${ORIGIN}/dashboard/settings/pricing?upgrade=1`),
+      ).toBe(`${ORIGIN}/dashboard/settings/pricing`);
+      // An unknown path is sent as the 404 catch-all's template.
+      expect(projectPageAddress(`${ORIGIN}/no-such-page/PROJM3`)).toBe(
+        `${ORIGIN}/:id`,
+      );
+    } finally {
+      unsetStartup();
+    }
     expect(getAnalyticsRoutes()).toBeUndefined();
   });
 });
