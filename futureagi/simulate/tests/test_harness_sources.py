@@ -1163,8 +1163,10 @@ def test_clipped_policy_rule_can_only_be_retained_as_reference():
         == "reference_only"
     )
     decision["decision"] = "accepted"
-    with pytest.raises(HostedHarnessError, match="as reference"):
+    with pytest.raises(HostedHarnessError, match="as reference") as refused:
         harness_sources._checked_review(None, staged, review)
+    # source_request_invalid covers every malformed review; the text names this one.
+    assert refused.value.code == "source_request_invalid"
 
 
 def test_preview_titles_checkable_rules_but_not_withheld_ones():
@@ -1220,7 +1222,10 @@ def test_preview_titles_checkable_rules_but_not_withheld_ones():
 def test_sources_are_refused_up_front_without_a_world_snapshot(
     user, workspace, monkeypatch, request
 ):
-    from simulate.services.harness_source_writer import MISSING_SNAPSHOT
+    from simulate.services.harness_source_writer import (
+        MISSING_SNAPSHOT,
+        missing_snapshot_error,
+    )
     from simulate.tests.test_harness_versioning_rollback import _built
 
     request.getfixturevalue("_storage_fixture")
@@ -1231,7 +1236,8 @@ def test_sources_are_refused_up_front_without_a_world_snapshot(
     )
     caps = harness_sources.source_capabilities(environment)
     assert caps["upload"]["enabled"] is False
-    assert "Build a new environment" in caps["upload"]["reason"]
+    # Capabilities carry no code; the reason is the refusal's own message.
+    assert caps["upload"]["reason"] == missing_snapshot_error().message
     assert caps["knowledge_base"]["enabled"] is False
     with pytest.raises(HostedHarnessError) as refused:
         harness_sources.require_world_snapshot(environment)

@@ -289,10 +289,12 @@ def test_each_connector_parks_and_recovers_approved_inputs(
         workspace=job.workspace,
         payload={},
     )
-    with pytest.raises(HostedHarnessError, match="Restore a version"):
+    with pytest.raises(HostedHarnessError) as foreign:
         builds.chat_review(foreign_job, _archive(files))
-    with pytest.raises(HostedHarnessError, match="Restore a version"):
+    assert foreign.value.code == "conversation_source_snapshot_changed"
+    with pytest.raises(HostedHarnessError) as tampered:
         builds.chat_review(job, _archive({**files, "reviewed-source.json": b"{}"}))
+    assert tampered.value.code == "conversation_source_snapshot_changed"
     # A later environment review may own the source pin selected by the draft.
     owned_review.owner_kind = owned_review.Owner.ENVIRONMENT
     owned_review.save(update_fields=["owner_kind"])

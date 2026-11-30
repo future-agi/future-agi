@@ -380,10 +380,12 @@ def test_one_private_receipt_for_a_mixed_batch(
     assert accepted["state"] == "accepted"
     assert accepted["receipt"]["snapshot_digest"] == _DIGEST
     assert _SECRET not in json.dumps(accepted["receipt"])
-    with pytest.raises(HostedHarnessError, match="already been accepted"):
+    with pytest.raises(HostedHarnessError, match="already been accepted") as again:
         reviews.accept_review(
             request, ready["id"], **{**expected, "idempotency_key": "different"}
         )
+    # source_review_stale also covers a changed review; the text names this one.
+    assert (again.value.code, again.value.status_code) == ("source_review_stale", 409)
     snapshot, receipt = reviews.accepted_source_snapshot(
         ready["id"], owner=owner, owner_kind=kind
     )
