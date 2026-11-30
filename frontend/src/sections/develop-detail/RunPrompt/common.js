@@ -813,3 +813,10 @@ export const getReasoningFormValues = (reasoningConfig, savedValues) => {
     showReasoningProcess: savedValues?.showReasoningProcess ?? true,
   };
 };
+
+// The sample dataset's Run Prompt column comes preselected with gpt-4o-mini,
+// so ask for an OpenAI key before running it when none is configured.
+export const needsOpenAiKey = (config, apiKeysStatus) => {
+  if (config?.model !== "gpt-4o-mini") return false;
+  return !apiKeysStatus?.find((key) => key.provider === "openai")?.hasKey;
+};
