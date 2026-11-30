@@ -578,6 +578,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     axios.get.mockClear();
     await user.click(screen.getByRole("button", { name: "submit picks" }));
     await waitFor(() =>
