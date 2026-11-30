@@ -673,6 +673,24 @@ def test_an_earlier_value_brought_back_moves_followers_with_no_card(world):
     assert world.cards() == []
 
 
+def test_a_late_second_activation_after_that_leaves_a_rollback_by_hand_alone(world):
+    earlier = world.values(**CHANGES["change"])
+    other = world.values(secret_values={"DB_URL": "pg://three"})
+    assert world.values(**CHANGES["change"]) == earlier
+    with world.committed(execute=True):
+        versions.promote_to_production(world.version(other))
+    with world.committed(execute=True):
+        settle_validations(world.env)
+
+    with world.committed(execute=True):
+        versions.preflight_agent_version(world.version(earlier))
+    with world.committed(execute=True):
+        settle_validations(world.env)
+
+    assert world.version(other).status == "active"
+    assert world.default == other
+
+
 def test_a_version_still_being_checked_becomes_production_when_asked_for_again(world):
     with world.committed(execute=True):
         pending = _set(world.client, world.agent, **CHANGES["change"])["version"]["id"]
