@@ -8,15 +8,22 @@ none, and the brief and the verdict say so. Nothing these reads give a coding ag
 held-back case, and Future AGI runs every candidate and computes its verdict."""
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
+from uuid import UUID
 
 from django.db.models import QuerySet
 from pydantic import ValidationError
 
-from simulate.models import AgentFixRun, HostedHarnessJob
+from simulate.models import (
+    AgentFixRun,
+    CallExecution,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    TestExecution,
+)
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
     OUTSIDE_ATTEMPTS_MAX,
@@ -25,6 +32,7 @@ from simulate.pydantic_schemas.agent_fix import (
     AttemptVerdict,
     CheckRecord,
     CodingAgentBrief,
+    CodingAgentReader,
     CodingAgentTarget,
     Ending,
     FixRequest,
@@ -120,26 +128,42 @@ def attempts_used(attempts: int) -> HostedHarnessError | None:
     )
 
 
+Readable = Callable[[str], bool]
+
+
 def readable_cases(
-    environment: HostedHarnessJob, *, coding_agent: bool
-) -> frozenset[str] | None:
-    """The cases the caller of an outside attempt's routes can read, ``None`` for every
-    case. An attempt holds back only the others, or its verdict would claim a check on
-    cases its coding agent read. A coding agent's key reads only the cases of its
-    environment's default suite that are not held back from it (selectors/held_back.py):
-    the set's ``seen_keys``. Any other caller can read every call of the run."""
-    if not coding_agent:
-        return None
-    return frozenset(require_held_back(environment).seen_keys)
+    source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
+) -> Readable | None:
+    """Whether the caller of an outside attempt's routes can read a case of the run, or
+    ``None`` when it reads every case. An attempt holds back only the others, or its
+    verdict would claim a check on cases its coding agent read.
+
+    - A coding agent's key reads only the cases of its environment's default suite that
+      are not held back from it (selectors/held_back.py): the set's ``seen_keys``.
+    - An MCP sign-in granted only a coding agent's tools reads every case but the run's
+      held-back ones (run_held_back), which its reads hide. It holds back only the split
+      of the run's failing cases: it could read another Epoch's held-back cases before
+      that Epoch held them back.
+    - Any other caller can read every call of the run."""
+    if reader == "coding_agent_key":
+        seen = frozenset(require_held_back(source_run.environment).seen_keys)
+        return seen.__contains__
+    if reader == "coding_agent_mcp":
+        seed = str(source_run.id)
+        split = frozenset(
+            split_held_back(seed, _failing_cases(scenario_results(source_run), seed))
+        )
+        return lambda key: key not in split
+    return None
 
 
-def _held_from(scope: FixRequest, readable: frozenset[str] | None) -> FixRequest:
+def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
     """``scope`` holding back its targets its caller cannot read (``readable``), and
     protecting none of the other cases it cannot read. Refused when every target is
     held back, as the coding agent would have nothing to fix."""
     if readable is None:
         return scope.model_copy(update={"held_back_scenario_keys": []})
-    held = [key for key in scope.target_scenario_keys if key not in readable]
+    held = [key for key in scope.target_scenario_keys if not readable(key)]
     if len(held) == len(scope.target_scenario_keys):
         raise HostedHarnessError(
             "fix_targets_held_back",
@@ -151,7 +175,7 @@ def _held_from(scope: FixRequest, readable: frozenset[str] | None) -> FixRequest
         update={
             "held_back_scenario_keys": held,
             "protected_scenario_keys": [
-                key for key in scope.protected_scenario_keys if key in readable
+                key for key in scope.protected_scenario_keys if readable(key)
             ],
         }
     )
@@ -160,7 +184,7 @@ def _held_from(scope: FixRequest, readable: frozenset[str] | None) -> FixRequest
 def _attempt_scope(
     source_run: HostedHarnessJob,
     previous: AgentFixRun | None,
-    readable: frozenset[str] | None,
+    readable: Readable | None,
 ) -> FixRequest:
     """The cases an outside attempt is checked on. A later attempt keeps the targets and
     protected cases of the one before it, so it reads that one's baseline again. The first
@@ -195,7 +219,7 @@ def _attempt_scope(
                 [
                     one.key
                     for one in ran
-                    if one.passed and (readable is None or one.key in readable)
+                    if one.passed and (readable is None or readable(one.key))
                 ],
                 seed,
             ),
@@ -238,6 +262,28 @@ def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> se
     ).values_list("request", flat=True):
         held.update((request or {}).get("held_back_scenario_keys") or [])
     return held
+
+
+def held_back_calls(execution: TestExecution) -> frozenset[UUID]:
+    """The calls of a run's test execution on its held-back cases (run_held_back), and
+    any call of the run that names no case: a read that hides held-back cases leaves
+    them all out. None for an execution that is not a run of an environment."""
+    run = HostedHarnessJob.no_workspace_objects.filter(test_execution=execution).first()
+    if run is None or run.environment_id is None:
+        return frozenset()
+    held = run_held_back(run, scenario_results(run))
+    cases = dict(
+        HostedHarnessExecution.no_workspace_objects.filter(
+            job=run, call_execution__isnull=False
+        ).values_list("call_execution_id", "source_scenario__scenario_key")
+    )
+    return frozenset(
+        call
+        for call in CallExecution.no_workspace_objects.filter(
+            test_execution=execution
+        ).values_list("id", flat=True)
+        if cases.get(call) is None or cases[call] in held
+    )
 
 
 def hidden_launch_options(options: LaunchOptions, held_back: set[str]) -> LaunchOptions:
@@ -293,15 +339,16 @@ def outside_attempt_request(
     summary: str,
     locked_paths: list[str] | None,
     budget_credits: int | None,
-    coding_agent: bool,
+    reader: CodingAgentReader | None,
 ) -> FixRequest:
-    """The request of the next outside attempt on a run, from a coding agent's key when
-    ``coding_agent``. Its locked paths are the previous attempt's and ``locked_paths``: an
-    attempt may lock more, never unlock. Its budget is attempt_budget_credits."""
+    """The request of the next outside attempt on a run, sent by ``reader`` (None for a
+    caller that reads every case). Its locked paths are the previous attempt's and
+    ``locked_paths``: an attempt may lock more, never unlock. Its budget is
+    attempt_budget_credits."""
     scope = _attempt_scope(
         source_run,
         previous,
-        readable_cases(source_run.environment, coding_agent=coding_agent),
+        readable_cases(source_run, reader=reader),
     )
     budget_credits = attempt_budget_credits(source_run, scope, previous, budget_credits)
     try:
@@ -313,7 +360,7 @@ def outside_attempt_request(
                 ),
                 "budget_usd": budget_credits / 100,
                 "outside_candidate": OutsideCandidate(
-                    summary=summary, number=number, coding_agent_key=coding_agent
+                    summary=summary, number=number, reader=reader
                 ).model_dump(mode="json"),
             }
         )
@@ -359,10 +406,10 @@ def attempt_budget_credits(
 
 
 def coding_agent_brief(
-    source_run: HostedHarnessJob, *, coding_agent: bool
+    source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
 ) -> CodingAgentBrief:
-    """What a person's own coding agent reads to fix a finished run, through a coding
-    agent's key when ``coding_agent``: its failing cases (never a held-back one), the
+    """What a person's own coding agent reads to fix a finished run, as ``reader`` (None
+    for a caller that reads every case): its failing cases (never a held-back one), the
     agent's files, the rules, and how to submit. A run still going names no case: its
     failing cases change as more fail, and launch refuses it."""
     options = launch_options(source_run)
@@ -376,7 +423,7 @@ def coding_agent_brief(
             request = _attempt_scope(
                 source_run,
                 previous,
-                readable_cases(source_run.environment, coding_agent=coding_agent),
+                readable_cases(source_run, reader=reader),
             )
             attempt_budget_credits(source_run, request, previous)
         files = sorted(archive_files(run_source_archive(source_run)))

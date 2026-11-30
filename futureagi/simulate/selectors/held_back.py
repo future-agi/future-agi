@@ -19,7 +19,10 @@ from uuid import UUID
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
-from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+from simulate.pydantic_schemas.agent_fix import (
+    HELD_BACK_VERIFIED_MIN,
+    CodingAgentReader,
+)
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
@@ -67,6 +70,24 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
 def coding_agent_key(request: Any) -> OrgApiKey | None:
     """The coding agent API key the request authenticated with, else ``None``."""
     return request.org_api_key if is_coding_agent_key(request) else None
+
+
+# The MCP tool groups a coding agent signs in with. Each tool in them reads no held-back
+# case for such a sign-in (the epoch group's debug-failures tools hide them); a group
+# joins only once every tool in it has been checked.
+CODING_AGENT_TOOL_GROUPS = frozenset({"epoch", "context"})
+
+
+def coding_agent_reader(request: Any) -> CodingAgentReader | None:
+    """The kind of coding agent the request comes from, when it cannot read every case
+    of a run: its scoped key, or an MCP OAuth sign-in granted only CODING_AGENT_TOOL_GROUPS.
+    None for any other caller, a person's session and a full-scope sign-in included."""
+    if coding_agent_key(request) is not None:
+        return "coding_agent_key"
+    scopes = getattr(request, "mcp_oauth_scopes", None)
+    if scopes is not None and scopes <= CODING_AGENT_TOOL_GROUPS:
+        return "coding_agent_mcp"
+    return None
 
 
 def refusal_body(exc: Any, request: Any) -> dict[str, Any]:

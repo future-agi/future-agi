@@ -29,6 +29,7 @@ from simulate.selectors.agent_fix import (
     fix_runs_for_environment,
     fix_runs_for_read,
     launch_options,
+    scenario_results,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs
 from simulate.selectors.agent_fix_outside import (
@@ -37,7 +38,7 @@ from simulate.selectors.agent_fix_outside import (
     hidden_launch_options,
     run_held_back,
 )
-from simulate.selectors.held_back import coding_agent_key
+from simulate.selectors.held_back import coding_agent_key, coding_agent_reader
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
@@ -186,17 +187,37 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             Q(id=environment_id) | Q(environment_id=environment_id)
         ).exclude(id__in=started)
 
-    def _fix_run(self, request, pk):
+    def _fix_run(self, request, pk, *, same_reader=False):
+        """An Epoch of the caller's environments. ``same_reader``: for a coding agent
+        that cannot read every case, only an attempt sent by its own kind of caller.
+        Another caller's attempt holds back other cases, or none, so its verdict can
+        name a case this one may not read."""
         fix_runs = AgentFixRun.no_workspace_objects.filter(
             id=pk, environment__in=self._jobs(request)
         )
-        if coding_agent_key(request) is not None:
-            # Another caller's attempt holds back nothing from it, so its verdict can
-            # name a case the key may not read.
-            fix_runs = fix_runs.filter(
-                request__outside_candidate__coding_agent_key=True
-            )
+        if same_reader and (reader := coding_agent_reader(request)) is not None:
+            fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
         return fix_runs_for_read(fix_runs).select_related("environment").first()
+
+    def _hiding(self, request) -> dict:
+        """How an Epoch read hides held-back cases for this caller. A person's session
+        sees them. Any other caller reads each Epoch without its own held-back cases, and
+        an MCP sign-in granted only a coding agent's tools also without every case its
+        run holds back (run_held_back), which every read it has hides."""
+        context = {"held_back_visible": is_browser_session(request)}
+        if coding_agent_reader(request) == "coding_agent_mcp":
+            held: dict = {}
+
+            def also_hidden(fix_run):
+                run = fix_run.source_run
+                if run is None:
+                    return set()
+                if run.id not in held:
+                    held[run.id] = run_held_back(run, scenario_results(run))
+                return held[run.id]
+
+            context["also_hidden"] = also_hidden
+        return context
 
     def _source_run(self, request, test_execution_id):
         """A user run of one of the caller's environments, by its test execution. An
@@ -216,8 +237,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def _epoch(self, request, fix_run, serializer=AgentFixRunSerializer, **context):
         """An epoch's read. Only a person's signed-in session sees which cases were held
         back, so the Epoch page can mark them; a coding agent, the CLI or MCP never."""
-        context.setdefault("held_back_visible", is_browser_session(request))
-        return serializer(fix_run, context=context).data
+        return serializer(fix_run, context={**self._hiding(request), **context}).data
 
     @validated_request(
         query_serializer=AgentFixListQuerySerializer,
@@ -248,7 +268,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
                 many=True,
                 context={
                     "issue_links": jobs_of_epochs(page or []),
-                    "held_back_visible": is_browser_session(request),
+                    **self._hiding(request),
                 },
             ).data
         )
@@ -290,9 +310,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             return _not_found()
         return Response(
             AgentFixCodingAgentBriefSerializer(
-                coding_agent_brief(
-                    source_run, coding_agent=coding_agent_key(request) is not None
-                )
+                coding_agent_brief(source_run, reader=coding_agent_reader(request))
             ).data
         )
 
@@ -327,7 +345,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             locked_paths=data.get("locked_paths"),
             budget_credits=data.get("budget_credits"),
             user=request.user,
-            coding_agent=coding_agent_key(request) is not None,
+            reader=coding_agent_reader(request),
         )
         return Response(
             self._epoch(
@@ -341,7 +359,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def verdict(self, request, pk=None):
         """An outside attempt's verdict: each tier's status, the static and target tiers'
         detail, and its must-pass regressions, none on a held-back case."""
-        fix_run = self._fix_run(request, pk)
+        fix_run = self._fix_run(request, pk, same_reader=True)
         if fix_run is None:
             return _not_found()
         return Response(AgentFixAttemptVerdictSerializer(attempt_verdict(fix_run)).data)

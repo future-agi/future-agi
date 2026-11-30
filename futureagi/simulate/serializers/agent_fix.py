@@ -332,6 +332,15 @@ class AgentFixOverrideSerializer(serializers.Serializer):
     at = serializers.DateTimeField(allow_null=True)
 
 
+def _hidden(context: dict, fix_run: AgentFixRun) -> set[str]:
+    """The cases a read that does not name held-back cases leaves out of ``fix_run``: its
+    own held-back cases, and what the view's ``also_hidden`` adds for its caller."""
+    held = set((fix_run.request or {}).get("held_back_scenario_keys") or [])
+    if also_hidden := context.get("also_hidden"):
+        held |= set(also_hidden(fix_run))
+    return held
+
+
 class AgentFixCandidateSerializer(serializers.ModelSerializer):
     agent_version_id = serializers.UUIDField()
     version_number = serializers.IntegerField(source="agent_version.version_number")
@@ -428,9 +437,8 @@ class AgentFixCandidateDetailSerializer(AgentFixCandidateSerializer):
         held-back cases (AgentFixRunSerializer), else the one hidden_epoch serves."""
         if self.context.get("held_back_visible", False) or not candidate.verdict:
             return None
-        request = candidate.fix_run.request or {}
         return hidden_verdict(
-            candidate.verdict, set(request.get("held_back_scenario_keys") or [])
+            candidate.verdict, _hidden(self.context, candidate.fix_run)
         )
 
     class Meta(AgentFixCandidateSerializer.Meta):
@@ -585,8 +593,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
         data = super().to_representation(fix_run)
         if self.context.get("held_back_visible", False):
             return data
-        held_back = set((fix_run.request or {}).get("held_back_scenario_keys") or [])
-        return hidden_epoch(data, held_back)
+        return hidden_epoch(data, _hidden(self.context, fix_run))
 
     class Meta:
         model = AgentFixRun

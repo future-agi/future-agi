@@ -27,6 +27,12 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization, OrgApiKey
 from conftest import WorkspaceAwareAPIClient
+from mcp_server.api_executor import (
+    APIExecutionError,
+    DjangoAPIExecutor,
+    MCPRequestContext,
+)
+from mcp_server.generated_registry import registry
 from simulate.authentication import CODING_AGENT_ROUTES
 from simulate.models import (
     AgentDefinition,
@@ -331,7 +337,7 @@ class TestSubmit:
         assert request.outside_candidate.model_dump() == {
             "summary": "refund before closing",
             "number": 1,
-            "coding_agent_key": False,
+            "reader": None,
         }
         assert (request.target_scenario_keys, request.protected_scenario_keys) == (
             [HELD],
@@ -2177,7 +2183,7 @@ class TestScope:
                 summary="",
                 locked_paths=None,
                 budget_credits=100,
-                coding_agent=False,
+                reader=None,
             ).target_scenario_keys
 
         with patch("simulate.selectors.agent_fix_outside.SCENARIOS_MAX", 1):
@@ -2512,7 +2518,7 @@ def _sent_by_key(attempt):
             **attempt.request,
             "outside_candidate": {
                 **attempt.request["outside_candidate"],
-                "coding_agent_key": True,
+                "reader": "coding_agent_key",
             },
         }
     )
@@ -2565,7 +2571,7 @@ class TestCodingAgentKey:
         fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
         request = FixRequest.model_validate(fix_run.request)
         assert request.held_back_scenario_keys == [HELD]
-        assert request.outside_candidate.coding_agent_key is True
+        assert request.outside_candidate.reader == "coding_agent_key"
         assert HELD not in request.protected_scenario_keys
 
         verdict = coding_client.get(f"{EPOCHS}/{fix_run.id}/verdict/")
@@ -2752,6 +2758,141 @@ class TestCodingAgentKey:
         assert AgentFixRun.no_workspace_objects.count() == 1
 
 
+MCP = DjangoAPIExecutor()
+EPOCH_ONLY = frozenset({"epoch"})
+
+
+def _tool(user, workspace, name, scopes, **arguments):
+    return MCP.execute_sync(
+        registry.get(name),
+        arguments,
+        MCPRequestContext(user, user.organization, workspace, oauth_scopes=scopes),
+    )
+
+
+class TestAnEpochOnlySignIn:
+    """An MCP sign-in granted only a coding agent's tools reads every case of a run but
+    its held-back ones, which every read it has hides: an outside attempt from it holds
+    back the split of the run's failing cases. A full-scope sign-in holds none back."""
+
+    @pytest.fixture(autouse=True)
+    def split(self):
+        with patch(
+            "simulate.selectors.agent_fix_outside.split_held_back", return_value=[HELD]
+        ):
+            yield
+
+    def test_its_brief_holds_back_the_split_and_a_full_sign_in_none(
+        self, user, workspace, both_failing
+    ):
+        source = str(both_failing.test_execution_id)
+
+        epoch_only = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            EPOCH_ONLY,
+            source_run_id=source,
+        )
+        full = _tool(
+            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+        )
+
+        assert [one["key"] for one in epoch_only["targets"]] == [SEEN]
+        assert HELD not in json.dumps(epoch_only, default=str)
+        assert HELD_BACK_RULE in epoch_only["instructions"]
+        assert {one["key"] for one in full["targets"]} == set(KEYS)
+        assert "This run holds no case back." in full["instructions"]
+
+    def test_its_attempt_holds_back_only_the_split(self, both_failing):
+        """A key's earlier attempt held SEEN back; the sign-in could read SEEN before
+        that, so its own attempt holds back the split alone."""
+        previous = _attempt(both_failing, 1, held=[SEEN])
+
+        request = outside_attempt_request(
+            both_failing,
+            previous,
+            number=2,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.reader == "coding_agent_mcp"
+
+    def test_it_reads_its_own_kind_of_verdict_and_no_other(
+        self, user, workspace, both_failing
+    ):
+        other = _attempt(both_failing, 1, held=[])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=other,
+            attempt=1,
+            agent_version_id=other.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(HELD),
+        )
+
+        with pytest.raises(APIExecutionError) as refused:
+            _tool(
+                user,
+                workspace,
+                "get_epoch_attempt_verdict",
+                EPOCH_ONLY,
+                id=str(other.id),
+            )
+        AgentFixRun.no_workspace_objects.filter(id=other.id).update(
+            request={
+                **other.request,
+                "held_back_scenario_keys": [HELD],
+                "outside_candidate": {
+                    **other.request["outside_candidate"],
+                    "reader": "coding_agent_mcp",
+                },
+            }
+        )
+        own = _tool(
+            user, workspace, "get_epoch_attempt_verdict", EPOCH_ONLY, id=str(other.id)
+        )
+
+        assert refused.value.status_code == 404
+        assert HELD not in json.dumps(own, default=str)
+
+    def test_its_epoch_reads_hide_the_split_even_on_another_callers_attempt(
+        self, user, workspace, both_failing
+    ):
+        """Another caller's attempt holds nothing back, so its own read would name
+        HELD; this sign-in's reads hide every case the run holds back."""
+        attempt = _attempt(both_failing, 1, held=[])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(HELD),
+        )
+
+        def reads(scopes):
+            return {
+                "get": _tool(user, workspace, "get_epoch", scopes, id=str(attempt.id)),
+                "list": _tool(
+                    user,
+                    workspace,
+                    "list_epochs",
+                    scopes,
+                    environment_id=str(attempt.environment_id),
+                ),
+            }
+
+        for read, body in reads(EPOCH_ONLY).items():
+            assert HELD not in json.dumps(body, default=str), read
+        # A full sign-in reads the attempt as its own read gives it: HELD is there.
+        assert HELD in json.dumps(reads(None)["get"], default=str)
+
+
 class TestACallerThatReadsEveryCase:
     """An API key that is not a coding agent's, or MCP, can read every call of the run:
     an attempt holds none back from it, and the brief says so plainly."""
@@ -2795,7 +2936,7 @@ class TestACallerThatReadsEveryCase:
         fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
         request = FixRequest.model_validate(fix_run.request)
         assert request.held_back_scenario_keys == []
-        assert request.outside_candidate.coding_agent_key is False
+        assert request.outside_candidate.reader is None
 
 
 class TestLaunchOptionsHoldBack:

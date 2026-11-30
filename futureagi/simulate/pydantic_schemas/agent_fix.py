@@ -76,6 +76,11 @@ class FixEvidence(BaseModel):
     scenario_keys: list[str]
 
 
+# A caller of an outside attempt's routes that cannot read every case of the run: a
+# coding agent's key, or an MCP sign-in granted only a coding agent's tools.
+CodingAgentReader = Literal["coding_agent_key", "coding_agent_mcp"]
+
+
 class OutsideCandidate(BaseModel):
     """A fix a person's own coding agent submitted. With it the engine runs verify mode:
     no Diagnose, no proposer and no model calls, only the verdict on the submitted tree."""
@@ -84,9 +89,9 @@ class OutsideCandidate(BaseModel):
     summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
     # This attempt's number among the outside attempts on the source run.
     number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
-    # Sent with a coding agent's key, which alone cannot read the cases an attempt holds
-    # back; any other caller's attempt holds none back.
-    coding_agent_key: bool = False
+    # Who sent it, when that caller cannot read every case of the run: only from such a
+    # caller does an attempt hold cases back (CodingAgentReader). None for any other.
+    reader: CodingAgentReader | None = None
 
 
 class FixRequest(BaseModel):
