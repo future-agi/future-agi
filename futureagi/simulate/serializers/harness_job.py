@@ -31,7 +31,9 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 
 # A folder inside the repository, relative to its root: no leading slash, no "." or
 # ".." segment, no empty segment, no trailing slash. Empty means the root.
-SUBFOLDER_PATTERN = r"^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+_RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
+BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -136,7 +138,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         max_length=255, required=False, allow_null=True
     )
     subfolder = serializers.RegexField(
-        SUBFOLDER_PATTERN,
+        BLANK_OR_SUBFOLDER_PATTERN,
         max_length=512,
         required=False,
         allow_null=True,
@@ -493,6 +495,12 @@ class HarnessAgentSerializer(serializers.Serializer):
         return attrs
 
     def _validate_hosted_agent(self, attrs):
+        if not self.context.get("composition"):
+            raise serializers.ValidationError(
+                {
+                    "connector": "our hosted agent runs only on an environment it is composed with"
+                }
+            )
         config = attrs.get("config") or {}
         if attrs.get("mode") or attrs.get("secret_refs") or attrs.get("call_direction"):
             raise serializers.ValidationError(

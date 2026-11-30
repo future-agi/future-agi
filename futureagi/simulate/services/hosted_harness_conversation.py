@@ -646,12 +646,26 @@ def enqueue_message(
             if not str(key).startswith("_")
         },
     }
+    from simulate.services.harness_releases import adaptation_of, record_approval
+
     with transaction.atomic():
+        adaptation = None
+        if reply_to is not None and adaptation_of(job) is not None:
+            # The reply may be its approval, kept on the job. Locked before the conversation,
+            # as complete_adaptation locks them.
+            adaptation = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
         conversation = (
-            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            HostedHarnessConversation._base_manager.select_for_update()
             .filter(job=job)
             .first()
         )
+        if conversation is not None and conversation.deleted:
+            # Cleanup still owns this job's one chat; never replace or wake it.
+            raise HostedHarnessError(
+                "conversation_closed", "This conversation has ended.", status_code=409
+            )
         if conversation is None:
             conversation = HostedHarnessConversation.no_workspace_objects.create(
                 job=job,
@@ -723,6 +737,8 @@ def enqueue_message(
         conversation.next_message_sequence += 1
         conversation.last_activity_at = timezone.now()
         if reply_to is not None:
+            if adaptation is not None:
+                record_approval(adaptation, conversation.blocking_input, content)
             # Answered: the turn waiting on it runs on, so the question is no longer open.
             conversation.blocking_input = None
             if conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER:
@@ -783,11 +799,12 @@ def issue_conversation_capability(
     runtime_digest: str = "",
     agent_version: Any = None,
     claim_ref: str | None = None,
+    start_fence: str | None = None,
 ) -> ConversationCapability | None:
     """With ``claim_ref``, only that start's claim is taken over; ``None`` when it was
     given up meanwhile."""
     token = secrets.token_urlsafe(32)
-    fence = secrets.token_urlsafe(32)
+    fence = start_fence or secrets.token_urlsafe(32)
     expires_at = timezone.now() + timedelta(seconds=ttl_seconds)
     defaults = {
         "attempt": attempt,
@@ -1145,12 +1162,26 @@ def ingest_conversation_events(
 ) -> dict[str, Any]:
     # Validate the entire raw batch before digest encoding or acknowledgement writes.
     validate_jsonb_strings(events, field="events")
+    from simulate.services.harness_releases import adaptation_of
+
     with transaction.atomic():
+        adaptation = None
+        if adaptation_of(conversation.job) is not None and any(
+            event["kind"] in {"question_requested", "confirmation_requested"}
+            for event in events
+        ):
+            # The question may be its approval, kept on the job. Locked before the
+            # conversation, as complete_adaptation locks them.
+            adaptation = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=conversation.job_id
+            )
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update().get(
                 id=conversation.id
             )
         )
+        if adaptation is not None:
+            conversation.job = adaptation
         lease = (
             HostedHarnessConversationLease.no_workspace_objects.select_for_update().get(
                 conversation=conversation
@@ -1307,6 +1338,8 @@ ASKED_AGAIN = (
 def _project_event(
     conversation: HostedHarnessConversation, event: dict[str, Any]
 ) -> None:
+    from simulate.services.harness_releases import adaptation_of, record_approval
+
     kind = event["kind"]
     payload = event.get("payload") or {}
     message_id = event.get("message_id")
@@ -1393,6 +1426,12 @@ def _project_event(
             role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
         ).exists():
             # Asked again after a restart, but already answered.
+            if adaptation_of(conversation.job) is not None:
+                # With the answer it takes now: an earlier attempt's approval was cleared.
+                answer = conversation.messages.filter(
+                    role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
+                ).order_by("sequence")[0]
+                record_approval(conversation.job, payload, answer.content)
             return
         # An answer still queued for another question can't be taken any more: that question is closed and the builder
         # asks this one in its place, so the person answers this one. The answer says why it stopped.
@@ -2748,8 +2787,10 @@ def _bind_added_scenarios(
 ) -> None:
     """Bind newly added scenarios to the platform identities used by Runs.
 
-    If given, rows limits the binding to those scenarios, including dropped ones.
-    Personas supplies the sealed suite's record by key for a composition.
+    ``rows`` limits it to those scenarios, dropped ones included; by default every live
+    unbound scenario of the environment is bound. ``personas`` gives each new scenario's
+    persona by key, exactly as its sealed suite presents it (a composition's
+    ``provision.json``); otherwise it is derived from the indexed row.
     """
     from simulate.services.alk_simulate_ingestion import (
         ALKSimulateIngestionError,

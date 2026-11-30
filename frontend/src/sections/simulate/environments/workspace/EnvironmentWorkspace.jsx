@@ -29,6 +29,10 @@ import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 
+import {
+  resolveScenarioSelection,
+  runnableScenarioKey,
+} from "src/api/simulate-environments/scenarioSelection";
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import {
@@ -42,8 +46,8 @@ import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
 import { CONSOLE_COPY } from "../buildEnvironment/build.constants";
 import { subscribeScenarioSelection } from "../buildEnvironment/console/scenarioSelectionBus";
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
-import AdaptationProgress from "src/pages/dashboard/harness/AdaptationProgress";
 import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
+import ReviewTheDesign from "./adaptation/ReviewTheDesign";
 import WorkspaceHeader from "./WorkspaceHeader";
 import SystemBanners from "./SystemBanners";
 import AgentMoveBanner from "./AgentMoveBanner";
@@ -124,6 +128,13 @@ export default function EnvironmentWorkspace() {
   const backedScenarioCount = backed
     ? evalDetailQuery.data?.overview?.scenario_count ?? undefined
     : undefined;
+  // On a composition, a run of everything is the scenarios the agent can be scored on: the rest
+  // need a tool no agent tool reaches, so running them costs a conversation and scores nothing.
+  const unscorable = new Set(
+    (evalDetailQuery.data?.composition?.alignment?.unscorable || []).map(
+      (item) => item.scenario_key,
+    ),
+  );
   // A composition (a released environment bound to an agent) rides on `env` so the
   // alignment tab, the run picker and the run report can read it without a second fetch.
   const composition = (backed && evalDetailQuery.data?.composition) || null;
@@ -170,16 +181,25 @@ export default function EnvironmentWorkspace() {
   const [runDialog, setRunDialog] = useState(null);
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    // `resolved` is every version the dialog resolved, defaults included; only
-    // the changed `picks` are sent.
-    mutationFn: async ({ ids, trials, picks, resolved, seed }) => {
+    mutationFn: async ({ ids, trials, picks, seed }) => {
+      // Run-all names no scenarios, so a suite past 1,000 can start; a composition
+      // with unscorable cases names the rest instead.
+      const scenarioIds =
+        ids === undefined && unscorable.size
+          ? (
+              await resolveScenarioSelection(env.id, {
+                mode: "all",
+                pick: runnableScenarioKey,
+              })
+            ).filter((key) => key && !unscorable.has(key))
+          : ids;
       const selection = JSON.stringify([
         env.id,
-        ids ?? null,
+        scenarioIds ?? null,
         trials || 1,
-        resolved?.agent ?? picks?.agent ?? null,
-        resolved?.environment ?? picks?.environment ?? null,
-        resolved?.suite ?? picks?.suite ?? null,
+        picks?.agent ?? null,
+        picks?.environment ?? null,
+        picks?.suite ?? null,
         seed ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
@@ -190,7 +210,7 @@ export default function EnvironmentWorkspace() {
       }
       return runHarnessEnvironment(
         env.id,
-        ids,
+        scenarioIds,
         trials || 1,
         pendingSubmission.current.key,
         picks,
@@ -252,12 +272,12 @@ export default function EnvironmentWorkspace() {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
       }}
-      onSubmit={(picks, ids, resolved, seed) =>
+      onSubmit={(_overrides, ids, resolved, seed) =>
         runMutation.mutate({
           ids,
           trials: runDialog.trials,
-          picks,
-          resolved,
+          // Pin what the user reviewed, even if the server defaults move.
+          picks: resolved,
           seed,
         })
       }
@@ -282,30 +302,31 @@ export default function EnvironmentWorkspace() {
   // neutral skeleton before.
   const derivedWorld = stageOutputsToWorld(progress.job?.stage_outputs || []);
 
-  // A design (environment-releases.md §7.9) and an adaptation (§7.5) have their own steps:
-  // a sealed design offers the prebuilt environment's options, a finished adaptation opens
-  // the environment it composed. Neither has an agent of its own, so neither runs from here.
-  const designJob =
-    metadata.design || metadata.adaptation ? jobQuery.data : null;
+  // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
+  // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
+  const designJob = metadata.design ? jobQuery.data : null;
   const designPanel = designJob ? (
     <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
-      {metadata.design ? (
-        <DesignProgress
-          job={designJob.job}
-          conversation={designJob.conversation}
-          stage={designJob.status?.stage}
-          failure={designJob.status?.failure}
-        />
-      ) : (
-        <AdaptationProgress
-          job={designJob.job}
-          conversation={designJob.conversation}
-          stage={designJob.status?.stage}
-        />
-      )}
+      <DesignProgress
+        job={designJob.job}
+        conversation={designJob.conversation}
+        stage={designJob.status?.stage}
+        failure={designJob.status?.failure}
+      />
     </Box>
   ) : null;
   const usageLimit = jobQuery.data?.usage_limit;
+  // An adaptation is followed here as a job; once it finishes, the environment is the
+  // composition it made, so the page moves there (the job itself has no details to load).
+  const compositionId =
+    jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
+  useEffect(() => {
+    if (compositionId && compositionId !== envId) {
+      navigate(paths.dashboard.simulate.environments.detail(compositionId), {
+        replace: true,
+      });
+    }
+  }, [compositionId, envId, navigate]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -337,6 +358,15 @@ export default function EnvironmentWorkspace() {
 
   const executionMatch = useMatch(EXECUTION_PATTERN);
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
+
+  // Adapt to my agent opens its design at once, before the job has anything else to show;
+  // nothing is built until it's approved, so the build stage never shows.
+  if (
+    jobQuery.data?.job?.metadata?.adaptation?.mode === "review" &&
+    !compositionId
+  ) {
+    return <ReviewTheDesign jobId={envId} job={jobQuery.data} chat={chat} />;
+  }
 
   if (notFound) {
     return (
@@ -759,7 +789,11 @@ export default function EnvironmentWorkspace() {
         onFork={onFork}
         onStartRun={startRun}
         selectionActive={selectionActive}
-        scenarioCount={backedScenarioCount}
+        scenarioCount={
+          backedScenarioCount != null
+            ? Math.max(0, backedScenarioCount - unscorable.size)
+            : undefined
+        }
       />
       {creditBanner}
       {refusalLine}

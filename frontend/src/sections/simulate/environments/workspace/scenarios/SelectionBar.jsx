@@ -137,8 +137,8 @@ export default function SelectionBar({
 
       {/* The actions move as one: on a narrow bar they wrap together, right-aligned. */}
       <Stack direction="row" alignItems="center" spacing={1.25} sx={{ ml: "auto", flexShrink: 0 }}>
-        {/* DESTRUCTIVE — Delete */}
-        {!onDelete ? null : deleteBlockedReason ? (
+        {/* DESTRUCTIVE — Delete; absent where scenarios change only through the chat */}
+        {onDelete && (deleteBlockedReason ? (
           <CustomTooltip show arrow size="small" title={deleteBlockedReason}>
             <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
               <DeleteButton disabled />
@@ -148,7 +148,7 @@ export default function SelectionBar({
           <CustomTooltip show arrow size="small" title="Delete selected scenarios">
             <DeleteButton onClick={onDelete} />
           </CustomTooltip>
-        )}
+        ))}
 
         {/* TRIALS — reliability dial */}
         {onTrialsChange && (

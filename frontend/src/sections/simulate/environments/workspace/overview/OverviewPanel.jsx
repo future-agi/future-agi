@@ -31,6 +31,7 @@ import AgentSummarySection from "./AgentSummarySection";
 import SourceReadCard from "./SourceReadCard";
 import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
+import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard } from "./WorldCards";
 
@@ -243,6 +244,13 @@ export default function OverviewPanel({
         onGo={onGo}
       />
 
+      {/* The locked-version card: lock the default versions so scores on
+          them stay comparable. Real data only, so only while versioning is
+          on, and not while the environment builds (Vel's placement: after
+          the summary). */}
+      {canManageVersions && !buildMode && (
+        <LockedVersionCard envId={env.id} onGo={onGo} />
+      )}
       {/* CapabilityGraph moved to the Contract tab — that's where the shape of
           the environment belongs. Overview keeps the summary, not the definition. */}
       <GroupHeading>{OVERVIEW_COPY.capabilities}</GroupHeading>

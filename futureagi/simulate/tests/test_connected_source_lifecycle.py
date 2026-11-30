@@ -1,9 +1,11 @@
 import hashlib
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 
 from simulate.models import AgentDefinition, HostedHarnessJob
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
@@ -366,16 +368,30 @@ def test_each_connector_parks_and_recovers_approved_inputs(
         assert raw["metadata"]["source_review_receipt"]["review_id"] == parked["id"]
         assert sandbox.fs.uploads[builds.SNAPSHOT] == material.snapshot
         if kind == "repo":
-            from simulate.models import HostedHarnessConversation
+            from simulate.models import (
+                HostedHarnessConversation,
+                HostedHarnessConversationLease,
+            )
 
+            conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+            # The starter's pending claim, as ensure_conversation_runtime records it.
+            HostedHarnessConversationLease.no_workspace_objects.update_or_create(
+                conversation=conversation,
+                defaults={
+                    "attempt": attempt,
+                    "provider_ref": "pending:reviewed-chat",
+                    "state": HostedHarnessConversationLease.State.STARTING,
+                    "expires_at": timezone.now() + timedelta(minutes=10),
+                },
+            )
             gateway._start_chat_in_sandbox(
                 job=job,
-                conversation=HostedHarnessConversation.no_workspace_objects.get(
-                    job=job
-                ),
+                conversation=conversation,
                 attempt=attempt,
                 sandbox=sandbox,
                 endpoint_base_url="https://platform.example.com",
+                claim_ref="pending:reviewed-chat",
+                start_fence="reviewed-chat-fence",
             )
             assert (
                 builds.controller_args(job) in sandbox.process.session_request.command

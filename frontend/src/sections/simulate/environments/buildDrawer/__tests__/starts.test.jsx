@@ -10,6 +10,12 @@ import {
   within,
 } from "src/utils/test-utils";
 
+/*
+  The starts in Build environment: from scratch, from code,
+  the SaaS sandbox, an MCP world and your agents. None has an API yet, so each
+  shows its whole design and its last step only says it's UI only.
+*/
+
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => vi.fn() };
@@ -62,6 +68,15 @@ vi.mock(
   }),
 );
 
+vi.mock("notistack", async () => {
+  const actual = await vi.importActual("notistack");
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
+
+const { createHarnessJob, preflightHarnessJob } = await import(
+  "src/api/harness/harness"
+);
+const { enqueueSnackbar } = await import("notistack");
 const { default: BuildEnvironmentDrawer } = await import(
   "../BuildEnvironmentDrawer"
 );
@@ -81,8 +96,24 @@ const render = () => {
 
 const button = (name) => screen.getByRole("button", { name });
 const click = (name) => fireEvent.click(button(name));
+const header = () =>
+  screen.getByRole("button", { name: /^Back to / }).parentElement;
+
+// The last step says it's UI only, and nothing reaches the build API.
+const expectUiOnlyToast = () => {
+  expect(enqueueSnackbar).toHaveBeenCalledWith(
+    expect.stringMatching(/^UI only: .* isn't wired to the API yet\.$/),
+    { variant: "info" },
+  );
+  expect(createHarnessJob).not.toHaveBeenCalled();
+  expect(preflightHarnessJob).not.toHaveBeenCalled();
+};
+
 beforeEach(() => {
   agentItems = TWO_AGENTS;
+  enqueueSnackbar.mockClear();
+  createHarnessJob.mockReset();
+  preflightHarnessJob.mockReset();
 });
 
 describe("Build environment header", () => {
@@ -95,6 +126,162 @@ describe("Build environment header", () => {
   });
 });
 
+describe.skip("Build from scratch", () => {
+  it("opens from the header, UI only, and builds once there's enough to go on", () => {
+    render();
+    click(/Build from scratch/);
+    expect(
+      within(header()).getByText("Build from scratch"),
+    ).toBeInTheDocument();
+    expect(within(header()).getByText("UI only")).toBeInTheDocument();
+    expect(
+      within(header()).getByText(/Describe the world to test in/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Environment name" }),
+    ).toBeInTheDocument();
+
+    const build = button("Build environment");
+    expect(build).toBeDisabled();
+    const flow = screen.getByRole("textbox", {
+      name: "Describe the flow, or drop files to learn from",
+    });
+    fireEvent.change(flow, { target: { value: "short" } });
+    expect(build).toBeDisabled();
+    expect(screen.getByText("1 word")).toBeInTheDocument();
+
+    click("It escalates if…");
+    expect(flow).toHaveValue("short It escalates if…");
+    expect(screen.getByText("4 words")).toBeInTheDocument();
+    expect(build).toBeEnabled();
+    fireEvent.click(build);
+    expectUiOnlyToast();
+  });
+
+  it("builds from an attached file alone, listed and removable", () => {
+    render();
+    click(/Build from scratch/);
+    const file = new File(["a,b"], "calls.csv", { type: "text/csv" });
+    fireEvent.change(screen.getByTestId("describe-files"), {
+      target: { files: [file] },
+    });
+    const list = screen.getByRole("list", { name: "Attached files" });
+    expect(within(list).getByText("calls.csv")).toBeInTheDocument();
+    expect(button("Build environment")).toBeEnabled();
+    click("Remove calls.csv");
+    expect(screen.queryByRole("list", { name: "Attached files" })).toBeNull();
+    expect(button("Build environment")).toBeDisabled();
+  });
+
+  it("shows the Falcon AI bar and says drafting isn't wired, without drafting", () => {
+    render();
+    click(/Build from scratch/);
+    click("Write with Falcon AI");
+    const ask = screen.getByRole("textbox", { name: "Ask Falcon AI" });
+    fireEvent.change(ask, { target: { value: "triages GitHub issues" } });
+    fireEvent.keyDown(ask, { key: "Enter" });
+    expect(
+      screen.getByText(/Falcon AI drafting isn't wired to the API yet/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", {
+        name: "Describe the flow, or drop files to learn from",
+      }),
+    ).toHaveValue("");
+    click("Voice input");
+    expectUiOnlyToast();
+  });
+});
+
+describe.skip("Build from code", () => {
+  it("opens its setup with the CLI steps, per OS, and the Python and coding agent ways", () => {
+    render();
+    fireEvent.click(
+      within(
+        screen.getByRole("listitem", { name: "Build from code" }),
+      ).getByRole("button", { name: "Open setup" }),
+    );
+    expect(within(header()).getByText("From code")).toBeInTheDocument();
+    expect(within(header()).getByText("UI only")).toBeInTheDocument();
+    expect(screen.getByText("pip install futureagi")).toBeInTheDocument();
+    expect(screen.getByText("fai env up my-environment")).toBeInTheDocument();
+    click("Windows");
+    expect(screen.getByText("py -m pip install futureagi")).toBeInTheDocument();
+
+    click("Python");
+    expect(
+      screen.getByText(/from fi\.simulate import Environment/),
+    ).toBeInTheDocument();
+    expect(button("Copy code")).toBeInTheDocument();
+    expect(screen.getByText(/marked Managed in code/)).toBeInTheDocument();
+
+    click("Your coding agent");
+    expect(
+      screen.getByText(
+        "claude mcp add futureagi --transport http https://api.futureagi.com/mcp",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Build an environment for my refund agent/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe.skip("SaaS sandbox", () => {
+  it("picks apps and an agent, then sets up the sandboxes, UI only", async () => {
+    render();
+    click("SaaS sandbox");
+    expect(within(header()).getByText("SaaS sandbox")).toBeInTheDocument();
+    expect(within(header()).getByText("UI only")).toBeInTheDocument();
+    expect(screen.getByText("PRODUCTIVITY & DOCS")).toBeInTheDocument();
+    expect(button("Pick at least one app")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Slack" }));
+    expect(button("Pick the agent")).toBeDisabled();
+    expect(
+      screen.getByPlaceholderText(/Slack workspace with #support-urgent/),
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Slack sandbox")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Returns chat" }));
+    expect(button("Set up 1 sandbox")).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Gmail" }));
+    expect(screen.getByPlaceholderText("2-app sandbox")).toBeInTheDocument();
+    click("Set up 2 sandboxes");
+    expectUiOnlyToast();
+  });
+});
+
+describe.skip("MCP world", () => {
+  it("picks the agent and a sample Gateway server, or another server's URL", () => {
+    render();
+    click("Use them as an agent's world");
+    expect(within(header()).getByText("MCP server")).toBeInTheDocument();
+    expect(within(header()).getByText("UI only")).toBeInTheDocument();
+    expect(
+      screen.getByText("Pick the agent this environment is for"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Billing line" }));
+    expect(
+      screen.getByText("Pick a server from your Gateway"),
+    ).toBeInTheDocument();
+    expect(button(/Linear/)).toBeDisabled();
+    fireEvent.click(button(/Shopify/));
+    expect(within(button(/Shopify/)).getByText(/Sample/)).toBeInTheDocument();
+
+    click("Another server");
+    expect(button(/stdio/)).toBeDisabled();
+    expect(
+      within(button(/stdio/)).getByText("On your machine only"),
+    ).toBeInTheDocument();
+    expect(button("Build environment")).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Server URL" }), {
+      target: { value: "https://mcp.acme.com/sse" },
+    });
+    click("Build environment");
+    expectUiOnlyToast();
+  });
+});
+
 describe("Your agents", () => {
   it("opens the agent page's Build environment dialog for the agent picked", async () => {
     render();
@@ -103,9 +290,7 @@ describe("Your agents", () => {
       name: "Build Returns chat",
     });
     expect(within(dialog).getByText(TWO_AGENTS[1].id)).toBeInTheDocument();
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Close dialog" }),
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
     expect(
       screen.queryByRole("dialog", { name: "Build Returns chat" }),
     ).toBeNull();

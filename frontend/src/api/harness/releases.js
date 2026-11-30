@@ -74,6 +74,70 @@ export const getHarnessRunReport = async (id, runId, baseline) =>
     )
   ).data;
 
+// Takes `{suite_id, agent_version_id, pairing}` and answers how the agent fits the suite: its
+// tools paired with the world's and the cases that pairing measures. Nothing is built.
+export const fitHarnessRelease = async (payload) =>
+  (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
+    .data;
+
+export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
+  return useQuery({
+    queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
+    queryFn: () =>
+      fitHarnessRelease({
+        suite_id: suiteId,
+        agent_version_id: agentVersionId,
+        ...(pairing ? { pairing } : {}),
+      }),
+    enabled: Boolean(suiteId && agentVersionId),
+    // A changed pairing keeps the table in place while it is counted again; another suite or
+    // version starts over.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === suiteId &&
+      previousQuery?.queryKey[2] === agentVersionId
+        ? previous
+        : undefined,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+// Review the design: what an adaptation takes from the ready world, the pairing, the cases it
+// measures, its policy conflicts and where it stands (`state`). Polled until it is ready, or until
+// it's refused before it was ever read.
+export const harnessAdaptationDesignKey = (id) => [
+  "harness-adaptation-design",
+  id,
+];
+
+export function useHarnessAdaptationDesign(id) {
+  return useQuery({
+    queryKey: harnessAdaptationDesignKey(id),
+    queryFn: async () =>
+      (
+        await axios.get(
+          apiPath("/simulate/api/harness-adaptations/{id}/design/", { id }),
+        )
+      ).data,
+    enabled: Boolean(id),
+    refetchInterval: ({ state: { data, error } }) =>
+      ["ready", "failed"].includes(data?.state) ||
+      (!data && error?.statusCode >= 400 && error.statusCode < 500)
+        ? false
+        : 5000,
+    meta: { errorHandled: true },
+  });
+}
+
+// Approve and build: answers the adaptation's approval once every case has been checked.
+export const approveHarnessAdaptation = async (id) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-adaptations/{id}/approve/", { id }),
+      {},
+    )
+  ).data;
+
 export const HARNESS_RELEASES_KEY = ["harness-releases"];
 
 export function useHarnessReleases({ enabled = true } = {}) {

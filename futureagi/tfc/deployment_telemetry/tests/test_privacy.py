@@ -322,14 +322,16 @@ def test_sentry_scrubs_outbound_telemetry_request_breadcrumb_body():
 # The router serves every harness route with an optional format suffix too, so a sensitive
 # endpoint is reachable as `secret-values/`, `secret-values.json` and `secret-values.json/`.
 _SENSITIVE_HARNESS_PATHS = [
-    f"/simulate/api/{endpoint}{suffix}"
-    for endpoint in (
-        "harness-jobs/sources",
-        "harness-jobs/secret-files",
-        "harness-jobs/secret-values",
-        "harness-environment-designs/documents",
-        "harness-environments/example-environment/sources/uploads/prepare",
-        "harness-source-reviews/example-review/accept",
+    f"{route}{suffix}"
+    for route in (
+        "/simulate/api/harness-jobs/sources",
+        "/simulate/api/harness-jobs/secret-files",
+        "/simulate/api/harness-jobs/secret-values",
+        "/simulate/api/harness-environment-designs/documents",
+        "/simulate/api/harness-environments/example-environment/sources/uploads/prepare",
+        "/simulate/api/harness-source-reviews/example-review/accept",
+        # A coding agent's attempt: its tree is refused by size before the view reads it.
+        "/simulate/api/agent-fix-runs/coding-agent-attempts",
     )
     for suffix in ("/", ".json", ".json/")
 ]

@@ -16,8 +16,8 @@ export const WORKSPACE_TABS = [
     label: "Contract",
     icon: "solar:document-text-linear",
   },
-  { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
   { id: "actors", label: "Actors", icon: "solar:users-group-rounded-linear" },
+  { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
   {
     id: "scenarios",
     label: "Scenarios",
@@ -129,6 +129,7 @@ export const WORKSPACE_COPY = {
     delete: "You don't have permission to delete environments.",
     create: "You don't have permission to create environments.",
     cancel: "You don't have permission to cancel builds.",
+    approve: "You don't have permission to approve designs.",
     chat: "You don't have permission to send messages to the builder.",
     secrets: "You don't have permission to change secrets.",
     agentVersion: "You don't have permission to create agent versions.",
@@ -491,7 +492,7 @@ export const RUN_DIALOG_COPY = {
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
-  loadError: "Couldn't load the versions. The run uses the current defaults.",
+  loadError: "Couldn't load the versions. Try again before starting the run.",
   disabled: "Versioning is switched off, so the run uses the current versions.",
   checking: "Checking these versions and what the run would block…",
   planError:
@@ -505,10 +506,11 @@ export const RUN_DIALOG_COPY = {
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
   },
+  acceptVersions: "Use these versions",
   rerunFallback:
-    "That run's versions can't run now; using the current defaults.",
+    "That run's versions can't run now. Use the current defaults instead?",
   rerunAgentFallback:
-    "That run's agent version can't run now; using the current default agent.",
+    "That run's agent version can't run now. Use the current default agent instead?",
   allScenarios: (n, suite) =>
     `Runs all ${n} scenario${n === 1 ? "" : "s"} in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,

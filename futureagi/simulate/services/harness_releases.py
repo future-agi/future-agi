@@ -21,17 +21,23 @@ import shlex
 import sqlite3
 import tarfile
 import tempfile
+import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+import structlog
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from minio.error import S3Error
 
+from simulate.constants.harness_environment import (
+    ADAPTATION_APPROVAL_PREFIX,
+    ADAPTATION_APPROVALS,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -50,8 +56,12 @@ from simulate.services.hosted_harness import (
     canonical_json_bytes,
     create_hosted_job,
 )
+from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+logger = structlog.get_logger(__name__)
 
 ENVIRONMENT_RELEASE_SCHEMA = "futureagi.environment-release.v1"
 SUITE_RELEASE_SCHEMA = "futureagi.suite-release.v1"
@@ -97,6 +107,7 @@ BINDING_FIELDS = frozenset(
 RELEASES_ROOT = "/work/releases"
 BINDING_PATH = "/work/binding.json"
 RUN_MANIFEST_PATH = "/work/run-manifest.json"
+BINDING_PROOF_PATH = "/work/binding-proof.json"
 
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -119,6 +130,17 @@ def _read(directory: Path, name: str) -> Any:
         raise _error("release_invalid", f"{directory / name}: {exc}") from exc
 
 
+def _read_object(directory: Path, name: str) -> dict[str, Any]:
+    document = _read(directory, name)
+    if not isinstance(document, dict):
+        raise _error("release_invalid", f"{directory / name} is not an object")
+    return document
+
+
+def _digest_of(reference: Any) -> Any:
+    return reference.get("digest") if isinstance(reference, dict) else None
+
+
 def _release_digest(manifest: dict[str, Any]) -> str:
     """ALK's release digest (`object_digest`, contract §3): the manifest without `digest` and
     `files`, then each file record in its listed order, length-prefixed."""
@@ -136,16 +158,19 @@ def _release_digest(manifest: dict[str, Any]) -> str:
 def _verified(directory: Path, name: str) -> dict[str, Any]:
     """A sealed manifest whose digest is recomputed and whose files are exactly those listed,
     byte for byte. A release is registered on what it holds, not on what its manifest claims."""
-    manifest = _read(directory, name)
-    if not isinstance(manifest, dict) or _release_digest(manifest) != manifest.get(
-        "digest"
+    manifest = _read_object(directory, name)
+    files = manifest.get("files") or []
+    if not isinstance(files, list) or not all(
+        isinstance(one, dict) and isinstance(one.get("path"), str) for one in files
     ):
+        raise _error("release_invalid", f"{name}: files is not a list of records")
+    if _release_digest(manifest) != manifest.get("digest"):
         raise _error(
             "release_invalid", f"{name}: the digest does not match its contents"
         )
     listed = {
         record.get("path"): (record.get("sha256"), record.get("size"))
-        for record in manifest.get("files") or []
+        for record in files
     }
     present = {}
     for path in sorted(directory.rglob("*")):
@@ -274,9 +299,14 @@ def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
     return suite
 
 
-def organization_agent_version(organization, version_id) -> AgentVersion:
+def organization_agent_version(organization, workspace, version_id) -> AgentVersion:
+    """A version of an agent in `workspace`, as the Agents page lists them: the default
+    workspace also holds the organization's agents that name none."""
+    where = Q(agent_definition__workspace=workspace)
+    if workspace is None or workspace.is_default:
+        where |= Q(agent_definition__workspace__isnull=True)
     version = AgentVersion.no_workspace_objects.filter(
-        id=version_id, organization=organization, deleted=False
+        where, id=version_id, organization=organization, deleted=False
     ).first()
     if version is None:
         raise _error("agent_version_not_found", "agent version not found", 404)
@@ -300,15 +330,14 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
 
 def list_releases(organization) -> list[dict[str, Any]]:
     """The environment releases `organization` may compose (contract §7.6): system releases and
-    its own, each with the suites it may use. Re-registering a changed environment under the
-    same name supersedes the older release: only the newest of each name per owner is listed,
-    while the older ones stay usable by the compositions already bound to them."""
+    its own, each with the suites it may use. A release sealed again under its name replaces the
+    earlier one in the list; what was made from the earlier one still finds it by digest."""
     usable = list(
         _usable(HarnessEnvironmentRelease, organization)
         .select_related("parent")
-        .order_by("name", "created_at")
+        .order_by("name", "created_at", "id")
     )
-    newest = {(one.organization_id, one.name): one for one in usable}
+    newest = {(release.organization_id, release.name): release for release in usable}
     # A design published as a prebuilt environment is the same content as the organization's
     # own release; the prebuilt one is listed in its place.
     published = {one.digest for one in newest.values() if one.organization_id is None}
@@ -386,9 +415,38 @@ def list_releases(organization) -> list[dict[str, Any]]:
                 "suites": [
                     _suite_summary(suite) for suite in suites.get(environment.id, [])
                 ],
+                "catalogue": (environment.manifest.get("metadata") or {}).get(
+                    "catalogue"
+                ),
             }
         )
     return results
+
+
+def _check_entries(suite: dict[str, Any]) -> None:
+    """Every scenario of a verified suite is read at its entry's `path`, so each one names a
+    folder of the suite whose scenario its manifest lists: relative, normalized and never out of
+    the suite."""
+    listed = {record.get("path") for record in suite.get("files") or []}
+    entries = suite.get("scenarios")
+    if not isinstance(entries, list):
+        raise _error("release_invalid", "suite.json lists no scenarios")
+    for entry in entries:
+        entry = entry if isinstance(entry, dict) else {}
+        path = entry.get("path")
+        if not (
+            isinstance(entry.get("key"), str)
+            and isinstance(entry.get("origin"), str)
+            and isinstance(path, str)
+            and path not in {"", "."}
+            and not PurePosixPath(path).is_absolute()
+            and ".." not in PurePosixPath(path).parts
+            and PurePosixPath(path).as_posix() == path
+            and f"{path}/scenario.json" in listed
+        ):
+            raise _error(
+                "release_invalid", f"suite.json has an invalid scenario path: {path!r}"
+            )
 
 
 def _checked_suite(
@@ -398,11 +456,12 @@ def _checked_suite(
     suite = _verified(suite_dir, "suite.json")
     if suite.get("schema_version") != SUITE_RELEASE_SCHEMA:
         raise _error("release_invalid", "suite.json is not a suite release")
-    if (suite.get("environment") or {}).get("digest") != environment_digest:
+    if _digest_of(suite.get("environment")) != environment_digest:
         raise _error(
             "release_invalid", "the suite was proved against another environment"
         )
-    runtime = _read(suite_dir, "proofs.json").get("runtime") or {}
+    _check_entries(suite)
+    runtime = _read_object(suite_dir, "proofs.json").get("runtime") or {}
     proved = runtime.get("scenarios") or {}
     if runtime.get("engine") != RUNTIME_ENGINE or not all(
         (proved.get(entry["key"]) or {}).get("holds") for entry in suite["scenarios"]
@@ -410,7 +469,7 @@ def _checked_suite(
         raise _error(
             "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
         )
-    personas = _read(suite_dir, "provision.json").get("personas") or []
+    personas = _read_object(suite_dir, "provision.json").get("personas") or []
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
     ]:
@@ -452,19 +511,21 @@ def _store_suite(
     )
 
 
+def member_bytes(source: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
+    body = source.extractfile(member)
+    if body is None:
+        raise _error("release_invalid", f"{member.name} is not a regular file")
+    return body.read()
+
+
 def archive_files(archive: bytes) -> dict[str, bytes]:
     """Every regular file in a release archive, by its path in the release."""
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as source:
-        files = {}
-        for member in source.getmembers():
-            if member.isfile():
-                content = source.extractfile(member)
-                if content is None:
-                    raise _error(
-                        "release_archive_invalid", "a release file is unreadable", 422
-                    )
-                files[member.name] = content.read()
-        return files
+        return {
+            member.name: member_bytes(source, member)
+            for member in source.getmembers()
+            if member.isfile()
+        }
 
 
 def scenario_documents(
@@ -575,10 +636,12 @@ def _checked_binding(
     environment_digest: str,
     suite_digest: str,
     proof: Any,
+    scenario_keys: set[str],
 ) -> dict[str, Any]:
     """A given binding the composition may use: normalized, sealed over exactly its content,
     adapted for this agent version, connection and provider target, targeting this environment,
-    and proved against this suite when routed.
+    and proved against this suite when routed: a passing proof that names this binding, suite
+    and environment and gives every scenario of the suite, and no other, a verdict.
     """
     if (
         not isinstance(document, dict)
@@ -613,18 +676,28 @@ def _checked_binding(
             "a conversation_only binding reaches no environment tool and is not composed",
         )
     if mode == "tool_routed":
+        verdicts = proof.get("scenarios") if isinstance(proof, dict) else None
+        statuses = (
+            {
+                key: entry.get("status") if isinstance(entry, dict) else None
+                for key, entry in verdicts.items()
+            }
+            if isinstance(verdicts, dict)
+            else {}
+        )
         if not (
             isinstance(proof, dict)
             and proof.get("schema_version") == BINDING_PROOF_SCHEMA
             and proof.get("passed") is True
-            and (proof.get("binding") or {}).get("digest") == document["digest"]
-            and (proof.get("suite") or {}).get("digest") == suite_digest
-            and (proof.get("environment") or {}).get("digest") == environment_digest
+            and _digest_of(proof.get("binding")) == document["digest"]
+            and _digest_of(proof.get("suite")) == suite_digest
+            and _digest_of(proof.get("environment")) == environment_digest
+            # Exactly the suite: a case the proof leaves out, or one the suite does not have,
+            # is a proof of something else.
+            and set(statuses) == scenario_keys
+            and all(status in ("proved", "unscorable") for status in statuses.values())
             # A binding with nothing to run must not become a composition.
-            and any(
-                (entry or {}).get("status") == "proved"
-                for entry in (proof.get("scenarios") or {}).values()
-            )
+            and "proved" in statuses.values()
         ):
             raise _error(
                 "binding_unproved",
@@ -720,7 +793,10 @@ def create_composition(
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
-    if agent_version.organization_id != organization.id:
+    if (
+        agent_version.organization_id != organization.id
+        or agent_version.agent_definition.deleted
+    ):
         raise _error("agent_version_not_found", "agent version not found", 404)
     personas = list(suite.personas)
     serializer = HarnessJobCreateSerializer(
@@ -730,7 +806,9 @@ def create_composition(
             "scenario_count": len(personas),
             "metadata": {"name": name},
             **({"runtime": {"parallelism": parallelism}} if parallelism else {}),
-        }
+        },
+        # Our hosted agent runs only on an environment it is composed with.
+        context={"composition": True},
     )
     if not serializer.is_valid():
         raise _error("composition_invalid", json.dumps(serializer.errors, default=str))
@@ -758,6 +836,9 @@ def create_composition(
         environment_digest=chain[-1].digest,
         suite_digest=suite.digest,
         proof=binding_proof,
+        scenario_keys={
+            str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
+        },
     )
     HarnessAgentBinding.no_workspace_objects.get_or_create(
         organization=organization,
@@ -805,7 +886,9 @@ def create_composition(
                 {key: value for key, value in persona.items() if key != "scenario_key"}
                 for persona in personas
             ],
-            agent_definition_id=str(agent_version.agent_definition_id),
+            # Found by `organization_agent_version`, whose rule also covers the organization's
+            # agents that name no workspace.
+            agent_definition=agent_version.agent_definition,
             modality=MODALITY[connector],
         )
     except ALKSimulateIngestionError as exc:
@@ -836,7 +919,11 @@ def create_composition(
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
         files = archive_files(_download(suite.object_key))
-        index_scenarios(job, scenario_documents(suite.manifest, files.__getitem__))
+        index_scenarios(
+            job,
+            scenario_documents(suite.manifest, files.__getitem__),
+            strict_keys=True,
+        )
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -971,10 +1058,13 @@ def composition_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def require_composition(job: HostedHarnessJob) -> dict[str, Any]:
+def held_composition(job: HostedHarnessJob) -> dict[str, Any]:
+    """`composition_of` where the job has to be a composition."""
     composition = composition_of(job)
     if composition is None:
-        raise _error("composition_invalid", "the job has no release composition", 409)
+        raise _error(
+            "composition_missing", "this environment is not a composition", 409
+        )
     return composition
 
 
@@ -1034,6 +1124,24 @@ def _simulator(run_test, connector: str) -> dict[str, Any]:
     }
 
 
+def proof_digest(proof: dict[str, Any]) -> str:
+    """A binding proof's content address, as agent-learning-kit computes it
+    (`binding_proof.proof_digest`): every status, reason and reference in it."""
+    return canonical_digest(proof)
+
+
+def _frozen_proof(composition: dict[str, Any]) -> dict[str, Any]:
+    """The manifest's `binding_proof`: the digest of the proof this platform holds for a
+    tool-routed composition. Compose reads scenario statuses only from a proof with this digest,
+    so the proof a run is given cannot differ from the one accepted with the composition."""
+    proof = composition.get("binding_proof")
+    if composition["binding"].get("mode") != "tool_routed" or not isinstance(
+        proof, dict
+    ):
+        return {}
+    return {"binding_proof": {"digest": proof_digest(proof)}}
+
+
 def freeze_run_manifest(
     environment: HostedHarnessJob,
     child: HostedHarnessJob,
@@ -1048,8 +1156,21 @@ def freeze_run_manifest(
         sandbox_runtime_reference,
     )
 
-    composition = require_composition(environment)
+    composition = held_composition(environment)
     binding = composition["binding"]
+    # A tool-routed binding is scored only on the scenarios its proof proved; compose refuses the
+    # rest (`scenario_unscorable`), so the run is refused here, before a sandbox starts.
+    unscorable = {
+        one["scenario_key"]: one.get("reason") or ""
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+    }
+    if refused := [key for key in scenario_keys if key in unscorable]:
+        raise _error(
+            "scenario_unscorable",
+            "not scored with this agent: "
+            + "; ".join(f"{key} ({unscorable[key]})" for key in refused),
+            409,
+        )
     from simulate.services.harness_capacity import configured_capacity
 
     # The same selection the gateway makes at launch: a resource profile may pin its own image.
@@ -1081,6 +1202,7 @@ def freeze_run_manifest(
             ],
             "suite": {"digest": composition["suite"]["digest"]},
             "binding": {"digest": binding["digest"]},
+            **_frozen_proof(composition),
             "agent": binding["agent"],
             "selection": {"scenario_keys": list(scenario_keys), "trials": trials},
             "simulator": _simulator(
@@ -1172,6 +1294,10 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
     )
     uploads.append((BINDING_PATH, json.dumps(composition["binding"]).encode()))
     uploads.append((RUN_MANIFEST_PATH, json.dumps(manifest).encode()))
+    # Compose runs a tool-routed binding only on the subset its proof proved, and needs the proof.
+    proof = composition.get("binding_proof")
+    if proof:
+        uploads.append((BINDING_PROOF_PATH, json.dumps(proof).encode()))
     return ReleaseLaunch(
         uploads=tuple(uploads),
         prepare_command=prepare_command,
@@ -1179,6 +1305,7 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
             "rm -rf /work/bundle && python -m fi.alk.harness.releases compose "
             f"--releases {RELEASES_ROOT} --binding {BINDING_PATH} "
             f"--manifest {RUN_MANIFEST_PATH} --job /work/job.json --output /work/bundle"
+            + (f" --binding-proof {BINDING_PROOF_PATH}" if proof else "")
         ),
         simulator=manifest["simulator"],
         runtime=manifest["runtime"],
@@ -1215,11 +1342,94 @@ def apply_frozen_simulator(values: dict[str, str], simulator: dict[str, Any]) ->
 # --- adaptation (contract §7.5) -------------------------------------------------------------------
 
 ADAPTATION_OUTPUT = "/work/authoring/adaptation"
+# What the adaptation's control process verified (agent-learning-kit `hosted.record_verified`):
+# written beside the workspace, in the folder the builder session's tools refuse, and read from
+# there on its own, never from the output directory the session can write.
+ADAPTATION_VERIFIED = "/work/.authoring-credentials/adaptation-verified.json"
+ADAPTATION_VERIFIED_SCHEMA = "futureagi.adaptation-verified.v1"
 
 
 def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     value = ((job.payload or {}).get("metadata") or {}).get("adaptation")
     return value if isinstance(value, dict) else None
+
+
+def connected_agent_connection(
+    organization, agent_version: AgentVersion
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """How a run reaches the hosted agent of a version connected on the Agents page: an
+    adaptation's `agent` (the provider and its agent id from the definition), and the provider
+    key from the version's stored credentials, stored as a secret only once a job is made.
+    Only Retell and Vapi agents are adapted (contract §7.5)."""
+    from simulate.services.harness_agent_versions import (
+        _own_provider_row,
+        _row_values,
+        _version_values,
+    )
+
+    definition = agent_version.agent_definition
+    provider = str(definition.provider or "").strip().lower()
+    if provider not in ("retell", "vapi"):
+        raise _error(
+            "adaptation_agent_unsupported",
+            "only Retell and Vapi agents can be adapted to a ready environment yet",
+            409,
+        )
+    target = str(definition.assistant_id or "").strip()
+    if not target:
+        raise _error(
+            "adaptation_agent_unsupported",
+            "the agent has no provider agent id; reconnect it on the Agents page",
+            409,
+        )
+    key_name = "VAPI_API_KEY" if provider == "vapi" else "RETELL_API_KEY"
+    secret_values = _version_values(organization.id, agent_version.id) or {}
+    if not secret_values.get(key_name):
+        secret_values = _row_values(_own_provider_row(agent_version.id))
+    if not secret_values.get(key_name):
+        raise _error(
+            "provider_credentials_missing",
+            f"the agent's version holds no {key_name}; add it on the Agents page",
+            409,
+        )
+    if provider == "vapi":
+        connector, config = "vapi", {"assistant_id": target}
+    else:
+        chat = str(definition.agent_type or "").lower() == "text"
+        connector, config = ("retell_chat" if chat else "retell"), {"agent_id": target}
+    return (
+        {"connector": connector, "mode": "provider_import", "config": config},
+        {key_name: secret_values[key_name]},
+    )
+
+
+_PROVIDER_CONNECTORS = {"vapi": {"vapi"}, "retell": {"retell", "retell_chat"}}
+
+
+def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
+    """Refuse a connection given with an adaptation request that reaches another provider agent
+    than the selected version's own. The adaptation inspects and binds the agent the connection
+    reaches, while the composition and its results are recorded under the version."""
+    definition = agent_version.agent_definition
+    provider = str(definition.provider or "").strip().lower()
+    target = str(definition.assistant_id or "").strip()
+    agent = agent if isinstance(agent, dict) else {}
+    connector = str(agent.get("connector") or "").strip().lower()
+    config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
+    given = str(
+        config.get("assistant_id" if connector == "vapi" else "agent_id") or ""
+    ).strip()
+    if (
+        connector not in _PROVIDER_CONNECTORS.get(provider, set())
+        or not target
+        or given != target
+    ):
+        raise _error(
+            "agent_connection_mismatch",
+            "the connection given does not reach the selected agent version's own provider "
+            "agent; leave it out to use the version's connection",
+            409,
+        )
 
 
 def adaptation_payload(
@@ -1230,10 +1440,16 @@ def adaptation_payload(
     agent_version: AgentVersion,
     name: str,
     parallelism: int | None = None,
-    credential_values: dict[str, str] | None = None,
+    pairing: dict[str, str | None] | None = None,
+    mode: str = "review",
+    secret_values: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The validated hosted job payload of an adaptation of `agent` to `suite`. `parallelism` is
-    the composition's, kept until adaptation completes (unset: what the deployment admits)."""
+    the composition's, kept until adaptation completes (unset: what the deployment admits).
+    `pairing` is the tool pairing the person reviewed. `mode` "review" waits for the person to
+    approve the design; "run" drafts and checks the binding without a session and runs the
+    measurable cases once it is sealed. `secret_values` are the agent's own keys, taken out of
+    the payload before a job is made (`HostedHarnessProvider._submit`)."""
     from simulate.serializers.harness_job import HarnessJobCreateSerializer
 
     if suite.organization_id not in (None, organization.id):
@@ -1243,10 +1459,10 @@ def adaptation_payload(
     serializer = HarnessJobCreateSerializer(
         data={
             "agent": agent,
-            "credential_values": credential_values or {},
             "artifacts": {"level": "full"},
             "scenario_count": len(suite.personas),
             "metadata": {"name": name},
+            **({"credential_values": secret_values} if secret_values else {}),
         }
     )
     if not serializer.is_valid():
@@ -1279,9 +1495,12 @@ def adaptation_payload(
         "agent": agent_reference(
             agent_version, connector, payload["agent"].get("config") or {}
         ),
+        # The complete pairing (`harness_fit.resolved_pairing`), every world tool in it.
+        **({"pairing": pairing} if pairing else {}),
+        "mode": mode,
     }
-    serialized: dict[str, Any] = json.loads(json.dumps(payload, default=str))
-    return serialized
+    document: dict[str, Any] = json.loads(json.dumps(payload, default=str))
+    return document
 
 
 @dataclass(frozen=True)
@@ -1306,8 +1525,25 @@ def adaptation_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         command=(
             "python -m fi.alk.harness.adaptation hosted --job /work/job.json "
             f"--releases {RELEASES_ROOT} --output {ADAPTATION_OUTPUT}"
+            # Run mode drafts the binding in the control process; no builder session.
+            + (" --auto" if adaptation.get("mode") == "run" else "")
         ),
     )
+
+
+# What a hosted job never leaves; an adaptation in one is settled.
+_TERMINAL_STATES = frozenset(
+    {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
+)
+
+
+def adaptation_settled(job: HostedHarnessJob) -> bool:
+    """An adaptation whose outcome is recorded: how its sandbox ends no longer changes it."""
+    return adaptation_of(job) is not None and job.state in _TERMINAL_STATES
 
 
 def _adaptation_failure(code: str, message: str) -> dict[str, Any]:
@@ -1319,15 +1555,79 @@ def _adaptation_failure(code: str, message: str) -> dict[str, Any]:
     }
 
 
-def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | None]:
-    """Register what a completed adaptation produced; returns (adaptation_result, failure)."""
-    result = _read(output, "result.json")
+def _output(directory: Path, name: str) -> dict[str, Any]:
+    """A document the adaptation left in its output, which its builder's session can write:
+    anything but an object the platform can store is refused."""
+    try:
+        document = _read(directory, name)
+        validate_jsonb_strings(document, field=name)
+    except (HostedHarnessError, RecursionError) as exc:
+        raise _error(
+            "adaptation_result_invalid", f"{name} cannot be read: {exc}"
+        ) from exc
+    if not isinstance(document, dict):
+        raise _error("adaptation_result_invalid", f"{name} is not an object")
+    return document
+
+
+def _object(document: dict[str, Any], field: str, name: str) -> dict[str, Any]:
+    value = document.get(field) or {}
+    if not isinstance(value, dict):
+        raise _error("adaptation_result_invalid", f"{field} in {name} is not an object")
+    return value
+
+
+def _check_unscorable(entries: Any) -> None:
+    if not isinstance(entries, list) or not all(
+        isinstance(one, dict) and isinstance(one.get("scenario_key"), str)
+        for one in entries
+    ):
+        raise _error(
+            "adaptation_result_invalid",
+            "alignment.unscorable in result.json is not a list of scenarios",
+        )
+
+
+def _verified_digests(verified: Any) -> tuple[str | None, str | None, str | None]:
+    """(binding digest, binding mode, proof digest) the control process recorded, or Nones when
+    it recorded nothing this platform reads."""
+    if (
+        not isinstance(verified, dict)
+        or verified.get("schema_version") != ADAPTATION_VERIFIED_SCHEMA
+    ):
+        return None, None, None
+    binding = verified.get("binding")
+    proof = verified.get("binding_proof")
+    return (
+        binding.get("digest") if isinstance(binding, dict) else None,
+        binding.get("mode") if isinstance(binding, dict) else None,
+        proof.get("digest") if isinstance(proof, dict) else None,
+    )
+
+
+def unscorable_in(proof: dict[str, Any]) -> list[dict[str, str]]:
+    """The scenarios a binding proof leaves unscored, as a composition's alignment lists them."""
+    return [
+        {"scenario_key": key, "reason": entry.get("reason") or ""}
+        for key, entry in sorted((proof.get("scenarios") or {}).items())
+        if entry.get("status") == "unscorable"
+    ]
+
+
+def _adapt(
+    job: HostedHarnessJob, output: Path, verified: Any = None
+) -> tuple[dict[str, Any], dict | None]:
+    """Register what a completed adaptation produced; returns (adaptation_result, failure).
+    `verified` is the control process's own record of what it sealed (`ADAPTATION_VERIFIED`),
+    read apart from `output`: the binding and the proof in `output` are taken only when they
+    are the ones it names."""
+    result = _output(output, "result.json")
     if result.get("schema_version") != ADAPTATION_RESULT_SCHEMA:
         raise _error(
             "adaptation_result_invalid", "result.json is not an adaptation result"
         )
     if result.get("status") == "failed":
-        failure = result.get("failure") or {}
+        failure = _object(result, "failure", "result.json")
         return {}, _adaptation_failure(
             str(failure.get("code") or "adaptation_failed"),
             str(failure.get("message") or "the adaptation failed"),
@@ -1337,7 +1637,7 @@ def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | 
     adaptation = adaptation_of(job)
     if adaptation is None:
         raise _error(
-            "adaptation_inputs_missing", "the job has no adaptation configuration"
+            "adaptation_inputs_missing", "this environment is not an adaptation", 409
         )
     organization = job.organization
     base = _visible(HarnessSuiteRelease, organization, adaptation["suite"]["digest"])
@@ -1351,13 +1651,13 @@ def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | 
         )
     # Adaptation never changes the suite (§7.5): the composition runs the base suite as sealed.
     suite = base
-    reported = result.get("suite") or {}
+    reported = _object(result, "suite", "result.json")
     if reported.get("derived") or reported.get("digest") != suite.digest:
         raise _error(
             "adaptation_result_invalid",
             "result.json names another suite than the one adapted to",
         )
-    binding = _read(output, "binding.json")
+    binding = _output(output, "binding.json")
     mode = binding.get("mode")
     adaptation_result = {
         "composition_id": None,
@@ -1372,6 +1672,45 @@ def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | 
             "message": "the agent reaches no environment tool",
         }
         return adaptation_result, None
+    if adaptation.get("mode") == "review" and (
+        not adaptation.get("approved_at") or open_approval(job) is not None
+    ):
+        raise _error(
+            "adaptation_not_approved",
+            "the binding was sealed without the person's approval",
+        )
+    # The control process proves the sealed binding itself and records both digests outside the
+    # workspace. result.json and binding-proof.json come from a directory the builder session
+    # can write, so agreeing with each other proves nothing: the binding, its mode and the
+    # proof are held to the record.
+    verified_binding, verified_mode, verified_proof = _verified_digests(verified)
+    if not verified_binding or (mode == "tool_routed" and not verified_proof):
+        raise _error(
+            "binding_unproved",
+            "the adaptation's control process recorded no verified proof",
+        )
+    if binding.get("digest") != verified_binding or mode != verified_mode:
+        raise _error(
+            "binding_unproved",
+            "binding.json is not the binding the control process verified",
+        )
+    alignment = _object(result, "alignment", "result.json") or None
+    if alignment is not None:
+        _check_unscorable(alignment.get("unscorable") or [])
+    # A missing proof is refused by the composition as binding_unproved.
+    binding_proof = (
+        _output(output, "binding-proof.json")
+        if mode == "tool_routed" and (output / "binding-proof.json").is_file()
+        else None
+    )
+    if mode == "tool_routed":
+        if binding_proof is None or proof_digest(binding_proof) != verified_proof:
+            raise _error(
+                "binding_unproved",
+                "binding-proof.json is not the proof the control process verified",
+            )
+        # What cannot be scored is what the verified proof says, not what result.json does.
+        alignment = {**(alignment or {}), "unscorable": unscorable_in(binding_proof)}
     composition = create_composition(
         organization,
         job.workspace,
@@ -1382,15 +1721,10 @@ def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | 
         idempotency_key=f"adaptation:{job.id}",
         parallelism=adaptation.get("parallelism"),
         binding=binding,
-        alignment=result.get("alignment"),
-        # A missing proof is refused by the composition as binding_unproved.
-        binding_proof=(
-            _read(output, "binding-proof.json")
-            if mode == "tool_routed" and (output / "binding-proof.json").is_file()
-            else None
-        ),
+        alignment=alignment,
+        binding_proof=binding_proof,
         trajectories=(
-            _read(output, "trajectories.json")
+            _output(output, "trajectories.json")
             if mode == "tool_routed" and (output / "trajectories.json").is_file()
             else None
         ),
@@ -1399,60 +1733,168 @@ def _adapt(job: HostedHarnessJob, output: Path) -> tuple[dict[str, Any], dict | 
     return adaptation_result, None
 
 
-def complete_adaptation(job: HostedHarnessJob, output: Path | None) -> HostedHarnessJob:
+def complete_adaptation(
+    job: HostedHarnessJob, output: Path | None, verified: Any = None
+) -> HostedHarnessJob:
     """Finish an adaptation job from its `/work/authoring/adaptation` output (contract §7.5).
 
-    `output` is None when the process left no output. A completed result registers the binding
-    and the composition on the base suite and records `metadata.adaptation_result`; anything the
-    platform refuses, or a failed result, fails the job with the reason.
+    `output` is None when the process left no readable output. `verified` is the control
+    process's record of what it sealed, read from `ADAPTATION_VERIFIED`. A completed result
+    registers the binding and the composition on the base suite and records
+    `metadata.adaptation_result`; anything the platform refuses, or a failed result, fails the
+    job with the reason. One that was canceled or deleted composes nothing, and one already
+    settled keeps its outcome: only the run it still owes is started.
     """
+    with transaction.atomic():
+        locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
+        if not adaptation_settled(locked):
+            _settle_adaptation(locked, output, verified)
+    result = (locked.payload.get("metadata") or {}).get("adaptation_result") or {}
+    if (
+        (adaptation_of(locked) or {}).get("mode") == "run"
+        and locked.state == HostedHarnessJob.State.COMPLETED
+        and not locked.deleted
+        and result.get("composition_id")
+        and not {"run", "run_failure"} & set(result)
+    ):
+        locked = _run_measurable(locked, result["composition_id"])
+    return locked
+
+
+def _settle_adaptation(
+    job: HostedHarnessJob, output: Path | None, verified: Any
+) -> None:
+    """Record the outcome of an adaptation; the caller holds its row lock."""
     from simulate.models import HostedHarnessConversation
 
     adaptation_result: dict[str, Any] = {}
-    failure: dict[str, Any] | None
-    if output is None or not (Path(output) / "result.json").is_file():
-        failure = _adaptation_failure(
-            "adaptation_result_missing", "the adaptation process wrote no result.json"
-        )
-    else:
-        try:
-            adaptation_result, failure = _adapt(job, Path(output))
-        except HostedHarnessError as exc:
-            failure = _adaptation_failure(exc.code, exc.message)
+    failure: dict[str, Any] | None = None
+    canceled = bool(job.cancel_requested_at or job.deleted)
+    if not canceled:
+        if output is None or not (Path(output) / "result.json").is_file():
+            failure = _adaptation_failure(
+                "adaptation_result_missing",
+                "the adaptation process left no readable result.json",
+            )
+        else:
+            try:
+                adaptation_result, failure = _adapt(job, Path(output), verified)
+            except HostedHarnessError as exc:
+                failure = _adaptation_failure(exc.code, exc.message)
     now = timezone.now()
+    payload = dict(job.payload)
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "adaptation_result": adaptation_result or None,
+    }
+    job.payload = payload
+    job.state = (
+        HostedHarnessJob.State.CANCELED
+        if canceled
+        else HostedHarnessJob.State.FAILED
+        if failure
+        else HostedHarnessJob.State.COMPLETED
+    )
+    job.current_stage = job.state
+    job.failure = failure
+    job.terminal_at = now
+    job.content_updated_at = now
+    job.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "failure",
+            "terminal_at",
+            "content_updated_at",
+            "updated_at",
+        ]
+    )
+    # The builder has finished; nothing it asked is left to answer.
+    HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
+        blocking_input=None, updated_at=now
+    )
+
+
+def is_approval(question: Any) -> bool:
+    """Whether a conversation's open question is the adaptation's approval."""
+    return isinstance(question, dict) and str(question.get("prompt") or "").startswith(
+        ADAPTATION_APPROVAL_PREFIX
+    )
+
+
+def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """The adaptation's approval question while it is open: asked and not answered. An open one
+    is what "awaiting approval" means, whatever was approved before it was asked again."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    return question if is_approval(question) else None
+
+
+def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:
+    """Keep on an adaptation how its approval `question` was answered, whether with Approve and
+    build or typed in the chat: yes approves what was asked, any other answer approves nothing.
+    The caller holds the job's row lock."""
+    if not is_approval(question):
+        return
+    adaptation = job.payload["metadata"]["adaptation"]
+    if answer.strip().lower() in ADAPTATION_APPROVALS:
+        adaptation["approved_at"] = timezone.now().isoformat()
+    else:
+        adaptation.pop("approved_at", None)
+    job.save(update_fields=["payload", "updated_at"])
+
+
+def reset_approval(job: HostedHarnessJob) -> None:
+    """A new attempt's builder checks the mapping and asks again: what an earlier one asked or
+    was told approves nothing the new one seals. The caller holds the job's row lock and saves
+    its payload."""
+    from simulate.models import HostedHarnessConversation
+
+    adaptation = adaptation_of(job)
+    if adaptation is None:
+        return
+    adaptation.pop("approved_at", None)
+    HostedHarnessConversation.no_workspace_objects.filter(
+        job=job, blocking_input__prompt__startswith=ADAPTATION_APPROVAL_PREFIX
+    ).update(blocking_input=None, updated_at=timezone.now())
+
+
+def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
+    """Approve and build: answer the open approval question of an adaptation in review yes. It
+    is open once the mapping has been checked on every case; until then there's nothing to
+    approve."""
+    from simulate.services.hosted_harness_conversation import enqueue_message
+
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        payload = dict(locked.payload)
-        payload["metadata"] = {
-            **(payload.get("metadata") or {}),
-            "adaptation_result": adaptation_result or None,
-        }
-        locked.payload = payload
-        locked.state = (
-            HostedHarnessJob.State.FAILED
-            if failure
-            else HostedHarnessJob.State.COMPLETED
-        )
-        locked.current_stage = locked.state
-        locked.failure = failure
-        locked.terminal_at = now
-        locked.content_updated_at = now
-        locked.save(
-            update_fields=[
-                "payload",
-                "state",
-                "current_stage",
-                "failure",
-                "terminal_at",
-                "content_updated_at",
-                "updated_at",
-            ]
-        )
-        # The builder has finished; nothing it asked is left to answer.
-        HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
-            blocking_input=None, updated_at=now
+        if locked.cancel_requested_at or locked.state in _TERMINAL_STATES:
+            raise _error(
+                "conversation_closed",
+                "This adaptation has finished; start a new one to change it.",
+                409,
+            )
+        question = open_approval(locked)
+        if question is None:
+            raise _error(
+                "adaptation_not_awaiting_approval",
+                "the mapping is still being checked on every case; approve it once it has been",
+                409,
+            )
+        # The answer and the approval are kept together (`record_approval`).
+        enqueue_message(
+            locked,
+            content="yes",
+            client_request_id=f"approve-{question['message_id']}",
+            kind="user_response",
+            reply_to=uuid.UUID(question["message_id"]),
         )
     return locked
 
@@ -1668,3 +2110,81 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         },
         *world,
     ]
+
+
+def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
+    """Start the run an adaptation was asked to make: the composition's measurable cases, once.
+    The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
+    `adaptation_result.run_failure`, which leaves the composition Ready to run by hand."""
+    from django.conf import settings
+
+    from simulate.services.harness_usage import require_harness_call_usage
+    from simulate.services.hosted_harness import (
+        create_selected_harness_run,
+        fail_unscheduled_run,
+        run_idempotency_key,
+    )
+    from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+    environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
+    run = None
+    outcome: dict[str, Any] = {}
+    try:
+        composition = held_composition(environment)
+        suite = _visible(
+            HarnessSuiteRelease,
+            environment.organization,
+            composition["suite"]["digest"],
+        )
+        unscorable = {
+            one["scenario_key"]
+            for one in (composition.get("alignment") or {}).get("unscorable") or []
+        }
+        key = f"adaptation-run:{job.id}"
+        # A worker can die between creating the run and starting it, or recording it.
+        run = HostedHarnessJob.no_workspace_objects.filter(
+            organization=environment.organization,
+            idempotency_key=run_idempotency_key(environment, key),
+        ).first()
+        if run is None:
+            require_harness_call_usage(environment)
+            run, _created = create_selected_harness_run(
+                environment,
+                scenario_keys=[
+                    entry["key"]
+                    for entry in suite.manifest["scenarios"]
+                    if entry["key"] not in unscorable
+                ],
+                trials=1,
+                idempotency_key=key,
+            )
+        if run.state == HostedHarnessJob.State.QUEUED:
+            retry = run.payload["retry"]
+            start_hosted_harness_gateway_workflow(
+                str(run.id),
+                str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+                retry["max_infrastructure_attempts"],
+                retry["initial_backoff_seconds"],
+                retry["max_backoff_seconds"],
+            )
+        outcome["run"] = {
+            "job_id": str(run.id),
+            "run_test_id": str(run.run_test_id),
+            "test_execution_id": str(run.test_execution_id),
+        }
+    except HostedHarnessError as exc:
+        outcome["run_failure"] = {"code": exc.code, "message": exc.message}
+    except EvaluationDenied as exc:
+        outcome["run_failure"] = {"code": exc.code, "message": str(exc)}
+    except Exception:
+        logger.exception("adaptation_run_not_started", adaptation_id=str(job.id))
+        outcome["run_failure"] = {
+            "code": "run_not_started",
+            "message": "the run could not be started; run the environment to try again",
+        }
+    if run is not None and "run_failure" in outcome:
+        fail_unscheduled_run(run)
+    metadata = job.payload["metadata"]
+    metadata["adaptation_result"] = {**metadata["adaptation_result"], **outcome}
+    job.save(update_fields=["payload", "updated_at"])
+    return job

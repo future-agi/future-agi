@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from django.db.models import Case, Q, When
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -95,6 +96,9 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
+    HarnessLockPreviewSerializer,
+    HarnessLockRefusalSerializer,
+    HarnessLockVersionSerializer,
     HarnessNudgeAnswerSerializer,
     HarnessNudgeListQuerySerializer,
     HarnessNudgeSerializer,
@@ -122,6 +126,8 @@ from simulate.serializers.harness_environment import (
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
     HarnessSuiteMemberSerializer,
+    HarnessUnlockForbiddenSerializer,
+    HarnessUnlockVersionSerializer,
     HarnessVerifyCreateResponseSerializer,
     HarnessVerifyCreateSerializer,
     HarnessVerifyResultSerializer,
@@ -146,6 +152,7 @@ from simulate.services import (
     harness_actors,
     harness_file_roles,
 )
+from simulate.services.agent_fix_agents import with_epoch_pickable
 from simulate.services.evidence_import import (
     TranscriptInput,
     add_to_suite,
@@ -358,7 +365,20 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             deleted=False,
         )
         if not adaptations:
-            jobs = jobs.exclude(payload__metadata__has_key="adaptation")
+            # An unfinished adaptation in review is listed; any other adaptation is not.
+            # Test the scoped row, not organization-wide sets of adaptation IDs.
+            # CASE treats a missing JSON key as a normal job, not SQL UNKNOWN.
+            jobs = jobs.filter(
+                Case(
+                    When(
+                        ~Q(state=HostedHarnessJob.State.COMPLETED),
+                        payload__metadata__adaptation__mode="review",
+                        then=True,
+                    ),
+                    When(payload__metadata__has_key="adaptation", then=False),
+                    default=True,
+                )
+            )
         if not designs:
             jobs = jobs.exclude(payload__metadata__has_key="design")
         return scope_jobs(jobs, request)
@@ -405,6 +425,27 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(version_reads.list_versions(job))
+
+    @validated_request(responses={200: HarnessLockPreviewSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-preview",
+        url_name="lock_preview",
+    )
+    def lock_preview(self, request, pk=None):
+        """Whether the default environment and suite versions can be locked now, why
+        not, and the train and test splits a lock would give. It plans as the lock does,
+        so it reads the default run's environment contract and scenario documents by
+        design, and the agent version's facts its bundle key needs, never its
+        credential blob; the versions list stays off them."""
+        from simulate.services.harness_versioning.locked_versions import lock_preview
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(lock_preview(job))
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
@@ -482,6 +523,60 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             },
             status=status.HTTP_202_ACCEPTED,
         )
+
+    @viewer_denied("lock versions")
+    @validated_request(
+        request_serializer=HarnessLockVersionSerializer,
+        responses={
+            200: HarnessVersionsSerializer,
+            409: HarnessLockRefusalSerializer,
+            422: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="versions/lock")
+    def lock_version(self, request, pk=None):
+        """Lock the default environment and suite versions with train and test splits;
+        returns every version and the locked-version history: every locked one plus
+        the newest unlocked ones."""
+        from simulate.services.harness_versioning.locked_versions import lock_version
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        locked = lock_version(
+            job,
+            environment_version_id=request.validated_data["environment_version_id"],
+            suite_version_id=request.validated_data["suite_version_id"],
+            user=request.user,
+        )
+        return Response(version_reads.list_versions(locked))
+
+    @viewer_denied("unlock versions", advice="Ask a workspace admin or owner.")
+    @validated_request(
+        request_serializer=HarnessUnlockVersionSerializer,
+        responses={
+            200: HarnessVersionsSerializer,
+            403: HarnessUnlockForbiddenSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="versions/unlock")
+    def unlock_version(self, request, pk=None):
+        """Unlock a locked version, as a workspace admin or owner. Its versions, splits and
+        scores stay; returns every version and the locked-version history: every
+        locked one plus the newest unlocked ones."""
+        from simulate.services.harness_versioning.locked_versions import unlock_version
+
+        # Not behind the versioning flag: a locked version blocks deletion either way.
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        unlocked = unlock_version(
+            job, request.validated_data["locked_version_id"], user=request.user
+        )
+        return Response(version_reads.list_versions(unlocked))
 
     def _agent_version(self, job, version_id):
         """One agent version of this environment's agent, or a 404."""
@@ -1894,11 +1989,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        jobs = filter_for_list(
-            with_version_contract(self._queryset(request, designs=True)),
-            search=query.get("search"),
-            status=query.get("status"),
-            agent_type=query.get("agent_type"),
+        scoped = self._scoped_jobs(request, designs=True)
+        jobs = with_epoch_pickable(
+            filter_for_list(
+                with_version_contract(annotate_for_list(scoped)),
+                search=query.get("search"),
+                status=query.get("status"),
+                agent_type=query.get("agent_type"),
+            )
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
@@ -1906,9 +2004,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
-        response.data["status_counts"] = status_counts(
-            self._scoped_jobs(request, designs=True)
-        )
+        response.data["status_counts"] = status_counts(scoped)
         return response
 
     @swagger_auto_schema(responses={200: HarnessEnvironmentDetailSerializer})
@@ -1958,7 +2054,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return Response(environment_detail(job))
 
     @viewer_denied("delete an environment")
-    @swagger_auto_schema(responses={204: "Deleted"})
+    @swagger_auto_schema(responses={204: "Deleted", 409: HarnessLockRefusalSerializer})
     def destroy(self, request, pk=None):
         """Soft-delete an environment, cancelling its run first if one is live.
 

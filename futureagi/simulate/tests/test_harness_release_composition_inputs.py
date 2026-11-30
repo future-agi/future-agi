@@ -21,7 +21,7 @@ def test_composition_revision_and_workspace_share_the_required_release():
     for operation in (edits.composition_revision, edits.composition_workspace_archive):
         with pytest.raises(HostedHarnessError) as error:
             operation(_job(None))
-        assert error.value.code == "composition_invalid"
+        assert error.value.code == "composition_missing"
 
 
 def test_release_archive_preserves_empty_and_nested_files():

@@ -6,11 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   MenuItem,
   Paper,
   Stack,
@@ -20,8 +15,11 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
+import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
-import { useAgentDefinitions } from "src/components/run-tests/common";
+import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
+import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
@@ -32,18 +30,27 @@ import {
 import { paths } from "src/routes/paths";
 
 import { DesignDialog } from "./DesignForm";
-import {
-  errorMessage,
-  providerCredentialName,
-  releaseUsePayload,
-  shortDigest,
-} from "./harnessShared";
+import { errorMessage, shortDigest } from "./harnessShared";
 
-const CONNECTORS = [
-  { value: "retell_chat", label: "Retell chat" },
-  { value: "retell", label: "Retell voice" },
-  { value: "vapi", label: "Vapi" },
+// The agents an adaptation takes, as the agents list filters them.
+const PLATFORMS = [
+  {
+    value: "retell_chat",
+    label: "Retell chat",
+    filters: { source: ["retell"], agent_type: ["text"] },
+  },
+  {
+    value: "retell",
+    label: "Retell voice",
+    filters: { source: ["retell"], agent_type: ["voice"] },
+  },
+  {
+    value: "vapi",
+    label: "Vapi",
+    filters: { source: ["vapi"], agent_type: ["voice"] },
+  },
 ];
+const AGENTS_LIMIT = 100;
 
 // Gateway names: the `vertex_ai/` prefix keeps the call on Vertex (the platform's own key).
 const HOSTED_AGENT_MODELS = [
@@ -57,22 +64,26 @@ const originSummary = (origins = {}) =>
     .map((key) => `${origins[key]} ${key}`)
     .join(" · ");
 
-function AgentVersionPicker({ connector, agent, onAgent, version, onVersion }) {
-  const {
-    agentDefinitions = [],
-    fetchNextPage,
-    hasNextPage,
-    isLoading,
-  } = useAgentDefinitions(connector === "retell_chat" ? "text" : "voice");
+function AgentVersionPicker({ platform, agent, onAgent, version, onVersion }) {
+  const { data, isFetching, isPlaceholderData } = useConnectedAgents({
+    page: 0,
+    pageSize: AGENTS_LIMIT,
+    filters: PLATFORMS.find((one) => one.value === platform).filters,
+  });
+  // Until this platform's agents are read, the list still holds the last platform's.
+  const agents = isPlaceholderData ? [] : data?.items || [];
   const versions = useAgentDefinitionVersions({ selectedAgentId: agent?.id });
   const versionOptions = useMemo(
     () => (versions.data?.pages || []).flatMap((page) => page?.results || []),
     [versions.data],
   );
-  const loadMoreOnScroll = (load, more) => (event) => {
+  const loadMoreOnScroll = (event) => {
     const list = event.currentTarget;
-    if (more && list.scrollTop + list.clientHeight >= list.scrollHeight - 8) {
-      load();
+    if (
+      versions.hasNextPage &&
+      list.scrollTop + list.clientHeight >= list.scrollHeight - 8
+    ) {
+      versions.fetchNextPage();
     }
   };
 
@@ -81,18 +92,15 @@ function AgentVersionPicker({ connector, agent, onAgent, version, onVersion }) {
       <Autocomplete
         fullWidth
         size="small"
-        options={(agentDefinitions || []).filter(Boolean)}
-        loading={isLoading}
+        options={agents}
+        loading={isFetching}
         value={agent}
         onChange={(_, value) => {
           onAgent(value);
           onVersion(null);
         }}
-        getOptionLabel={(option) => option?.agent_name || ""}
+        getOptionLabel={(option) => option?.name || ""}
         isOptionEqualToValue={(option, value) => option?.id === value?.id}
-        ListboxProps={{
-          onScroll: loadMoreOnScroll(fetchNextPage, hasNextPage),
-        }}
         renderInput={(params) => <TextField {...params} label="Agent" />}
       />
       <Autocomplete
@@ -107,12 +115,7 @@ function AgentVersionPicker({ connector, agent, onAgent, version, onVersion }) {
           option?.version_name_display || option?.version_name || ""
         }
         isOptionEqualToValue={(option, value) => option?.id === value?.id}
-        ListboxProps={{
-          onScroll: loadMoreOnScroll(
-            versions.fetchNextPage,
-            versions.hasNextPage,
-          ),
-        }}
+        ListboxProps={{ onScroll: loadMoreOnScroll }}
         renderInput={(params) => (
           <TextField {...params} label="Agent version" />
         )}
@@ -122,7 +125,7 @@ function AgentVersionPicker({ connector, agent, onAgent, version, onVersion }) {
 }
 
 AgentVersionPicker.propTypes = {
-  connector: PropTypes.string.isRequired,
+  platform: PropTypes.string.isRequired,
   agent: PropTypes.object,
   onAgent: PropTypes.func.isRequired,
   version: PropTypes.object,
@@ -134,156 +137,106 @@ export function UseReleaseDialog({ release, open, onClose }) {
   const queryClient = useQueryClient();
   const suites = release?.suites || [];
   const [suiteId, setSuiteId] = useState(suites[0]?.id || "");
-  const [connector, setConnector] = useState("retell_chat");
+  const [platform, setPlatform] = useState(PLATFORMS[0].value);
   const [agent, setAgent] = useState(null);
   const [version, setVersion] = useState(null);
-  const [apiKey, setApiKey] = useState("");
-  const [targetId, setTargetId] = useState("");
-  const [dynamicVariables, setDynamicVariables] = useState("");
   const [name, setName] = useState(release?.name || "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  // One key per dialog, so a retried click cannot start a second adaptation.
-  const [idempotencyKey] = useState(harnessIdempotencyKey);
+  // One key per dialog, so a retried click cannot start a second adaptation. A key already spent
+  // on another choice is replaced.
+  const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
 
-  const keyName = providerCredentialName(connector);
-  const ready =
-    Boolean(suiteId && version?.id && apiKey.trim() && targetId.trim()) &&
-    Boolean(name.trim()) &&
-    !submitting;
+  const ready = Boolean(suiteId && version?.id && name.trim());
 
   const submit = async () => {
     setSubmitting(true);
     setError("");
     try {
-      const job = await createHarnessAdaptation(
-        releaseUsePayload({
-          suiteId,
-          agentVersionId: version.id,
-          name,
-          connector,
-          targetId,
-          dynamicVariables,
-          credentialValues: { [keyName]: apiKey },
-          idempotencyKey,
-        }),
-      );
+      // The agent as connected on the Agents page: its provider, agent id and stored key are
+      // read from the version on the server, so nothing is typed in again here.
+      const job = await createHarnessAdaptation({
+        suite_id: suiteId,
+        agent_version_id: version.id,
+        name: name.trim(),
+        idempotency_key: idempotencyKey,
+      });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       navigate(paths.dashboard.simulate.environments.detail(job.job.job_id));
     } catch (requestError) {
+      if (requestError?.error === "idempotency_conflict")
+        setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Use {release?.name} with my agent</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField
-            select
-            size="small"
-            label="Scenario suite"
-            value={suiteId}
-            onChange={(event) => setSuiteId(event.target.value)}
-          >
-            {suites.map((suite) => (
-              <MenuItem key={suite.id} value={suite.id}>
-                {suite.name} · {suite.scenario_count} scenarios
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            size="small"
-            label="Agent platform"
-            value={connector}
-            onChange={(event) => {
-              setConnector(event.target.value);
-              setAgent(null);
-              setVersion(null);
-            }}
-          >
-            {CONNECTORS.map((item) => (
-              <MenuItem key={item.value} value={item.value}>
-                {item.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <AgentVersionPicker
-            connector={connector}
-            agent={agent}
-            onAgent={setAgent}
-            version={version}
-            onVersion={setVersion}
-          />
-          <TextField
-            size="small"
-            type="password"
-            label={keyName}
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-            helperText="Used to inspect and clone the agent. Stored as a run-scoped secret; never written to the job or artifacts."
-          />
-          <TextField
-            size="small"
-            label={
-              connector === "vapi"
-                ? "Vapi assistant ID"
-                : connector === "retell_chat"
-                  ? "Retell chat agent ID"
-                  : "Retell voice agent ID"
-            }
-            value={targetId}
-            onChange={(event) => setTargetId(event.target.value)}
-            helperText="ALK clones this agent for each run and points its tools at the environment."
-          />
-          {connector === "retell_chat" && (
-            <TextField
-              size="small"
-              multiline
-              minRows={2}
-              label="Dynamic variables (JSON)"
-              placeholder={'{"customer_name":"Jane Doe"}'}
-              value={dynamicVariables}
-              onChange={(event) => setDynamicVariables(event.target.value)}
-            />
-          )}
-          <TextField
-            size="small"
-            label="Environment name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <Typography variant="caption" color="text.secondary">
-            Adapting inspects your agent, maps its tools onto this environment
-            and proves the mapping on every scenario, then asks you to approve
-            it. The scenario suite stays as released.
-          </Typography>
-          {error && (
-            <Alert severity="error" variant="outlined">
-              {error}
-            </Alert>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button color="inherit" onClick={onClose} disabled={submitting}>
-          Cancel
-        </Button>
-        <Button
-          variant="contained"
-          disabled={!ready}
-          onClick={submit}
-          startIcon={
-            submitting ? <CircularProgress size={14} color="inherit" /> : null
-          }
+    <ModalWrapper
+      open={open}
+      onClose={onClose}
+      title={`Use ${release?.name} with my agent`}
+      actionBtnTitle="Adapt to my agent"
+      isValid={ready}
+      isLoading={submitting}
+      onSubmit={submit}
+    >
+      <Stack spacing={2}>
+        <TextField
+          select
+          size="small"
+          label="Scenario suite"
+          value={suiteId}
+          onChange={(event) => setSuiteId(event.target.value)}
         >
-          Adapt to my agent
-        </Button>
-      </DialogActions>
-    </Dialog>
+          {suites.map((suite) => (
+            <MenuItem key={suite.id} value={suite.id}>
+              {suite.name} · {suite.scenario_count} scenarios
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="Agent platform"
+          value={platform}
+          onChange={(event) => {
+            setPlatform(event.target.value);
+            setAgent(null);
+            setVersion(null);
+          }}
+        >
+          {PLATFORMS.map((item) => (
+            <MenuItem key={item.value} value={item.value}>
+              {item.label}
+            </MenuItem>
+          ))}
+        </TextField>
+        <AgentVersionPicker
+          platform={platform}
+          agent={agent}
+          onAgent={setAgent}
+          version={version}
+          onVersion={setVersion}
+        />
+        <TextField
+          size="small"
+          label="Environment name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Typography variant="caption" color="text.secondary">
+          Adapting reads your agent as connected on the Agents page, maps its
+          tools onto this environment and proves the mapping on every scenario,
+          then asks you to approve it. The scenario suite stays as released.
+        </Typography>
+        {error && (
+          <Alert severity="error" variant="outlined">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </ModalWrapper>
   );
 }
 
@@ -305,9 +258,8 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [model, setModel] = useState(HOSTED_AGENT_MODELS[0].value);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [idempotencyKey] = useState(harnessIdempotencyKey);
-  const ready =
-    Boolean(suiteId && name.trim() && instructions.trim()) && !submitting;
+  const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
+  const ready = Boolean(suiteId && name.trim() && instructions.trim());
 
   const submit = async () => {
     setSubmitting(true);
@@ -323,85 +275,77 @@ export function HostedAgentDialog({ release, open, onClose }) {
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       navigate(paths.dashboard.simulate.environments.detail(created.id));
     } catch (requestError) {
+      if (requestError?.error === "idempotency_conflict")
+        setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Run our agent on {release?.name}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField
-            select
-            size="small"
-            label="Scenario suite"
-            value={suiteId}
-            onChange={(event) => setSuiteId(event.target.value)}
-          >
-            {suites.map((suite) => (
-              <MenuItem key={suite.id} value={suite.id}>
-                {suite.name} · {suite.scenario_count} scenarios
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            size="small"
-            multiline
-            minRows={6}
-            label="Instructions"
-            placeholder="You are the front desk of …. Use your tools to look things up and make changes."
-            value={instructions}
-            onChange={(event) => setInstructions(event.target.value)}
-          />
-          <TextField
-            select
-            size="small"
-            label="Model"
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-          >
-            {HOSTED_AGENT_MODELS.map((item) => (
-              <MenuItem key={item.value} value={item.value}>
-                {item.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            size="small"
-            label="Environment name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <Typography variant="caption" color="text.secondary">
-            Our agent runs in the harness and reaches this environment&apos;s
-            tools over MCP, so there is nothing to connect or adapt. Its model
-            usage counts towards the simulation.
-          </Typography>
-          {error && (
-            <Alert severity="error" variant="outlined">
-              {error}
-            </Alert>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button color="inherit" onClick={onClose} disabled={submitting}>
-          Cancel
-        </Button>
-        <Button
-          variant="contained"
-          disabled={!ready}
-          onClick={submit}
-          startIcon={
-            submitting ? <CircularProgress size={14} color="inherit" /> : null
-          }
+    <ModalWrapper
+      open={open}
+      onClose={onClose}
+      title={`Run our agent on ${release?.name}`}
+      actionBtnTitle="Create environment"
+      isValid={ready}
+      isLoading={submitting}
+      onSubmit={submit}
+    >
+      <Stack spacing={2}>
+        <TextField
+          select
+          size="small"
+          label="Scenario suite"
+          value={suiteId}
+          onChange={(event) => setSuiteId(event.target.value)}
         >
-          Create environment
-        </Button>
-      </DialogActions>
-    </Dialog>
+          {suites.map((suite) => (
+            <MenuItem key={suite.id} value={suite.id}>
+              {suite.name} · {suite.scenario_count} scenarios
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          size="small"
+          multiline
+          minRows={6}
+          label="Instructions"
+          placeholder="You are the front desk of …. Use your tools to look things up and make changes."
+          value={instructions}
+          onChange={(event) => setInstructions(event.target.value)}
+        />
+        <TextField
+          select
+          size="small"
+          label="Model"
+          value={model}
+          onChange={(event) => setModel(event.target.value)}
+        >
+          {HOSTED_AGENT_MODELS.map((item) => (
+            <MenuItem key={item.value} value={item.value}>
+              {item.label}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          size="small"
+          label="Environment name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Typography variant="caption" color="text.secondary">
+          Our agent runs in the harness and reaches this environment&apos;s
+          tools over MCP, so there is nothing to connect or adapt. Its model
+          usage counts towards the simulation.
+        </Typography>
+        {error && (
+          <Alert severity="error" variant="outlined">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </ModalWrapper>
   );
 }
 
@@ -513,19 +457,27 @@ ReleaseCard.propTypes = {
 // Released environments: proved worlds and suites a hosted agent can run against without
 // authoring a new environment. `empty` renders once the list has loaded with nothing in it.
 export default function ReleaseGallery({ empty = null }) {
-  const { data: releases = [], error, isLoading } = useHarnessReleases();
+  const { data, error, isLoading, refetch } = useHarnessReleases();
+  const releases = data || [];
   const [using, setUsing] = useState(null);
   const [hosting, setHosting] = useState(null);
   const [customizing, setCustomizing] = useState(null);
 
-  if (error) {
+  if (isLoading) {
     return (
-      <Alert severity="warning" variant="outlined">
-        Prebuilt environments are unavailable: {errorMessage(error)}
-      </Alert>
+      <ContentSkeleton variant="page" label="Loading prebuilt environments" />
     );
   }
-  if (!releases.length) return isLoading ? null : empty;
+  if (error && !data) {
+    return (
+      <ErrorState
+        title="Couldn't load the prebuilt environments"
+        detail={errorMessage(error)}
+        onRetry={() => refetch()}
+      />
+    );
+  }
+  if (!releases.length) return empty;
 
   return (
     <Box>

@@ -8,6 +8,7 @@ import { SHARED_ISSUE } from './shared-issue.payload';
 import {
   ENV_ID,
   ENV_NAME,
+  ISSUE_TITLE,
   PROJECT_ID,
   RUN_BODY,
   createBody,
@@ -18,9 +19,8 @@ import {
   type Ids,
   type IssuePhase,
 } from './run-epoch-from-issue.payload';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no Error Feed seeder, no builder and no simulation runner,
-// so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
+// The isolated E2E stack has no Error Feed seeder, no builder and no simulation
+// runner, so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
 // those responses here, as FEED-E2E-001 and SIM-E2E-007/008 do. The stubs live in
 // run-epoch-from-issue.payload.ts, which the frontend suite parses with the
 // generated contract (epochFromIssueStubs.test.js), so they cannot drift from the
@@ -53,7 +53,9 @@ async function stubApi(page: Page, ids: Ids) {
   const state: { phase: IssuePhase | null } = { phase: null };
   const issueRow = { ...SHARED_ISSUE.issue.row, cluster_id: ids.cluster, project_id: PROJECT_ID };
 
-  // The real capabilities, with the Error Feed and Epoch switched on.
+  // The real capabilities, with the Error Feed and Epoch pinned on. A self-hosted stack
+  // already allows fix_my_agent (it needs a licence but is not oss_locked:
+  // tfc/capabilities/registry.py, service.py); the pin keeps this flow independent of that.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
     const response = await fetchRoute(route);
     const json = await response.json();
@@ -84,17 +86,19 @@ async function stubApi(page: Page, ids: Ids) {
     route.fulfill({ json: { status: true, result: { data: [issueRow], total: 1, limit: 25, offset: 0 } } }),
   );
   // The environments list (HarnessEnvironmentListResponseSerializer): one GitHub
-  // agent's environment and one hosted agent's, which the picker must leave out.
-  const envRow = (id: string, name: string, sourceKind: string) => ({
+  // agent's environment and one hosted agent's, which the server says Run Epoch can't
+  // pick and the picker must leave out.
+  const envRow = (id: string, name: string, sourceKind: string, pickable: boolean) => ({
     id, name, description: null, domain: null, source_kind: sourceKind, agent_type: 'chat',
     status: 'completed', stage: 'completed', scenario_count: 12, sub_goals_count: null,
-    tools_count: null, runs_count: 1, last_updated: null, created_at: '2026-11-10T09:00:00Z', last_run: null,
+    tools_count: null, runs_count: 1, agent_version: null, agent_policy: 'follow',
+    last_updated: null, created_at: '2026-11-10T09:00:00Z', last_run: null, epoch_pickable: pickable,
   });
   await page.route(endsWith('/simulate/api/harness-environments/'), (route) =>
     route.fulfill({
       json: {
         count: 2, next: null, previous: null, total_pages: 1, current_page: 1,
-        results: [envRow(ENV_ID, ENV_NAME, 'github'), envRow(randomUUID(), 'Phone line', 'provider')],
+        results: [envRow(ENV_ID, ENV_NAME, 'github', true), envRow(randomUUID(), 'Phone line', 'provider', false)],
       },
     }),
   );
@@ -143,7 +147,7 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
       'the create POST body is exactly the issue, project, environment and the picks after the swap',
       'the run POST body is exactly the kept scenario and the review\'s launch rows at their defaults',
       'the strip reads Measuring with its sentence, then Ready for review with Open pull request as the header action after a reload',
-      'the epoch page\'s breadcrumb is the issue\'s cluster id linking to the issue, and it survives a reload',
+      'the epoch page\'s breadcrumb is the environment linking to the environment, then Epochs linking to its Epochs tab, the header reads "From issue: <title>" linking to the issue, and both survive a reload',
       'the list reads the page\'s cluster ids in one batch and the issue\'s icon reads "Epoch 3 · Ready for review"',
     ],
   }),
@@ -219,19 +223,26 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
     await expect(strip.getByText(READY_LINE, { exact: true })).toBeVisible();
   }, { timeout: UI_READY });
 
-  const crumb = page.getByTestId('epoch-issue-crumb');
-  await test.step('ui: check 5, the epoch page starts its breadcrumb at the issue', async () => {
+  const crumb = page.getByTestId('epoch-environment-crumb');
+  const origin = page.getByTestId('epoch-origin');
+  await test.step('ui: check 5, the epoch page names its environment and the issue it came from', async () => {
     await strip.getByRole('link', { name: 'View Epoch 3' }).click();
     await expect(page).toHaveURL(
       exactPath(`/dashboard/simulate/environments/${ENV_ID}/improvements/${ids.epoch}`), { timeout: UI_READY },
     );
-    await expect(crumb).toHaveText(ids.cluster, { timeout: UI_READY });
-    await expect(crumb).toHaveAttribute('href', `/dashboard/error-feed/${ids.cluster}`);
+    await expect(crumb).toHaveText(ENV_NAME, { timeout: UI_READY });
+    await expect(crumb).toHaveAttribute('href', `/dashboard/simulate/environments/${ENV_ID}`);
+    const epochs = page.getByTestId('epoch-epochs-crumb');
+    await expect(epochs).toHaveText('Epochs');
+    await expect(epochs).toHaveAttribute('href', `/dashboard/simulate/environments/${ENV_ID}?tab=improvements`);
+    await expect(origin).toHaveText(`From issue: ${ISSUE_TITLE}`);
+    await expect(origin).toHaveAttribute('href', `/dashboard/error-feed/${ids.cluster}`);
   }, { timeout: UI_READY });
 
-  await test.step('ui: check 5, the breadcrumb survives a reload', async () => {
+  await test.step('ui: check 5, the header survives a reload', async () => {
     await page.reload();
-    await expect(crumb).toHaveText(ids.cluster, { timeout: UI_READY });
+    await expect(crumb).toHaveText(ENV_NAME, { timeout: UI_READY });
+    await expect(origin).toHaveText(`From issue: ${ISSUE_TITLE}`, { timeout: UI_READY });
   }, { timeout: UI_READY });
 
   await test.step('ui: check 6, the list shows the epoch after the issue name', async () => {

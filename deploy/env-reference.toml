@@ -834,13 +834,6 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     setups = ["S", "D", "H"]
     text = "Measured sandbox sizes, a JSON array of objects with `name`, `cpu_units`, `memory_mb`, `disk_gb`, `max_parallelism`, `connectors` (the agent connectors it serves) and, except for sandboxes built from `ALK_DAYTONA_DOCKERFILE`, `snapshot_name` and `snapshot_digest`. A run gets the profile that runs the most of its scenarios at once, and the smallest of those. A value that is not JSON, an empty one included, stops the app from starting; an invalid profile fails every hosted run."
 
-    [[part.section.row]]
-    keys = ["ALK_CAB_GUEST_POC_TARGET_PHONE_NUMBER", "ALK_CAB_GUEST_POC_PIN"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Temporary proof-of-concept scenario policy of Future AGI's hosted service (an E.164 target and its PIN), passed only to phone sandboxes whose submitted target exactly matches the configured number. Both values are required; leave empty when self-hosting."
-    audience = "internal"
-
   [[part.section]]
   heading = "Voice simulations (Distributed)"
   body = '''
@@ -1149,10 +1142,9 @@ a Mixpanel token.
 
     [[part.section.row]]
     keys = ["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"]
-    default = "empty: no organization restricted"
+    default = "`2026-10-28T00:00:00Z`"
     setups = ["S", "D", "H"]
-    text = "ISO-8601 date and time, such as `2026-10-14T12:30:00Z`. Organizations created at or after it see only Environments in Simulate; Agent Definition, Scenarios, Personas and Run Simulation are hidden from them. A value without a zone is UTC. The app refuses to start on a value that is not a date and time, including a date alone. Set it to the start of the deploy that turns the restriction on, the same value in every region."
-    audience = "internal"
+    text = "ISO-8601 date and time, such as `2026-10-14T12:30:00Z`. Organizations created at or after it see only Environments in Simulate; Agent Definition, Scenarios, Personas and Run Simulation are hidden from them. Organizations created before it keep every page. Upgrading to a release with this default hides those pages from organizations created since 2026-10-28. A value without a zone is UTC. Set it blank to show every Simulate page to every organization. The app refuses to start on a value that is not a date and time, including a date alone."
 
   [[part.section]]
   heading = "Sign-up and sign-in"
@@ -1174,6 +1166,18 @@ a Mixpanel token.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "reCAPTCHA server key."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_MIN_SCORE"]
+    default = "`0.5`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_HOSTNAMES"]
+    default = "empty: not checked"
+    setups = ["S", "D", "H"]
+    text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
 
     [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
@@ -1539,7 +1543,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["SERVING_PORT"]
     default = "`8080`"
     setups = ["D"]
-    text = "Embedding model server."
+    text = "Embedding model server, `127.0.0.1`."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_PORT"]
@@ -1581,7 +1585,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["TEMPORAL_UI_PORT"]
     default = "`8085`"
     setups = ["D"]
-    text = "Temporal UI (`all` or `observability` profile, or `./bin/dev --distributed`)."
+    text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PEERDB_PORT"]
@@ -1593,7 +1597,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["PEERDB_UI_PORT"]
     default = "`3001`"
     setups = ["D"]
-    text = "PeerDB UI (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
+    text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
@@ -1832,6 +1836,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Object storage flavour: `minio`, `s3` or `gcs`. The compose files wire the bundled MinIO; the others need your own `S3_*` values in a compose override."
 
     [[part.section.row]]
+    keys = ["STORAGE_BUNDLED"]
+    default = "`true` in both compose files; Helm: `true` with `objectStorage.mode=bundled`, else `false`; unset: `false`"
+    setups = ["S", "D", "H"]
+    text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
+
+    [[part.section.row]]
     keys = ["PGSSLMODE"]
     default = "`prefer`"
     setups = ["S", "D", "H"]
@@ -1919,6 +1929,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["API_SCHEMA_PUBLIC"]
+    default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys."
+
+    [[part.section.row]]
+    keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]
@@ -1929,6 +1951,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
+
+    [[part.section.row]]
+    keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]

@@ -126,14 +126,22 @@ def _rejected_archive_upload(files) -> Response | None:
     return None
 
 
-def _oversized_upload(request) -> Response | None:
-    """Refuse on the declared length, before Django reads the body: the size of the parsed files
-    is known only after the whole request has been buffered (up to `DATA_UPLOAD_MAX_MEMORY_SIZE`)."""
+def declared_length_over(request, max_bytes: int) -> bool:
+    """Whether the request declares a body over `max_bytes`, read before Django reads the body:
+    the size of the parsed files is known only after the whole request has been buffered (up to
+    `DATA_UPLOAD_MAX_MEMORY_SIZE`)."""
     try:
         declared = int(request.META.get("CONTENT_LENGTH") or 0)
     except ValueError:
         declared = 0
-    if declared > _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES:
+    return declared > max_bytes
+
+
+def _oversized_upload(request) -> Response | None:
+    """Refuse on the declared length, before Django reads the body."""
+    if declared_length_over(
+        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    ):
         return Response(
             {"detail": "source may not exceed 200 MiB"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -340,6 +348,14 @@ def _scoped_job(request, pk):
         .filter(id=pk)
         .first()
     )
+
+
+def _per_case_readable(job):
+    """``job`` for a read that shows its cases, or None for a verify run: its
+    held-back cases are read as counts only, through the job read."""
+    if job is not None and job.verify_of_id is not None:
+        return None
+    return job
 
 
 def _validate_secret_refs_hosted(secret_refs: dict) -> None:
@@ -1223,7 +1239,7 @@ def _preflight_checks(
             "Credentials accepted by provider",
             key_probes,
             "no credential values were submitted to verify",
-            "Replace {aliases} with a key the provider accepts",
+            "Replace {aliases} with a value the provider accepts",
         )
     )
     checks.append(
@@ -1617,7 +1633,8 @@ def _environment_agent_maker(
     version_bound=False,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
-    version inside the job's transaction."""
+    version inside the job's transaction. An adaptation binds a version that exists, and its
+    composition reads the same stored secrets: it is checked, but gets no agent of its own."""
     from simulate.services.harness_agent_versions import (
         CreationCheck,
         check_creation_credentials,
@@ -1633,7 +1650,9 @@ def _environment_agent_maker(
             for alias, ref in secret_refs.items()
             if not is_names_only_ref(ref)
         }
-    secret_submitted = submitted_credentials(organization, secret_refs, secret_values)
+    secret_submitted = submitted_credentials(
+        organization, secret_refs, secret_values, workspace
+    )
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
@@ -1643,6 +1662,9 @@ def _environment_agent_maker(
             organization, payload, secret_submitted, analysis
         )
     )
+
+    if (payload.get("metadata") or {}).get("adaptation"):
+        return _secret_ref_minter(secret_values)
 
     def make(job) -> None:
         ensure_environment_agent(
@@ -1673,9 +1695,10 @@ def _secret_ref_minter(secret_values):
     return mint
 
 
-def _mint_sandbox_values(request) -> Response | None:
+def _mint_sandbox_values(request, minted: list | None = None) -> Response | None:
     """Store submitted values as the sandbox server's refs, in place of the names-only
-    ones seeded for them; refused without an organization."""
+    ones seeded for them; refused without an organization. ``minted`` collects the
+    stored rows' (organization, key) so a caller that only checks can remove them."""
     from simulate.services.harness_credentials import mint_secret_refs
 
     data = request.validated_data
@@ -1692,11 +1715,26 @@ def _mint_sandbox_values(request) -> Response | None:
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    data["agent"]["secret_refs"] = {
-        **data["agent"]["secret_refs"],
-        **mint_secret_refs(organization, secret_values),
-    }
+    keys: list = []
+    try:
+        refs = mint_secret_refs(organization, secret_values, keys)
+    finally:
+        # Recorded as each row is stored, so a value that fails part way still
+        # leaves the earlier rows removable.
+        if minted is not None:
+            minted.extend((organization, key) for key in keys)
+    data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
     return None
+
+
+def _remove_minted_values(minted) -> None:
+    """Delete the vault rows a check stored, so a check leaves none behind."""
+    from simulate.models import HostedHarnessSecret
+
+    for organization, key in minted:
+        HostedHarnessSecret.all_objects.filter(
+            organization=organization, name=key
+        ).delete()
 
 
 class HostedHarnessProvider:
@@ -1724,12 +1762,18 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
+        from simulate.services.harness_fit import agent_of, resolved_pairing
         from simulate.services.harness_releases import (
             adaptation_payload,
+            check_agent_connection,
+            connected_agent_connection,
             organization_agent_version,
             visible_suite,
         )
-        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            find_replayed_job,
+        )
 
         organization = request_organization(request)
         if organization is None:
@@ -1740,22 +1784,70 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         data = request.validated_data
+        workspace = request_workspace(request)
+        agent = request.data.get("agent")
+        # What the client asked for, not what it resolves to: the suggested pairing may be
+        # another by the time the same request is sent again.
+        request_digest = canonical_digest(
+            json.loads(json.dumps({**data, "agent": agent}, default=str))
+        )
         try:
+            replayed = find_replayed_job(
+                organization,
+                {},
+                idempotency_key=data["idempotency_key"],
+                workspace=workspace,
+                request_digest=request_digest,
+            )
+            if replayed is not None:
+                return self._dispatch(request, replayed)
+            agent_version = organization_agent_version(
+                organization, workspace, data["agent_version_id"]
+            )
+            suite = visible_suite(organization, data["suite_id"])
+            secret_values: dict[str, str] = dict(data.get("credential_values") or {})
+            if agent:
+                # A given connection must reach the selected version's own provider agent:
+                # the adaptation inspects what it reaches, and results are the version's.
+                check_agent_connection(agent_version, agent)
+            else:
+                # Without one, the connected agent's own connection is used.
+                agent, secret_values = connected_agent_connection(
+                    organization, agent_version
+                )
+            read = agent_of(agent_version)
+            if not read["tools"]:
+                # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
+                raise HostedHarnessError(
+                    "agent_has_no_tools",
+                    "this agent has no tools of its own to pair with the world's",
+                    status_code=409,
+                )
             payload = adaptation_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=suite,
                 # Re-validated as a hosted job agent; the request serializer only shapes it.
-                agent=request.data["agent"],
-                agent_version=organization_agent_version(
-                    organization, data["agent_version_id"]
-                ),
+                agent=agent,
+                agent_version=agent_version,
                 name=data["name"],
                 parallelism=data.get("parallelism"),
-                credential_values=data.get("credential_values"),
+                # Checked and completed here, so the design the person reviewed, the one the
+                # job stores and the one the binding is held to are the same map.
+                pairing=resolved_pairing(
+                    suite, agent_version, data.get("pairing"), agent=read
+                ),
+                mode=data.get("mode", "review"),
+                secret_values=secret_values,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        return self._submit(request, organization, payload, data["idempotency_key"])
+        return self._submit(
+            request,
+            organization,
+            payload,
+            data["idempotency_key"],
+            request_digest=request_digest,
+        )
 
     def create_design(self, request) -> Response:
         """Start designing an environment (contract §7.9): a hosted job whose payload carries
@@ -1984,9 +2076,16 @@ class HostedHarnessProvider:
         return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
 
     def _submit(
-        self, request, organization, payload: dict, idempotency_key: str
+        self,
+        request,
+        organization,
+        payload: dict,
+        idempotency_key: str,
+        *,
+        request_digest: str | None = None,
     ) -> Response:
-        """Admit one validated hosted job payload and start its gateway workflow."""
+        """Admit one validated hosted job payload and start its gateway workflow.
+        `request_digest` is of the client's request, when the payload resolves more than it."""
         from simulate.serializers.harness_job import names_agent_version
         from simulate.services.harness_agent_versions import advisory_xact_lock
         from simulate.services.harness_versioning.versions import versioning_enabled
@@ -1996,7 +2095,6 @@ class HostedHarnessProvider:
             find_replayed_job,
             idempotency_lock_name,
         )
-        from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
@@ -2016,7 +2114,7 @@ class HostedHarnessProvider:
             payload["metadata"]["build_source_selection"] = json.loads(
                 json.dumps(selection, default=str)
             )
-        client_digest = canonical_digest(payload)
+        client_digest = request_digest or canonical_digest(payload)
         base_url = (
             getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
             or request.build_absolute_uri("/")
@@ -2201,6 +2299,17 @@ class HostedHarnessProvider:
             )
         if selection:
             return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        return self._dispatch(request, job)
+
+    def _dispatch(self, request, job: HostedHarnessJob) -> Response:
+        """Start a job's gateway workflow, or join the one running, and answer the job."""
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+        base_url = (
+            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+            or request.build_absolute_uri("/")
+        ).rstrip("/")
         try:
             retry_cfg = job.payload["retry"]
             start_hosted_harness_gateway_workflow(
@@ -2332,7 +2441,17 @@ class HostedHarnessProvider:
         return Response(body)
 
     def retrieve(self, request, pk) -> Response:
+        from simulate.selectors.held_back import coding_agent_key, verify_result
+
         job = self._job(request, pk)
+        if job is not None and job.verify_of_id is not None:
+            # A verify run reads as its counts only, as the environment's verify read
+            # gives them; a coding agent key does not read it at all.
+            if coding_agent_key(request) is None:
+                counts = Response(verify_result(job))
+                setattr(counts, "counts_only", True)  # noqa: B010 - read by the view
+                return counts
+            job = None
         if job is None:
             return Response(
                 {"detail": "Hosted harness job not found"},
@@ -2348,7 +2467,7 @@ class HostedHarnessProvider:
             conversation_history,
         )
 
-        job = self._job(request, pk)
+        job = _per_case_readable(self._job(request, pk))
         conversation = (
             HostedHarnessConversation.no_workspace_objects.filter(job=job).first()
             if job is not None
@@ -2390,6 +2509,7 @@ class HostedHarnessProvider:
             HostedHarnessError,
             VersionPicks,
             create_selected_harness_run,
+            fail_unscheduled_run,
         )
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2522,34 +2642,11 @@ class HostedHarnessProvider:
                 "selected harness Run dispatch failed environment=%s", environment.id
             )
             if "child" in locals():
-                failure = {
-                    "domain": "infrastructure",
-                    "stage": "queued",
-                    "code": "scheduler_unavailable",
-                    "message": "Selected harness Run could not be scheduled",
-                }
-                with transaction.atomic():
-                    marked_failed = HostedHarnessJob.no_workspace_objects.filter(
-                        id=child.id,
-                        state=HostedHarnessJob.State.QUEUED,
-                    ).update(
-                        state=HostedHarnessJob.State.FAILED,
-                        current_stage="failed",
-                        terminal_at=timezone.now(),
-                        failure=failure,
+                if fail_unscheduled_run(child):
+                    return Response(
+                        {"detail": "Hosted harness scheduler is unavailable"},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
-                    if marked_failed:
-                        TestExecution.no_workspace_objects.filter(
-                            id=child.test_execution_id
-                        ).update(
-                            status=TestExecution.ExecutionStatus.FAILED,
-                            completed_at=timezone.now(),
-                            error_reason=failure["message"],
-                        )
-                        return Response(
-                            {"detail": "Hosted harness scheduler is unavailable"},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        )
                 child.refresh_from_db()
                 if (
                     child.state == HostedHarnessJob.State.FAILED
@@ -3039,7 +3136,7 @@ class HostedHarnessProvider:
         """One page of a run's authored scenarios, in the order they were written."""
         from tfc.utils.pagination import ExtendedPageNumberPagination
 
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -3181,7 +3278,7 @@ class HostedHarnessProvider:
 
     def scenario_coverage(self, request, pk) -> Response:
         """The suite's coverage grid, over the filtered suite rather than a page."""
-        job = _scoped_job(request, pk)
+        job = _per_case_readable(_scoped_job(request, pk))
         if job is None:
             return Response({"detail": "Not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -4059,6 +4156,51 @@ class SandboxHarnessProvider:
 
         return HarnessSandboxClient()
 
+    # The sandbox server is shared by every organization on an install, and its job
+    # list is not scoped. The platform records which organization and workspace
+    # created each job (its saved environment row) and answers only for those.
+    @staticmethod
+    def _tenant_rows(request):
+        from simulate.models import HarnessEnvironmentCredentials
+        from simulate.services.harness_credentials import request_scope
+        from tfc.middleware.workspace_context import get_current_workspace
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return HarnessEnvironmentCredentials.no_workspace_objects.none()
+        if workspace is None:
+            # Saving the row without a workspace lets the save hooks fill in the
+            # request's current one (same organization only); read it back the same way.
+            current = get_current_workspace()
+            if current is not None and current.organization_id == organization.id:
+                workspace = current
+        return HarnessEnvironmentCredentials.no_workspace_objects.filter(
+            organization=organization, workspace=workspace
+        )
+
+    @classmethod
+    def _owns(cls, request, pk) -> bool:
+        return bool(cls._tenant_rows(request).filter(harness_job_id=str(pk)).exists())
+
+    @staticmethod
+    def _job_id(item) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        job = item.get("job")
+        value = (job.get("job_id") if isinstance(job, dict) else None) or item.get(
+            "job_id"
+        )
+        return str(value) if value else None
+
+    @staticmethod
+    def _not_found() -> Response:
+        return Response(
+            build_error_envelope(
+                "harness job not found", status_code=status.HTTP_404_NOT_FOUND
+            ),
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
     def rerun_saved(
         self,
         job_id: str,
@@ -4178,17 +4320,56 @@ class SandboxHarnessProvider:
         return {key: value for key, value in flat.items() if value is not None}
 
     def create(self, request) -> Response:
+        from simulate.services.harness_credentials import (
+            request_scope,
+            save_environment_credentials,
+        )
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
 
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return Response(
+                build_error_envelope("an organization is required"),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         refused = _mint_sandbox_values(request)
         if refused is not None:
             return refused
         try:
             payload = self._flatten_source(request.validated_data)
             result = self._client().submit(payload)
+            job_id = self._job_id(result)
+            if job_id:
+                try:
+                    save_environment_credentials(
+                        job_id,
+                        environment_values={},
+                        secret_refs=payload.get("secret_refs") or {},
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                except Exception:
+                    # A job nobody can see is no use: stop it and say so plainly.
+                    logger.exception(
+                        "sandbox_harness_job_unrecorded", extra={"job_id": job_id}
+                    )
+                    try:
+                        self._client().cancel(job_id)
+                    except Exception:
+                        logger.exception(
+                            "sandbox_harness_job_cancel_failed",
+                            extra={"job_id": job_id},
+                        )
+                    return Response(
+                        build_error_envelope(
+                            "the job could not be recorded; it was cancelled",
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        ),
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -4205,14 +4386,16 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        owned = set(self._tenant_rows(request).values_list("harness_job_id", flat=True))
         try:
-            return Response(self._client().list_jobs())
+            jobs = self._client().list_jobs()
         except HarnessSandboxRejected as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except HarnessSandboxUnavailable as exc:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
         from simulate.services.harness_sandbox import (
@@ -4220,7 +4403,14 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        refused = _mint_sandbox_values(request)
+        # The check reads the submitted values through refs the sandbox server can
+        # resolve; they are for this check only, so the rows go once it answers.
+        minted: list = []
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
         if refused is not None:
             return refused
         try:
@@ -4234,6 +4424,8 @@ class SandboxHarnessProvider:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        finally:
+            _remove_minted_values(minted)
         return Response(_sandbox_preflight_body(request.validated_data, report))
 
     def retrieve(self, request, pk) -> Response:
@@ -4253,6 +4445,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().get(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -4268,6 +4462,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().cancel(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -4283,6 +4479,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().adjust(str(pk), request.validated_data))
         except HarnessSandboxRejected as exc:
@@ -4452,11 +4650,11 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
     wanted = lifecycle["wanted"]
     archived_keys = set(lifecycle["archived_views"])
     if wanted == "archived":
+        from simulate.services.harness_scenario_actions import archived_snapshot
+
         rows = ScenarioRows()
         for row in lifecycle["archived_rows"]:
-            content = (
-                row.archived_content if isinstance(row.archived_content, dict) else {}
-            )
+            content, _ = archived_snapshot(row)
             rows.append(as_member(row, content) if content else row)
         return rows, None
     if drafted is not None:

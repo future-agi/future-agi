@@ -31,6 +31,7 @@ from simulate.models import (
 from simulate.services.harness_releases import (
     _checked_binding,
     _checked_suite,
+    _digest_of,
     _download,
     _error,
     _hex,
@@ -38,8 +39,11 @@ from simulate.services.harness_releases import (
     _store_suite,
     _visible,
     archive_files,
-    require_composition,
+    held_composition,
+    member_bytes,
+    proof_digest,
     scenario_documents,
+    unscorable_in,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -50,7 +54,7 @@ CHANGE = "composition-change"
 
 def composition_revision(job: HostedHarnessJob) -> str:
     """The revision a composition chat edits: its current suite."""
-    return str(require_composition(job)["suite"]["digest"])
+    return str(held_composition(job)["suite"]["digest"])
 
 
 def _json(value: Any) -> bytes:
@@ -59,7 +63,7 @@ def _json(value: Any) -> bytes:
 
 def composition_workspace_archive(job: HostedHarnessJob) -> bytes:
     """The workspace a composition chat opens on (contract §7.8 layout)."""
-    composition = require_composition(job)
+    composition = held_composition(job)
     files: list[tuple[str, bytes]] = []
     for entry in composition["environment"]:
         prefix = f"releases/environment/{_hex(entry['digest'])}"
@@ -126,14 +130,7 @@ def _extract_change(checkpoint: bytes, into: Path) -> Path | None:
                 )
             target = into.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            content = source.extractfile(member)
-            if content is None:
-                raise _error(
-                    "conversation_checkpoint_invalid",
-                    "a change file is unreadable",
-                    422,
-                )
-            target.write_bytes(content.read())
+            target.write_bytes(member_bytes(source, member))
             found = True
     return root if found else None
 
@@ -167,16 +164,16 @@ def _applied(
     environment_digest = composition["environment"][-1]["digest"]
     suite_dir = change / "suite"
     suite, personas = _checked_suite(suite_dir, environment_digest)
-    if (suite.get("parent") or {}).get("digest") != current or suite[
-        "digest"
-    ] != summary.get("suite"):
+    if _digest_of(suite.get("parent")) != current or suite["digest"] != summary.get(
+        "suite"
+    ):
         raise _error(
             "composition_change_invalid",
             "the sealed suite is not a child of the composition's suite",
             422,
         )
     proof_path = change / "binding-proof.json"
-    proof = _read(proof_path) if proof_path.is_file() else None
+    proof: Any = _read(proof_path) if proof_path.is_file() else None
     binding = composition["binding"]
     _checked_binding(
         binding,
@@ -185,7 +182,18 @@ def _applied(
         environment_digest=environment_digest,
         suite_digest=suite["digest"],
         proof=proof,
+        scenario_keys={str(entry["key"]) for entry in suite.get("scenarios") or []},
     )
+    # The change records the digest of the proof it sealed (agent-learning-kit's
+    # `prepare_change`): a proof file that is not that proof is refused.
+    if binding["mode"] == "tool_routed" and proof_digest(proof) != _digest_of(
+        summary.get("binding_proof")
+    ):
+        raise _error(
+            "composition_change_invalid",
+            "binding-proof.json is not the proof the change names",
+            422,
+        )
     release = _visible(HarnessEnvironmentRelease, organization, environment_digest)
     if release is None:
         raise _error(
@@ -203,11 +211,7 @@ def _applied(
         updated["binding_proof"] = proof
         updated["alignment"] = {
             **(composition.get("alignment") or {}),
-            "unscorable": [
-                {"scenario_key": key, "reason": entry.get("reason") or ""}
-                for key, entry in sorted((proof.get("scenarios") or {}).items())
-                if entry.get("status") == "unscorable"
-            ],
+            "unscorable": unscorable_in(proof),
         }
     return updated, suite, personas
 
@@ -291,6 +295,7 @@ def promote_composition_checkpoint(
                             suite, lambda path: (suite_dir / path).read_bytes()
                         ),
                         prune=True,
+                        strict_keys=True,
                     )
                     _bind_added_scenarios(
                         environment,
@@ -300,7 +305,7 @@ def promote_composition_checkpoint(
                                 for key, value in persona.items()
                                 if key != "scenario_key"
                             }
-                            for persona in personas
+                            for persona in personas or []
                         },
                     )
     if stale is not None:

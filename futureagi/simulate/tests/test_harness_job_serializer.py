@@ -237,7 +237,7 @@ def test_release_adaptation_reuses_write_only_hosted_credentials():
         agent=data["agent"],
         agent_version=version,
         name=data["name"],
-        credential_values=data["credential_values"],
+        secret_values=data["credential_values"],
     )
     assert job.pop("credential_values") == {"VAPI_API_KEY": credential}
     assert "VAPI_API_KEY" in job["agent"]["secret_refs"]

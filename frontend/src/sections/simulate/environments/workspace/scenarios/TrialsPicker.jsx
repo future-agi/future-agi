@@ -170,8 +170,6 @@ TrialsPicker.propTypes = {
   trials: PropTypes.number,
   onChange: PropTypes.func,
   scenarioCount: PropTypes.number,
-  // Accepted for existing callers; the button now follows the theme size.
-  size: PropTypes.oneOf(["sm", "xs"]),
   // A composition pins every run to an agent version, suite and binding; shown before Run.
   composition: PropTypes.object,
 };

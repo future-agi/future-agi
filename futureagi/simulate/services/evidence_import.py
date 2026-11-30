@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -38,7 +39,7 @@ from simulate.selectors.evidence_import import (
     stored_transcripts,
     transcript_evidence,
 )
-from simulate.services.evidence_drafts import CATALOGUE
+from simulate.services.evidence_drafts import CATALOGUE, stop_drafting
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import DELETE_CANCEL_REASON, HostedHarnessError
@@ -76,7 +77,7 @@ def create_evidence_import(
     caller can show it without reading Observe again."""
     evidence = import_evidence(project, source_kind, source_ids)
     with transaction.atomic():
-        environment = _lock(environment.id)
+        environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -115,7 +116,7 @@ def create_dataset_import(
     _check_columns(dataset, columns)
     evidence = import_rows(dataset, columns, row_ids)
     with transaction.atomic():
-        environment = _lock(environment.id)
+        environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -197,7 +198,7 @@ def create_transcript_import(
         [(one.name, read) for one, read in zip(transcripts, parsed, strict=True)]
     )
     with transaction.atomic():
-        environment = _lock(environment.id)
+        environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -260,7 +261,7 @@ def _case(
     )
 
 
-def _lock(environment_id) -> HostedHarnessJob:
+def lock_import_environment(environment_id) -> HostedHarnessJob:
     """The environment, read again and held until the transaction commits, so two
     imports of one source made at once cannot both propose it, and a discard waits
     for either. Refused once it is deleted or being deleted: what the request read
@@ -433,7 +434,7 @@ def _held(
     )
     # A blocked case is superseded by a retry even if the source was repaired.
     # Only originals that would hold a new case need a fresh fingerprint.
-    stale = set()
+    stale: set[Any] = set()
     if statuses == _REPEATED_STATUSES:
         by_import = defaultdict(list)
         for case in found:
@@ -531,22 +532,27 @@ def _store_cases(
         )
 
 
-def discard_evidence_import(evidence_import: EvidenceImport) -> bool:
+def discard_evidence_import(
+    evidence_import: EvidenceImport, *, stop_builder: bool = False
+) -> bool:
     """Discard what a person no longer wants of ``evidence_import``. Nothing of
     it added: the import is deleted, and a transcript's stored text with it.
     Some of it added: only its cases not added are discarded, so the added
     scenarios keep their provenance, and the import counts as finished. Refused
-    while the builder drafts its cases. Returns whether the import was deleted.
+    while the builder drafts its cases unless Stop retires it in this transaction.
+    Returns whether the import was deleted.
 
     Under the environment's lock first, as creating an import and adding to the
     suite take it: an import made meanwhile never repeats a case being discarded,
     and a case added meanwhile is seen as added."""
     with transaction.atomic():
-        _lock(evidence_import.environment_id)
+        lock_import_environment(evidence_import.environment_id)
         locked = EvidenceImport.no_workspace_objects.select_for_update().get(
             id=evidence_import.id
         )
-        if locked.drafting_job_id is not None:
+        if stop_builder:
+            stop_drafting(locked)
+        elif locked.drafting_job_id is not None:
             raise HostedHarnessError(
                 "evidence_drafting_busy",
                 "This import's cases are being drafted; discard it once drafting ends",
@@ -571,7 +577,7 @@ def discard_open_cases(evidence_import: EvidenceImport) -> None:
     with what it added and what it repeats: a person kept only some of its drafts, or
     its drafts can go no further. Under the environment's lock, as a discard is."""
     with transaction.atomic():
-        _lock(evidence_import.environment_id)
+        lock_import_environment(evidence_import.environment_id)
         leaving = EvidenceImportCase.objects.filter(
             evidence_import=evidence_import, status__in=OPEN_CASE_STATUSES
         )
@@ -640,8 +646,8 @@ def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> None:
         )
         for owner, cases in by_import.items()
     }
-    by_departing = {}
-    by_digest = {}
+    by_departing: dict[Any, Any] = {}
+    by_digest: dict[Any, Any] = {}
     now = timezone.now()
     for preferred, group in _promotion_candidates(duplicates):
         current = held[preferred.evidence_import_id].of(
@@ -744,10 +750,15 @@ def add_to_suite(
                 "them again",
                 status_code=409,
             )
-        pieces = {"suite", "environment"} if _checks(cases) else {"suite"}
+        archive, pieces = _with_cases(
+            locked,
+            environment_version,
+            cases,
+            from_issue=evidence_import.source_issue_id is not None,
+        )
         write = drafts.record_draft(
             locked,
-            _with_cases(locked, environment_version, cases),
+            archive,
             origin="manual",
             user=user,
             expected=seen,
@@ -882,9 +893,11 @@ def _with_cases(
     environment: HostedHarnessJob,
     environment_version,
     cases: list[EvidenceImportCase],
-) -> bytes:
-    """The environment's authoring tree with each case's scenario folder added to
-    its suite (the open draft's, else the default's)."""
+    *,
+    from_issue: bool = False,
+) -> tuple[bytes, set[str]]:
+    """The authoring archive with the cases added, and the pieces it changes.
+    ``from_issue``: the import is an Error Feed issue's, reviewed on its epoch."""
     suite = dict(
         drafts.piece_files(
             environment,
@@ -908,21 +921,47 @@ def _with_cases(
     environment_files = dict(
         drafts.piece_files(environment, "environment", environment_version)
     )
-    if added := _checks(cases):
+    pieces = {"suite"}
+    if any(case.new_sub_goals for case in cases):
         catalogue = json.loads(environment_files[CATALOGUE])
-        known = {one.get("name") for one in catalogue.get("sub_goals") or []}
-        catalogue["sub_goals"] = [
-            *(catalogue.get("sub_goals") or []),
-            *(one for one in added if one.get("name") not in known),
-        ]
-        environment_files[CATALOGUE] = json.dumps(catalogue, indent=2).encode()
-    return archives.pack_archive(archives.compose(environment_files, suite))
+        existing = catalogue.get("sub_goals") or []
+        if added := _new_checks(cases, existing, from_issue=from_issue):
+            catalogue["sub_goals"] = [*existing, *added]
+            environment_files[CATALOGUE] = json.dumps(catalogue, indent=2).encode()
+            pieces.add("environment")
+    return archives.pack_archive(archives.compose(environment_files, suite)), pieces
 
 
-def _checks(cases: list[EvidenceImportCase]) -> list[dict]:
-    """The checks the cases add, each name once."""
-    found: dict[str, dict] = {}
+def _new_checks(
+    cases: list[EvidenceImportCase], existing: list[dict], *, from_issue: bool = False
+) -> list[dict]:
+    """Keep a proposed name once, but only if every definition agrees. The refusal
+    says where to drop the import: an issue's import is not in Draft imports but
+    in its epoch's review."""
+    by_name: dict[str | None, list[dict]] = defaultdict(list)
+    for check in existing:
+        by_name[check.get("name")].append(check)
+    added = []
     for case in cases:
-        for one in case.new_sub_goals or []:
-            found.setdefault(one.get("name"), one)
-    return list(found.values())
+        for check in case.new_sub_goals or []:
+            definitions = by_name[check.get("name")]
+            if not definitions:
+                definitions.append(check)
+                added.append(check)
+            elif any(other != check for other in definitions):
+                if from_issue:
+                    which = f"Scenario {case.position + 1}"
+                    then = "Discard this review, then run Epoch from the issue again."
+                else:
+                    which = f"Case {case.position + 1}"
+                    then = (
+                        "Discard this import from Draft imports, then re-import its "
+                        "sources and draft again."
+                    )
+                raise HostedHarnessError(
+                    "evidence_check_conflict",
+                    f"{which} defines a check differently from another check with "
+                    f"the same name. {then}",
+                    status_code=409,
+                )
+    return added

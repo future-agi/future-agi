@@ -1,15 +1,134 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { useConnectedAgents } from "src/api/agents/connectedAgents";
-import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
-import { agentIconOf, agentMetaOf } from "./starts/startUtils";
-import Iconify from "src/components/iconify";
-import { BTN_SX, PANEL_SX, T12, T13, chipSx, focusRing } from "./drawerStyles";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
+import { useConnectedAgents } from "src/api/agents/connectedAgents";
+import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import UiOnlyFlag from "../components/UiOnlyFlag";
 import ConnectSection from "./ConnectSection";
+import { useReadyEnvironments } from "./readyEnvironments";
+import {
+  BTN_SX,
+  OUTLINED_BTN_SX,
+  PANEL_SX,
+  ROW_BOX_SX,
+  T12,
+  T13,
+  chipSx,
+  focusRing,
+} from "./drawerStyles";
 import { SectionHead } from "./starts/startBits";
+import ReadyEnvironmentCard from "./starts/ReadyEnvironmentCard";
+import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
+import { FROM_CODE_ITEM, MCP_ITEM, worldItem } from "./starts/startItems";
+import { agentIconOf, agentMetaOf } from "./starts/startUtils";
 
 const AGENTS_LIMIT = 100;
+
+function BuildFromCode({ onOpen }) {
+  return (
+    <Stack
+      component="li"
+      aria-label="Build from code"
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{ ...ROW_BOX_SX, px: 2, py: 1.5 }}
+    >
+      <Iconify
+        icon="solar:code-linear"
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      <Box flex={1} minWidth={0}>
+        <Typography sx={{ ...T13, fontWeight: 500 }}>
+          Build from code
+        </Typography>
+        <Typography sx={{ ...T13, color: "text.secondary" }}>
+          Use the CLI, Python or your coding agent. Environments you build this
+          way show up here, managed in code.
+        </Typography>
+      </Box>
+      <UiOnlyFlag />
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        onClick={onOpen}
+        sx={{ ...BTN_SX, flexShrink: 0 }}
+      >
+        Open setup
+      </Button>
+    </Stack>
+  );
+}
+BuildFromCode.propTypes = { onOpen: PropTypes.func.isRequired };
+
+function PrebuiltSection({ onPick, onBrowse }) {
+  const { worlds, isLoading, error, refetch } = useReadyEnvironments();
+  const featured = worlds.slice(0, 3);
+  return (
+    <Box>
+      <SectionHead
+        title="Start from a ready environment"
+        subtitle="Tables, tools, rules and scenarios, ready made. Use one with your agent, or customize a copy."
+        action={
+          worlds.length > 3 && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={onBrowse}
+              sx={OUTLINED_BTN_SX}
+            >
+              {`Browse all ${worlds.length}`}
+            </Button>
+          )
+        }
+      />
+      {isLoading ? (
+        <ContentSkeleton variant="panel" label="Loading ready environments" />
+      ) : error ? (
+        <ErrorState
+          title="Couldn't load the ready environments"
+          detail={errorMessage(error)}
+          onRetry={() => refetch()}
+          sx={{ height: "auto", flexGrow: 0, py: 3 }}
+        />
+      ) : worlds.length === 0 ? (
+        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+          No ready environments are published to this workspace yet.
+        </Typography>
+      ) : (
+        <Box
+          component="ul"
+          sx={{
+            listStyle: "none",
+            m: 0,
+            p: 0,
+            display: "grid",
+            gap: 1.5,
+            gridTemplateColumns: "repeat(3, 1fr)",
+          }}
+        >
+          {featured.map((w) => (
+            <ReadyEnvironmentCard
+              key={w.id}
+              world={w}
+              onOpen={(world, tab) => onPick(worldItem(world, tab))}
+            />
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+}
+PrebuiltSection.propTypes = {
+  onPick: PropTypes.func.isRequired,
+  onBrowse: PropTypes.func.isRequired,
+};
+
 const AGENT_TYPES = [
   { id: "all", label: "All types" },
   { id: "voice", label: "Voice", icon: "solar:phone-calling-rounded-linear" },
@@ -193,20 +312,39 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
   );
 }
 
+/**
+ * The Build environment drawer's first screen, as in the design: every way
+ * in. `onPick(item)` opens an item's setup; `onBrowseWorlds` every world.
+ */
+const SHOW_BUILD_FROM_CODE = false;
+// Ready environments read the release API, so they are live wherever releases are published.
+const SHOW_PREBUILT_WORLDS = true;
+const SHOW_MCP_WORLD = false;
+
 export default function DrawerCatalog({
+  items,
+  availabilityNote,
   onPick,
   onBrowseWorlds,
-  resumeAgentId,
+  resumeAgentId = null,
   onAgentDialog,
 }) {
   return (
     <Stack spacing={4} sx={{ pb: 4 }}>
-      <SectionHead
-        title="Use a prebuilt world"
-        subtitle="Choose a released environment and customize it with your requirements and files."
-        action={<Button onClick={onBrowseWorlds}>Browse templates</Button>}
+      {SHOW_BUILD_FROM_CODE && (
+        <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
+          <BuildFromCode onOpen={() => onPick(FROM_CODE_ITEM)} />
+        </Box>
+      )}
+      {SHOW_PREBUILT_WORLDS && (
+        <PrebuiltSection onPick={onPick} onBrowse={onBrowseWorlds} />
+      )}
+      <ConnectSection
+        items={items}
+        availabilityNote={availabilityNote}
+        onPick={onPick}
+        onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
       />
-      <ConnectSection onPick={onPick} />
       <YourAgentsSection
         resumeAgentId={resumeAgentId}
         onAgentDialog={onAgentDialog}
@@ -214,14 +352,16 @@ export default function DrawerCatalog({
     </Stack>
   );
 }
-
 YourAgentsSection.propTypes = {
   resumeAgentId: PropTypes.string,
   onAgentDialog: PropTypes.func,
 };
+
 DrawerCatalog.propTypes = {
-  resumeAgentId: PropTypes.string,
-  onAgentDialog: PropTypes.func,
+  items: PropTypes.array,
+  availabilityNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,
+  resumeAgentId: PropTypes.string,
+  onAgentDialog: PropTypes.func,
 };

@@ -1,3 +1,4 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -52,12 +53,11 @@ import { LogoTile, OptionCard, TextLink } from "./connectBits";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 
-const INSTALL_PATH = `${paths.dashboard.settings.integrations}?${new URLSearchParams(
-  {
+const installPath = (returnTo) =>
+  `${paths.dashboard.settings.integrations}?${new URLSearchParams({
     platform: GITHUB_SOURCE,
-    return_to: `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
-  },
-)}`;
+    return_to: returnTo,
+  })}`;
 
 const keepAll = (options) => options;
 
@@ -331,7 +331,12 @@ const defaultName = (picked, source) =>
  * find the agents in it, pick one, give it a name and its values, connect. The
  * agent page then shows it being read.
  */
-export default function GitHubConnectFlow({ outcome, onComplete, draftKey }) {
+export default function GitHubConnectFlow({
+  outcome,
+  onComplete,
+  draftKey,
+  returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
+}) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const github = useGitHubConnection({ refetchOnWindowFocus: true });
@@ -410,7 +415,7 @@ export default function GitHubConnectFlow({ outcome, onComplete, draftKey }) {
   const canInstall =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
   const canConnect = canInstall;
-  const install = () => navigate(INSTALL_PATH);
+  const install = () => navigate(installPath(returnTo));
 
   const pickRepository = (next) => {
     setRepository(next);
@@ -467,6 +472,7 @@ export default function GitHubConnectFlow({ outcome, onComplete, draftKey }) {
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "github");
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -475,6 +481,8 @@ export default function GitHubConnectFlow({ outcome, onComplete, draftKey }) {
     subfolder: chosenFolder,
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
@@ -490,6 +498,7 @@ export default function GitHubConnectFlow({ outcome, onComplete, draftKey }) {
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
         name: defaultName(manual ? null : picked, scanSource),
       });
@@ -807,4 +816,5 @@ GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
   draftKey: PropTypes.string,
+  returnTo: PropTypes.string,
 };
