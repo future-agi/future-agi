@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  ButtonBase,
   Checkbox,
   Chip,
   Collapse,
@@ -49,18 +50,23 @@ import {
   initialPickOf,
   pairIdOf,
   scopeRowsOf,
-  checkProblemsOf,
   needsCheckOf,
   trialsHelpOf,
 } from "../_mock/runPlanScope";
 import { validatingOf } from "../_mock/validating";
-import ReadyToRun, { KnownLimits } from "../compat/ReadyToRun";
+import ReadyToRun from "../compat/ReadyToRun";
+import { connectedAgentPath } from "../improvements/improvementNav";
+import { agentIdOf } from "../_mock/agentRegistry";
+import { runPlanHref } from "../_mock/runPlanLink";
+import { subGoalsOfScenario } from "../_mock/envModel";
+import RunHeldNotes from "./RunHeldNotes";
 import { StatusDot } from "../components/primitives";
-import { readinessOf } from "../_mock/readiness";
+import { readinessOf, areaOfRowId } from "../_mock/readiness";
 import { PAIR_CHECK_LIMIT_MIN } from "../_mock/compatibility";
 import { ago } from "../agents/agentViewUtils";
 import { SHOW_RUN_COST } from "../_mock/costFlags";
-import { evalSlotsLeft } from "../_mock/evals";
+import { evalSlotsLeft, EVAL_CAP_NOTE } from "../_mock/evals";
+import AddEvalsDrawer from "./evals/AddEvalsDrawer";
 import { platformPreviewOf } from "../_mock/platformPreview";
 import { assistantsFor } from "../_mock/connectAgent";
 import { delegationEvidenceOf } from "../_mock/handoffs";
@@ -68,7 +74,6 @@ import { membersOf } from "../_mock/improvementPolicy";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import ToolFitRow from "../run/ToolFitRow";
-import RunHeldNotes from "./RunHeldNotes";
 import { startsFromCode } from "../_mock/connectionCheck";
 
 /* Pre-run cost and spending cap for simulations: hidden for now. */
@@ -141,14 +146,15 @@ Row.propTypes = {
   children: PropTypes.node,
 };
 
-const VALUE_SX = { fontSize: 13, lineHeight: "20px", minWidth: 0 };
+/* DS body-sm (12/18): every value in the plan's label/value rows. */
+const VALUE_SX = { typography: "body_sm", minWidth: 0 };
 const LINK_SX = {
   appearance: "none",
   background: "none",
   border: 0,
   p: 0,
   font: "inherit",
-  fontSize: 13,
+  typography: "body_sm",
   cursor: "pointer",
   color: "text.secondary",
 };
@@ -185,7 +191,7 @@ function KV({ label, action, detail, children }) {
         borderColor: "divider",
       }}
     >
-      <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+      <Typography sx={{ typography: "body_sm", color: "text.secondary" }}>
         {label}
       </Typography>
       <Box sx={{ minWidth: 0 }}>{children}</Box>
@@ -201,19 +207,270 @@ KV.propTypes = {
   children: PropTypes.node,
 };
 
-/* Which scenarios run: a compact checklist with select all / none and the
-   count. Rows that can't run on this environment version stay listed,
-   disabled, with the reason on hover. */
+/* Which scenarios run (30 Nov, standard bulk selection): one header checkbox
+   for everything that can run (all / none / some), the count that will run,
+   search, and quick filters by last result on a re-run. Scenarios played by
+   several personas are one row with its own checkbox, the personas under it.
+   What can't run never looks ticked: held back for this agent, and can't run
+   on this environment version, each fold into their own group at the bottom
+   with the reason on hover. Held-back ones stay asked for — recorded as not
+   run (Karthik's run readiness). */
+const ROW_H = 32;
+const rowSx = {
+  display: "flex",
+  alignItems: "center",
+  gap: 1,
+  minHeight: ROW_H,
+  pl: 0.75,
+  pr: 1.5,
+  borderTop: "1px solid",
+  borderColor: "divider",
+};
+const STATUS_FILTERS = [
+  ["failed", "Failed"],
+  ["flaky", "Flaky"],
+  ["passed", "Passed"],
+];
+
+function ChecklistRow({ r, checked, onToggle, disabled, indent, tag, tip }) {
+  const row = (
+    <Box
+      component={disabled ? "div" : "label"}
+      sx={{
+        ...rowSx,
+        pl: indent ? 4.5 : 0.75,
+        cursor: disabled ? "default" : "pointer",
+        "&:hover": disabled ? undefined : { bgcolor: "action.hover" },
+      }}
+    >
+      <Checkbox
+        size="small"
+        disabled={disabled}
+        checked={!disabled && checked}
+        onChange={() => onToggle(r.id)}
+        inputProps={{
+          "aria-label": r.actor ? `${r.title} · ${r.actor}` : r.title,
+        }}
+        sx={{ p: 0.5 }}
+      />
+      <Typography
+        noWrap
+        sx={{
+          typography: "s1",
+          flex: 1,
+          minWidth: 0,
+          color: disabled ? "text.disabled" : "text.primary",
+        }}
+      >
+        {indent ? r.actor || r.title : r.title}
+        {!indent && r.actor && (
+          <Box component="span" sx={{ color: "text.tertiary" }}>
+            {` · ${r.actor}`}
+          </Box>
+        )}
+      </Typography>
+      {r.status && (
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          <StatusDot status={r.status} size={8} />
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {r.status}
+          </Typography>
+        </Stack>
+      )}
+      {r.notProved && (
+        <Typography
+          sx={{
+            typography: "s3",
+            color: "text.tertiary",
+            px: 0.75,
+            borderRadius: "4px",
+            bgcolor: "action.hover",
+          }}
+        >
+          Not proved
+        </Typography>
+      )}
+      {tag && (
+        <Typography
+          noWrap
+          sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+        >
+          {tag}
+        </Typography>
+      )}
+    </Box>
+  );
+  const title = r.notProved ? "Its proof check fails now" : tip || "";
+  return title ? (
+    <Tooltip arrow placement="left" title={title}>
+      {row}
+    </Tooltip>
+  ) : (
+    row
+  );
+}
+ChecklistRow.propTypes = {
+  r: PropTypes.object.isRequired,
+  checked: PropTypes.bool,
+  onToggle: PropTypes.func,
+  disabled: PropTypes.bool,
+  indent: PropTypes.bool,
+  tag: PropTypes.node,
+  tip: PropTypes.string,
+};
+
+/* A folded group of rows that won't run: held back, or can't run here. */
+function FoldedGroup({
+  label,
+  note,
+  rows,
+  tipOf,
+  tagOf,
+  onFix,
+  defaultOpen = false,
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!rows.length) return null;
+  return (
+    <Box>
+      <Box
+        sx={{
+          ...rowSx,
+          bgcolor: "background.neutral",
+          pl: 1.5,
+          pr: 1,
+        }}
+      >
+        <ButtonBase
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: ROW_H - 1,
+            gap: 1,
+            justifyContent: "flex-start",
+            textAlign: "left",
+          }}
+        >
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={14}
+            sx={{
+              color: "text.secondary",
+              transition: (theme) => theme.transitions.create("transform"),
+              transform: open ? "none" : "rotate(-90deg)",
+            }}
+          />
+          <Typography sx={{ typography: "label_md" }}>
+            {label}
+            <Box
+              component="span"
+              sx={{ fontWeight: 400, color: "text.secondary" }}
+            >
+              {` · ${rows.length}`}
+            </Box>
+          </Typography>
+          <Typography
+            noWrap
+            sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+          >
+            {note}
+          </Typography>
+        </ButtonBase>
+        {onFix && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onFix}
+            endIcon={<Iconify icon="solar:arrow-up-linear" width={14} />}
+            sx={{
+              flexShrink: 0,
+              height: 24,
+              px: 1,
+              typography: "s3",
+              fontWeight: 500,
+            }}
+          >
+            How to fix
+          </Button>
+        )}
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        {rows.map((r) => (
+          <ChecklistRow
+            key={r.id}
+            r={r}
+            disabled
+            tip={tipOf(r)}
+            tag={tagOf ? tagOf(r) : null}
+          />
+        ))}
+      </Collapse>
+    </Box>
+  );
+}
+FoldedGroup.propTypes = {
+  label: PropTypes.string,
+  note: PropTypes.string,
+  rows: PropTypes.array,
+  tipOf: PropTypes.func,
+  tagOf: PropTypes.func,
+  onFix: PropTypes.func,
+  defaultOpen: PropTypes.bool,
+};
+
 function ScenarioChecklist({
   rows,
   selected,
   onToggle,
-  onAll,
-  onNone,
+  onSet,
   envLabel,
   fill = false,
+  /* Rows held back for this agent: id → why. */
+  held = {},
+  /* Opens the Ready to run line that fixes them. */
+  onFixHeld,
 }) {
-  const okN = rows.filter((r) => r.ok).length;
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState("all");
+  const [openTitles, setOpenTitles] = useState({});
+  const runnable = rows.filter((r) => r.ok && !held[r.id]);
+  /* Held back: the ones picked first (they're in this run, recorded as not
+     run), then the rest. */
+  const heldRows = [
+    ...rows.filter((r) => r.ok && held[r.id] && selected.includes(r.id)),
+    ...rows.filter((r) => r.ok && held[r.id] && !selected.includes(r.id)),
+  ];
+  const cantRun = rows.filter((r) => !r.ok);
+  const runIds = runnable.map((r) => r.id);
+  const picked = runIds.filter((id) => selected.includes(id));
+  const heldSel = heldRows.filter((r) => selected.includes(r.id)).length;
+  const asked = picked.length + heldSel;
+  const statuses = STATUS_FILTERS.filter(([k]) =>
+    runnable.some((r) => r.status === k),
+  );
+  const q = query.trim().toLowerCase();
+  const shown = runnable.filter(
+    (r) =>
+      (only === "all" || r.status === only) &&
+      (!q ||
+        String(r.title).toLowerCase().includes(q) ||
+        String(r.actor || "")
+          .toLowerCase()
+          .includes(q)),
+  );
+  /* Same scenario, several personas: one row, the personas under it. */
+  const groups = [];
+  shown.forEach((r) => {
+    const g = groups.find((x) => x.title === r.title);
+    if (g) g.rows.push(r);
+    else groups.push({ title: r.title, rows: [r] });
+  });
+  const allOn = runIds.length > 0 && picked.length === runIds.length;
+  const someOn = picked.length > 0 && !allOn;
+  const setGroup = (ids, on) => onSet(ids, on);
+
   return (
     <Box
       sx={{
@@ -221,10 +478,10 @@ function ScenarioChecklist({
         borderColor: "divider",
         borderRadius: "8px",
         overflow: "hidden",
-        /* Fill: the list takes the drawer's remaining height. */
+        /* As tall as its rows, never stretched into empty space; a long
+           list scrolls inside (below), so it's never squeezed either. */
         ...(fill && {
-          flex: 1,
-          minHeight: 0,
+          flexShrink: 0,
           display: "flex",
           flexDirection: "column",
         }),
@@ -234,129 +491,207 @@ function ScenarioChecklist({
         direction="row"
         alignItems="center"
         spacing={1}
-        sx={{
-          px: 1.5,
-          minHeight: 36,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
+        sx={{ pl: 0.75, pr: 1, minHeight: 40 }}
       >
+        <Checkbox
+          size="small"
+          checked={allOn}
+          indeterminate={someOn}
+          disabled={!runIds.length}
+          onChange={() => onSet(runIds, !allOn)}
+          inputProps={{ "aria-label": "Select every scenario that can run" }}
+          sx={{ p: 0.5 }}
+        />
         <Typography
+          noWrap
           sx={{
-            fontSize: 13,
-            fontWeight: 600,
+            typography: "label_md",
             flex: 1,
+            minWidth: 0,
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {`${selected.length} selected`}
-          <Box
-            component="span"
-            sx={{ fontWeight: 400, color: "text.tertiary", ml: 0.75 }}
-          >
-            {`· ${okN} can run on environment ${envLabel}`}
-          </Box>
-        </Typography>
-        <Button size="small" onClick={onAll} disabled={selected.length === okN}>
-          Select all
-        </Button>
-        <Button size="small" onClick={onNone} disabled={!selected.length}>
-          Select none
-        </Button>
-      </Stack>
-      <Box
-        sx={
-          fill
-            ? { flex: 1, minHeight: 0, overflowY: "auto" }
-            : { maxHeight: 224, overflowY: "auto" }
-        }
-      >
-        {rows.map((r) => {
-          const row = (
+          {`${picked.length} of ${asked} will run`}
+          {heldSel > 0 && (
             <Box
-              component="label"
-              key={r.id}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                minHeight: 32,
-                pl: 0.75,
-                pr: 1.5,
-                borderBottom: "1px solid",
-                borderColor: "divider",
-                "&:last-of-type": { borderBottom: 0 },
-                cursor: r.ok ? "pointer" : "default",
-                "&:hover": r.ok ? { bgcolor: "action.hover" } : undefined,
-              }}
+              component="span"
+              sx={{ fontWeight: 400, color: "text.tertiary" }}
             >
-              <Checkbox
-                size="small"
-                disabled={!r.ok}
-                checked={r.ok && selected.includes(r.id)}
-                onChange={() => onToggle(r.id)}
-                inputProps={{ "aria-label": r.title }}
-                sx={{ p: 0.5 }}
+              {` · ${heldSel} held back`}
+            </Box>
+          )}
+        </Typography>
+        <TextField
+          size="small"
+          placeholder="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          inputProps={{ "aria-label": "Search scenarios" }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <Iconify
+                  icon="solar:magnifer-linear"
+                  width={14}
+                  sx={{ color: "text.disabled" }}
+                />
+              </InputAdornment>
+            ),
+          }}
+          sx={{
+            width: 168,
+            "& .MuiInputBase-input": { py: 0.5, typography: "s2" },
+          }}
+        />
+      </Stack>
+      {statuses.length > 0 && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={only}
+            onChange={(_, v) => v && setOnly(v)}
+            aria-label="Show scenarios by last result"
+          >
+            <ToggleButton value="all">All</ToggleButton>
+            {statuses.map(([k, label]) => (
+              <ToggleButton key={k} value={k}>
+                {`${label} · ${runnable.filter((r) => r.status === k).length}`}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Stack>
+      )}
+      <Box
+        sx={{ maxHeight: fill ? "min(60vh, 520px)" : 280, overflowY: "auto" }}
+      >
+        {groups.map((g) => {
+          if (g.rows.length === 1)
+            return (
+              <ChecklistRow
+                key={g.rows[0].id}
+                r={g.rows[0]}
+                checked={selected.includes(g.rows[0].id)}
+                onToggle={onToggle}
               />
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s1",
-                  flex: 1,
-                  minWidth: 0,
-                  color: r.ok ? "text.primary" : "text.disabled",
-                }}
-              >
-                {r.title}
-                {r.actor && (
-                  <Box component="span" sx={{ color: "text.tertiary" }}>
-                    {` · ${r.actor}`}
-                  </Box>
-                )}
-              </Typography>
-              {r.status && (
-                <Stack direction="row" alignItems="center" spacing={0.75}>
-                  <StatusDot status={r.status} size={8} />
-                  <Typography
-                    sx={{ typography: "s3", color: "text.secondary" }}
-                  >
-                    {r.status}
-                  </Typography>
-                </Stack>
-              )}
-              {!r.ok && (
-                <Typography sx={{ typography: "s3", color: "text.disabled" }}>
-                  {`can't run on ${envLabel}`}
-                </Typography>
-              )}
-              {r.notProved && (
-                <Typography
+            );
+          const ids = g.rows.map((r) => r.id);
+          const on = ids.filter((id) => selected.includes(id)).length;
+          const open = !!openTitles[g.title] || !!q;
+          return (
+            <Box key={g.title}>
+              <Box sx={rowSx}>
+                <Checkbox
+                  size="small"
+                  checked={on === ids.length}
+                  indeterminate={on > 0 && on < ids.length}
+                  onChange={() => setGroup(ids, on !== ids.length)}
+                  inputProps={{ "aria-label": g.title }}
+                  sx={{ p: 0.5 }}
+                />
+                <ButtonBase
+                  onClick={() =>
+                    setOpenTitles((o) => ({ ...o, [g.title]: !o[g.title] }))
+                  }
+                  aria-expanded={open}
                   sx={{
-                    typography: "s3",
-                    color: "text.tertiary",
-                    px: 0.75,
-                    borderRadius: "4px",
-                    bgcolor: "action.hover",
+                    flex: 1,
+                    minWidth: 0,
+                    justifyContent: "flex-start",
+                    textAlign: "left",
+                    gap: 0.75,
+                    minHeight: ROW_H - 1,
                   }}
                 >
-                  Not proved
-                </Typography>
-              )}
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s1", minWidth: 0, flex: 1 }}
+                  >
+                    {g.title}
+                  </Typography>
+                  <Typography
+                    noWrap
+                    sx={{
+                      typography: "s3",
+                      color: "text.tertiary",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {`${on < ids.length ? `${on} of ` : ""}${ids.length} personas`}
+                  </Typography>
+                  <Iconify
+                    icon="solar:alt-arrow-down-linear"
+                    width={14}
+                    sx={{
+                      flexShrink: 0,
+                      color: "text.secondary",
+                      transition: (theme) =>
+                        theme.transitions.create("transform"),
+                      transform: open ? "rotate(180deg)" : "none",
+                    }}
+                  />
+                </ButtonBase>
+              </Box>
+              <Collapse in={open} unmountOnExit>
+                {g.rows.map((r) => (
+                  <ChecklistRow
+                    key={r.id}
+                    r={r}
+                    indent
+                    checked={selected.includes(r.id)}
+                    onToggle={onToggle}
+                  />
+                ))}
+              </Collapse>
             </Box>
           );
-          return r.ok && !r.notProved ? (
-            row
-          ) : (
-            <Tooltip
-              key={r.id}
-              arrow
-              placement="left"
-              title={r.notProved ? "Its proof check fails now" : r.why || ""}
-            >
-              {row}
-            </Tooltip>
-          );
         })}
+        {!groups.length && (
+          <Typography
+            sx={{
+              ...rowSx,
+              typography: "s3",
+              color: "text.tertiary",
+              px: 1.5,
+            }}
+          >
+            {runIds.length
+              ? "No scenario matches"
+              : heldRows.length
+                ? "Nothing can run until what's held back below is fixed"
+                : "Nothing can run yet"}
+          </Typography>
+        )}
+        <FoldedGroup
+          label="Held back"
+          note={
+            heldSel
+              ? `${heldSel} selected · never sent, recorded as not run`
+              : "can't run for this agent"
+          }
+          rows={heldRows}
+          tipOf={(r) => held[r.id]}
+          tagOf={(r) => (selected.includes(r.id) ? "selected" : null)}
+          onFix={onFixHeld}
+          /* Nothing else to show: open, so the picks are in view. */
+          defaultOpen={!runIds.length && heldSel > 0}
+        />
+        <FoldedGroup
+          label={`Can't run on environment ${envLabel}`}
+          note="not part of this run"
+          rows={cantRun}
+          tipOf={(r) => r.why || ""}
+        />
       </Box>
     </Box>
   );
@@ -365,10 +700,92 @@ ScenarioChecklist.propTypes = {
   rows: PropTypes.array,
   selected: PropTypes.array,
   onToggle: PropTypes.func,
-  onAll: PropTypes.func,
-  onNone: PropTypes.func,
+  onSet: PropTypes.func,
   envLabel: PropTypes.string,
   fill: PropTypes.bool,
+  held: PropTypes.object,
+  onFixHeld: PropTypes.func,
+};
+
+/* One evaluation as a tag (DS Tag: 11/500, fg.secondary on bg.selected,
+   sentence case). Suggested ones are dashed with a +, one click to add; new
+   ones carry a × to take them back off. Long names truncate, full on hover. */
+function EvalTag({
+  label,
+  tip,
+  suggested,
+  fresh,
+  disabled,
+  onClick,
+  onRemove,
+}) {
+  return (
+    <Tooltip arrow title={tip ? `${label} · ${tip}` : label}>
+      <span style={{ display: "inline-flex", minWidth: 0, maxWidth: "100%" }}>
+        <Chip
+          size="small"
+          label={label}
+          disabled={disabled}
+          onClick={onClick}
+          onDelete={onRemove}
+          deleteIcon={
+            onRemove ? (
+              <Iconify
+                icon="solar:close-circle-linear"
+                width={12}
+                aria-label={`Remove ${label}`}
+              />
+            ) : undefined
+          }
+          icon={
+            suggested ? (
+              <Iconify icon="solar:add-circle-linear" width={12} />
+            ) : undefined
+          }
+          variant={suggested ? "outlined" : "filled"}
+          sx={{
+            height: 22,
+            maxWidth: 240,
+            borderRadius: "4px",
+            fontSize: 11,
+            fontWeight: 500,
+            ...(suggested
+              ? {
+                  borderStyle: "dashed",
+                  bgcolor: "transparent",
+                  color: "text.secondary",
+                  "&:hover": { bgcolor: "action.hover" },
+                }
+              : {
+                  bgcolor: "action.selected",
+                  color: fresh ? "text.primary" : "text.secondary",
+                }),
+            "& .MuiChip-label": {
+              px: "6px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            },
+            "& .MuiChip-icon": { ml: "6px", mr: "-2px", color: "inherit" },
+            "& .MuiChip-deleteIcon": {
+              mr: "4px",
+              ml: "-2px",
+              color: "text.tertiary",
+              "&:hover": { color: "text.primary" },
+            },
+          }}
+        />
+      </span>
+    </Tooltip>
+  );
+}
+EvalTag.propTypes = {
+  label: PropTypes.string,
+  tip: PropTypes.string,
+  suggested: PropTypes.bool,
+  fresh: PropTypes.bool,
+  disabled: PropTypes.bool,
+  onClick: PropTypes.func,
+  onRemove: PropTypes.func,
 };
 
 const lineValue = (l) => {
@@ -464,16 +881,32 @@ export default function RunPlanDialog({
   /* Suggested evaluations score this run only when picked here (evals.md:
      run only selected evaluations); a pick is added to the environment. */
   const [addEvalIds, setAddEvalIds] = useState([]);
+  /* Evaluations picked from the library here (the product's eval picker,
+     mapping included): added to the environment when the run starts, like a
+     suggested one. */
+  const [libEvals, setLibEvals] = useState([]);
+  /* "Fix" on Held back or the scenario list: open that line in Ready to
+     run (30 Nov: held-back scenarios need a way to their fix). */
+  const [fixFocus, setFixFocus] = useState(null);
+  const goFix = (area) => area && setFixFocus({ area, key: Date.now() });
+  const [addingEvals, setAddingEvals] = useState(false);
   const evalRoom = evalSlotsLeft(envState?.evals || []);
+  /* Sub-goals as the Scenarios table counts them (stored or derived). */
+  const subGoalsOf = (row) => subGoalsOfScenario(row, env, envState);
   const pickable = canAddEvals ? suggestedEvals : [];
+  const roomLeft = evalRoom - addEvalIds.length - libEvals.length;
   const toggleEval = (id) =>
     setAddEvalIds((ids) =>
       ids.includes(id)
         ? ids.filter((x) => x !== id)
-        : ids.length < evalRoom
+        : roomLeft > 0
           ? [...ids, id]
           : ids,
     );
+  const newEvals = [
+    ...pickable.filter((e) => addEvalIds.includes(e.id)),
+    ...libEvals,
+  ];
   const [otherVersionPick, setOtherVersionPick] = useState(null);
   const otherChoice =
     agentChoices.find((a) => a.key === agentKey && !a.current) || null;
@@ -585,7 +1018,8 @@ export default function RunPlanDialog({
       ]
     : [];
   const currentSuiteLbl = currentSuiteLabel(envState || {});
-  const [suiteVer, setSuiteVer] = useState(null);
+  /* A re-run keeps the scenario version its run played. */
+  const [suiteVer, setSuiteVer] = useState(baseline?.suiteVersion || null);
   const scenarioVer = suiteVer || currentSuiteLbl;
   /* Shown the way the run header names it ("scenarios v1"), not the
      internal "s1". */
@@ -640,6 +1074,30 @@ export default function RunPlanDialog({
   const compat = reportFor(
     otherAgent ? otherAgent.version : shownVersion || null,
   );
+  /* Held back is a property of each scenario for this agent, not of what's
+     ticked: worked out over every scenario that can run here, so a row that
+     can't run never shows as an unticked runnable one (30 Nov). */
+  const heldForAgent = (() => {
+    if (!compatOf || !listActive) return {};
+    const all = compatOf(pickedKey, {
+      version: otherAgent ? otherAgent.version : shownVersion || null,
+      ids: [...okIds],
+      envVersion: pickedEnv,
+    });
+    return Object.fromEntries(
+      (all?.scope?.blocked || []).map((b) => [
+        b.id,
+        `Held back, recorded as not run if selected: needs ${b.by.join(", ").toLowerCase()}`,
+      ]),
+    );
+  })();
+  /* The Ready to run line that fixes the first held-back scenario. */
+  const firstHeldArea = (() => {
+    const row = (compat?.rows || []).find(
+      (r) => r.blocks && r.status === "blocked",
+    );
+    return row ? areaOfRowId(row.id)?.id || null : null;
+  })();
   const versionReports = multi
     ? versions.map((v) => ({ v, report: reportFor(v) }))
     : [];
@@ -660,7 +1118,6 @@ export default function RunPlanDialog({
   });
   const [limits, setLimits] = useState(startLimits);
   const [showLimits, setShowLimits] = useState(false);
-  const [showSuggested, setShowSuggested] = useState(false);
   /* Blocked cases are held back, never run (Karthik's run readiness): the
      button names the choice — "Run 6 of 10" — and the 4 left out are
      recorded on the run as not run (TH-8880). */
@@ -702,14 +1159,15 @@ export default function RunPlanDialog({
     setAgentKey(initialAgentKey);
     setSuiteId("all");
     setPicked(null);
-    setSuiteVer(null);
+    setSuiteVer(baseline?.suiteVersion || null);
     setAddEvalIds([]);
     setCapTouched(false);
     setAlertAt(WORKSPACE_POLICY.alertAt);
     setShowBreakdown(false);
     setLimits(startLimits());
     setShowLimits(false);
-    setShowSuggested(false);
+    setLibEvals([]);
+    setAddingEvals(false);
     setEnvVer(initialEnvVersion || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -877,7 +1335,8 @@ export default function RunPlanDialog({
     ? `${runCount} of ${totalN} will run`
     : `All ${runCount} will run`;
   /* Held back and changed-since-proved are listed by name under the line
-     (RunHeldNotes), so the line itself only says how many will run. */
+     (RunHeldNotes, from Kartik Avinash's run readiness PR), so the line
+     itself only says how many will run. */
   const notesShown =
     blockedN > 0 ||
     (fromSuite?.blockedList || []).length > 0 ||
@@ -891,7 +1350,12 @@ export default function RunPlanDialog({
   const pairVal = compat?.validation;
   const pairState = checkingCompat ? "validating" : pairVal?.state;
   const areasNow = compat
-    ? readinessOf(compat, envState?.scenarios || [], (evals || []).length)
+    ? readinessOf(
+        compat,
+        envState?.scenarios || [],
+        (evals || []).length,
+        subGoalsOf,
+      )
     : [];
   const anyBlocker = areasNow.some((a) => a.status === "blocked");
   const anyUnchecked = areasNow.some((a) => a.status === "unchecked");
@@ -958,7 +1422,6 @@ export default function RunPlanDialog({
         : anyBlocker || pairFailed
           ? "problems"
           : "ready";
-  const checkProblems = checkProblemsOf(areasNow);
   const checkHold = checkState === "checking";
   const sameAsSource = !!baseline && pairId === baseId;
   const nothingPicked = listActive && selIds.length === 0;
@@ -1084,16 +1547,20 @@ export default function RunPlanDialog({
 
   /* Title: what this run does. */
   const rerunIds = (initialScenarioIds || []).filter(Boolean);
+  /* The title counts what will run, like the Run button: "Re-run 19
+     failed" over 13 ticked read as a bug (30 Nov). */
   const kindOf = () => {
     if (titleKind) return titleKind;
-    if (!rerunIds.length || !scenarioStatus) return "scenarios";
-    const st = rerunIds.map((id) => scenarioStatus[id]);
+    const ran = rerunIds.filter((id) => selIds.includes(id));
+    if (!ran.length || ran.length !== selIds.length || !scenarioStatus)
+      return runCount === 1 ? "scenario" : "scenarios";
+    const st = ran.map((id) => scenarioStatus[id]);
     if (st.every((s) => s === "failed")) return "failed";
     if (st.every((s) => s === "flaky")) return "flaky";
-    return "scenarios";
+    return runCount === 1 ? "scenario" : "scenarios";
   };
   const isRerun = !!baseline;
-  const titleN = isRerun && rerunIds.length ? rerunIds.length : runCount;
+  const titleN = runCount;
   const titleText = isRerun
     ? `Re-run ${titleN} ${kindOf()}`
     : `Run ${titleN} ${titleN === 1 ? "scenario" : "scenarios"}`;
@@ -1136,21 +1603,6 @@ export default function RunPlanDialog({
       notesShown ||
       ["unavailable", "stale"].includes(pairState) ||
       (anyUnchecked && !pairVal));
-  const readyDot =
-    checkState === "checking"
-      ? { dot: "running", live: true }
-      : checkState === "problems"
-        ? { dot: "failed" }
-        : { dot: verdict?.dot || "passed", hollow: verdict?.hollow };
-  const nProblems = checkProblems.length || 1;
-  const readyText =
-    checkState === "checking"
-      ? "Checking…"
-      : checkState === "problems"
-        ? `${nProblems} problem${nProblems === 1 ? "" : "s"}`
-        : outParts.length
-          ? `Ready · ${runCount} of ${totalN} will run`
-          : "Ready";
   const cantRun = listActive ? scopeRows.filter((r) => !r.ok).length : 0;
   const cantRunN =
     wantedOut.length || (initialScenarioIds?.length ? 0 : cantRun);
@@ -1164,9 +1616,6 @@ export default function RunPlanDialog({
           .filter(Boolean),
       ),
     ].join("; ");
-  const evalNames = (evals || []).length
-    ? (evals || []).map((e) => e.name).join(", ")
-    : "None added";
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", md: 560 }}>
@@ -1219,49 +1668,6 @@ export default function RunPlanDialog({
               "& > .kv:first-of-type": { borderTop: 0 },
             }}
           >
-            {/* Scenario version */}
-            <KV label="Scenario version">
-              {baseline ? (
-                <Typography sx={VALUE_SX}>
-                  {verName(scenarioVer)}
-                  <Box
-                    component="span"
-                    sx={{ color: "text.tertiary", ml: 0.75 }}
-                  >
-                    {`· same as ${fromRun || baseline.label || "the run"}`}
-                  </Box>
-                </Typography>
-              ) : suiteLabels.length > 1 ? (
-                <TextField
-                  select
-                  size="small"
-                  value={scenarioVer}
-                  onChange={(e) => setSuiteVer(e.target.value)}
-                  SelectProps={{ renderValue: (v) => verName(v) }}
-                  inputProps={{ "aria-label": "Scenario version" }}
-                  sx={{ minWidth: 88, ...fieldSx }}
-                >
-                  {[...suiteLabels].reverse().map((l) => (
-                    <MenuItem key={l} value={l} sx={{ gap: 1 }}>
-                      <Box component="span" sx={{ flex: 1 }}>
-                        {verName(l)}
-                      </Box>
-                      {l === currentSuiteLbl && (
-                        <Box
-                          component="span"
-                          sx={{ typography: "s3", color: "text.tertiary" }}
-                        >
-                          current
-                        </Box>
-                      )}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              ) : (
-                <Typography sx={VALUE_SX}>{verName(scenarioVer)}</Typography>
-              )}
-            </KV>
-
             {/* Agent */}
             <KV label="Agent">
               <Stack
@@ -1312,6 +1718,12 @@ export default function RunPlanDialog({
                     size="small"
                     value={otherAgent.version}
                     onChange={(e) => setOtherVersionPick(e.target.value)}
+                    SelectProps={{
+                      renderValue: (v) =>
+                        v === (otherAgent.versions?.[0] || otherAgent.version)
+                          ? `${v} (default)`
+                          : v,
+                    }}
                     inputProps={{ "aria-label": "Agent version" }}
                     sx={{ minWidth: 88, ...fieldSx }}
                   >
@@ -1354,7 +1766,13 @@ export default function RunPlanDialog({
                     /* Just the version in the field ("v4"); "current" and the
                      rest stay in the menu. */
                     SelectProps={{
-                      renderValue: (v) => (Array.isArray(v) ? v.join(", ") : v),
+                      renderValue: (v) => {
+                        const l = Array.isArray(v) ? v.join(", ") : v;
+                        const cur = versionOptions.find(
+                          (o) => o.tag === "current",
+                        );
+                        return cur?.label === l ? `${l} (default)` : l;
+                      },
                     }}
                     sx={{ minWidth: 88, ...fieldSx }}
                   >
@@ -1412,7 +1830,7 @@ export default function RunPlanDialog({
                       {`· same as ${fromRun || baseline.label || "the run"}`}
                     </Box>
                   </Typography>
-                ) : envVersionOptions.length > 1 ? (
+                ) : envVersionOptions.length > 0 ? (
                   <TextField
                     select
                     size="small"
@@ -1421,7 +1839,10 @@ export default function RunPlanDialog({
                       setEnvVer(e.target.value);
                       setPicked(null);
                     }}
-                    SelectProps={{ renderValue: (v) => v }}
+                    SelectProps={{
+                      renderValue: (v) =>
+                        `${v}${envVersionOptions.find((o) => o.label === v)?.current ? " (default)" : ""}`,
+                    }}
                     inputProps={{ "aria-label": "Environment version" }}
                     sx={{ minWidth: 88, ...fieldSx }}
                   >
@@ -1459,6 +1880,189 @@ export default function RunPlanDialog({
                 )}
               </Stack>
             </KV>
+
+            {/* Scenarios: the scenario version. Always a picker on a new
+                run, the default marked, like the agent and environment
+                (runs.md: pick agent, environment and scenario versions;
+                30 Nov, matching PR #4135's run plan). */}
+            <KV label="Scenarios">
+              {baseline ? (
+                <Typography sx={VALUE_SX}>
+                  {verName(scenarioVer)}
+                  <Box
+                    component="span"
+                    sx={{ color: "text.tertiary", ml: 0.75 }}
+                  >
+                    {`· same as ${fromRun || baseline.label || "the run"}`}
+                  </Box>
+                </Typography>
+              ) : (
+                <TextField
+                  select
+                  size="small"
+                  value={scenarioVer}
+                  onChange={(e) => setSuiteVer(e.target.value)}
+                  SelectProps={{
+                    renderValue: (v) =>
+                      `${verName(v)}${v === currentSuiteLbl ? " (default)" : ""}`,
+                  }}
+                  inputProps={{ "aria-label": "Scenario version" }}
+                  sx={{ minWidth: 88, ...fieldSx }}
+                >
+                  {[...(suiteLabels.length ? suiteLabels : [scenarioVer])]
+                    .reverse()
+                    .map((l) => (
+                      <MenuItem key={l} value={l} sx={{ gap: 1 }}>
+                        <Box component="span" sx={{ flex: 1 }}>
+                          {verName(l)}
+                        </Box>
+                        {l === currentSuiteLbl && (
+                          <Box
+                            component="span"
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            current
+                          </Box>
+                        )}
+                      </MenuItem>
+                    ))}
+                </TextField>
+              )}
+            </KV>
+
+            {/* Readiness: one row in the drawer's label/value grid — the
+                verdict (how many will run, or why it can't start) — then the
+                Held back list (Kartik Avinash's run readiness PR) and Ready to
+                run in PR #4135's layout. */}
+            {(compat || verdict) && (
+              <KV
+                label="Readiness"
+                detail={
+                  <Stack
+                    spacing={1}
+                    sx={{ pt: 1.25, pb: 1.5, "&:empty": { display: "none" } }}
+                  >
+                    {needsFix && (
+                      <RunHeldNotes
+                        onFix={goFix}
+                        report={compat}
+                        scenarios={envState?.scenarios || []}
+                        staleIds={fromSuite?.staleIds || []}
+                        envHeld={fromSuite?.blockedList || []}
+                      />
+                    )}
+                    {needsFix && compat && multi && (
+                      <ToggleButtonGroup
+                        exclusive
+                        size="small"
+                        value={shownVersion}
+                        onChange={(_, v) => v && setViewVersion(v)}
+                        aria-label="Ready to run for version"
+                      >
+                        {versionReports.map(({ v, report }) => {
+                          const held = report?.scope?.blocked?.length || 0;
+                          return (
+                            <ToggleButton key={v} value={v}>
+                              {held
+                                ? `${v} · ${report.scope.runnable} of ${report.scope.requested}`
+                                : `${v} · all ready`}
+                            </ToggleButton>
+                          );
+                        })}
+                      </ToggleButtonGroup>
+                    )}
+                    {compat && checkState !== "checking" && !readyAsSource && (
+                      <ReadyToRun
+                        focus={fixFocus}
+                        subGoalsOf={subGoalsOf}
+                        report={compat}
+                        scenarios={envState?.scenarios || []}
+                        evalCount={(evals || []).length}
+                        onFix={(row) => onRepairCompat?.(row, pickedKey)}
+                        fixKit={fixKitOf ? fixKitOf(pickedKey) : null}
+                        onFixInBuilder={
+                          onFixInBuilder
+                            ? (jobs) => onFixInBuilder(jobs, pickedKey)
+                            : null
+                        }
+                        onCheck={
+                          onCheckCompat && canCheckCompat?.(pickedKey)
+                            ? () => onCheckCompat(pickedKey)
+                            : undefined
+                        }
+                        checking={checkingCompat}
+                        provider={
+                          fixKitOf?.(pickedKey)?.agent?.values?.provider ||
+                          envState?.agent?.values?.provider ||
+                          null
+                        }
+                      />
+                    )}
+                    {!otherAgent && (
+                      <ToolFitRow
+                        env={env}
+                        envState={envState}
+                        patch={patch || undefined}
+                        agent={shownVersion || currentEnvAgentLabel}
+                        locked={!patch}
+                      />
+                    )}
+                  </Stack>
+                }
+              >
+                {verdict && (
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    minWidth={0}
+                  >
+                    <StatusDot
+                      status={verdict.dot}
+                      size={8}
+                      hollow={!!verdict.hollow}
+                      live={!!verdict.live}
+                    />
+                    <Typography sx={{ ...VALUE_SX, flexShrink: 0 }}>
+                      {verdict.title}
+                    </Typography>
+                    {verdict.rest && (
+                      <Typography
+                        noWrap
+                        sx={{
+                          ...VALUE_SX,
+                          color: "text.tertiary",
+                          minWidth: 0,
+                        }}
+                      >
+                        {`· ${verdict.rest}`}
+                      </Typography>
+                    )}
+                    {readinessTip && (
+                      <Tooltip
+                        arrow
+                        title={
+                          <Box sx={{ whiteSpace: "pre-line" }}>
+                            {readinessTip}
+                          </Box>
+                        }
+                      >
+                        <Box
+                          component="span"
+                          sx={{ display: "inline-flex", flexShrink: 0 }}
+                        >
+                          <Iconify
+                            icon="solar:info-circle-linear"
+                            width={14}
+                            sx={{ color: "text.disabled" }}
+                          />
+                        </Box>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                )}
+              </KV>
+            )}
 
             {/* Trials */}
             <KV label="Trials per scenario">
@@ -1509,257 +2113,121 @@ export default function RunPlanDialog({
               )}
             </KV>
 
-            {/* Readiness */}
-            {(compat || verdict) && (
-              <KV
-                label="Readiness"
-                detail={
-                  <Stack
-                    spacing={1}
-                    sx={{ pb: 1, "&:empty": { display: "none" } }}
-                  >
-                    {needsFix && (
-                      <RunHeldNotes
-                        report={compat}
-                        scenarios={envState?.scenarios || []}
-                        staleIds={fromSuite?.staleIds || []}
-                        envHeld={fromSuite?.blockedList || []}
-                      />
-                    )}
-                    {needsFix && compat && multi && (
-                      <ToggleButtonGroup
-                        exclusive
-                        size="small"
-                        value={shownVersion}
-                        onChange={(_, v) => v && setViewVersion(v)}
-                        aria-label="Ready to run for version"
-                      >
-                        {versionReports.map(({ v, report }) => {
-                          const held = report?.scope?.blocked?.length || 0;
-                          return (
-                            <ToggleButton key={v} value={v}>
-                              {held
-                                ? `${v} · ${report.scope.runnable} of ${report.scope.requested}`
-                                : `${v} · all ready`}
-                            </ToggleButton>
-                          );
-                        })}
-                      </ToggleButtonGroup>
-                    )}
-                    {needsFix && compat && !readyAsSource && (
-                      <ReadyToRun
-                        report={compat}
-                        scenarios={envState?.scenarios || []}
-                        evalCount={(evals || []).length}
-                        onFix={(row) => onRepairCompat?.(row, pickedKey)}
-                        fixKit={fixKitOf ? fixKitOf(pickedKey) : null}
-                        onFixInBuilder={
-                          onFixInBuilder
-                            ? (jobs) => onFixInBuilder(jobs, pickedKey)
-                            : null
-                        }
-                        onCheck={
-                          onCheckCompat && canCheckCompat?.(pickedKey)
-                            ? () => onCheckCompat(pickedKey)
-                            : undefined
-                        }
-                        checking={checkingCompat}
-                      />
-                    )}
-                    {!otherAgent && (
-                      <ToolFitRow
-                        env={env}
-                        envState={envState}
-                        patch={patch || undefined}
-                        agent={shownVersion || currentEnvAgentLabel}
-                        locked={!patch}
-                      />
-                    )}
-                    {/* Provider limits are information, not a fix — shown only
-                      when the check found a problem. */}
-                    {checkState === "problems" && compat && (
-                      <KnownLimits
-                        report={compat}
-                        scenarios={envState?.scenarios || []}
-                        evalCount={(evals || []).length}
-                        provider={
-                          fixKitOf?.(pickedKey)?.agent?.values?.provider ||
-                          envState?.agent?.values?.provider
-                        }
-                      />
-                    )}
-                  </Stack>
-                }
-              >
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <StatusDot
-                    status={readyDot.dot}
-                    size={8}
-                    hollow={!!readyDot.hollow}
-                    live={!!readyDot.live}
-                  />
-                  <Typography sx={VALUE_SX}>{readyText}</Typography>
-                  {readinessTip && (
-                    <Tooltip
-                      arrow
-                      title={
-                        <Box sx={{ whiteSpace: "pre-line" }}>
-                          {readinessTip}
-                        </Box>
-                      }
-                    >
-                      <Box component="span" sx={{ display: "inline-flex" }}>
-                        <Iconify
-                          icon="solar:info-circle-linear"
-                          width={14}
-                          sx={{ color: "text.disabled" }}
-                        />
-                      </Box>
-                    </Tooltip>
-                  )}
-                </Stack>
-              </KV>
-            )}
-
-            {/* Evaluations */}
+            {/* Evaluations (30 Nov): the environment's evaluations as tags;
+                suggestions inline as dashed "+ name" tags, one click to add;
+                anything else from the eval library (the product's picker,
+                with mapping). New ones carry a × and are added to the
+                environment when the run starts. */}
             <KV
               label="Evaluations"
               detail={
-                showSuggested && pickable.length > 0 ? (
-                  <Box sx={{ pb: 1 }}>
-                    {pickable.length > 0 && (
-                      <Stack
-                        direction="row"
-                        alignItems="center"
-                        gap={0.75}
-                        flexWrap="wrap"
-                      >
-                        <Box component="span" sx={{ color: "text.tertiary" }}>
-                          Suggested
-                        </Box>
-                        {pickable.map((e) => {
-                          const on = addEvalIds.includes(e.id);
-                          const full = !on && addEvalIds.length >= evalRoom;
-                          return (
-                            <Tooltip
-                              key={e.id}
-                              arrow
-                              title={
-                                full
-                                  ? "No room for more evaluations on this environment."
-                                  : e.blurb || e.description || ""
-                              }
-                            >
-                              <span>
-                                <Chip
-                                  size="small"
-                                  label={e.name}
-                                  disabled={full}
-                                  onClick={() => toggleEval(e.id)}
-                                  icon={
-                                    <Iconify
-                                      icon={
-                                        on
-                                          ? "solar:check-read-linear"
-                                          : "solar:add-circle-linear"
-                                      }
-                                      width={12}
-                                    />
-                                  }
-                                  variant={on ? "filled" : "outlined"}
-                                  sx={{
-                                    height: 20,
-                                    borderRadius: "4px",
-                                    typography: "s3",
-                                    fontWeight: 500,
-                                    ...(on
-                                      ? {
-                                          bgcolor: "action.selected",
-                                          color: "text.primary",
-                                        }
-                                      : { color: "text.secondary" }),
-                                    "& .MuiChip-icon": {
-                                      ml: "6px",
-                                      mr: "-2px",
-                                      color: "inherit",
-                                    },
-                                    "& .MuiChip-label": { px: "6px" },
-                                  }}
-                                />
-                              </span>
-                            </Tooltip>
-                          );
-                        })}
-                      </Stack>
-                    )}
+                newEvals.length > 0 ? (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.tertiary", pb: 1 }}
+                  >
+                    {`${newEvals.length} new · added to the environment's evaluations when the run starts`}
                     {/* A re-run grades like its source: a pick grades the
                         source's saved calls too, so the two still compare. */}
-                    {baseline && (
-                      <Typography
-                        sx={{
-                          typography: "s3",
-                          color: "text.tertiary",
-                          mt: 0.75,
-                        }}
-                      >
-                        {`Also grades ${fromRun || "the run"}'s saved calls · no new calls · so both runs still compare`}
-                      </Typography>
-                    )}
-                  </Box>
+                    {baseline &&
+                      ` · also grades ${fromRun || "the run"}'s saved calls, no new calls, so both runs still compare`}
+                  </Typography>
                 ) : null
               }
             >
-              <Stack direction="row" alignItems="center" sx={{ minWidth: 0 }}>
-                <Typography sx={VALUE_SX}>
-                  {evalNames}
-                  {/* A re-run grades with the same evaluations, so its
-                      result compares; one added here grades both runs. */}
-                  {baseline && (
-                    <Box
-                      component="span"
-                      sx={{ color: "text.tertiary", ml: 0.75 }}
-                    >
-                      {`· same as ${fromRun || baseline.label || "the run"}`}
-                    </Box>
+              <Stack
+                direction="row"
+                alignItems="center"
+                flexWrap="wrap"
+                gap={0.5}
+                sx={{ minWidth: 0, py: 0.25 }}
+              >
+                {(evals || []).map((e) => (
+                  <EvalTag
+                    key={e.id || e.name}
+                    label={e.name}
+                    tip={e.blurb || e.description || ""}
+                  />
+                ))}
+                {baseline && (
+                  <Typography sx={{ ...VALUE_SX, color: "text.tertiary" }}>
+                    {`· same as ${fromRun || baseline.label || "the run"}`}
+                  </Typography>
+                )}
+                {newEvals.map((e) => (
+                  <EvalTag
+                    key={`new-${e.id}`}
+                    label={e.name}
+                    fresh
+                    tip="New · added to the environment's evaluations when the run starts"
+                    onRemove={() =>
+                      addEvalIds.includes(e.id)
+                        ? toggleEval(e.id)
+                        : setLibEvals((l) => l.filter((x) => x.id !== e.id))
+                    }
+                  />
+                ))}
+                {pickable
+                  .filter(
+                    (e) =>
+                      !addEvalIds.includes(e.id) &&
+                      !libEvals.some((x) => x.id === e.id),
+                  )
+                  .map((e) => (
+                    <EvalTag
+                      key={`sug-${e.id}`}
+                      label={e.name}
+                      suggested
+                      disabled={roomLeft <= 0}
+                      tip={
+                        roomLeft <= 0
+                          ? EVAL_CAP_NOTE
+                          : `Suggested for this environment${e.blurb || e.description ? ` · ${e.blurb || e.description}` : ""}`
+                      }
+                      onClick={() => toggleEval(e.id)}
+                    />
+                  ))}
+                {!(evals || []).length &&
+                  !newEvals.length &&
+                  !pickable.length && (
+                    <Typography sx={{ ...VALUE_SX, color: "text.tertiary" }}>
+                      None added
+                    </Typography>
                   )}
-                  {pickable.length > 0 && (
-                    <Box
-                      component="button"
-                      type="button"
-                      onClick={() => setShowSuggested((v) => !v)}
-                      aria-expanded={showSuggested}
-                      sx={{
-                        ...LINK_SX,
-                        color: "text.tertiary",
-                        ml: 0.75,
-                        "&:hover": { color: "text.primary" },
-                        /* A re-run's row already ends "same as Run N":
-                           the link takes its own line, not a wrapped dot. */
-                        ...(baseline && { display: "block", ml: 0 }),
-                      }}
-                    >
-                      {`${baseline ? "" : "· "}${
-                        addEvalIds.length
-                          ? `+${addEvalIds.length} added`
-                          : `+${pickable.length} suggested`
-                      }`}
-                    </Box>
-                  )}
-                </Typography>
+                {canAddEvals && (
+                  <Tooltip arrow title={roomLeft <= 0 ? EVAL_CAP_NOTE : ""}>
+                    <span>
+                      <Button
+                        size="small"
+                        color="inherit"
+                        disabled={roomLeft <= 0}
+                        onClick={() => setAddingEvals(true)}
+                        startIcon={
+                          <Iconify icon="solar:add-circle-linear" width={14} />
+                        }
+                        sx={{
+                          height: 22,
+                          px: 0.75,
+                          minWidth: 0,
+                          typography: "s3",
+                          fontWeight: 500,
+                          color: "text.secondary",
+                          "& .MuiButton-startIcon": { mr: 0.5, ml: 0 },
+                        }}
+                      >
+                        Add evaluation
+                      </Button>
+                    </span>
+                  </Tooltip>
+                )}
                 <Tooltip
                   arrow
                   title={
                     baseline
-                      ? `A re-run grades like ${fromRun || "the run"}. A suggested evaluation you pick grades both, so they still compare.`
-                      : pickable.length
-                        ? "Suggested evaluations score a run only if you pick them. The scenarios' own checks always run."
-                        : "The scenarios' own checks always run."
+                      ? `A re-run grades like ${fromRun || "the run"}. An evaluation you add grades both, so they still compare. The scenarios' own checks always run.`
+                      : "Dashed ones are suggested for this environment and score the run only if you add them. The scenarios' own checks always run."
                   }
                 >
-                  <Box
-                    component="span"
-                    sx={{ display: "inline-flex", ml: 0.75 }}
-                  >
+                  <Box component="span" sx={{ display: "inline-flex" }}>
                     <Iconify
                       icon="solar:info-circle-linear"
                       width={14}
@@ -1769,10 +2237,61 @@ export default function RunPlanDialog({
                 </Tooltip>
               </Stack>
             </KV>
+            {canAddEvals && (
+              <AddEvalsDrawer
+                open={addingEvals}
+                onClose={() => setAddingEvals(false)}
+                env={env}
+                envState={envState}
+                existingIds={[
+                  ...(envState?.evals || []),
+                  ...newEvals.map((e) => e.id),
+                ]}
+                slotsLeft={Math.max(0, roomLeft)}
+                onAdd={(added) =>
+                  setLibEvals((l) => [
+                    ...l,
+                    ...added.filter(
+                      (e) =>
+                        !l.some((x) => x.id === e.id) &&
+                        !addEvalIds.includes(e.id),
+                    ),
+                  ])
+                }
+              />
+            )}
 
             {/* Participants */}
             {participants.length > 0 && (
-              <KV label="Participants">
+              <KV
+                label="Participants"
+                /* The full list (each worker's tools) lives on the agent's
+                   Definition tab; Back returns to this plan (30 Nov). */
+                action={
+                  pickedKey ? (
+                    <TextLink
+                      onClick={() =>
+                        navigate(
+                          `${connectedAgentPath(agentIdOf(pickedKey), "definition")}&focus=participants`,
+                          {
+                            state: {
+                              from: "environment",
+                              envId: env?.id,
+                              envName: env?.name,
+                              back: runPlanHref(env?.id),
+                              backLabel: env?.name
+                                ? `Run plan: ${env.name}`
+                                : "Back to run plan",
+                            },
+                          },
+                        )
+                      }
+                    >
+                      View on agent
+                    </TextLink>
+                  ) : null
+                }
+              >
                 <Stack direction="row" alignItems="center">
                   <Typography sx={VALUE_SX}>
                     {`${participants[0]?.name || "Coordinator"} + ${participants.length - 1} worker${participants.length === 2 ? "" : "s"}`}
@@ -1807,9 +2326,23 @@ export default function RunPlanDialog({
                  cause or hide a failure. */
               action={
                 baseline ? null : (
-                  <TextLink onClick={() => setShowLimits((v) => !v)}>
-                    {showLimits ? "Done" : "Edit"}
-                  </TextLink>
+                  <Tooltip arrow title={showLimits ? "Done" : "Edit limits"}>
+                    <IconButton
+                      size="small"
+                      onClick={() => setShowLimits((v) => !v)}
+                      aria-label={showLimits ? "Done" : "Edit limits"}
+                      aria-expanded={showLimits}
+                    >
+                      <Iconify
+                        icon={
+                          showLimits
+                            ? "solar:check-circle-linear"
+                            : "solar:pen-linear"
+                        }
+                        width={16}
+                      />
+                    </IconButton>
+                  </Tooltip>
                 )
               }
               detail={
@@ -1948,9 +2481,7 @@ export default function RunPlanDialog({
               spacing={1}
               sx={{ mb: 1 }}
             >
-              <Typography sx={{ ...VALUE_SX, fontWeight: 600 }}>
-                Scenarios
-              </Typography>
+              <Typography sx={{ typography: "title_xs" }}>Scenarios</Typography>
               {cantRunN > 0 && (
                 <Tooltip arrow title={cantRunWhy}>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
@@ -1996,9 +2527,18 @@ export default function RunPlanDialog({
                 })()}
                 selected={selIds}
                 onToggle={toggleScenario}
-                onAll={() => setPicked([...okIds])}
-                onNone={() => setPicked([])}
+                onSet={(ids, on) =>
+                  setPicked(
+                    on
+                      ? [...new Set([...selIds, ...ids])]
+                      : selIds.filter((x) => !ids.includes(x)),
+                  )
+                }
                 envLabel={envLbl}
+                held={heldForAgent}
+                onFixHeld={
+                  firstHeldArea ? () => goFix(firstHeldArea) : undefined
+                }
               />
             ) : (
               <Typography sx={VALUE_SX}>
@@ -2334,7 +2874,6 @@ export default function RunPlanDialog({
           sx={{ px: 3, py: 2, borderTop: 1, borderColor: "divider" }}
         >
           <Button
-            size="small"
             variant="outlined"
             onClick={onClose}
             sx={{ color: "text.primary", borderColor: "divider" }}
@@ -2359,14 +2898,13 @@ export default function RunPlanDialog({
           >
             <span>
               <Button
-                size="small"
                 variant="contained"
                 color="primary"
                 disabled={
                   !canRun || submit === "sending" || submit === "timeout"
                 }
                 startIcon={<Iconify icon="solar:play-bold" width={16} />}
-                sx={{ fontSize: 14, fontWeight: 600, px: 2 }}
+                sx={{ px: 2 }}
                 onClick={() => {
                   if (submitDemo === "rejected" || submitDemo === "timeout") {
                     setSubmit("sending");
@@ -2394,7 +2932,10 @@ export default function RunPlanDialog({
                     scenarioVersion:
                       scenarioVer !== currentSuiteLbl ? scenarioVer : null,
                     agentKey: pickedKey,
-                    addEvals: pickable.filter((e) => addEvalIds.includes(e.id)),
+                    addEvals: [
+                      ...pickable.filter((e) => addEvalIds.includes(e.id)),
+                      ...libEvals,
+                    ],
                     candidate: null,
                     /* No cap is applied while pre-run cost is Later (costFlags). */
                     cap: SHOW_RUN_COST ? effectiveCap : null,

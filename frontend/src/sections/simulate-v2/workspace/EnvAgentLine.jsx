@@ -14,6 +14,7 @@ import { useSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { runPlanHref } from "../_mock/runPlanLink";
+import { membersOf } from "../_mock/improvementPolicy";
 import { useConnectedAgents, useSimStore } from "../store";
 import AgentSyncDialog from "../components/AgentSyncDialog";
 import AgentRuntimeEditor from "../agents/AgentRuntimeEditor";
@@ -453,6 +454,9 @@ export default function EnvAgentLine({
           </IconButton>
         )}
       </Stack>
+      {/* A multi-agent agent's participants (30 Nov): the run plan names
+          them, so the environment shows who they are, under the agent. */}
+      <ParticipantsRow agent={record || agent} env={env} />
       {/* The agent's tracing project — the same one its real calls land in,
           so this environment, the agent and its traces read as one. */}
       {record && (
@@ -653,6 +657,67 @@ EnvAgentLine.propTypes = {
 
 /* Where the tested agent's traces land, under the agent line. An agent with
    no project yet gets the same note the Build environment dialog shows. */
+/* The coordinator and the workers it hands off to — the agent's own
+   participants, never actors. One line, names in view; the full card
+   (each worker's tools) is on the agent's Definition tab. */
+function ParticipantsRow({ agent, env }) {
+  const navigate = useNavigate();
+  const members = membersOf(agent);
+  if (members.length < 2) return null;
+  const [coordinator, ...workers] = members;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      data-testid="env-agent-participants"
+      sx={{ px: 2, py: 1, borderTop: "1px solid", borderColor: "divider" }}
+    >
+      <Iconify
+        icon="solar:users-group-rounded-linear"
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      <Typography
+        noWrap
+        title={`${coordinator.name} (coordinator) → ${workers.map((w) => w.name).join(", ")}`}
+        sx={{ typography: "s2", flex: 1, minWidth: 0 }}
+      >
+        <Box component="span" sx={{ color: "text.tertiary" }}>
+          Participants{" "}
+        </Box>
+        <Box component="span" sx={{ fontWeight: 600 }}>
+          {coordinator.name}
+        </Box>
+        <Box component="span" sx={{ color: "text.tertiary" }}>
+          {" (coordinator) → "}
+        </Box>
+        <Box component="span">{workers.map((w) => w.name).join(", ")}</Box>
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() =>
+          navigate(
+            `${paths.dashboard.agents}/connected/${agentIdOf(agent.key)}?tab=definition&focus=participants`,
+            {
+              state: { from: "environment", envId: env.id, envName: env.name },
+            },
+          )
+        }
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+        sx={{ color: "text.primary", flexShrink: 0 }}
+      >
+        View on agent
+      </Button>
+    </Stack>
+  );
+}
+ParticipantsRow.propTypes = {
+  agent: PropTypes.object,
+  env: PropTypes.object,
+};
+
 function ProjectRow({ agent, state, agents, env }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();

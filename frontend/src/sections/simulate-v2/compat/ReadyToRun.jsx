@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import {
   Box,
   Button,
-  ButtonBase,
+  Checkbox,
+  Collapse,
+  IconButton,
   Stack,
   TextField,
   Tooltip,
@@ -16,7 +18,6 @@ import { readinessOf } from "../_mock/readiness";
 import { PAIR_CHECK_LIMIT_MIN } from "../_mock/compatibility";
 import { ago } from "../agents/agentViewUtils";
 import {
-  CODE_FIX,
   codeFixOf,
   fieldFixOf,
   fixKindOf,
@@ -34,20 +35,136 @@ import BuilderFixChat, { builderPromptFor } from "./BuilderFixChat";
   Ready to run (plan T06; runs.md step 1): the short panel in Run setup for
   this agent version on this environment. Not a report, no score, no cost.
 
-  14 Nov information flow (Chintan: "figure out the information flow"): the
-  run plan's verdict line says whether the run can start; this panel only
-  says what holds scenarios back. One line per problem with one action;
-  what the check saw opens on demand. Rows still to check fold into one
-  line; ready areas into another. Known limits of where the agent runs sit
-  under How it runs (KnownLimits below), not here.
+  30 Nov (user: "make our Ready to run exactly like Jaya's", PR #4135
+  ReadyToRunSection + FixGroups): one bordered card. Its header counts the
+  blockers and always has Re-check. The open lines sit in three groups by
+  who fixes them — Needs you, Builder chat can fix (ticked, sent together
+  or one at a time), Re-check to confirm — each line one row that opens on
+  what we saw, the fix, what changes once fixed and the scenarios that
+  wait on it. Known limits of where the agent runs are lines under the
+  groups, then one Also ready line.
 */
+const COPY = {
+  title: "Ready to run",
+  blockers: (n) =>
+    n ? `${n} blocker${n === 1 ? "" : "s"} to fix` : "No blocker",
+  recheck: "Re-check",
+  checking: "Checking…",
+  checkingPair: "Checking these versions together…",
+  groups: {
+    needs_you: "Needs you",
+    builder: "Builder chat can fix",
+    recheck: "Re-check to confirm",
+  },
+  groupHints: {
+    needs_you: "Only you can change these",
+    builder: "The builder chat can make these changes",
+    recheck: "Checking again settles these",
+  },
+  grid: {
+    saw: "What we saw",
+    fix: "Fix",
+    would: "Once fixed",
+    waits: "Waits on it",
+    checks: "What it checks",
+    lastCheck: "Last check",
+    why: "Why again",
+  },
+  /* What each area's check looks at, for an opened re-check line. */
+  checks: {
+    start: "The agent starts in the test world and answers a first message.",
+    tools: "Each tool call lands in the test world, not production.",
+    reset: "The world goes back to its seeded state between scenarios.",
+    cancel: "A run can be stopped part way through.",
+    evidence: "The run records what the scenario checks need to read.",
+    grading: "Each scenario has a check that can grade it.",
+  },
+  sendSelected: "Fix with builder chat",
+  fixOne: "Fix just this one",
+  sendsToChat: "Sends this to the builder chat",
+  saveAndRecheck: "Save and re-check",
+  fieldNote:
+    "Only this value changes; everything else on the agent keeps its value. Saving checks the pair again.",
+  recheckPair: "Re-check this pair",
+  openAgent: "Open the agent",
+  selectAll: "Select every line the builder chat can fix",
+  selectLine: (label) => `Fix ${label.toLowerCase()} with the builder chat`,
+  details: (label) => `Details for ${label}`,
+  blockedCount: (n) => `${n} blocked`,
+  affected: (n) => `${n} affected`,
+  moreReady: (labels, all) =>
+    `${all ? "All ready" : "Also ready"}: ${labels.join(", ")}`,
+  notGradable: (n) =>
+    `${n} scenario${n === 1 ? " has" : "s have"} no check that can grade it`,
+  fixed: "Fixed",
+  states: {
+    unchecked: "Not checked yet for these versions",
+    checking: "Checking these versions · runs wait until it finishes",
+    failed: (reason) =>
+      `Last check failed${reason ? `: ${reason}` : ""} · runs wait until a check passes`,
+    timedOut: `Last check ran past ${PAIR_CHECK_LIMIT_MIN} min · runs wait until a check passes`,
+    ours: (reason) =>
+      reason
+        ? `Check unavailable: ${reason} · runs aren't held`
+        : "Check unavailable on our side · runs aren't held",
+  },
+};
+
+const GROUP_ICON = {
+  needs_you: "solar:user-linear",
+  builder: "solar:chat-round-dots-linear",
+  recheck: "solar:refresh-linear",
+};
+
+/* A line's status as a dot: blocked red, re-check amber, not checked hollow. */
+const DOT = {
+  blocked: { dot: "failed" },
+  stale: { dot: "flaky" },
+  untested: { dot: "queued", hollow: true },
+  partial: { dot: "flaky" },
+  unavailable: { dot: "queued", hollow: true },
+  supported: { dot: "passed" },
+};
+const STATUS_WORD = {
+  partial: "Partial",
+  untested: "Untested",
+  unavailable: "Unavailable",
+};
+/* The note line's dot: info while it waits, danger when it holds the run. */
+const NOTE_DOT = {
+  unchecked: { dot: "queued", hollow: true },
+  checking: { dot: "running" },
+  failed: { dot: "failed" },
+  timedOut: { dot: "failed" },
+  ours: { dot: "flaky" },
+};
+
+const lineSx = {
+  borderTop: "1px solid",
+  borderColor: "divider",
+  px: 1.5,
+  py: 1,
+};
+const boxSx = {
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: "8px",
+};
+const gridSx = {
+  display: "grid",
+  gridTemplateColumns: "96px minmax(0, 1fr)",
+  columnGap: 1.5,
+  rowGap: 0.75,
+};
+
+const WAITS_NAMES = 3;
 const namesOf = (ids, titleOf) => {
   /* Two scenarios can share a title; name each title once. */
   const names = [...new Set(ids.map(titleOf).filter(Boolean))].map((t) =>
     t.replace(/\.$/, ""),
   );
-  if (names.length <= 3) return names.join(", ");
-  return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+  if (names.length <= WAITS_NAMES) return names.join(", ");
+  return `${names.slice(0, WAITS_NAMES).join(", ")} and ${names.length - WAITS_NAMES} more`;
 };
 const firstSentence = (d) =>
   String(d || "")
@@ -59,21 +176,6 @@ const sentenceOf = (t) => {
   return x ? `${x.charAt(0).toUpperCase()}${x.slice(1)}` : "";
 };
 const BUILDER = ["tools", "release", "rebuild"];
-/* Made on the agent's own page: a change there, or a new version of its code. */
-const ON_AGENT = ["link", "code"];
-/* A stated limit of where the agent runs: nothing to fix. */
-const isLimit = (a) =>
-  a.status === "partial" &&
-  ["tools", "reset", "cancel", "evidence"].includes(a.id);
-/* What changed since a stale row was checked, in a few words. */
-const staleReasonOf = (a) => {
-  const d = String(a.staleRow?.detail || "");
-  if (/^Fix applied/.test(d)) return "a fix was applied, not re-checked yet";
-  return d
-    .replace(/^Was Supported\.\s*/, "")
-    .replace(/\s+—\s+re-check.*$/, "")
-    .replace(/\.$/, "");
-};
 /* Short names for the areas, as the one-line summaries use them. */
 const SHORT = {
   start: "start",
@@ -81,186 +183,127 @@ const SHORT = {
   reset: "reset",
   cancel: "stop",
   evidence: "evidence",
-  grading: "grading",
 };
-const shortOf = (a) => SHORT[a.id] || lower(a.label);
+/* A stated limit of where the agent runs: nothing to fix. */
+const isLimit = (a) =>
+  a.status === "partial" &&
+  ["tools", "reset", "cancel", "evidence"].includes(a.id);
+/* Measured by a real run's Stop, not by a check (TH-8890). */
+const onStop = (a) =>
+  a.fixRow?.status === "untested" && !!a.fixRow?.measuredOnStop;
+/* What changed since a stale row was checked, in a few words. */
+const staleReasonOf = (a) => {
+  const d = String(a.staleRow?.detail || "");
+  if (/^Fix applied/.test(d)) return "A fix was applied, not re-checked yet";
+  return sentenceOf(
+    d
+      .replace(/^Was Supported\.\s*/, "")
+      .replace(/\s+—\s+re-check.*$/, "")
+      .replace(/\.$/, ""),
+  );
+};
 
-/* An opened problem: what the check saw, the fix, what changes once fixed,
-   and the scenarios it blocks. */
-function Facts({ rows }) {
-  const shown = rows.filter(([, v]) => v);
+function GridRow({ label, children }) {
+  return (
+    <>
+      <Box sx={{ typography: "caption", color: "text.secondary", pt: "1px" }}>
+        {label}
+      </Box>
+      <Box sx={{ typography: "body_sm", color: "text.primary", minWidth: 0 }}>
+        {children}
+      </Box>
+    </>
+  );
+}
+GridRow.propTypes = { label: PropTypes.string, children: PropTypes.node };
+
+/* A quiet line under the groups: a limit, grading, or what's ready. */
+function NoteLine({ dot, label, children, dim }) {
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="center"
+      sx={{ ...lineSx, opacity: dim ? 0.5 : 1 }}
+    >
+      <StatusDot status={dot.dot} size={6} hollow={!!dot.hollow} />
+      {label && (
+        <Typography
+          noWrap
+          sx={{ typography: "body_sm", color: "text.primary", flexShrink: 0 }}
+        >
+          {label}
+        </Typography>
+      )}
+      <Typography
+        noWrap={!!label}
+        sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+      >
+        {children}
+      </Typography>
+    </Stack>
+  );
+}
+NoteLine.propTypes = {
+  dot: PropTypes.object.isRequired,
+  label: PropTypes.string,
+  children: PropTypes.node,
+  dim: PropTypes.bool,
+};
+
+/* One group: its own bordered card, a tinted header and its lines inside. */
+function GroupCard({ group, count, lead, action, children }) {
   return (
     <Box
-      component="dl"
-      sx={{
-        m: 0,
-        display: "grid",
-        gridTemplateColumns: "88px minmax(0, 1fr)",
-        columnGap: 1.5,
-        rowGap: 0.5,
-      }}
+      component="section"
+      aria-labelledby={`readiness-group-${group}`}
+      sx={{ ...boxSx, overflow: "hidden" }}
     >
-      {shown.map(([k, v]) => (
-        <Box key={k} sx={{ display: "contents" }}>
-          <Typography
-            component="dt"
-            sx={{ typography: "s3", color: "text.tertiary", pt: "1px" }}
-          >
-            {k}
-          </Typography>
-          <Typography component="dd" sx={{ typography: "s2", m: 0 }}>
-            {v}
-          </Typography>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-Facts.propTypes = { rows: PropTypes.array.isRequired };
-
-/* A quiet one-line summary row (ready, waiting, not checked). */
-function Line({ dot, hollow = false, children, tip = "" }) {
-  return (
-    <Tooltip arrow placement="top-start" title={tip}>
       <Stack
         direction="row"
+        spacing={1}
         alignItems="center"
-        spacing={1.25}
-        sx={{
-          px: 1.5,
-          py: 0.875,
-          borderTop: "1px solid",
-          borderColor: "divider",
-        }}
+        sx={{ bgcolor: "background.neutral", px: 1.5, py: 0.75 }}
       >
-        <StatusDot status={dot} size={6} hollow={hollow} />
-        <Typography
-          sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
-        >
-          {children}
-        </Typography>
-      </Stack>
-    </Tooltip>
-  );
-}
-Line.propTypes = {
-  dot: PropTypes.string,
-  hollow: PropTypes.bool,
-  children: PropTypes.node,
-  tip: PropTypes.string,
-};
-
-/* Known limits of where the agent runs (14 Nov: they change how results
-   read, not whether the run starts, so they sit under How it runs). */
-export function KnownLimits({ report, scenarios, evalCount, provider }) {
-  const [open, setOpen] = useState(false);
-  const limitBy = provider
-    ? provider.charAt(0).toUpperCase() + provider.slice(1)
-    : "Hosting";
-  const limits = readinessOf(report, scenarios, evalCount).filter(isLimit);
-  const voiceReplies = (report.rows || []).find(
-    (r) => r.id === "message" && r.status === "unavailable",
-  );
-  const n = limits.length + (voiceReplies ? 1 : 0);
-  if (!n) return null;
-  const phrase = (a) => {
-    const d = String(a.detail || "");
-    if (a.id === "tools" && /^Tools run in your/.test(d))
-      return `tools act in your ${limitBy} account`;
-    if (a.id === "reset") return "the agent may remember earlier attempts";
-    if (a.id === "cancel" && /^Measured the first time/.test(d))
-      return `not measured until you stop a run. Until then, a stop may not end the ${limitBy} call`;
-    if (a.id === "cancel" && /still listed a call/.test(d))
-      return `on the last stop, ${limitBy} didn't confirm every call ended. An open call keeps charging`;
-    if (a.id === "cancel" && /cleanup failed/.test(d))
-      return "the last stop wasn't confirmed (cleanup failed). The agent may keep running";
-    if (a.id === "cancel")
-      return /nothing ends the/.test(d)
-        ? `a stop doesn't end the ${limitBy} call yet`
-        : "a stop may not end work already sent";
-    return lower(firstSentence(d));
-  };
-  const items = [
-    ...limits.map((a) => ({ id: a.id, label: a.label, text: phrase(a) })),
-    ...(voiceReplies
-      ? [
-          {
-            id: "replies",
-            label: voiceReplies.label,
-            text: voiceReplies.detail,
-          },
-        ]
-      : []),
-  ];
-  /* A toggle, not a hover: a limit like Stop has to be seen before a paid
-     run starts (TH-8890), and hover text gives no sign it's there. */
-  return (
-    <Box>
-      <Stack direction="row" spacing={1} alignItems="baseline">
-        <Typography
-          sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
-        >
-          {`${limitBy === "Hosting" ? "Runs outside our sandbox" : `Runs on ${limitBy}`} · ${n} known limit${n === 1 ? "" : "s"}`}
-        </Typography>
-        <ButtonBase
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          sx={{
-            typography: "s3",
-            color: "text.secondary",
-            gap: 0.25,
-            flexShrink: 0,
-            "&:hover": { color: "text.primary" },
-          }}
-        >
-          {open ? "Hide limits" : "Show limits"}
-          <Iconify
-            icon={
-              open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
-            }
-            width={12}
-          />
-        </ButtonBase>
-      </Stack>
-      {open && (
-        <Stack
-          spacing={0.75}
-          sx={{
-            mt: 1,
-            px: 1.5,
-            py: 1.25,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "8px",
-          }}
-        >
-          {items.map((it) => (
-            <Box key={it.id} minWidth={0}>
-              <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                {it.label}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                {sentenceOf(it.text)}
-              </Typography>
-            </Box>
-          ))}
+        <Box sx={{ width: 18, flexShrink: 0, display: "flex" }}>
+          {lead ?? (
+            <Iconify
+              icon={GROUP_ICON[group]}
+              width={16}
+              sx={{ color: "text.secondary" }}
+            />
+          )}
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography
-            sx={{ typography: "s3", color: "text.tertiary", pt: 0.25 }}
+            id={`readiness-group-${group}`}
+            component="h3"
+            sx={{ typography: "label_md" }}
           >
-            These come from where the agent runs, not your setup, so
-            there&apos;s nothing to fix. Each run&apos;s results carry the same
-            note.
+            {COPY.groups[group]}
+            <Box
+              component="span"
+              sx={{ color: "text.secondary", fontWeight: 400 }}
+            >
+              {` · ${count}`}
+            </Box>
           </Typography>
-        </Stack>
-      )}
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {COPY.groupHints[group]}
+          </Typography>
+        </Box>
+        {action}
+      </Stack>
+      {children}
     </Box>
   );
 }
-KnownLimits.propTypes = {
-  report: PropTypes.object.isRequired,
-  scenarios: PropTypes.array.isRequired,
-  evalCount: PropTypes.number,
-  provider: PropTypes.string,
+GroupCard.propTypes = {
+  group: PropTypes.oneOf(["needs_you", "builder", "recheck"]).isRequired,
+  count: PropTypes.number.isRequired,
+  lead: PropTypes.node,
+  action: PropTypes.node,
+  children: PropTypes.node,
 };
 
 export default function ReadyToRun({
@@ -276,11 +319,36 @@ export default function ReadyToRun({
   /* Builder fixes go to the environment's builder chat (14 Nov); without
      it they run in the small chat inside this panel. */
   onFixInBuilder = null,
+  /* Where the agent runs ("vapi", "bland"…), for the limit lines. */
+  provider = null,
+  /* { area, key }: a "Fix" elsewhere in the plan (Held back, the scenario
+     list) opens that area's line here, scrolls to it and highlights it. */
+  focus = null,
+  /* Sub-goals as the Scenarios table counts them, for grading coverage. */
+  subGoalsOf = undefined,
 }) {
   const [openId, setOpenId] = useState(null);
+  const [flashId, setFlashId] = useState(null);
+  useEffect(() => {
+    if (!focus?.area) return undefined;
+    setOpenId(focus.area);
+    setFlashId(focus.area);
+    const scroll = setTimeout(() => {
+      document
+        .querySelector(`[data-testid="ready-line-${focus.area}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 60);
+    const fade = setTimeout(() => setFlashId(null), 1600);
+    return () => {
+      clearTimeout(scroll);
+      clearTimeout(fade);
+    };
+  }, [focus?.key, focus?.area]);
   const [values, setValues] = useState({});
   const [chatJobs, setChatJobs] = useState(null);
   const [fixed, setFixed] = useState([]);
+  /* Ticks the user changed, by area; every builder line starts ticked. */
+  const [ticks, setTicks] = useState({});
   const navigate = useNavigate();
   const { envId } = useParams();
   const { state: simState } = useSimStore();
@@ -290,32 +358,142 @@ export default function ReadyToRun({
   )?.name;
   const toggle = (id) => setOpenId((cur) => (cur === id ? null : id));
 
-  const areas = readinessOf(report, scenarios, evalCount);
+  const areas = readinessOf(report, scenarios, evalCount, subGoalsOf);
   const titleOf = (id) => scenarios.find((s) => s.id === id)?.title || null;
   const blockedIds = new Set((report.scope?.blocked || []).map((b) => b.id));
-  const blockedOf = (a) => a.affected.filter((id) => blockedIds.has(id));
   const kindOf = (a) =>
     a.fixRow ? fixKindOf(a.fixRow, fixKit) || "link" : null;
-  const blockers = areas.filter(
-    (a) => a.status === "blocked" && !fixed.some((f) => f.id === a.id),
-  );
-  const unchecked = areas.filter((a) => a.status === "unchecked");
-  const waiting = unchecked.filter((a) => a.waits);
-  const stale = unchecked.filter((a) => !a.waits && a.staleRow);
-  const notYet = unchecked.filter((a) => !a.waits && !a.staleRow);
-  const ready = areas.filter((a) => a.status === "ready" || isLimit(a));
   const val = report.validation;
+  const limitBy = provider
+    ? provider.charAt(0).toUpperCase() + provider.slice(1)
+    : null;
 
-  /* Builder fixes: one row at a time, handed to the builder chat. */
-  const startBuilder = (a) => {
-    if (chatJobs) return;
+  /* The open lines, by who fixes them. */
+  const lines = [];
+  areas.forEach((a) => {
+    if (a.id === "grading" || fixed.some((f) => f.id === a.id)) return;
+    if (a.status === "blocked") {
+      const kind = kindOf(a);
+      const blocks = a.affected.filter((id) => blockedIds.has(id));
+      lines.push({
+        a,
+        kind,
+        status: "blocked",
+        group: BUILDER.includes(kind) ? "builder" : "needs_you",
+        reason: firstSentence(a.fixRow?.detail || a.detail),
+        count: blocks.length || a.affected.length,
+        waitIds: blocks.length ? blocks : a.affected,
+      });
+    } else if (a.status === "unchecked") {
+      const reason = a.staleRow
+        ? staleReasonOf(a)
+        : a.waits
+          ? `Waits on ${/start/i.test(a.fixRow?.blockedBy || "start") ? "starts and replies" : lower(a.fixRow.blockedBy)}`
+          : "Not checked yet for these versions";
+      lines.push({
+        a,
+        kind: null,
+        status: a.staleRow ? "stale" : "untested",
+        group: "recheck",
+        reason,
+        count: a.affected.length,
+        waitIds: a.affected,
+      });
+    }
+  });
+  const groups = {
+    needs_you: lines.filter((l) => l.group === "needs_you"),
+    builder: lines.filter((l) => l.group === "builder"),
+    recheck: lines.filter((l) => l.group === "recheck"),
+  };
+  const blockers = lines.filter((l) => l.status === "blocked").length;
+
+  /* Limits of where the agent runs: nothing to fix, said once each. */
+  const phraseOf = (a) => {
+    const d = String(a.detail || "");
+    if (onStop(a)) return "No run of this agent stopped yet";
+    if (a.id === "tools" && /^Tools run in your/.test(d))
+      return `Tools act in your ${limitBy || "hosting"} account`;
+    if (a.id === "reset") return "The agent may remember earlier attempts";
+    if (a.id === "cancel" && /still listed a call/.test(d))
+      return `On the last stop, ${limitBy || "the host"} didn't confirm every call ended`;
+    if (a.id === "cancel" && /cleanup failed/.test(d))
+      return "The last stop wasn't confirmed (cleanup failed)";
+    return sentenceOf(firstSentence(d));
+  };
+  const limits = areas.filter(isLimit).map((a) => ({
+    id: a.id,
+    label: a.label,
+    status: onStop(a) ? "untested" : "partial",
+    reason: phraseOf(a),
+  }));
+  const voiceReplies = (report.rows || []).find(
+    (r) => r.id === "message" && r.status === "unavailable",
+  );
+  if (voiceReplies)
+    limits.push({
+      id: "replies",
+      label: voiceReplies.label,
+      status: "unavailable",
+      reason: firstSentence(voiceReplies.detail),
+    });
+  const grading = areas.find((a) => a.id === "grading");
+  const notGradable =
+    grading?.status === "partial" ? grading.affected.length : 0;
+  const ready = areas.filter(
+    (a) => a.status === "ready" && !(a.id === "grading" && notGradable),
+  );
+
+  /* The state of the pair's check, when it says more than the lines. */
+  const noteState = checking
+    ? "checking"
+    : val?.state === "failed"
+      ? "failed"
+      : val?.state === "timed_out"
+        ? "timedOut"
+        : val?.state === "unavailable"
+          ? "ours"
+          : !val && groups.recheck.length
+            ? "unchecked"
+            : null;
+  const stateText = noteState
+    ? typeof COPY.states[noteState] === "function"
+      ? COPY.states[noteState](val?.reason)
+      : COPY.states[noteState]
+    : null;
+  /* Never checked: what gets checked and the check's time limit, in the
+     words the panel had before 30 Nov (Karthik's 45-minute pair check). */
+  const toCheck = [
+    ...groups.recheck.filter((l) => l.status === "untested" && !l.a.waits),
+    ...groups.recheck.filter((l) => l.status === "untested" && l.a.waits),
+  ].map((l) => SHORT[l.a.id] || lower(l.a.label));
+  const noteText =
+    noteState === "unchecked" && toCheck.length
+      ? sentenceOf(
+          toCheck.length === 1
+            ? `${toCheck[0]} gets checked · up to ${PAIR_CHECK_LIMIT_MIN} min`
+            : `${toCheck.join(", ")} get checked together · up to ${PAIR_CHECK_LIMIT_MIN} min`,
+        )
+      : stateText;
+
+  /* Builder fixes go to the builder chat, ticked ones together. */
+  const takeable = groups.builder;
+  const ticked = (l) => ticks[l.a.id] ?? true;
+  const chosen = takeable.filter(ticked);
+  const sendToBuilder = (picked) => {
+    if (chatJobs || !picked.length) return;
     setOpenId(null);
-    const job = { id: a.id, label: a.label, kind: kindOf(a), row: a.fixRow };
+    const jobs = picked.map((l) => ({
+      id: l.a.id,
+      label: l.a.label,
+      kind: l.kind,
+      row: l.a.fixRow,
+    }));
     if (onFixInBuilder) {
-      onFixInBuilder([job]);
+      onFixInBuilder(jobs);
       return;
     }
-    setChatJobs([job]);
+    setChatJobs(jobs);
   };
   const builderDone = () => {
     const jobs = chatJobs || [];
@@ -328,350 +506,478 @@ export default function ReadyToRun({
     setFixed((f) => [...f, ...jobs.map((j) => ({ id: j.id, label: j.label }))]);
   };
 
-  /* Everything ready means the pair was checked, even where a platform
-     check keeps no date. */
-  const checked = !!val || (!blockers.length && !unchecked.length);
-  /* One action per moment (#61): while a problem has its own fix button,
-     the panel's Re-check waits until a fix was made; Run the check stays
-     when the pair was never checked. */
-  const showCheck =
-    !checked ||
-    fixed.length > 0 ||
-    !blockers.some((a) => kindOf(a) && !ON_AGENT.includes(kindOf(a)));
-  const checkButton = onCheck && showCheck && (
-    <Button
-      size="small"
-      variant="outlined"
-      disabled={checking}
-      onClick={onCheck}
-      sx={{ py: 0, flexShrink: 0 }}
-    >
-      {checking ? "Checking…" : checked ? "Re-check" : "Run the check"}
-    </Button>
-  );
-
-  /* Nothing to do: the panel is one line. */
-  if (!blockers.length && !unchecked.length && !chatJobs && !fixed.length)
-    return (
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.25}
-        sx={{
-          px: 1.5,
-          minHeight: 40,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "8px",
-        }}
-      >
-        <StatusDot status="passed" size={6} />
-        <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
-          <Box component="span" sx={{ fontWeight: 500 }}>
-            Ready to run
-          </Box>
-          <Box component="span" sx={{ color: "text.tertiary" }}>
-            {` · ${ready.map(shortOf).join(", ")}${val?.at ? ` · checked ${ago(val.at)}` : ""}`}
-          </Box>
-        </Typography>
-        {checkButton}
-      </Stack>
-    );
-
-  const actionOf = (a) => {
-    const kind = kindOf(a);
-    const off = checking || !!chatJobs;
-    if (kind === "field")
-      return (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={off}
-          onClick={() => toggle(a.id)}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          Add value
-        </Button>
-      );
-    if (BUILDER.includes(kind))
-      return (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={off}
-          onClick={() => startBuilder(a)}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          Fix with builder chat
-        </Button>
-      );
-    /* A URL in the agent's own code: a new version of the agent fixes it —
-       its Versions tab, where Upload / Sync saves the next one. Back
-       returns to this run plan. */
-    if (kind === "code" && (fixKit?.agent?.key || onFix))
-      return (
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() =>
-            fixKit?.agent?.key
-              ? navigate(
-                  connectedAgentPath(agentIdOf(fixKit.agent.key), "versions"),
-                  {
-                    state: {
-                      from: "environment",
-                      envId,
-                      envName,
-                      /* The plan isn't in the URL: back opens it again. */
-                      back: runPlanHref(envId),
-                      backLabel: envName
-                        ? `Run plan: ${envName}`
-                        : "Back to run plan",
-                    },
-                  },
-                )
-              : onFix(a.fixRow)
-          }
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {codeFixOf(fixKit?.agent).action}
-        </Button>
-      );
-    if (kind === "link" && onFix)
-      return (
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => onFix(a.fixRow)}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          Open the agent
-        </Button>
-      );
+  /* A change on the agent's own page: a new version of its code, or the
+     agent's settings. Back returns to this run plan. */
+  const openAgentOf = (l) => {
+    if (l.kind === "code" && fixKit?.agent?.key)
+      return {
+        label: codeFixOf(fixKit.agent).action,
+        go: () =>
+          navigate(
+            connectedAgentPath(agentIdOf(fixKit.agent.key), "versions"),
+            {
+              state: {
+                from: "environment",
+                envId,
+                envName,
+                /* The plan isn't in the URL: back opens it again. */
+                back: runPlanHref(envId),
+                backLabel: envName
+                  ? `Run plan: ${envName}`
+                  : "Back to run plan",
+              },
+            },
+          ),
+      };
+    if (["code", "link"].includes(l.kind) && onFix)
+      return { label: COPY.openAgent, go: () => onFix(l.a.fixRow) };
     return null;
   };
 
-  return (
-    <Box
-      sx={{ border: "1px solid", borderColor: "divider", borderRadius: "8px" }}
-    >
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{ px: 1.5, minHeight: 40 }}
+  const renderLine = (l) => {
+    const { a } = l;
+    const r = a.fixRow || {};
+    const open = openId === a.id;
+    const inBuilder = l.group === "builder";
+    const field = l.kind === "field" ? fieldFixOf(r, fixKit) : null;
+    const value = values[a.id] ?? field?.value ?? "";
+    const agentFix = l.group === "needs_you" ? openAgentOf(l) : null;
+    const bodyId = `readiness-fix-${a.id}`;
+    const fixText =
+      l.kind === "code"
+        ? codeFixOf(fixKit?.agent).fix
+        : l.kind === "field"
+          ? `Add the ${lower(field?.label || "missing value")} on the agent`
+          : shortFixLabel(fixLabelOf(r)) ||
+            (BUILDER.includes(l.kind) ? builderPromptFor(l.kind, r) : null);
+    /* What the check saw, said once: the row's own detail, or the
+       check's evidence when the row has none. */
+    const saw =
+      r.detail ||
+      String(r.evidence || "").replace(/^[^:]+:\s*/, "") ||
+      a.detail;
+    const waits = namesOf(l.waitIds, titleOf);
+    return (
+      <Box
+        key={a.id}
+        sx={{
+          ...lineSx,
+          opacity: checking ? 0.5 : 1,
+          transition: "background-color 600ms ease",
+          bgcolor: flashId === a.id ? "action.selected" : "transparent",
+          "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+        }}
+        data-testid={`ready-line-${a.id}`}
       >
-        <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
-          <Box component="span" sx={{ fontWeight: 500 }}>
-            Ready to run
-          </Box>
-          <Box component="span" sx={{ color: "text.tertiary" }}>
-            {blockers.length
-              ? ` · ${blockers.length} to fix`
-              : unchecked.length
-                ? " · not checked"
-                : ""}
-          </Box>
-        </Typography>
-        {checkButton}
-      </Stack>
-
-      {/* One line per problem; its detail opens on demand. */}
-      {blockers.map((a) => {
-        const r = a.fixRow || {};
-        const kind = kindOf(a);
-        const open = openId === a.id;
-        const n = blockedOf(a).length;
-        const field = kind === "field" ? fieldFixOf(r, fixKit) : null;
-        const value = values[a.id] ?? field?.value ?? "";
-        const said = String(r.evidence || "").replace(/^[^:]+:\s*/, "");
-        const detail = r.detail || a.detail;
-        const saw =
-          said && !String(detail).includes(firstSentence(said))
-            ? `${detail} ${said}`
-            : detail;
-        return (
-          <Box
-            key={a.id}
-            sx={{
-              borderTop: "1px solid",
-              borderColor: "divider",
-              ...(open && { bgcolor: "background.neutral" }),
-            }}
+        <Stack direction="row" spacing={1} alignItems="center">
+          {inBuilder && (
+            <Box sx={{ width: 18, flexShrink: 0, display: "flex" }}>
+              <Checkbox
+                size="small"
+                checked={ticked(l)}
+                disabled={checking || !!chatJobs}
+                onChange={(e) =>
+                  setTicks((t) => ({ ...t, [a.id]: e.target.checked }))
+                }
+                inputProps={{ "aria-label": COPY.selectLine(a.label) }}
+                sx={{ p: 0 }}
+              />
+            </Box>
+          )}
+          <StatusDot
+            status={DOT[l.status].dot}
+            size={6}
+            hollow={!!DOT[l.status].hollow}
+          />
+          <Typography
+            noWrap
+            sx={{ typography: "body_sm", color: "text.primary", flexShrink: 0 }}
           >
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.25}
-              sx={{ px: 1.5, py: 1 }}
+            {a.label}
+          </Typography>
+          <Tooltip
+            arrow
+            placement="top-start"
+            title={l.reason && l.reason !== saw ? saw : l.reason}
+          >
+            <Typography
+              noWrap
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                flex: 1,
+                minWidth: 0,
+              }}
             >
-              <StatusDot status="failed" size={6} />
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                  {a.label}
-                </Typography>
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  {lower(firstSentence(detail))}
-                  {kind === "code" ? ` · ${CODE_FIX.note}` : ""}
-                  {n
-                    ? ` · blocks ${n === report.scope?.requested && n > 1 ? `all ${n}` : n}`
-                    : ""}
-                  {" · "}
-                  <Box
-                    component="button"
-                    type="button"
-                    onClick={() => toggle(a.id)}
-                    aria-expanded={open}
+              {l.reason}
+            </Typography>
+          </Tooltip>
+          {l.count > 0 && (
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary", flexShrink: 0 }}
+            >
+              {l.status === "blocked"
+                ? COPY.blockedCount(l.count)
+                : COPY.affected(l.count)}
+            </Typography>
+          )}
+          {!checking && (
+            <IconButton
+              size="small"
+              onClick={() => toggle(a.id)}
+              aria-label={COPY.details(a.label)}
+              aria-expanded={open}
+              aria-controls={bodyId}
+              sx={{ flexShrink: 0, p: 0.25 }}
+            >
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={16}
+                sx={{
+                  transition: (theme) => theme.transitions.create("transform"),
+                  transform: open ? "rotate(180deg)" : "none",
+                  "@media (prefers-reduced-motion: reduce)": {
+                    transition: "none",
+                  },
+                }}
+              />
+            </IconButton>
+          )}
+        </Stack>
+        <Collapse id={bodyId} in={open && !checking} unmountOnExit>
+          <Stack spacing={1} sx={{ pt: 1, pl: 2.5 }}>
+            {l.group === "recheck" ? (
+              <Box sx={gridSx}>
+                {COPY.checks[a.id] && (
+                  <GridRow label={COPY.grid.checks}>
+                    {COPY.checks[a.id]}
+                  </GridRow>
+                )}
+                {val?.at && (
+                  <GridRow label={COPY.grid.lastCheck}>{ago(val.at)}</GridRow>
+                )}
+                <GridRow label={COPY.grid.why}>
+                  {l.reason}
+                  {waits && (
+                    <Box sx={{ color: "text.secondary", pt: 0.5 }}>
+                      {`Affects ${waits}`}
+                    </Box>
+                  )}
+                </GridRow>
+              </Box>
+            ) : (
+              <Box sx={gridSx}>
+                {saw && <GridRow label={COPY.grid.saw}>{saw}</GridRow>}
+                {fixText && <GridRow label={COPY.grid.fix}>{fixText}</GridRow>}
+                {r.fix?.would && (
+                  <GridRow label={COPY.grid.would}>{r.fix.would}</GridRow>
+                )}
+                {waits && <GridRow label={COPY.grid.waits}>{waits}</GridRow>}
+              </Box>
+            )}
+            {field && (
+              <Stack spacing={0.75}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography
                     sx={{
-                      p: 0,
-                      border: 0,
-                      bgcolor: "transparent",
-                      cursor: "pointer",
                       typography: "s3",
-                      color: "primary.main",
+                      color: "text.secondary",
+                      width: 96,
+                      flexShrink: 0,
                     }}
                   >
-                    {open ? "Hide details" : "Details"}
-                  </Box>
+                    {field.label}
+                  </Typography>
+                  <Tooltip
+                    arrow
+                    placement="top-start"
+                    title={r.suggestion?.why || ""}
+                  >
+                    <TextField
+                      size="small"
+                      placeholder={field.label}
+                      inputProps={{ "aria-label": field.label }}
+                      value={value}
+                      onChange={(e) =>
+                        setValues((v) => ({ ...v, [a.id]: e.target.value }))
+                      }
+                      sx={{
+                        flex: 1,
+                        "& input": { typography: "body_sm", py: 0.625 },
+                      }}
+                    />
+                  </Tooltip>
+                </Stack>
+                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  {COPY.fieldNote}
                 </Typography>
-              </Box>
-              {actionOf(a)}
-            </Stack>
-            {open && (
-              <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5, pl: 3.75 }}>
-                <Facts
-                  rows={[
-                    ["What we saw", saw],
-                    /* A value to add sits in the Fix line itself — the
-                       problem and its fix together, one block (#62). */
-                    [
-                      "Fix",
-                      field ? (
-                        <Stack
-                          component="span"
-                          direction="row"
-                          spacing={1}
-                          alignItems="center"
-                          sx={{ display: "flex" }}
-                        >
-                          <Box
-                            component="span"
-                            sx={{
-                              typography: "s3",
-                              color: "text.tertiary",
-                              flexShrink: 0,
-                            }}
-                          >
-                            {field.label}
-                          </Box>
-                          <Tooltip
-                            arrow
-                            placement="top-start"
-                            title={
-                              r.suggestion?.why
-                                ? `${r.suggestion.why} Only this field changes; saving checks the pair again.`
-                                : "Only this field changes; saving checks the pair again."
-                            }
-                          >
-                            <TextField
-                              size="small"
-                              placeholder={field.label}
-                              inputProps={{ "aria-label": field.label }}
-                              value={value}
-                              onChange={(e) =>
-                                setValues((v) => ({
-                                  ...v,
-                                  [a.id]: e.target.value,
-                                }))
-                              }
-                              sx={{
-                                flex: 1,
-                                "& input": { typography: "s2", py: 0.625 },
-                              }}
-                            />
-                          </Tooltip>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            disabled={!String(value).trim() || checking}
-                            onClick={() => {
-                              fixKit.applyRepair(r.fixId, String(value));
-                              setOpenId(null);
-                            }}
-                            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                          >
-                            Save and re-check
-                          </Button>
-                        </Stack>
-                      ) : kind === "code" ? (
-                        codeFixOf(fixKit?.agent).fix
-                      ) : (
-                        shortFixLabel(fixLabelOf(r))
-                      ),
-                    ],
-                    ["Once fixed", r.fix?.would],
-                    [
-                      "Blocks",
-                      n
-                        ? `${n} scenario${n === 1 ? "" : "s"}: ${namesOf(blockedOf(a), titleOf)}`
-                        : null,
-                    ],
-                    [
-                      "Sends",
-                      BUILDER.includes(kind)
-                        ? `“${builderPromptFor(kind, r)}” to the builder chat`
-                        : null,
-                    ],
-                  ]}
-                />
+                <Box>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={!String(value).trim() || checking}
+                    onClick={() => {
+                      fixKit.applyRepair(r.fixId, String(value));
+                      setOpenId(null);
+                    }}
+                  >
+                    {COPY.saveAndRecheck}
+                  </Button>
+                </Box>
               </Stack>
             )}
+            {inBuilder && (
+              <Box>
+                <Typography
+                  sx={{ typography: "s3", color: "text.secondary", mb: 0.5 }}
+                >
+                  {COPY.sendsToChat}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "body_sm",
+                    color: "text.primary",
+                    bgcolor: "background.neutral",
+                    borderRadius: 1,
+                    px: 1.25,
+                    py: 1,
+                  }}
+                >
+                  {builderPromptFor(l.kind, r)}
+                </Typography>
+              </Box>
+            )}
+            {inBuilder && (
+              <Box>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={checking || !!chatJobs}
+                  onClick={() => sendToBuilder([l])}
+                >
+                  {COPY.fixOne}
+                </Button>
+              </Box>
+            )}
+            {(agentFix || (l.group === "needs_you" && !field && onCheck)) && (
+              <Stack direction="row" spacing={1}>
+                {agentFix && (
+                  <Button size="small" variant="outlined" onClick={agentFix.go}>
+                    {agentFix.label}
+                  </Button>
+                )}
+                {!field && onCheck && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={checking}
+                    onClick={onCheck}
+                  >
+                    {COPY.recheckPair}
+                  </Button>
+                )}
+              </Stack>
+            )}
+          </Stack>
+        </Collapse>
+      </Box>
+    );
+  };
+
+  const anyGroup =
+    lines.length > 0 || fixed.length > 0 || (chatJobs && chatJobs.length);
+
+  return (
+    <Box data-testid="ready-to-run" sx={boxSx}>
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ px: 1.5, py: 1 }}
+      >
+        <Typography
+          noWrap
+          sx={{ typography: "title_xs", flex: 1, minWidth: 0 }}
+        >
+          <Box component="span">{COPY.title}</Box>
+          <Box
+            component="span"
+            sx={{ color: "text.secondary", fontWeight: 400 }}
+          >
+            {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
           </Box>
-        );
-      })}
+        </Typography>
+        {onCheck && (
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={checking}
+            onClick={onCheck}
+            sx={{ py: 0, flexShrink: 0 }}
+          >
+            {checking ? COPY.checking : COPY.recheck}
+          </Button>
+        )}
+      </Stack>
 
-      {fixed.map((f) => (
-        <Line key={`fixed-${f.id}`} dot="passed">
-          {`${f.label} · fixed`}
-        </Line>
-      ))}
-      {chatJobs && (
-        <BuilderFixChat
-          jobs={chatJobs}
-          onDone={builderDone}
-          onClose={() => setChatJobs(null)}
-        />
+      {noteText && (
+        <Stack direction="row" spacing={0.75} alignItems="center" sx={lineSx}>
+          <StatusDot
+            status={NOTE_DOT[noteState].dot}
+            size={6}
+            hollow={!!NOTE_DOT[noteState].hollow}
+            live={NOTE_DOT[noteState].live}
+          />
+          <Typography
+            aria-live="polite"
+            sx={{ typography: "s3", color: "text.secondary" }}
+          >
+            {noteText}
+          </Typography>
+        </Stack>
       )}
 
-      {/* Rows still to check fold into one line each. */}
-      {/* Never checked: everything still to check is one line. */}
-      {!val && waiting.length + notYet.length > 0 && (
-        <Line dot="queued" hollow>
-          {`${[...notYet, ...waiting].map(shortOf).join(", ")} get checked together · up to ${PAIR_CHECK_LIMIT_MIN} min`.replace(
-            /^./,
-            (c) => c.toUpperCase(),
+      {anyGroup && (
+        <Stack
+          spacing={1}
+          sx={{
+            px: 1.5,
+            py: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {groups.needs_you.length > 0 && (
+            <GroupCard group="needs_you" count={groups.needs_you.length}>
+              {groups.needs_you.map(renderLine)}
+            </GroupCard>
           )}
-        </Line>
+          {(groups.builder.length > 0 || fixed.length > 0 || chatJobs) && (
+            <GroupCard
+              group="builder"
+              count={groups.builder.length + fixed.length}
+              lead={
+                takeable.length > 0 ? (
+                  <Checkbox
+                    size="small"
+                    checked={chosen.length === takeable.length}
+                    indeterminate={
+                      chosen.length > 0 && chosen.length < takeable.length
+                    }
+                    disabled={checking || !!chatJobs}
+                    onChange={(e) =>
+                      setTicks((t) => ({
+                        ...t,
+                        ...Object.fromEntries(
+                          takeable.map((l) => [l.a.id, e.target.checked]),
+                        ),
+                      }))
+                    }
+                    inputProps={{ "aria-label": COPY.selectAll }}
+                    sx={{ p: 0 }}
+                  />
+                ) : null
+              }
+              action={
+                takeable.length > 0 ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={!chosen.length || checking || !!chatJobs}
+                    onClick={() => sendToBuilder(chosen)}
+                    sx={{ py: 0.25, flexShrink: 0 }}
+                  >
+                    {COPY.sendSelected}
+                  </Button>
+                ) : null
+              }
+            >
+              {groups.builder.map(renderLine)}
+              {fixed.map((f) => (
+                <Stack
+                  key={`fixed-${f.id}`}
+                  direction="row"
+                  spacing={1}
+                  alignItems="center"
+                  sx={lineSx}
+                >
+                  <Box sx={{ width: 18, flexShrink: 0 }} />
+                  <StatusDot status="passed" size={6} />
+                  <Typography
+                    noWrap
+                    sx={{ typography: "body_sm", flex: 1, minWidth: 0 }}
+                  >
+                    {f.label}
+                  </Typography>
+                  <Typography
+                    sx={{
+                      typography: "s3",
+                      color: "success.main",
+                      fontWeight: 500,
+                    }}
+                  >
+                    {COPY.fixed}
+                  </Typography>
+                </Stack>
+              ))}
+              {chatJobs && (
+                <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+                  <BuilderFixChat
+                    jobs={chatJobs}
+                    onDone={builderDone}
+                    onClose={() => setChatJobs(null)}
+                  />
+                </Box>
+              )}
+            </GroupCard>
+          )}
+          {groups.recheck.length > 0 && (
+            <GroupCard
+              group="recheck"
+              count={groups.recheck.length}
+              action={
+                onCheck ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={checking}
+                    onClick={onCheck}
+                    sx={{ py: 0.25, flexShrink: 0 }}
+                  >
+                    {checking ? COPY.checking : COPY.recheck}
+                  </Button>
+                ) : null
+              }
+            >
+              {groups.recheck.map(renderLine)}
+            </GroupCard>
+          )}
+        </Stack>
       )}
-      {/* Checked on another version: the verdict says why; one line says
-         what to check again. */}
-      {val && stale.length > 0 && (
-        <Line dot="flaky" tip={staleReasonOf(stale[0])}>
-          {`Check again on this version: ${[...stale, ...waiting, ...notYet].map(shortOf).join(", ")}`}
-        </Line>
-      )}
-      {val && !stale.length && waiting.length > 0 && (
-        <Line dot="queued" hollow>
-          {`Waiting on ${lower(waiting[0].fixRow?.blockedBy || "starts and replies")}: ${waiting.map(shortOf).join(", ")}`}
-        </Line>
-      )}
-      {val && !stale.length && notYet.length > 0 && (
-        <Line dot="queued" hollow>
-          {`Not checked yet: ${notYet.map(shortOf).join(", ")}`}
-        </Line>
+
+      {limits.map((l) => (
+        <NoteLine
+          key={`limit-${l.id}`}
+          dot={DOT[l.status]}
+          label={`${l.label}: ${STATUS_WORD[l.status]}`}
+          dim={checking}
+        >
+          {l.reason}
+        </NoteLine>
+      ))}
+      {notGradable > 0 && (
+        <NoteLine dot={DOT.partial} label={grading.label} dim={checking}>
+          {COPY.notGradable(notGradable)}
+        </NoteLine>
       )}
       {ready.length > 0 && (
-        <Line dot="passed">{`Also ready: ${ready.map(shortOf).join(", ")}`}</Line>
+        <NoteLine dot={DOT.supported} dim={checking}>
+          {COPY.moreReady(
+            ready.map((a) => a.label),
+            lines.length === 0 && limits.length === 0 && !notGradable,
+          )}
+        </NoteLine>
       )}
     </Box>
   );
@@ -685,4 +991,7 @@ ReadyToRun.propTypes = {
   checking: PropTypes.bool,
   fixKit: PropTypes.object,
   onFixInBuilder: PropTypes.func,
+  provider: PropTypes.string,
+  focus: PropTypes.object,
+  subGoalsOf: PropTypes.func,
 };

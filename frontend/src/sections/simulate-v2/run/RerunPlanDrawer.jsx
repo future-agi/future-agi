@@ -37,6 +37,8 @@ import { protoRunId } from "../_mock/executionAdapter";
 import { launchUrlOf } from "../_mock/runPlanScope";
 import { useAppliedEvals } from "../workspace/evals/useAppliedEvals";
 import RunPlanDialog from "../workspace/RunPlanDialog";
+import { runEnvVersion } from "../_mock/toolFit";
+import { snapshotOfRun } from "../_mock/envSnapshot";
 
 /*
   The run plan, opened over the run results (a centred dialog) so a
@@ -215,8 +217,10 @@ export default function RerunPlanDrawer({
           rerunOf:
             sourceRun &&
             !request?.fresh &&
-            (pickedEnv || request?.envVersion || sourceRun.envVersion) ===
-              sourceRun.envVersion
+            (pickedEnv ||
+              request?.envVersion ||
+              runEnvVersion(env, envState, sourceRun)) ===
+              runEnvVersion(env, envState, sourceRun)
               ? sourceRun.id
               : undefined,
         },
@@ -225,6 +229,12 @@ export default function RerunPlanDrawer({
   };
 
   if (!open) return null;
+  /* The environment version the repeated run played on (older runs keep it
+     only by date), so the re-run plan shows and uses the same one. */
+  const sourceEnvVer =
+    sourceRun && !request?.fresh
+      ? runEnvVersion(env, envState, sourceRun)
+      : null;
   return (
     <RunPlanDialog
       open={open}
@@ -247,7 +257,13 @@ export default function RerunPlanDrawer({
           ? {
               agentKey: sourceRun.agentKey || null,
               agentVersion: sourceRun.agentVersion,
-              envVersion: sourceRun.envVersion,
+              envVersion: sourceEnvVer,
+              /* Older runs keep their scenario version only in their
+                 snapshot — the same one the run header names. */
+              suiteVersion:
+                sourceRun.suiteVersion ||
+                snapshotOfRun(sourceRun, env, envState)?.parts?.set ||
+                null,
               label: sourceRun.ordinal ? `run ${sourceRun.ordinal}` : "the run",
               /* What the run ran with — a re-run keeps it (25 Nov). */
               limits: sourceRun.limits || null,
@@ -255,7 +271,7 @@ export default function RerunPlanDrawer({
             }
           : null
       }
-      initialEnvVersion={request?.envVersion || null}
+      initialEnvVersion={request?.envVersion || sourceEnvVer || null}
       initialAttempts={Number(request?.trials) || 3}
       versionOptions={versionOptionsOf(
         envState,

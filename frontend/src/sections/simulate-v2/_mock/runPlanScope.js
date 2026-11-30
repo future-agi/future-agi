@@ -6,6 +6,7 @@ import { paths } from "src/routes/paths";
 import { scenarioTitle } from "./scenarios";
 
 /* Scope rows for the plan's checklist: what can run, then what can't (and why).
+   Named as the Scenarios table names them (summary first, 30 Nov).
    A re-run on the source run's own environment version (`rerun`) plays every
    scenario that run played: ones that aren't proved now stay runnable and are
    tagged `notProved` instead of being blocked. */
@@ -26,14 +27,14 @@ const scopeRowsRaw = (plan, statusOf, { rerun = false } = {}) =>
     ? [
         ...plan.run.map((sc) => ({
           id: sc.id,
-          title: scenarioTitle(sc.title || sc.name || sc.id),
+          title: sc.summary || scenarioTitle(sc.title || sc.name || sc.id),
           actor: sc.persona?.name || null,
           ok: true,
           status: statusOf[sc.id] || null,
         })),
         ...plan.skipped.map((sc) => ({
           id: sc.id,
-          title: scenarioTitle(sc.title || sc.name || sc.id),
+          title: sc.summary || scenarioTitle(sc.title || sc.name || sc.id),
           actor: sc.persona?.name || null,
           ok: rerun,
           ...(rerun && { notProved: true }),

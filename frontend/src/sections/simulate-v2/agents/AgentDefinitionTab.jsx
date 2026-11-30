@@ -1,4 +1,6 @@
 import PropTypes from "prop-types";
+import { useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Box, MenuItem, Select, Stack, Typography } from "@mui/material";
 import { isGitAgent, versionNameOf } from "../_mock/codeRefs";
 import AgentFilesTab from "./AgentFilesTab";
@@ -44,6 +46,23 @@ export default function AgentDefinitionTab({
   protectedMembers,
   onVersion,
 }) {
+  /* ?focus=participants (from an environment's Participants line or the
+     run plan): land on the members card, not the top of the tab. */
+  const [params] = useSearchParams();
+  const membersRef = useRef(null);
+  const focusParticipants = params.get("focus") === "participants";
+  useEffect(() => {
+    if (!focusParticipants) return undefined;
+    const t = setTimeout(
+      () =>
+        membersRef.current?.scrollIntoView({
+          block: "start",
+          behavior: "smooth",
+        }),
+      150,
+    );
+    return () => clearTimeout(t);
+  }, [focusParticipants]);
   const version = agent.versions.find((v) => v.label === label);
   const code = isCodeAgent(agent);
   const mcpServers = mcpServersOfAgent(agent);
@@ -233,13 +252,15 @@ export default function AgentDefinitionTab({
       </Box>
 
       {definition?.members?.length > 0 && (
-        <AgentMembersCard
-          members={definition.members}
-          areas={memberAreas}
-          protectedIds={protectedMembers || []}
-          onConstraints={() => onTab("constraints")}
-          evidence={delegationEvidenceOf(agent)}
-        />
+        <Box ref={membersRef} sx={{ scrollMarginTop: 96 }}>
+          <AgentMembersCard
+            members={definition.members}
+            areas={memberAreas}
+            protectedIds={protectedMembers || []}
+            onConstraints={() => onTab("constraints")}
+            evidence={delegationEvidenceOf(agent)}
+          />
+        </Box>
       )}
 
       {files?.length > 0 && (

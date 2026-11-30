@@ -40,6 +40,12 @@ export const READINESS_AREAS = [
   { id: "grading", label: "Grading coverage", members: [] },
 ];
 
+/** The readiness area a check row belongs to: { id, label }, or null. */
+export const areaOfRowId = (rowId) => {
+  const a = READINESS_AREAS.find((x) => x.members.includes(rowId));
+  return a ? { id: a.id, label: a.label } : null;
+};
+
 /** Ready · Blocked · Partial · Not checked, as a person reads them. */
 export const READY_STATUS = {
   ready: { label: "Ready", dot: "passed" },
@@ -79,13 +85,21 @@ const areaStatusOf = (rows) => {
  * fixRow }]. `scenarios` decides grading coverage: a scenario with no
  * sub-goal check and no evaluation can't be graded.
  */
-export const readinessOf = (report, scenarios = [], evalCount = 0) => {
+export const readinessOf = (
+  report,
+  scenarios = [],
+  evalCount = 0,
+  /* A scenario's sub-goals as the Scenarios table counts them (stored, or
+     derived from the scenario: subGoalsOfScenario). Without it only stored
+     ones count, which called derived-only scenarios ungradable (30 Nov). */
+  subGoalsOf = (s) => s.subgoals || s.subGoals || [],
+) => {
   const byId = Object.fromEntries((report?.rows || []).map((r) => [r.id, r]));
   return READINESS_AREAS.map((a) => {
     if (a.id === "grading") {
       const ungraded = evalCount
         ? []
-        : scenarios.filter((s) => !(s.subgoals || s.subGoals || []).length);
+        : scenarios.filter((s) => !(subGoalsOf(s) || []).length);
       return {
         ...a,
         status: ungraded.length ? "partial" : "ready",
