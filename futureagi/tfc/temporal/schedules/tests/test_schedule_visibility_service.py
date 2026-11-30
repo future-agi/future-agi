@@ -1,5 +1,7 @@
 """Exercise the server visibility memo, not a mocked describe response."""
 
+import asyncio
+import logging
 import os
 from uuid import uuid4
 
@@ -8,6 +10,23 @@ from temporalio.client import Client
 
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.manager import _build_schedule_for_config, _listed_schedule
+
+
+async def _wait_until_visible(client: Client, schedule_id: str) -> None:
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        async with asyncio.timeout_at(started + 30):
+            while True:
+                async for entry in await client.list_schedules():
+                    if entry.id == schedule_id and entry.schedule is not None:
+                        logging.getLogger(__name__).info(
+                            "Schedule visible after %.3fs", loop.time() - started
+                        )
+                        return
+                await asyncio.sleep(0.5)
+    except TimeoutError:
+        pytest.fail("schedule not visible in listing after 30s")
 
 
 @pytest.mark.skipif(
@@ -31,6 +50,7 @@ async def test_temporal_listing_preserves_operator_state_and_timezone():
     schedule.spec.time_zone_name = "Asia/Kolkata"
     handle = await client.create_schedule(schedule_id, schedule)
     try:
+        await _wait_until_visible(client, schedule_id)
         listed = await _listed_schedule(client, schedule_id)
         assert listed is not None
         assert listed.state.paused is True
