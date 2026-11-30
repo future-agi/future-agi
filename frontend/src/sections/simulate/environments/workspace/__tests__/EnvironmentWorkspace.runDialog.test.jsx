@@ -4,6 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 let keySeq = 0;
 vi.mock("src/api/harness/harness", () => ({
@@ -15,6 +16,11 @@ vi.mock("src/api/harness/harness", () => ({
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
+}));
+
+const access = { current: { canEdit: true, canRun: true } };
+vi.mock("../../hooks/useSimulationAccess", () => ({
+  default: () => access.current,
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -79,7 +85,7 @@ function RunDialogStub({
           onSubmit(
             dialogPicks.current,
             scenarioIds,
-            dialogResolved.current,
+            { ...dialogResolved.current, ...dialogPicks.current },
             initialSeed ?? null,
           )
         }
@@ -102,7 +108,8 @@ RunDialogStub.propTypes = {
   error: PropTypes.object,
   submitting: PropTypes.bool,
 };
-vi.mock("../run/RunDialog", () => ({ default: RunDialogStub }));
+vi.mock("../run/RunDialog", () => ({ default: vi.fn(RunDialogStub) }));
+const { default: dialog } = await import("../run/RunDialog");
 
 const { getHarnessJob } = await import("src/api/harness/harness");
 const { enqueueSnackbar } = await import("notistack");
@@ -185,6 +192,8 @@ describe("EnvironmentWorkspace run start", () => {
     Element.prototype.scrollIntoView = vi.fn();
     resetEnvironmentsStore();
     keySeq = 0;
+    access.current = { canEdit: true, canRun: true };
+    dialog.mockImplementation(RunDialogStub);
     dialogPicks.current = { environment: "e1" };
     dialogResolved.current = { agent: "a1", environment: "e1", suite: "s1" };
     enqueueSnackbar.mockReset();
@@ -239,7 +248,7 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["refund-happy-path"], trials: 1 },
+        { trials: 1 },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -251,11 +260,70 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
-  it("asks for versions from the header and sends only the picks", async () => {
+  it("keeps a Viewer's header Run disabled and says why", async () => {
+    access.current = { canEdit: false, canRun: false };
+    getHarnessJob.mockResolvedValue(JOB);
+    renderWorkspace();
+
+    const button = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await expect(
+      waitFor(() => expect(button).toBeEnabled(), { timeout: 1000 }),
+    ).rejects.toThrow();
+    await userEvent.hover(button.closest("span") ?? button);
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        WORKSPACE_COPY.viewer.run,
+      ),
+    );
+  });
+
+  it("starts without version ids when only the agent has a default", async () => {
+    const { default: RunDialog } = await vi.importActual("../run/RunDialog");
+    dialog.mockImplementation(RunDialog);
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const get = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, ...args) => {
+      if (url.endsWith("/versions/")) {
+        return Promise.resolve({
+          data: {
+            agent: [
+              { id: "a1", status: "active", is_default: true, pickable: true },
+            ],
+            environment: [],
+            suite: [],
+          },
+        });
+      }
+      if (url.endsWith("/run-plan/")) {
+        return Promise.resolve({
+          data: { runnable: true, blocked_tools: [], warnings: [] },
+        });
+      }
+      return get(url, ...args);
+    });
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await headerRun());
+    const run = await screen.findByRole("button", { name: /^Run$/ });
+    await waitFor(() => expect(run).toBeEnabled());
+    await user.click(run);
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        RUN_URL,
+        { trials: 1 },
+        { headers: { "Idempotency-Key": "key-1" } },
+      ),
+    );
+  });
+
+  it("pins every version reviewed in the header dialog even when all were defaults", async () => {
     getHarnessJob.mockResolvedValue(VERSIONED_JOB);
     const user = userEvent.setup();
     renderWorkspace();
 
+    dialogPicks.current = {};
     await user.click(await headerRun());
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.getByTestId("run-dialog")).toHaveTextContent(
@@ -267,9 +335,10 @@ describe("EnvironmentWorkspace run start", () => {
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
         {
-          scenario_ids: ["refund-happy-path"],
           trials: 1,
+          agent_version_id: "a1",
           environment_version_id: "e1",
+          suite_version_id: "s1",
         },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
@@ -297,7 +366,13 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["k1", "k2"], trials: 2, suite_version_id: "s2" },
+        {
+          scenario_ids: ["k1", "k2"],
+          trials: 2,
+          agent_version_id: "a1",
+          environment_version_id: "e1",
+          suite_version_id: "s2",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -316,7 +391,13 @@ describe("EnvironmentWorkspace run start", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["k1", "k2"], trials: 2, agent_version_id: "a2" },
+        {
+          scenario_ids: ["k1", "k2"],
+          trials: 2,
+          agent_version_id: "a2",
+          environment_version_id: "e1",
+          suite_version_id: "s1",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
@@ -445,7 +526,9 @@ describe("EnvironmentWorkspace run start", () => {
     expect(axios.post.mock.calls[1][1]).toEqual({
       scenario_ids: ["k1", "k2"],
       trials: 2,
+      agent_version_id: "a2",
       environment_version_id: "e1",
+      suite_version_id: "s1",
     });
     expect(axios.post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
       "key-2",

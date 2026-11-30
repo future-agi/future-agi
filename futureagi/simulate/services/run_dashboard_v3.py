@@ -30,6 +30,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce, Extract, Floor, Lower
 
+from simulate.selectors.debug_failures import CONNECTED
 from simulate.services.run_dashboard_v3_distributions import (
     csat_distribution,
     response_time_distribution,
@@ -55,6 +56,7 @@ GOAL_OUTCOMES = (
     "passed",
     "failed",
     "error",
+    "cancelled",
     "escalated",
     "inconclusive",
     "no_score",
@@ -100,6 +102,8 @@ END_REASONS = [
 def annotate_goal_outcome(queryset: QuerySet) -> QuerySet:
     """Use the same chart outcome for aggregation and call drill-downs."""
     end_reason = Case(
+        # A call the user stopped, by its outcome (a skipped scenario stored cancelled is an error there): not an error.
+        When(result_outcome="cancelled", then=Value("Cancelled")),
         *[
             When(ended_reason__iregex=pattern, then=Value(label))
             for label, pattern in END_REASONS
@@ -198,9 +202,9 @@ def _breakdown(counts: Sequence[FacetCount], key: str, label: str, total: int) -
             if segment["label"] in order:
                 segment["statuses"] = [segment["label"]]
     preferred = {"goal_outcome": "passed"}.get(key)
-    if key == "goal_outcome" and _only_unscored(segments):
+    if key == "goal_outcome":
         # "Passed 0%" misreads calls that ran with no pass or fail and nothing left to run.
-        preferred = "no_score"
+        preferred = _unscored_headline(segments) or preferred
     headline = next(
         (segment for segment in segments if segment["label"] == preferred), None
     )
@@ -214,13 +218,14 @@ def _breakdown(counts: Sequence[FacetCount], key: str, label: str, total: int) -
     }
 
 
-def _only_unscored(segments: list[dict[str, Any]]) -> bool:
-    """Whether some calls have no score and none passed, failed, errored or is still to run: the run, as the
-    runs list reads it, has no score."""
+def _unscored_headline(segments: list[dict[str, Any]]) -> str | None:
+    """No score or Cancelled (calls the user stopped), whichever is larger, when none passed, failed, errored or is
+    still to run; None otherwise."""
     counts = {segment["label"]: segment["count"] for segment in segments}
-    return bool(counts.get("no_score")) and not any(
-        counts.get(label) for label in _OUTRANK_NO_SCORE
-    )
+    if any(counts.get(label) for label in _OUTRANK_NO_SCORE):
+        return None
+    label = max(("no_score", "cancelled"), key=lambda one: counts.get(one, 0))
+    return label if counts.get(label) else None
 
 
 def _tool_verdict(tool: dict) -> bool | None:
@@ -598,9 +603,7 @@ def build_run_dashboard(
         cost_passed=Count(
             "id", filter=Q(result_cost_cents__isnull=False, result_outcome="passed")
         ),
-        connected=Count(
-            "id", filter=Q(message_count__gt=0) | Q(transcript_available=True)
-        ),
+        connected=Count("id", filter=CONNECTED),
         drop_off_measured=Count(
             "id", filter=script_completed & Q(result_outcome__in=["passed", "failed"])
         ),
@@ -910,6 +913,7 @@ def build_run_dashboard(
                 "passed": row["outcomes"]["passed"],
                 "failed": row["outcomes"]["failed"],
                 "error": row["outcomes"]["error"],
+                "cancelled": row["outcomes"]["cancelled"],
                 "inconclusive": row["outcomes"]["inconclusive"],
                 "no_score": row["outcomes"]["no_score"],
             }
