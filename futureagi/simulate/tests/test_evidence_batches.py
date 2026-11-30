@@ -106,6 +106,8 @@ def test_twenty_of_forty_five_start_and_a_settled_batch_starts_the_next(
     assert len(first) == DRAFT_BATCH
     assert _count(large, QUEUED) == 45
 
+    # The turn landed its drafts, then settled.
+    large.cases.filter(id__in=first).update(status=EvidenceImportCase.Status.DRAFTED)
     _settle(large)
 
     second = _in_flight(large)
