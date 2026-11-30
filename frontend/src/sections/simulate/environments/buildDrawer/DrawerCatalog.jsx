@@ -322,6 +322,8 @@ const SHOW_PREBUILT_WORLDS = true;
 const SHOW_MCP_WORLD = false;
 
 export default function DrawerCatalog({
+  items,
+  availabilityNote,
   onPick,
   onBrowseWorlds,
   resumeAgentId = null,
@@ -338,6 +340,8 @@ export default function DrawerCatalog({
         <PrebuiltSection onPick={onPick} onBrowse={onBrowseWorlds} />
       )}
       <ConnectSection
+        items={items}
+        availabilityNote={availabilityNote}
         onPick={onPick}
         onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
       />
@@ -354,6 +358,8 @@ YourAgentsSection.propTypes = {
 };
 
 DrawerCatalog.propTypes = {
+  items: PropTypes.array,
+  availabilityNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,
   resumeAgentId: PropTypes.string,

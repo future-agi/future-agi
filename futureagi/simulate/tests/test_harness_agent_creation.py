@@ -910,19 +910,130 @@ class TestSandboxProvider:
             assert not any(
                 ref["key"].startswith("harness-agent-version:") for ref in refs.values()
             )
-            assert (
-                PlatformSecretResolver().resolve(
-                    SimpleNamespace(
-                        organization=user.organization,
-                        organization_id=user.organization_id,
-                        workspace=workspace,
-                        agent_version_id=None,
-                        environment_id=None,
-                        payload={"agent": {"secret_refs": refs}},
-                    )
+        # The created job's values stay stored for its run.
+        created_refs = submit.call_args.args[0]["secret_refs"]
+        assert (
+            PlatformSecretResolver().resolve(
+                SimpleNamespace(
+                    organization=user.organization,
+                    organization_id=user.organization_id,
+                    workspace=workspace,
+                    agent_version_id=None,
+                    environment_id=None,
+                    payload={"agent": {"secret_refs": created_refs}},
                 )
-                == VALUES
             )
+            == VALUES
+        )
+        # A check's values were for that check only: none of them is kept.
+        checked_keys = [
+            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
+        ]
+        assert not HostedHarnessSecret.all_objects.filter(
+            name__in=checked_keys
+        ).exists()
+
+    def test_a_check_alone_stores_no_values(self, client, user, workspace, settings):
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ) as preflight,
+            patch(
+                "simulate.services.harness_provider._sandbox_preflight_body",
+                return_value={},
+            ),
+        ):
+            checked = client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert checked.status_code == 200
+        # The sandbox server received refs for the submitted values...
+        assert set(preflight.call_args.args[0]["secret_refs"]) == set(VALUES)
+        # ...and no vault row is left once the check answered.
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_check_that_fails_part_way_keeps_no_values(
+        self, client, user, workspace, settings
+    ):
+        from simulate.services import harness_credentials
+
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        real_create = HostedHarnessSecret.objects.create
+        calls = []
+
+        def fail_on_second(**fields):
+            calls.append(fields["name"])
+            if len(calls) == 2:
+                raise RuntimeError("storage failed part way")
+            return real_create(**fields)
+
+        with (
+            patch.object(
+                harness_credentials.HostedHarnessSecret.objects,
+                "create",
+                side_effect=fail_on_second,
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert len(calls) == 2
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_job_that_cannot_be_recorded_is_cancelled(
+        self, client, user, workspace, settings
+    ):
+        settings.HARNESS_PROVIDER = "sandbox"
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+                return_value={"job_id": "unrecorded-job"},
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.cancel",
+                return_value={},
+            ) as cancel,
+            patch(
+                "simulate.services.harness_credentials.save_environment_credentials",
+                side_effect=RuntimeError("record failed"),
+            ),
+        ):
+            created = _post(client, workspace, _body(values=VALUES))
+
+        assert created.status_code == 503
+        assert b"cancelled" in created.content
+        cancel.assert_called_once_with("unrecorded-job")
 
 
 class TestSecretHygiene:

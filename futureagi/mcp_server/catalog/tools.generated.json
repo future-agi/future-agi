@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "12f85c8f34544dba8d08f06d1c835905b9ff32bd36ccbff315fb2732e06d3383",
-  "tool_count": 143,
+  "tool_names_sha256": "e385c7e8f383ee7f6153d1015b5f6a7f10316714bf7b5fc3ad54cc9d1ef6d9e6",
+  "tool_count": 149,
   "tools": [
     {
       "name": "whoami",
@@ -11130,6 +11130,391 @@
       },
       "source": {
         "operationId": "simulate_api_agent-fix-runs_candidates_pull_request"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "get_issue_epoch_plan",
+      "description": "Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "environment_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cluster_id",
+          "project_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/agent-fix-issues/plan/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "cluster_id",
+            "project_id",
+            "environment_id"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_plan"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "list_issue_epochs",
+      "description": "Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cluster_ids": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The issues' ids, comma-separated: one page of the issue list."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cluster_ids"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/agent-fix-issues/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "project_id",
+            "cluster_ids"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_list"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "start_issue_epoch",
+      "description": "Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "title": "Cluster id",
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1
+          },
+          "project_id": {
+            "title": "Project id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "environment_id": {
+            "title": "Environment id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_ids": {
+            "description": "The plan's picks after any swap: each pick's member_id.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64,
+              "minLength": 1
+            },
+            "maxItems": 20,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cluster_id",
+          "project_id",
+          "environment_id",
+          "member_ids"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/agent-fix-issues/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "cluster_id",
+            "project_id",
+            "environment_id",
+            "member_ids"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_create"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "get_issue_epoch",
+      "description": "Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/agent-fix-issues/{id}/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_read"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "run_issue_epoch",
+      "description": "Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "prompt",
+                "tools",
+                "settings",
+                "code"
+              ]
+            },
+            "minItems": 1
+          },
+          "locked_paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "default": []
+          },
+          "budget_credits": {
+            "title": "Budget credits",
+            "type": "integer",
+            "maximum": 50000,
+            "minimum": 1
+          },
+          "max_minutes": {
+            "title": "Max minutes",
+            "type": "integer",
+            "maximum": 1440,
+            "minimum": 1
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "maxItems": 50
+          },
+          "reply_latency_margin_pct": {
+            "title": "Reply latency margin pct",
+            "type": "integer",
+            "maximum": 1000,
+            "minimum": 0
+          },
+          "cost_margin_pct": {
+            "title": "Cost margin pct",
+            "type": "integer",
+            "maximum": 1000,
+            "minimum": 0
+          },
+          "cost_limit_usd": {
+            "anyOf": [
+              {
+                "title": "Cost limit usd",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "case_ids": {
+            "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 20,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "surfaces",
+          "budget_credits",
+          "case_ids"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/agent-fix-issues/{id}/run/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "surfaces",
+            "locked_paths",
+            "budget_credits",
+            "max_minutes",
+            "allowed_models",
+            "reply_latency_margin_pct",
+            "cost_margin_pct",
+            "cost_limit_usd",
+            "case_ids"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_run"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "stop_issue_epoch",
+      "description": "Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/agent-fix-issues/{id}/stop/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-issues_stop"
       },
       "entitlement": "fix_my_agent"
     },

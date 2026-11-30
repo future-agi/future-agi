@@ -20,6 +20,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -129,13 +130,34 @@ class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
 account_activation_token = AccountActivationTokenGenerator()
 
 
-def verify_recaptcha(token):
-    """Verify the reCAPTCHA token with Google.
+def _recaptcha_refused(reason, level="warning", **fields):
+    """Log one ``recaptcha_rejected`` event naming why a token was refused, and
+    return False so callers can ``return _recaptcha_refused(...)``.
+
+    ``fields`` carry only the verdict's own fields (action, score, hostname,
+    error codes); never the token, the secret, an email or an IP address.
+    """
+    getattr(logger, level)("recaptcha_rejected", reason=reason, **fields)
+    return False
+
+
+def verify_recaptcha(token, action=None):
+    """Verify the reCAPTCHA (v3) token with Google.
+
+    A token passes only if Google says it is valid, its score is at least
+    RECAPTCHA_MIN_SCORE, it was issued for ``action`` (when given) and, when
+    RECAPTCHA_HOSTNAMES is set, for one of those hostnames.
 
     Disabled (the self-hosted default unless RECAPTCHA_SECRET_KEY is set) it
     passes without a network call. Enabled without a secret it fails closed:
     RECAPTCHA_ENABLED=true was asked for explicitly, so a missing key is a
     misconfiguration rather than a reason to skip the check.
+
+    Every refusal logs one ``recaptcha_rejected`` event with a ``reason``:
+    ``missing_secret``, ``missing_token``, ``verification_error`` (Google
+    unreachable or an unreadable answer, logged at error level), ``invalid``
+    (at error level when Google rejects the secret), ``action``, ``score`` or
+    ``hostname``.
     """
     if not RECAPTCHA_ENABLED:
         logger.debug("recaptcha verification skipped (disabled)")
@@ -143,14 +165,13 @@ def verify_recaptcha(token):
 
     secret_key = RECAPTCHA_SECRET_KEY
     if not secret_key:
-        logger.error(
-            "recaptcha enabled but RECAPTCHA_SECRET_KEY is missing; set the key "
-            "or RECAPTCHA_ENABLED=false",
+        return _recaptcha_refused(
+            "missing_secret",
+            level="error",
+            hint="set RECAPTCHA_SECRET_KEY or RECAPTCHA_ENABLED=false",
         )
-        return False
     if not token:
-        logger.warning("recaptcha token missing")
-        return False
+        return _recaptcha_refused("missing_token")
 
     url = "https://www.google.com/recaptcha/api/siteverify"
 
@@ -160,13 +181,48 @@ def verify_recaptcha(token):
         response = requests.post(url, data=data, timeout=10)
         response.raise_for_status()
         result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("reCAPTCHA answer is not a JSON object")
     except Exception:
-        logger.exception("recaptcha verification request failed")
+        # Google unreachable, an HTTP error status, a body that is not JSON or
+        # not a JSON object: fail closed, at error level so a spike alerts.
+        logger.exception("recaptcha_rejected", reason="verification_error")
         return False
 
-    logger.info("recaptcha result", result=result)
+    logger.info(
+        "recaptcha_checked",
+        success=result.get("success"),
+        action=result.get("action"),
+        score=result.get("score"),
+        hostname=result.get("hostname"),
+    )
 
-    return result.get("success", False)
+    if result.get("success") is not True:
+        error_codes = result.get("error-codes")
+        error_codes = error_codes if isinstance(error_codes, list) else None
+        # A rejected secret refuses every request, so log it at error level
+        # like an unreachable Google; a bad token stays a warning.
+        secret_rejected = any(
+            code in ("missing-input-secret", "invalid-input-secret")
+            for code in error_codes or ()
+        )
+        return _recaptcha_refused(
+            "invalid",
+            level="error" if secret_rejected else "warning",
+            error_codes=error_codes,
+        )
+    if action and result.get("action") != action:
+        return _recaptcha_refused(
+            "action", expected=action, actual=result.get("action")
+        )
+    score = result.get("score")
+    minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if not isinstance(score, int | float) or score < minimum:
+        return _recaptcha_refused("score", score=score, minimum=minimum)
+    hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
+    if hostnames and str(result.get("hostname") or "").lower() not in hostnames:
+        return _recaptcha_refused("hostname", hostname=result.get("hostname"))
+    return True
 
 
 def _login_payload(user):
@@ -246,7 +302,7 @@ def user_signup(request):
                 "recaptcha verification skipped",
                 reason="local environment" if is_local else "oss deployment",
             )
-        elif not verify_recaptcha(recaptcha_token):
+        elif not verify_recaptcha(recaptcha_token, action="signup"):
             logger.error("recaptcha verification failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
@@ -362,6 +418,32 @@ def user_logout(request):
         auth_token_obj.is_active = False
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
+
+        # The session's refresh credential, when the client sends it, ends with
+        # it. Only a refresh row of this same account is retired, so other
+        # sessions keep working; anything unreadable is ignored.
+        encrypted_refresh = request.validated_data.get("refresh")
+        if encrypted_refresh:
+            try:
+                refresh_id = decrypt_message(encrypted_refresh).get("id")
+                if refresh_id and AuthToken.objects.filter(
+                    id=refresh_id,
+                    auth_type=AuthTokenType.REFRESH.value,
+                    user_id=auth_token_obj.user_id,
+                    is_active=True,
+                ).update(is_active=False):
+                    cache.delete(f"refresh_token_{refresh_id}")
+            except (
+                AuthenticationFailed,
+                AttributeError,
+                TypeError,
+                ValueError,
+                ValidationError,
+            ) as e:
+                # Not a refresh token of ours (undecryptable, or an id that is
+                # not a UUID): nothing to retire.
+                logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
         logger.exception("Error in user logout")
@@ -546,8 +628,13 @@ def initiate_password_reset(request):
 
                 reset_link = build_password_reset_link(str(uidb64), token)
 
-                if settings.DEBUG:
-                    logger.info(f"Password reset link {reset_link}")
+                # The link sets the account's password, so it is never logged;
+                # the row id correlates this event with the confirmation.
+                logger.info(
+                    "password_reset_link_issued",
+                    user_id=str(user.id),
+                    reset_token_id=str(access_token.id),
+                )
                 if is_oss() and oss_reset_link_in_response():
                     return _gm.success_response(
                         {
@@ -662,26 +749,52 @@ def reset_password_confirm(request, uidb64, token):
         except ValidationError as e:
             return _gm.bad_request("\n".join(e.messages))
 
-        if check_password(new_password, user.password):
-            return _gm.bad_request(
-                "New password cannot be the same as the old password."
+        with transaction.atomic():
+            # Re-read the account under a lock so a deactivation or an SSO
+            # change since the link was issued is seen here. ``no_key`` still
+            # orders this against other updates of the account, but does not
+            # block a concurrent refresh from inserting an access row for it.
+            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+
+            # A deactivated account, or one that now signs in through SSO, has
+            # no password to set here. The link is spent and the account is
+            # left exactly as it was.
+            if not user.is_active or _signs_in_with_sso(user):
+                AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
+                return _gm.forbidden_response("Invalid token.")
+
+            if check_password(new_password, user.password):
+                return _gm.bad_request(
+                    "New password cannot be the same as the old password."
+                )
+
+            # Setting a password never reactivates an account an admin deactivated.
+            user.password = make_password(new_password)
+            user.save()
+
+            # A new password ends every existing session. Refresh credentials
+            # go first: this update waits for any refresh in progress, which
+            # holds its refresh row locked until its new access row commits.
+            refresh_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.REFRESH.value
+                ).values_list("id", flat=True)
             )
+            AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
 
-        # Setting a password never reactivates an account an admin deactivated.
-        user.password = make_password(new_password)
-        user.save()
+            # Read after the refresh rows are retired, so this also covers an
+            # access row a concurrent refresh created meanwhile.
+            access_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-        # invalidate all auth tokens for the user
-        token_ids = AuthToken.objects.filter(
-            user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
-        ).values_list("id", flat=True)
-
-        updated_token_ids = [f"access_token_{str(token_id)}" for token_id in token_ids]
-
-        for token_id in updated_token_ids:
-            cache.delete(token_id)
-
-        AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
+        for refresh_id in refresh_ids:
+            cache.delete(f"refresh_token_{refresh_id}")
+        for access_id in access_ids:
+            cache.delete(f"access_token_{access_id}")
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
