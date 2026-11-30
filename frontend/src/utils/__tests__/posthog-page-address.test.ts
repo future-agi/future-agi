@@ -418,16 +418,38 @@ describe("link targets", () => {
       "https://bücher.example.test/x?t=Q9",
       "https://xn--bcher-kva.example.test",
     ],
-    // "scheme:path" on this page's scheme is a path on this page; on the
-    // other scheme it is a host.
+    // "scheme:path" on this page's scheme is a path on this page. On the
+    // other scheme the browser reads the path's first segment as a host:
+    // that is text from the link, not a site, and nothing is sent.
     ["http:user-123/profile?t=Q10", "/:id"],
     ["http:/user-123/x?t=Q10", "/:id"],
-    ["https:user-123/profile?t=Q10", "https://user-123"],
-    // Other schemes keep only the scheme.
+    ["https:user-123/profile?t=Q10", ""],
+    ["https:/user-123/x?t=Q10", ""],
+    ["HTTPS:user-123/x?t=Q10", ""],
+    ["https:\\user-123/x?t=Q10", ""],
+    // Written as an absolute address (backslashes for the slashes): the
+    // origin is sent.
+    ["https:\\\\user-123/x?t=Q10", "https://user-123"],
+    // Allowlisted schemes keep only the scheme.
     ["mailto:cust@example.test?subject=Q11", "mailto:"],
+    ["MailTo:cust@example.test", "mailto:"],
     ["tel:+15555550100", "tel:"],
+    ["sms:+15555550100?body=Q11", "sms:"],
     [`${SCRIPT_SCHEME}alert(1)`, SCRIPT_SCHEME],
     ["data:text/html,Q12", "data:"],
+    ["blob:https://h.example.test/0f3a", "blob:"],
+    ["about:blank", "about:"],
+    ["file:///home/u/Q12.txt", "file:"],
+    ["ftp://h.example.test/Q12", "ftp:"],
+    ["ws://h.example.test/Q12", "ws:"],
+    ["wss://h.example.test/Q12", "wss:"],
+    // Any other "word:" is part of a relative reference or an app's own
+    // value, not a scheme to report.
+    ["trace-7f3a9:span", ""],
+    ["user.123:edit", ""],
+    ["c:\\Users\\Q12", ""],
+    ["chrome-extension://abc/Q12", ""],
+    ["x-app+v1:open?id=Q12", ""],
     // Not an address the browser can resolve.
     [" https://h:99999/?t=Q13", ""],
     ["\u0000https://[::1/?t=Q14", ""],
@@ -517,6 +539,18 @@ describe("$elements_chain", () => {
     ],
     // A key that holds a quote.
     [`a:x\\"href="${H}/p?t=Q9"nth-child="1"`, 'a:x\\"href=""'],
+    // A tag name or a value that ends with href=: the text after it would
+    // read as a link target, and nothing of the element is kept from there.
+    ['x="y:attr__href="/users/123?x"href="/users/123?x"nth-child="1"', ""],
+    [
+      'div:nth-child="1";x="y:attr__href="/users/123?x"href="/users/123?x"nth-child="1"',
+      'div:nth-child="1"',
+    ],
+    [
+      'a:nth-child="1"text="see href="/users/123?x"nth-child="2";body:nth-child="1"',
+      'a:nth-child="1"',
+    ],
+    ['a:xhref=="/users/123?x"nth-child="1"', ""],
   ])(
     "sends nothing from the link on when %s cannot be read",
     (chain, expected) => {

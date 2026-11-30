@@ -167,14 +167,38 @@ export const projectPageAddress = (address: string): string => {
     : `${url.origin}${path}`;
 };
 
-// A link target, resolved against this page as the browser resolves it.
-// "https://..." and "//..." targets keep that form (this origin: its
-// template; another origin: its origin). A path or relative reference
-// ("/a", "?tab=2", "child", "http:child" on an http page) is reported as the
-// path it points to, or as the origin it points to when that is another
-// site. Other schemes ("mailto:a@b?subject=") keep only the scheme. A target
-// that does not resolve is sent as "".
-const projectLinkAddress = (href: string): string => {
+// The schemes a link is reported by when it is not an http(s) link
+// ("mailto:a@b?subject=" -> "mailto:"). Any other text before a colon
+// ("trace-7f3a9:span", "user.123:edit") is part of a relative reference or an
+// app's own value, not a scheme to report, and the link is sent as "". The
+// script scheme is written in two parts for the no-script-url lint rule.
+const LINK_SCHEMES = new Set([
+  "mailto:",
+  "tel:",
+  "sms:",
+  "java" + "script:",
+  "data:",
+  "blob:",
+  "about:",
+  "file:",
+  "ftp:",
+  "ws:",
+  "wss:",
+]);
+
+/**
+ * Returns a link target as PostHog may receive it, resolved against this
+ * page as the browser resolves it. "https://..." and "//..." targets keep
+ * that form (this origin: its template; another origin: its origin). A path
+ * or relative reference ("/a", "?tab=2", "child", "http:child" on an http
+ * page) is reported as the template of the path it points to on this
+ * origin; when it points to another origin (a "scheme:path" link on the
+ * other scheme, "https:user-123/profile" on an http page) it is sent as "",
+ * because that "host" is text from the link, not a site it was written to
+ * open. Allowlisted schemes ("mailto:a@b?subject=") keep only the scheme;
+ * any other scheme, and a target that does not resolve, is sent as "".
+ */
+export const projectLinkAddress = (href: string): string => {
   const text = normaliseAddress(href);
   if (!text) return "";
   let url: URL;
@@ -183,11 +207,11 @@ const projectLinkAddress = (href: string): string => {
   } catch {
     return "";
   }
-  if (!isHttp(url)) return url.protocol;
+  if (!isHttp(url)) return LINK_SCHEMES.has(url.protocol) ? url.protocol : "";
   const path = reportedPath(url);
   if (SCHEME_RELATIVE.test(text)) return `//${url.host}${path}`;
   if (HTTP_ABSOLUTE.test(text)) return `${url.origin}${path}`;
-  return url.origin === currentOrigin() ? path : url.origin;
+  return url.origin === currentOrigin() ? path : "";
 };
 
 // Properties holding a page address: $current_url, $referrer, $pathname,
@@ -238,6 +262,15 @@ const valueEnd = (chain: string, start: number): number => {
   }
 };
 
+// A kept key or value that ends with href= (a tag name or attribute written
+// as 'x="y:attr__href="'), or a key that holds a quote, would make the
+// text after it read as a link target. Such an element cannot be read: the
+// chain is kept only up to that key (where the element ends cannot be told
+// either, so the rest of the chain is dropped too).
+const HREF_TAIL = /href=$/i;
+const unreadableAttribute = (key: string, value: string): boolean =>
+  HREF_TAIL.test(key) || key.includes('"') || HREF_TAIL.test(value);
+
 // Text that cannot be read as attributes: kept only up to the first link
 // target (with the target emptied); the rest of the chain is dropped.
 const chainUpToLinks = (text: string): string => {
@@ -271,6 +304,9 @@ const projectElementsChain = (chain: string): string => {
       );
     }
     const value = chain.slice(open + 1, end);
+    if (!isLink && unreadableAttribute(chain.slice(from, open - 1), value)) {
+      return projected;
+    }
     projected += chain.slice(from, open + 1);
     projected += isLink
       ? projectLinkAddress(value.replace(/\\"/g, '"')).replace(/"/g, '\\"')
