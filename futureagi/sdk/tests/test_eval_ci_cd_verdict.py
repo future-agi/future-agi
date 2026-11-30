@@ -411,16 +411,20 @@ class TestVerdictOutputTypeQuery:
         }
 
     def test_same_named_templates_of_different_types_are_refused(
-        self, sdk_client, project, user, score_template
+        self, sdk_client, project, user
     ):
         from model_hub.models.evals_metric import EvalTemplate
         from sdk.utils.cicd_verdict import template_output_rows
 
-        # An organization template with the system template's name, but a choices output.
-        same_name = EvalTemplate.objects.create(
-            name=SCORE_TEMPLATE,
+        # A system template and an organization template may share a name (an organization template's
+        # name follows the lower-case naming rule, so the shared name does too). Here the system one
+        # scores and the organization one answers with choices.
+        shared = "verdict-shared-template"
+        system_template = _make_template(shared, "score", 999105)
+        organization_template = EvalTemplate.objects.create(
+            name=shared,
             description="same name, choices output",
-            eval_id=999104,
+            eval_id=999106,
             eval_tags=["test", "cicd"],
             config={
                 "eval_type_id": "TestEval",
@@ -432,20 +436,20 @@ class TestVerdictOutputTypeQuery:
             owner="user",
             organization=project.organization,
         )
-        _make_run(project, "v1", _done(score_template, 0.9, 0.8), user)
+        _make_run(project, "v1", _done(system_template, 0.9, 0.8), user)
         _make_run(
             project,
             "v2",
-            _done(score_template, 0.7) + _done(same_name, ["a"], ["b"]),
+            _done(system_template, 0.7) + _done(organization_template, ["a"], ["b"]),
             user,
         )
 
-        assert len(list(template_output_rows(project, [SCORE_TEMPLATE]))) == 2
+        assert len(list(template_output_rows(project, [shared]))) == 2
         response = _post(
             sdk_client,
             project_name=project.name,
             candidate_version="v2",
-            gates=[{"eval_template": SCORE_TEMPLATE, "min": 1}],
+            gates=[{"eval_template": shared, "min": 1}],
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
         assert response.json()["code"] == "eval_template_not_numeric"
