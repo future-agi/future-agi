@@ -200,6 +200,7 @@ class _Recorded(list):
         super().__init__()
         self.reads = []
         self.roles = {}
+        self.healths = []
 
 
 def _read_tables(params):
@@ -258,6 +259,12 @@ def statements(monkeypatch):
 
     checker = consistency.ConsistencyChecker
     original_open, original_read = checker._open, checker._read
+    original_status = checker.get_health_status
+
+    def recording_status(self, *args, **kwargs):
+        health = original_status(self, *args, **kwargs)
+        recorded.healths.append(health)
+        return health
 
     def recording_open(self, role, *args, **kwargs):
         probe = original_open(self, role, *args, **kwargs)
@@ -287,6 +294,7 @@ def statements(monkeypatch):
     monkeypatch.setattr(HealthCheckClient, "_create_client", create_client)
     monkeypatch.setattr(checker, "_open", recording_open)
     monkeypatch.setattr(checker, "_read", timed_read)
+    monkeypatch.setattr(checker, "get_health_status", recording_status)
     return recorded
 
 
@@ -333,23 +341,24 @@ def _read_line(read, start, deadline):
     )
 
 
-def _render_timeline(health, reads, checker_type):
+def _render_timeline(health, reads, checker_type, label):
     # One check's reads share one deadline; a later endpoint check has its own.
     deadline = reads[-1]["deadline"] if reads else None
     reads = [r for r in reads if r["deadline"] == deadline and "ended" in r]
     if not reads:
-        return "ClickHouse health check: no statements were attempted"
+        return f"{label}: no statements were attempted"
     budget = checker_type.CHECK_TIMEOUT_SECONDS
     start = deadline - budget
     end = max(read["ended"] for read in reads)
+    status = getattr(health, "status", "no status returned")
     lines = [
-        f"ClickHouse health check: {health.status}, budget {budget * 1000:.0f} ms, "
+        f"{label}: {status}, budget {budget * 1000:.0f} ms, "
         f"statement cap {checker_type.QUERY_TIMEOUT_MS} ms, {len(reads)} "
         f"statements, used {(end - start) * 1000:.0f} ms, "
         f"deadline left {(deadline - end) * 1000:.0f} ms"
     ]
     shown = set()
-    for key, state in health.details.get("checks", {}).items():
+    for key, state in getattr(health, "details", {}).get("checks", {}).items():
         role, _, name = key.partition(".")
         lines.append(f"  {key}: {state}")
         mine = [
@@ -369,17 +378,36 @@ def _render_timeline(health, reads, checker_type):
     return "\n".join(lines)
 
 
-def _timeline(health, recorded):
-    """Each sub-check's status, then its statements' timing against the deadline."""
+def _timeline(health, recorded, first_read=0, label="ClickHouse health check"):
+    """Each sub-check's status, then its statements' timing against the deadline.
+
+    ``first_read`` drops reads made before this check, so a check that sends
+    nothing is never shown with an earlier check's statements.
+    """
     from tracer.services.clickhouse import consistency
 
     try:
-        return _render_timeline(
-            health, getattr(recorded, "reads", []), consistency.ConsistencyChecker
-        )
+        reads = getattr(recorded, "reads", [])[first_read:]
+        return _render_timeline(health, reads, consistency.ConsistencyChecker, label)
     except Exception as exc:
         # Diagnostics never turn a passing check into a failure.
-        return f"ClickHouse health check timeline unavailable: {exc!r}"
+        return f"{label} timeline unavailable: {exc!r}"
+
+
+def _endpoint_response(recorded):
+    """The endpoint's response, and its own check's timeline for any failure."""
+    first_read = len(getattr(recorded, "reads", []))
+    first_health = len(getattr(recorded, "healths", []))
+    result = health_tests.response()
+    # The view runs a new check; none is recorded when it raises before returning.
+    healths = getattr(recorded, "healths", [])[first_health:]
+    timeline = _timeline(
+        healths[-1] if healths else None,
+        recorded,
+        first_read,
+        label="ClickHouse health endpoint check",
+    )
+    return result, f"{timeline}\nresponse={result.data!r}"
 
 
 def _assert_large_unverified_and_healthy(checker, recorded, events):
@@ -401,11 +429,11 @@ def _assert_large_unverified_and_healthy(checker, recorded, events):
     }, detail
     assert not _trace_lag_reads(recorded), detail
     assert not [e for e in events if e["event"] == "ClickHouse read query failed"]
-    result = health_tests.response()
-    assert result.status_code == 200
-    assert result.data["status"] == "healthy", result.data
-    assert result.data["cdc_lag"]["tracer_trace"] == -1, result.data
-    assert result.data["cdc_lag_verified"]["tracer_trace"] is False, result.data
+    result, endpoint_detail = _endpoint_response(recorded)
+    assert result.status_code == 200, endpoint_detail
+    assert result.data["status"] == "healthy", endpoint_detail
+    assert result.data["cdc_lag"]["tracer_trace"] == -1, endpoint_detail
+    assert result.data["cdc_lag_verified"]["tracer_trace"] is False, endpoint_detail
 
 
 @pytest.mark.integration
