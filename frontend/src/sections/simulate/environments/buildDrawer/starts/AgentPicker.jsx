@@ -79,13 +79,17 @@ AgentRow.propTypes = {
  * The connected agents a world source can build for, by modality. In the
  * Build environment drawer the sample agents connected there come first.
  */
-export function useWorldAgents(modality = null) {
-  const { data, isLoading } = useConnectedAgents({
-    page: 0,
-    pageSize: AGENTS_LIMIT,
-  });
+export function useWorldAgents(
+  modality = null,
+  { persistedOnly = false } = {},
+) {
+  const { data, isLoading } = useConnectedAgents(
+    { page: 0, pageSize: AGENTS_LIMIT },
+    // A connection in the Agents tab doesn't invalidate this tab's cache.
+    persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
+  );
   const samples = useConnectNewAgent()?.samples;
-  const all = [...(samples || []), ...(data?.items || [])];
+  const all = [...((!persistedOnly && samples) || []), ...(data?.items || [])];
   return {
     agents: modality ? all.filter((a) => a.modality === modality) : all,
     isLoading,
@@ -107,6 +111,7 @@ export default function AgentPicker({
   onChange,
   title = "Agent",
   subtitle = null,
+  connectHref = null,
   modality = null,
   disabled = false,
 }) {
@@ -147,11 +152,17 @@ export default function AgentPicker({
         <Button
           size="small"
           disabled={disabled}
-          onClick={connectAgent}
+          {...(connectHref
+            ? {
+                href: connectHref,
+                target: "_blank",
+                rel: "noopener noreferrer",
+              }
+            : { onClick: connectAgent })}
           startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
-          Connect a new agent
+          {connectHref ? "Connect in Agents (new tab)" : "Connect a new agent"}
         </Button>
       </Stack>
       {agents.length ? (
@@ -200,6 +211,7 @@ AgentPicker.propTypes = {
   onChange: PropTypes.func.isRequired,
   title: PropTypes.string,
   subtitle: PropTypes.string,
+  connectHref: PropTypes.string,
   modality: PropTypes.oneOf(["voice", "text"]),
   disabled: PropTypes.bool,
 };

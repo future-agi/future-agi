@@ -14,7 +14,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
-from threading import Event
+from threading import Barrier, Event, local
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -496,6 +496,39 @@ class TestLinks:
 
 
 class TestCreate:
+    def test_evidence_read_precedes_environment_row_lock(
+        self, environment, issue, user, boundaries
+    ):
+        picks = _members(issue, 1)
+        with (
+            _roots(_sdk(picks)) as reader,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            fetch = reader.return_value.roots_by_trace_ids
+            read = fetch.side_effect
+            locked_at_read = []
+
+            def trace_read(*args, **kwargs):
+                locked_at_read.append(
+                    any(
+                        "FOR UPDATE" in query["sql"]
+                        and HostedHarnessJob._meta.db_table in query["sql"]
+                        for query in queries.captured_queries
+                    )
+                )
+                return read(*args, **kwargs)
+
+            fetch.side_effect = trace_read
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=picks,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+        assert locked_at_read == [False]
+
     def test_the_picks_are_imported_and_drafted(
         self, environment, issue, user, boundaries
     ):
@@ -581,6 +614,72 @@ class TestCreate:
         assert refused.value.message == reads.OPEN_ELSEWHERE
         assert not refused.value.details
 
+    @pytest.mark.django_db(transaction=True)
+    def test_overlapping_source_locks_are_ordered_without_deadlock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        other = _issue(issue.project, "S-REFUND-2")
+        picks = _members(issue, 2)
+        others = _members(other, 2)
+        a, b = sorted(str(uuid.uuid4()) for _ in range(2))
+        traces = {
+            pick: ("chain", session)
+            for pick, session in zip(picks + others, [a, b, b, a], strict=True)
+        }
+        rendezvous = Barrier(2)
+        worker = local()
+        acquire = jobs.advisory_xact_lock
+
+        def lock(key):
+            if key.startswith("issue-epoch-source:"):
+                if not worker.order:
+                    rendezvous.wait(timeout=10)
+                worker.order.append(key.rsplit(":", 1)[1])
+            acquire(key)
+
+        def start(owner, members):
+            worker.order = []
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                try:
+                    jobs.create_issue_job(
+                        owner,
+                        environment=environment,
+                        member_ids=members,
+                        user=user,
+                        endpoint_base_url="https://platform.test",
+                        environments=_mine(environment),
+                    )
+                except HostedHarnessError as exc:
+                    outcome = exc.code
+                else:
+                    outcome = "created"
+                return outcome, worker.order
+
+        with (
+            _roots(traces) as reader,
+            patch.object(jobs, "advisory_xact_lock", lock),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            reader.return_value.roots_by_session_ids.return_value = [
+                _root(pick, session=session, input=_said_by(pick), output="Yes")
+                for pick, (_, session) in traces.items()
+            ]
+            futures = [
+                pool.submit(start, issue, picks),
+                pool.submit(start, other, others),
+            ]
+            results = [future.result(timeout=20) for future in futures]
+
+        assert sorted(outcome for outcome, _ in results) == [
+            "created",
+            "issue_epoch_picks_in_review",
+        ]
+        assert all(order == [a, b] for _, order in results)
+        boundaries.drafting.assert_called_once()
+
     def test_a_pick_another_import_reviews_is_named_and_nothing_is_kept(
         self, environment, issue, user, boundaries
     ):
@@ -608,6 +707,73 @@ class TestCreate:
         boundaries.drafting.assert_not_called()
 
     @pytest.mark.django_db(transaction=True)
+    def test_review_guard_rechecks_under_environment_lock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        (pick,) = _members(issue, 1)
+        read = jobs.import_evidence
+        check = jobs.sources_awaiting_review
+        made = []
+        checked_under_lock = []
+
+        def plain_import():
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                with _roots(_sdk([pick]), said="Different conversation"):
+                    imported, _ = create_evidence_import(
+                        environment=environment,
+                        project=issue.project,
+                        source_kind="trace",
+                        source_ids=[pick],
+                        user=user,
+                    )
+                return imported.pk
+
+        with (
+            _roots(_sdk([pick])),
+            ThreadPoolExecutor(max_workers=1) as pool,
+            CaptureQueriesContext(connection) as queries,
+        ):
+
+            def after_read(*args):
+                evidence = read(*args)
+                made.append(pool.submit(plain_import).result(timeout=10))
+                return evidence
+
+            def guard(*args, **kwargs):
+                if made:
+                    checked_under_lock.append(
+                        any(
+                            "FOR UPDATE" in q["sql"]
+                            and HostedHarnessJob._meta.db_table in q["sql"]
+                            for q in queries.captured_queries
+                        )
+                    )
+                return check(*args, **kwargs)
+
+            with (
+                patch.object(jobs, "import_evidence", after_read),
+                patch.object(jobs, "sources_awaiting_review", guard),
+                pytest.raises(HostedHarnessError) as refused,
+            ):
+                jobs.create_issue_job(
+                    issue,
+                    environment=environment,
+                    member_ids=[pick],
+                    user=user,
+                    endpoint_base_url="https://platform.test",
+                    environments=_mine(environment),
+                )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert checked_under_lock == [True]
+        case = EvidenceImportCase.objects.get(source_id=pick)
+        assert (case.evidence_import_id, case.status) == (made[0], "pending")
+        boundaries.drafting.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
     def test_concurrent_issue_jobs_cannot_both_take_the_same_session(
         self, environment, issue, user, workspace, boundaries
     ):
@@ -616,7 +782,7 @@ class TestCreate:
         (second,) = _members(other, 1)
         session = str(uuid.uuid4())
         traces = dict.fromkeys((first, second), ("chain", session))
-        at_environment_lock = Event()
+        at_source_lock = Event()
 
         def start(owner, pick):
             return jobs.create_issue_job(
@@ -628,20 +794,20 @@ class TestCreate:
                 environments=_mine(environment),
             )
 
-        def signal_lock(execute, sql, params, many, context):
-            if (
-                isinstance(sql, str)
-                and "FOR UPDATE" in sql
-                and HostedHarnessJob._meta.db_table in sql
-            ):
-                at_environment_lock.set()
-            return execute(sql, params, many, context)
+        acquire = jobs.advisory_xact_lock
+
+        def signal_source_lock(key):
+            if key.startswith("issue-epoch-source:"):
+                at_source_lock.set()
+            acquire(key)
 
         def start_second():
             with (
                 closing(connection),
                 workspace_context(workspace, organization=user.organization),
-                connection.execute_wrapper(signal_lock),
+                patch.object(
+                    jobs, "advisory_xact_lock", side_effect=signal_source_lock
+                ),
             ):
                 return start(other, second)
 
@@ -656,9 +822,9 @@ class TestCreate:
                 case = winner.evidence_import.cases.get()
                 assert case.digest == case.content_digest == ""
                 contender = pool.submit(start_second)
-                # Keep the winner invisible until the contender requests the row.
+                # Keep the winner invisible until the contender requests the same source.
                 # A check made before that lock would already have missed the case.
-                assert at_environment_lock.wait(10), "second start did not reach lock"
+                assert at_source_lock.wait(10), "second start did not reach lock"
             with pytest.raises(HostedHarnessError) as refused:
                 contender.result(timeout=10)
 
@@ -1023,6 +1189,39 @@ class TestRunEpoch:
         assert job.baseline_run_id is None
         # The stale draft can go no further, so it holds back no later import.
         assert EvidenceImportCase.objects.get(id=case.id).status == "discarded"
+
+    def test_conflicting_checks_point_at_the_review_s_discard(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user, drafts=2)
+        first, second = job.evidence_import.cases.order_by("position")
+        EvidenceImportCase.objects.filter(id=first.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "refused"}]
+        )
+        EvidenceImportCase.objects.filter(id=second.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "something else"}]
+        )
+        suite = environment.suite_version_id
+
+        with pytest.raises(HostedHarnessError) as refused:
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+
+        assert refused.value.code == "evidence_check_conflict"
+        assert refused.value.status_code == 409
+        # An issue's import is not listed in Draft imports: the way out is the
+        # review's Discard, which stays open because the job is still in review.
+        assert "Draft imports" not in refused.value.message
+        assert "Discard this review" in refused.value.message
+        assert "run Epoch from the issue again" in refused.value.message
+        job.refresh_from_db()
+        assert job.ending is None
+        assert job.baseline_run_id is None
+        assert reads.issue_job_phase(job) == IssueJobPhase.REVIEW
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert set(job.evidence_import.cases.values_list("status", flat=True)) == {
+            "drafted"
+        }
 
     def test_an_epoch_running_in_the_environment_is_named(
         self, environment, issue, user, source_run

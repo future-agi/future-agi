@@ -222,12 +222,32 @@ def test_valid_unicode_and_literal_escape_round_trip_and_replay(conversation_cha
     assert error.value.code == "conversation_event_out_of_order"
 
 
-@pytest.mark.parametrize("limit", ["TRANSCRIPT_ENTRY_LIMIT", "TRANSCRIPT_BYTES_LIMIT"])
-def test_transcript_retention_limit_is_still_atomic(
-    conversation_channel, monkeypatch, limit
+def test_transcript_entry_limit_rotates_and_preserves_order(
+    conversation_channel, monkeypatch
 ):
     conversation, _, _ = conversation_channel
-    monkeypatch.setattr(f"simulate.services.hosted_harness_conversation.{limit}", 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_ENTRY_LIMIT", 1
+    )
+    key = {"project_key": "project", "provider_session_id": "session", "subpath": ""}
+    entries = [{"type": "user"}, {"type": "assistant"}]
+    assert append_provider_transcript(conversation, **key, entries=entries) == {
+        "appended": 2
+    }
+    archive = HostedHarnessConversationTranscript.no_workspace_objects.get(
+        conversation=conversation, project_key=""
+    )
+    assert archive.entries == entries[:1]
+    assert load_provider_transcript(conversation, **key)["entries"] == entries
+
+
+def test_transcript_byte_retention_limit_is_still_atomic(
+    conversation_channel, monkeypatch
+):
+    conversation, _, _ = conversation_channel
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_BYTES_LIMIT", 1
+    )
     with pytest.raises(HostedHarnessError) as error:
         append_provider_transcript(
             conversation,
@@ -237,6 +257,8 @@ def test_transcript_retention_limit_is_still_atomic(
             entries=[{"type": "user"}, {"type": "assistant"}],
         )
     assert error.value.status_code == 413
+    assert error.value.code == "conversation_transcript_too_large"
+    assert error.value.details["recovery_action"] == "reduce_entry_size"
     assert not HostedHarnessConversationTranscript.no_workspace_objects.filter(
         conversation=conversation
     ).exists()

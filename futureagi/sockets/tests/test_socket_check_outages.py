@@ -1,10 +1,12 @@
-"""A socket check that cannot complete refuses nothing.
+"""Pin the SAML socket's outage behavior and its transport boundary.
 
 When the database cannot be read, a SAML credential or membership check has no
-answer. The socket then stays open but pending: nothing is delivered or
-answered until a check succeeds, subscription requests are kept and answered
-afterwards, and only an outage that outlasts its window closes the socket, with
-a code the client retries. A refused credential still closes with 4001.
+answer. After a prior successful check, the socket stays open but pending:
+nothing is delivered or answered until a check succeeds, subscription requests
+are kept and answered afterwards, and only an outage that outlasts its window
+closes the socket with 1011. If the consumer's first SAML check cannot complete,
+the transport is accepted solely to deliver 1011; no group is joined and no
+application frame is sent. A refused credential still closes with 4001.
 """
 
 import asyncio
@@ -146,11 +148,13 @@ def test_unavailable_credential_check_at_connect_closes_with_a_retryable_code():
         socket.scope["auth_scope"] = types.SimpleNamespace(org_id=org.pk)
         socket.scope["auth_token_id"] = uuid4()
         try:
-            # Accepted first, so the client sees the retryable code.
-            connected, _ = await socket.connect(timeout=10)
-            assert connected
-            events = await outputs(socket, settle=0.5)
-            assert (frames(events), closed(events)) == ([], [RETRYABLE])
+            await socket.send_input({"type": "websocket.connect"})
+            events = [await socket.receive_output(timeout=10)]
+            events.extend(await outputs(socket, settle=0.5))
+            assert [(event["type"], event.get("code")) for event in events] == [
+                ("websocket.accept", None),
+                ("websocket.close", RETRYABLE),
+            ]
         finally:
             await socket.disconnect()
 
