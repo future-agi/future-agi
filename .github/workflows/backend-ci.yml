@@ -874,12 +874,9 @@ jobs:
           status=$?
           set -e
           printf '%s\n' "$status" > "$RUNNER_TEMP/cloud-exit.txt"
-      # Keep the overlay out of Backend Tests Pass. Bootstrap is temporary:
-      # remove the flag when the three calibration files land together.
+      # The dev-overlay baseline is enforced separately from Backend Tests Pass.
       - name: Report complete cloud results and check the overlay baseline
         shell: bash
-        env:
-          OVERLAY_BOOTSTRAP: "1"
         run: |
           # Main checks a different overlay revision; its report is summary-only.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
