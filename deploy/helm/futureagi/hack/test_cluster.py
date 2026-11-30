@@ -19,6 +19,7 @@ CHART = Path(__file__).resolve().parents[1]
 REPOSITORY = CHART.parents[2]
 # Compare to independently rendered, pinned development manifests.
 SINGLE_NODE_BASELINE = CHART / "hack/single-node-baseline.json"
+PINNED_DEV = "757330cacff2f66c2284d447669b81504d1926d0"
 SINGLE_NODE_VALUES = ("examples/bundled.yaml", "examples/external.yaml")
 CLUSTER_ONLY_ENV = frozenset(
     {
@@ -314,14 +315,16 @@ class ClusterReadAndCredentialContractTests(unittest.TestCase):
 
     def test_committed_baseline_is_the_merge_base_rendering(self):
         baseline = json.loads(SINGLE_NODE_BASELINE.read_text())
-        if not has_revision(baseline["base"]):
-            self.skipTest(
-                "merge-base commit absent (shallow clone): only the committed digests are compared"
-            )
-        self.assertEqual(base_chart_digests(baseline["base"]), baseline["objects"])
+        self.assertEqual(baseline["base"], PINNED_DEV)
+        if not (REPOSITORY / ".git").exists():
+            self.skipTest("unpacked chart: source checkout verifies pinned provenance")
+        self.assertTrue(has_revision(PINNED_DEV), "source check requires the pinned dev commit")
+        self.assertEqual(base_chart_digests(PINNED_DEV), baseline["objects"])
 
 
 def write_single_node_baseline(revision):
+    if revision != PINNED_DEV:
+        raise ValueError(f"baseline must be rendered from pinned dev {PINNED_DEV}")
     data = {
         "base": revision,
         "values": list(SINGLE_NODE_VALUES),

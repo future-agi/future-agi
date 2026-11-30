@@ -1436,7 +1436,7 @@ def resharding_procedure(table: str | None = None) -> list[str]:
         "     (replication_queue / replica_delay ok). Pause every writer and record the",
         "     watermark; writers stay paused until step 5 (this is not an online move).",
         "  4. ch25_cluster_migrate ... --backfill --checkpoint FILE, then --reconcile,",
-        "     then --cutover-check --checkpoint FILE --watermark ISO.",
+        "     then unfiltered --cutover-check --checkpoint FILE --watermark ISO --client-inventory FILE (and --target-catalog-database for active catalog roles).",
         "  5. Switch every ClickHouse client to the new database in one change; resume",
         "     writers; keep the old database. ch25_cluster_migrate ... --rollback-plan",
         "     prints the exact way back.",

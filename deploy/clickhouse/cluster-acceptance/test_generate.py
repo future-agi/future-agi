@@ -43,6 +43,10 @@ class FixtureBoundsTests(unittest.TestCase):
             self.assertEqual(profile.findtext("insert_quorum"), "1")
             self.assertEqual(profile.findtext("distributed_foreground_insert"), "1")
             self.assertEqual(profile.findtext("async_insert"), "0")
+            installed = ET.parse(target / "users.xml")
+            self.assertEqual(installed.findtext("profiles/strict/insert_quorum"), "2")
+            self.assertEqual(installed.findtext("users/fault_strict/profile"), "strict")
+            self.assertEqual(installed.findtext("users/fault_bundled/profile"), "default")
             for xml in target.glob("*.xml"):
                 ET.fromstring(xml.read_text())
                 self.assertEqual(xml.stat().st_mode & 0o777, 0o644)

@@ -40,11 +40,12 @@ import json
 import math
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .cluster_inventory import endpoint_problems
 from .cluster_runtime import ClusterModeError, durable_raw_insert
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
@@ -208,13 +209,26 @@ class MigrationPlan:
     excluded: dict[str, str] = field(default_factory=dict)
     windows: list[Window] = field(default_factory=list)
 
+    selected_tables: tuple[str, ...] = ()
+    source_incarnation: str = ""
+    target_incarnation: str = ""
+    window_manifest: str = ""
+
+    @property
+    def scoped(self):
+        return bool(self.selected_tables or self.projects or self.since or self.until)
+
     @property
     def identity(self) -> str:
         payload = json.dumps(
             {
                 # Old checkpoints sized buckets from physical versions. Never
                 # adopt those chunk keys under logical-row partitioning.
-                "partitioning": "logical-v2",
+                "partitioning": "incarnation-v3",
+                "selected_tables": self.selected_tables,
+                "source_incarnation": self.source_incarnation,
+                "target_incarnation": self.target_incarnation,
+                "window_manifest": self.window_manifest,
                 "source": self.source_database,
                 "target": self.target_database,
                 "window_hours": self.window_hours,
@@ -583,6 +597,58 @@ def validate_plan_arguments(
     return copy, excluded, since, until
 
 
+def storage_incarnation(client, database, names):
+    """Bind standalone storage or every routed physical table to its live UUID.
+
+    Do not pin a Distributed database to whichever LB coordinator answered.
+    Refuse legacy zero-UUID tables and incomplete replica metadata.
+    """
+    rows = client.query(
+        "SELECT name, engine, engine_full, toString(uuid), toString(serverUUID()) FROM system.tables "
+        "WHERE database = %(db)s AND name IN %(names)s",
+        parameters={"db": database, "names": tuple(names)},
+    ).result_rows
+    if {row[0] for row in rows} != set(names) or len(rows) != len(names):
+        raise MigrationError("incomplete storage identity for migration")
+    identities: list[tuple[str, ...]] = []
+    zero_uuid = "00000000-0000-0000-0000-000000000000"
+    clusters: dict[str, list[str]] = {}
+    for name, engine, full, table_id, server_id in rows:
+        if engine != "Distributed":
+            if server_id == zero_uuid or table_id == zero_uuid:
+                raise MigrationError("migration requires nonzero server and table UUIDs")
+            identities.append(("local", name, server_id, table_id, full))
+            continue
+        args = [a.strip("'`") for a in engine_arguments(full)]
+        if len(args) < 4 or args[1:3] != [database, name + "_local"]:
+            raise MigrationError(f"{name}: unexpected Distributed route")
+        cluster = _identifier(args[0], "migration cluster")
+        clusters.setdefault(cluster, []).extend((name, name + "_local"))
+        identities.append(("route", name, full))
+    for cluster, routed in sorted(clusters.items()):
+        members = client.query(
+            "SELECT shard_num, replica_num, host_name, port FROM system.clusters "
+            "WHERE cluster = %(cluster)s ORDER BY shard_num, replica_num",
+            parameters={"cluster": cluster},
+        ).result_rows
+        remote = client.query(
+            f"SELECT _shard_num, name, toString(uuid), toString(serverUUID()) FROM clusterAllReplicas('{cluster}', system.tables) "
+            "WHERE database = %(db)s AND name IN %(names)s",
+            parameters={"db": database, "names": tuple(routed)},
+            settings={"skip_unavailable_shards": 0},
+        ).result_rows
+        if not members or len(remote) != len(members) * len(routed) or {
+            (int(i), name) for i, name, _, _ in remote
+        } != {(i, name) for i in range(1, len(members) + 1) for name in routed}:
+            raise MigrationError("incomplete physical storage identities across replicas")
+        if len({server for _, _, _, server in remote}) != len(members) or any(
+            zero_uuid in (uid, server) for _, _, uid, server in remote
+        ):
+            raise MigrationError("ambiguous physical server/table identities across replicas")
+        identities.extend((cluster, name, str(members[int(i) - 1]), server, uid) for i, name, uid, server in remote)
+    return hashlib.sha256(json.dumps(sorted(identities)).encode()).hexdigest()
+
+
 def build_plan(
     source,
     target,
@@ -612,6 +678,7 @@ def build_plan(
         since,
         until,
         excluded=excluded,
+        selected_tables=tuple(sorted(set(tables or ()))),
     )
     if not source.query(
         "SELECT name FROM system.databases WHERE name = %(db)s",
@@ -649,7 +716,13 @@ def build_plan(
             name,
             mv_sources=mv_sources,
         )
+    plan.source_incarnation = storage_incarnation(source, source_database, plan.tables)
+    plan.target_incarnation = storage_incarnation(target, target_database, plan.tables)
+    if plan.source_incarnation == plan.target_incarnation:
+        raise MigrationError("source and target resolve to the same physical storage")
     plan.windows = discover(source, plan)
+    layout = sorted((w.key, w.rows, w.buckets) for w in plan.windows)
+    plan.window_manifest = hashlib.sha256(json.dumps(layout).encode()).hexdigest()
     return plan
 
 
@@ -672,7 +745,7 @@ class Checkpoint:
                 self.done[record["chunk"]] = record
 
     def record(self, chunk, **fields):
-        record = {"v": 1, "plan": self.plan_identity, "chunk": chunk, **fields}
+        record = {"v": 3, "plan": self.plan_identity, "chunk": chunk, **fields}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
@@ -723,6 +796,8 @@ def backfill(
 ):
     """Copy every pending chunk; return counters. Raises on a refused chunk."""
     stats = {"inserted_chunks": 0, "skipped_done": 0, "already_present": 0, "rows": 0}
+    if not plan.windows and "empty-plan" not in checkpoint.done:
+        checkpoint.record("empty-plan", rows=0, source=[0, 0], status="empty")
     warmed = False
     for window, bucket in plan.chunks():
         if window.table not in _ORDER and not warmed:
@@ -730,12 +805,16 @@ def backfill(
             reload_dictionaries(target, plan.target_database, env=env)
             warmed = True
         chunk = chunk_id(window, bucket)
-        if chunk in checkpoint.done:
-            stats["skipped_done"] += 1
-            continue
         spec = plan.tables[window.table]
         expected = fingerprint(source, spec, plan.source_database, plan, window, bucket)
         present = fingerprint(target, spec, plan.target_database, plan, window, bucket)
+        if chunk in checkpoint.done:
+            if checkpoint.done[chunk].get("source") != list(expected) or present != expected:
+                raise MigrationError(f"{chunk}: completed chunk differs from its receipt; reconcile before resuming")
+            stats["skipped_done"] += 1
+            continue
+        if expected[0] == 0 and present != expected:
+            raise MigrationError(f"{chunk}: target contains rows absent from the source")
         if expected[0] == 0:
             checkpoint.record(chunk, rows=0, source=list(expected), status="empty")
             continue
@@ -852,17 +931,6 @@ def cluster_health(client, topology):
     return problems
 
 
-def endpoint_problems(endpoints: Mapping[str, tuple[str, str]], target, source):
-    """Every configured client must point at the target (host, database)."""
-    problems = []
-    for name, (host, database) in sorted(endpoints.items()):
-        if (host, database) == source:
-            problems.append(f"{name} still points at the source")
-        elif (host, database) != target:
-            problems.append(f"{name} points at neither source nor target")
-    return problems
-
-
 def cutover_check(
     source,
     target,
@@ -872,20 +940,34 @@ def cutover_check(
     watermark,
     endpoints,
     topology,
-    source_endpoint,
     target_endpoint,
+    catalog_database,
 ):
     """Verify; never switch anything. Returns (ok, report lines)."""
+    if plan.scoped:
+        return False, ["global cutover requires an unfiltered plan; use --reconcile for scoped copies"]
     report, ok = [], True
-    pending = [
-        chunk_id(w, b)
-        for w, b in plan.chunks()
-        if chunk_id(w, b) not in checkpoint.done
-    ]
-    report.append(f"checkpoint: {len(pending)} pending chunk(s)")
+    # Bucket hashes are additive modulo 2**64. Compare receipts with the fresh
+    # whole-window hashes from reconciliation, without scanning the data again.
+    # Two identically changed sides must not validate stale copy receipts.
+    pending = 0
+    recorded: dict[str, tuple[int, int]] = {}
+    for window, bucket in plan.chunks():
+        receipt = checkpoint.done.get(chunk_id(window, bucket), {})
+        value = receipt.get("source")
+        if (not isinstance(value, list) or len(value) != 2
+                or any(type(n) is not int or n < 0 for n in value) or receipt.get("rows") != value[0]):
+            pending += 1
+            continue
+        count, digest = recorded.get(window.key, (0, 0))
+        recorded[window.key] = count + value[0], (digest + value[1]) % (1 << 64)
+    if not plan.windows and "empty-plan" not in checkpoint.done:
+        return False, ["no full-backfill receipt for this empty plan"]
+    report.append(f"checkpoint: {pending} pending chunk(s) or invalid receipts")
     ok &= not pending
     mismatched = [
-        key for key, _, _, equal in reconcile(source, target, plan) if not equal
+        key for key, left, _, equal in reconcile(source, target, plan)
+        if not equal or recorded.get(key) != left
     ]
     report.append(f"reconcile: {len(mismatched)} mismatched window(s)")
     ok &= not mismatched
@@ -896,15 +978,13 @@ def cutover_check(
         later = outside_watermark(client, plan, database, watermark)
         report.append(f"watermark {side}: {later or 'no rows after watermark'}")
         ok &= not later
-    problems = endpoint_problems(endpoints, target_endpoint, source_endpoint)
+    problems = endpoint_problems(endpoints, target_endpoint, catalog_database)
     report.append(f"client endpoints: {problems or 'all point at the target'}")
     ok &= not problems
     health = cluster_health(target, topology)
     report.append(f"cluster health: {health or 'no queue/replica/DDL problems'}")
     ok &= not health
-    report.append(
-        "NO cutover was performed; switch every client endpoint in one change."
-    )
+    report.append("NO cutover was performed.")
     return bool(ok), report
 
 
@@ -933,10 +1013,11 @@ def rollback_plan(
         "   including updates and tombstones to old traces/spans and all untimed dimensions/remaps.",
         "   Reconcile target-only changes without event-time filters; do not blindly backfill into",
         "   an overlapping MV source (it can double-count). A fresh recovery database may be needed.",
-        "4. Only after an independently verified preservation/reconciliation procedure may an",
-        "   operator authorize reversal. Candidate original endpoints (NOT approved for switching):",
+        "4. Only after independent preservation/reconciliation may an operator authorize reversal.",
+        f"   Original migration source: host={host} database={database}. This is NOT the endpoint for every client.",
+        "   Recover the exact previous host, transport, port and database separately for each deployed role:",
         *[
-            f"     {name} -> host={host} database={database}"
+            f"     {name}"
             for name in sorted(endpoints)
         ],
         "Keep both databases and volumes until preservation and the rollback window are approved.",

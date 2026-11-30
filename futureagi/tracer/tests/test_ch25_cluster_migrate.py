@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tracer.services.clickhouse.v2 import cluster_inventory as inventory
 from tracer.services.clickhouse.v2 import cluster_migrate as migrate
 from tracer.services.clickhouse.v2.cluster_schema import ClusterTopology, native_plan
 
@@ -96,6 +97,36 @@ def test_checkpoint_is_bound_to_one_plan(tmp_path):
     with pytest.raises(migrate.MigrationError, match="different plan"):
         migrate.Checkpoint(tmp_path / "c.jsonl", "plan-b")
     assert (tmp_path / "c.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_distributed_receipts_bind_every_physical_incarnation_not_the_lb_coordinator():
+    # The logical UUID and Keeper-facing table name stay unchanged. Replacing
+    # either physical replica changes the receipt's destination identity.
+    physical = [(i, name, name + "-uuid", f"server-{i}") for i in (1, 2) for name in ("spans", "spans_local")]
+    local = [("spans", "Distributed", "Distributed('c', 'dest', 'spans_local', cityHash64(id))", "logical-id", "lb-a")]
+
+    def query(sql, **kwargs):
+        if "clusterAllReplicas" in sql:
+            assert kwargs["settings"]["skip_unavailable_shards"] == 0
+            rows = physical
+        elif "system.clusters" in sql:
+            rows = [(1, 1, "h1", 9000), (1, 2, "h2", 9000)]
+        else:
+            rows = local
+        return SimpleNamespace(result_rows=rows)
+
+    def identity():
+        return migrate.storage_incarnation(SimpleNamespace(query=query), "dest", ["spans"])
+
+    original = identity()
+    local[0] = (*local[0][:3], "other-logical-id", "lb-b")
+    physical.reverse()
+    assert identity() == original
+    physical[0] = (*physical[0][:2], "new-physical-uuid", physical[0][3])
+    assert identity() != original
+    physical.pop()
+    with pytest.raises(migrate.MigrationError, match="incomplete physical storage"):
+        identity()
 
 
 def _plan():
@@ -219,24 +250,55 @@ def test_a_drained_distributed_queue_is_not_a_pending_file(topology):
     assert migrate.cluster_health(drained, topology) == []
 
 
-def test_every_client_must_point_at_the_target():
-    target, source = ("ch-cluster", "new_db"), ("ch-old", "old_db")
-    assert migrate.endpoint_problems({"a": target, "b": target}, target, source) == []
-    problems = migrate.endpoint_problems(
-        {"a": target, "b": source, "c": ("x", "y")}, target, source
-    )
-    assert problems == [
-        "b still points at the source",
-        "c points at neither source nor target",
-    ]
+TARGET = dict(host="ch-cluster", http_port=8123, tcp_port=9000, database="new_db")
+
+
+def _inventory():
+    return {
+        role: [dict(workload=role + "-deployment", transport=transport, host="ch-cluster",
+                    port=8123 if transport == "http" else 9000,
+                    database="new_catalog" if role in inventory.CATALOG_ROLES else "new_db")]
+        for role, transport in inventory.ROLES.items()
+    }
+
+
+@pytest.mark.parametrize("role,key,value", [
+    ("collector", "port", 8124), ("v2-native", "port", 8123), ("cdc-http", "transport", "native"),
+    ("catalog-reader", "database", "new_db"), ("collector-catalog", "database", "old_catalog"),
+    ("collector", "host", "old"),
+])
+def test_verify_every_deployed_endpoint_including_separate_workloads(monkeypatch, role, key, value):
+    monkeypatch.delenv("FI_CH_URL", raising=False)  # operator isn't the collector
+    observed = _inventory()
+    assert not inventory.endpoint_problems(observed, TARGET, "new_catalog")
+    observed[role].append({**observed[role][0], "workload": "stale-replica", key: value})
+    assert any(role in issue for issue in inventory.endpoint_problems(observed, TARGET, "new_catalog"))
+
+
+def test_unknown_disabled_and_ambiguous_inventory(tmp_path):
+    observed = _inventory()
+    del observed["cdc-http"]
+    assert inventory.endpoint_problems(observed, TARGET, "new_catalog")
+    observed["cdc-http"] = "disabled"
+    assert not inventory.endpoint_problems(observed, TARGET, "new_catalog")
+    assert inventory.endpoint_problems(observed, TARGET, None)
+    observed["collector"] *= 2
+    assert inventory.endpoint_problems(observed, TARGET, "new_catalog")
+    path = tmp_path / "inventory.json"
+    path.write_text('{"collector":"disabled","collector":[]}')
+    with pytest.raises(ValueError, match="unknown"):
+        inventory.load_inventory(path)
+    with pytest.raises(ValueError, match="required"):
+        inventory.load_inventory(None)
 
 
 def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
     plan = _plan()
     plan.windows = [migrate.Window("spans", None, 0, 5, 1)]
-    monkeypatch.setattr(migrate, "reconcile", lambda *a: [("k", (1, 2), (1, 2), True)])
+    monkeypatch.setattr(migrate, "reconcile", lambda *a: [(plan.windows[0].key, (5, 2), (5, 2), True)])
     monkeypatch.setattr(migrate, "outside_watermark", lambda *a: {})
-    checkpoint = SimpleNamespace(done={migrate.chunk_id(plan.windows[0], 0): {}})
+    chunk = migrate.chunk_id(plan.windows[0], 0)
+    checkpoint = SimpleNamespace(done={chunk: {"rows": 5, "source": [5, 2]}})
     target = HealthTarget()
     ok, report = migrate.cutover_check(
         object(),
@@ -244,12 +306,17 @@ def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
         plan,
         checkpoint,
         watermark="2026-10-01T00:00:00Z",
-        endpoints={"CH25": ("ch-cluster", "new_db")},
+        endpoints=_inventory(),
         topology=topology,
-        source_endpoint=("ch-old", "old_db"),
-        target_endpoint=("ch-cluster", "new_db"),
+        catalog_database="new_catalog",
+        target_endpoint=TARGET,
     )
     assert ok and report[-1].startswith("NO cutover was performed")
+    checkpoint.done[chunk]["source"] = [5, 3]  # same count, both live sides agree, stale receipt
+    ok, report = migrate.cutover_check(object(), target, plan, checkpoint, watermark="2026-10-01",
+                                       endpoints=_inventory(), topology=topology, catalog_database="new_catalog",
+                                       target_endpoint=TARGET)
+    assert not ok and "1 mismatched window" in " ".join(report)
     monkeypatch.setattr(
         migrate,
         "outside_watermark",
@@ -261,17 +328,17 @@ def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
         plan,
         SimpleNamespace(done={}),
         watermark="2026-10-01",
-        endpoints={"CH25": ("ch-old", "old_db")},
+        endpoints={**_inventory(), "collector": []},
         topology=topology,
-        source_endpoint=("ch-old", "old_db"),
-        target_endpoint=("ch-cluster", "new_db"),
+        catalog_database="new_catalog",
+        target_endpoint=TARGET,
     )
     assert not ok
     joined = "\n".join(report)
     assert (
         "1 pending chunk" in joined
         and "spans" in joined
-        and "still points at the source" in joined
+        and "collector" in joined
     )
 
 
@@ -286,7 +353,7 @@ def test_rollback_plan_is_read_only_and_names_target_only_writes(monkeypatch):
         source_endpoint=("ch-old", "old_db"),
     )
     text = "\n".join(lines)
-    assert "CH25 -> host=ch-old database=old_db" in text
+    assert "Original migration source: host=ch-old database=old_db" in text and "CH25" in text
     assert "'spans': 7" in text and "NOT a check for target-only writes" in text
     assert "Do not switch" in text and "UNKNOWN / unsafe" in text
     assert "--since" not in text and "no data needs to move back" not in text

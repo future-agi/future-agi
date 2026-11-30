@@ -96,6 +96,7 @@ def migration_command(monkeypatch, settings, tmp_path):
         state.logins.append(principal.user)
         return session
 
+    monkeypatch.setattr(migrate, "storage_incarnation", lambda client, db, names: db)
     monkeypatch.setattr(migrate, "inspect_table", inspect)
     monkeypatch.setattr(migrate, "discover", discover)
     monkeypatch.setattr(cluster_apply, "preflight", preflight)
@@ -115,15 +116,13 @@ def migration_command(monkeypatch, settings, tmp_path):
         migrate, "cutover_check", execution("cutover_check", (True, []))
     )
     monkeypatch.setattr(migrate, "rollback_plan", execution("rollback_plan", []))
-    monkeypatch.setattr(
-        "tracer.management.commands.ch25_cluster_migrate._client_endpoints",
-        lambda: {"CH25": ("target", "destination")},
-    )
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text("{}")  # cutover execution (including endpoint checks) is stubbed here
     output = StringIO()
     command = Command(stdout=output)
     checkpoint = tmp_path / "checkpoint.jsonl"
 
-    def invoke(mode, tables=()):
+    def invoke(mode, tables=(), extra=()):
         argv = [
             "--source-host",
             "source",
@@ -135,8 +134,10 @@ def migration_command(monkeypatch, settings, tmp_path):
             "--watermark",
             "2026-10-01T00:00:00Z",
         ]
+        argv += ["--client-inventory", str(inventory)]
         for table in tables:
             argv += ["--table", table]
+        argv.extend(extra)
         parser = command.create_parser("manage.py", "ch25_cluster_migrate")
         return command.handle(**vars(parser.parse_args(argv)))
 
@@ -166,6 +167,17 @@ def migration_command(monkeypatch, settings, tmp_path):
     return state
 
 
+@pytest.mark.parametrize("option,value", [
+    ("--table", "traces"), ("--project-id", "project-a"),
+    ("--since", "2025-01-01"), ("--until", "2025-01-01"),
+])
+def test_global_cutover_refuses_every_scope_before_connection(migration_command, option, value):
+    case = migration_command
+    with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        case.invoke("cutover_check", extra=(option, value))
+    assert not case.events and not case.checkpoint.exists()
+
+
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("optional_present", [False, True])
@@ -176,6 +188,11 @@ def test_only_validated_copy_destinations_join_application_rights(
     tables = (*CORE, OPTIONAL) if optional_present else CORE
     case.source.tables = set(tables)
     case.session.allowed.update(("destination", name) for name in tables)
+    if mode == "cutover_check" and explicit:
+        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+            case.invoke(mode, tables)
+        assert not case.events
+        return
     case.invoke(mode, tables if explicit else ())
     assert set(case.plan.tables) == set(tables)
     assert case.source.closed and case.target.closed
@@ -227,6 +244,11 @@ def test_missing_actual_or_application_rights_fail_before_execution(
         case.session.allowed.clear()
     else:
         case.session.allowed.remove(missing)
+    if mode == "cutover_check" and explicit:
+        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+            case.invoke(mode, (*CORE, OPTIONAL))
+        assert not case.events
+        return
     with pytest.raises(CommandError, match="INSERT permission not established"):
         case.invoke(mode, (*CORE, OPTIONAL) if explicit else ())
     assert case.plan is not None  # source validated, never used as an auth bypass
@@ -254,6 +276,11 @@ def test_invalid_source_is_rejected_before_authorization_or_execution(
         case.source.tables.remove("spans")
     else:
         selected = (*CORE, OPTIONAL)
+    if selected and mode == "cutover_check":
+        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+            case.invoke(mode, selected)
+        assert not case.events
+        return
     with pytest.raises(CommandError, match="source database|required source"):
         case.invoke(mode, selected)
     assert "preflight" not in case.events
@@ -295,7 +322,7 @@ def test_source_aware_plan_preserves_checkpoint_binding(migration_command, mode)
     assert case.checkpoint.read_bytes() == before
 
 
-def test_default_and_explicit_selection_can_resume_the_same_plan(
+def test_resume_rechecks_fingerprint_and_permissions_and_refuses_scope_change(
     migration_command, monkeypatch
 ):
     case = migration_command
@@ -303,12 +330,15 @@ def test_default_and_explicit_selection_can_resume_the_same_plan(
     case.invoke("backfill")
     identity = case.plan.identity
     chunk = migrate.chunk_id(case.windows[0], 0)
-    migrate.Checkpoint(case.checkpoint, identity).record(chunk, rows=1)
+    migrate.Checkpoint(case.checkpoint, identity).record(chunk, rows=1, source=[1, 17])
     before = case.checkpoint.read_bytes()
     # Exercise the real resume path. These recording clients have no raw copy
     # methods: replaying an already completed chunk would fail this test.
     monkeypatch.setattr(migrate, "backfill", case.real_backfill)
-    case.invoke("backfill", CORE)
+    monkeypatch.setattr(migrate, "fingerprint", lambda *a: (1, 17))
+    with pytest.raises(CommandError, match="different plan"):
+        case.invoke("backfill", CORE)
+    case.invoke("backfill")
     assert case.plan.identity == identity
     assert case.checkpoint.read_bytes() == before
     assert set(migrate.Checkpoint(case.checkpoint, identity).done) == {chunk}
@@ -316,7 +346,7 @@ def test_default_and_explicit_selection_can_resume_the_same_plan(
     # A completed checkpoint must not bypass fresh authorization on resume.
     case.session.allowed.clear()
     with pytest.raises(CommandError, match="INSERT permission"):
-        case.invoke("backfill", CORE)
+        case.invoke("backfill")
     assert case.checkpoint.read_bytes() == before
 
 
@@ -328,6 +358,11 @@ def test_explicit_selection_does_not_require_present_unselected_optional_table(
     case = migration_command
     case.source.tables.add(OPTIONAL)
     assert ("destination", OPTIONAL) not in case.session.allowed
+    if mode == "cutover_check":
+        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+            case.invoke(mode, selected)
+        assert not case.events
+        return
     case.invoke(mode, selected)
     assert set(case.plan.tables) == set(selected)
     assert set(case.principals[-1].insert_destinations) == {

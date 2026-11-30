@@ -3,7 +3,7 @@
     python manage.py ch25_cluster_migrate --source-host OLD --source-database DB   # --plan (default)
     python manage.py ch25_cluster_migrate ... --backfill --checkpoint FILE
     python manage.py ch25_cluster_migrate ... --reconcile
-    python manage.py ch25_cluster_migrate ... --cutover-check --checkpoint FILE --watermark ISO
+    python manage.py ch25_cluster_migrate ... --cutover-check --checkpoint FILE --watermark ISO --client-inventory FILE
     python manage.py ch25_cluster_migrate ... --rollback-plan [--watermark ISO]
 
 The target is this process's own ClickHouse configuration (``CH25_*`` / the
@@ -69,6 +69,8 @@ class Command(BaseCommand):
         )
         parser.add_argument("--checkpoint", default=None)
         parser.add_argument("--watermark", default=None)
+        parser.add_argument("--client-inventory", help="JSON attestations from all deployed ClickHouse client workloads (cutover only).")
+        parser.add_argument("--target-catalog-database", help="Independently selected target for deployed catalog clients.")
 
     def handle(self, *args, **opts):
         from tracer.services.clickhouse.v2.cluster_commands import quiet_driver_errors
@@ -94,7 +96,7 @@ class Command(BaseCommand):
 
         mode = next((name for name in MODES[1:] if opts[name]), "plan")
         cfg = get_v2_config()
-        target_endpoint = (cfg["host"], cfg["database"])
+        target_endpoint = {key: cfg.get(key) for key in ("host", "http_port", "tcp_port", "database")}
         source_endpoint = (opts["source_host"], opts["source_database"])
         if (opts["source_host"], int(opts["source_port"]), opts["source_database"]) == (
             cfg["host"],
@@ -139,6 +141,13 @@ class Command(BaseCommand):
                 tables=opts["table"] or None,
             )
             migrate.validate_timestamp(opts["watermark"], "watermark")
+            if mode == "cutover_check":
+                if any(opts[key] for key in ("table", "project_id", "since", "until")):
+                    raise ValueError("global cutover requires an unfiltered plan; use --reconcile for scoped copies")
+                from tracer.services.clickhouse.v2.cluster_inventory import load_inventory
+
+                opts["endpoints"] = load_inventory(opts["client_inventory"])
+
         except ValueError as exc:
             raise CommandError(str(exc)) from None
 
@@ -278,7 +287,6 @@ class Command(BaseCommand):
             if bad:
                 raise CommandError(f"{len(bad)} window(s) differ")
             return
-        endpoints = _client_endpoints()
         if mode == "cutover_check":
             checkpoint = migrate.Checkpoint(opts["checkpoint"], plan.identity)
             ok, report = migrate.cutover_check(
@@ -287,9 +295,9 @@ class Command(BaseCommand):
                 plan,
                 checkpoint,
                 watermark=opts["watermark"],
-                endpoints=endpoints,
+                endpoints=opts["endpoints"],
                 topology=topology,
-                source_endpoint=source_endpoint,
+                catalog_database=opts["target_catalog_database"],
                 target_endpoint=target_endpoint,
             )
             for line in report:
@@ -298,43 +306,13 @@ class Command(BaseCommand):
                 raise CommandError("cutover check failed; nothing was switched")
             out("cutover check passed; nothing was switched.")
             return
+        from tracer.services.clickhouse.v2.cluster_inventory import ROLES
+
         for line in migrate.rollback_plan(
             target,
             plan,
             watermark=opts["watermark"],
-            endpoints=endpoints,
+            endpoints=ROLES,
             source_endpoint=source_endpoint,
         ):
             out(line)
-
-
-def _client_endpoints():
-    """(host, database) of every ClickHouse client configured in this process."""
-    from django.conf import settings
-
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    cfg = get_v2_config()
-    legacy = getattr(settings, "CLICKHOUSE", {}) or {}
-    endpoints = {
-        "CH25 (v2 readers/writers)": (cfg["host"], cfg["database"]),
-        "CLICKHOUSE (legacy client)": (
-            legacy.get("CH_HOST"),
-            legacy.get("CH_DATABASE"),
-        ),
-    }
-    env = os.environ
-    for name, host_key, database_key in (
-        ("outbox CDC destination", "DST_CH_HOST", "DST_CH_DB"),
-        ("collector", "FI_CH_URL", "FI_CH_DATABASE"),
-    ):
-        host = env.get(host_key)
-        if host:
-            if "://" in host:
-                host = host.split("://", 1)[1].split("/", 1)[0].rsplit(":", 1)[0]
-            endpoints[name] = (host, env.get(database_key))
-    catalog_host = getattr(settings, "PROPERTY_CATALOG_CH_HOST", None)
-    if catalog_host:
-        # The catalog lives in its own database on the same cluster endpoint.
-        endpoints["property catalog (host)"] = (catalog_host, cfg["database"])
-    return {name: value for name, value in endpoints.items() if value[0]}

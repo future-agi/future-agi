@@ -60,6 +60,13 @@ def generate(out, port, application_deps=False):
         f"<node><host>keeper{n}</host><port>9181</port></node>" for n in range(1, 4)
     )
     users = f"""<clickhouse><profiles><default><async_insert>0</async_insert><distributed_foreground_insert>1</distributed_foreground_insert><insert_quorum>1</insert_quorum><insert_quorum_timeout>1500</insert_quorum_timeout><distributed_product_mode>global</distributed_product_mode><prefer_global_in_and_join>1</prefer_global_in_and_join><distributed_group_by_no_merge>0</distributed_group_by_no_merge><optimize_skip_unused_shards>0</optimize_skip_unused_shards><optimize_distributed_group_by_sharding_key>0</optimize_distributed_group_by_sharding_key><skip_unavailable_shards>0</skip_unavailable_shards><max_parallel_replicas>1</max_parallel_replicas><max_threads>2</max_threads><max_memory_usage>400000000</max_memory_usage><deduplicate_blocks_in_dependent_materialized_views>1</deduplicate_blocks_in_dependent_materialized_views>{READ_CONSISTENCY}</default></profiles><users><default><password from_env="CLICKHOUSE_PASSWORD"/><networks><ip>::/0</ip></networks><access_management>1</access_management><named_collection_control>1</named_collection_control></default></users></clickhouse>"""
+    # Independent collector/application logins with installed policies on all
+    # six nodes. Credentials exist only inside this generated Compose fixture.
+    users = users.replace("</profiles>", "<strict><profile>default</profile><insert_quorum>2</insert_quorum></strict></profiles>")
+    for login, profile in (("fault_bundled", "default"), ("fault_strict", "strict")):
+        account = (f'<{login}><password from_env="CLICKHOUSE_PASSWORD"/><networks><ip>::/0</ip></networks>'
+                   f'<profile>{profile}</profile><quota>default</quota></{login}>')
+        users = users.replace("</users>", account + "</users>")
     (out / "users.xml").write_text(users)
     storage = (
         Path(__file__).resolve().parents[2]

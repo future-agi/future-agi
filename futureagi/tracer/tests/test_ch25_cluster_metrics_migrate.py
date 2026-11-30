@@ -43,6 +43,7 @@ def test_combined_plan_keeps_full_and_selected_migrations_usable(monkeypatch, se
         )
 
     monkeypatch.setattr(migrate, "inspect_table", inspect)
+    monkeypatch.setattr(migrate, "storage_incarnation", lambda client, db, names: db)
     client = SimpleNamespace(query=query)
     plan = migrate.build_plan(
         migrate.ReadOnlySource(client),

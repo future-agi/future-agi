@@ -640,7 +640,7 @@ def test_application_principals_follow_the_server_enforced_readonly_flags(
     "selected", [[], ["derived_metric_inputs", "derived_metric_commits"]]
 )
 def test_migration_preflight_includes_exact_selected_copy_destinations(
-    monkeypatch, cluster_mode, topology, mode, selected
+    monkeypatch, cluster_mode, topology, mode, selected, tmp_path
 ):
     from django.core.management.base import CommandError
 
@@ -693,8 +693,16 @@ def test_migration_preflight_includes_exact_selected_copy_destinations(
         "--watermark",
         "2026-10-01T00:00:00Z",
     ]
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text("{}")
+    argv += ["--client-inventory", str(inventory)]
     for table in selected:
         argv += ["--table", table]
+    if mode == "cutover_check" and selected:
+        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+            command.handle(**vars(parser.parse_args(argv)))
+        assert not seen
+        return
     with pytest.raises(CommandError, match="INSERT permission"):
         command.handle(**vars(parser.parse_args(argv)))
     assert seen[0].role == "migration-writer"

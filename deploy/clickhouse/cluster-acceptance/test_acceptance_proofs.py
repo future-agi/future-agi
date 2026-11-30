@@ -95,12 +95,12 @@ class Replica:
 
     def query(self, sql, parameters=None):
         self.log.append(sql)
-        if "spans_local WHERE id" in sql:
-            return _Result([(self.copies,)])
+        if "spans_local " in sql:
+            return _Result([("id", "trace", "session", "user")] * self.copies)
         if "spans_per_session_local" in sql:
-            return _Result([(self.states[0],)])
+            return _Result([("session", self.states[0])])
         if "span_user_rollup_local" in sql:
-            return _Result([(self.states[1],)])
+            return _Result([("user", self.states[1])])
         raise AssertionError(f"unexpected proof query: {sql}")
 
 
@@ -230,10 +230,11 @@ class ProofHelperTests(unittest.TestCase):
             doubled = FakeShardedCluster(rollup_factor=2)
             acceptance.prove_cross_shard_groups(doubled, [doubled], "stamp")
 
-    def test_recovery_convergence_requires_the_row_and_equal_states_on_both_replicas(self):
-        good = [Replica(1, 7, 7), Replica(1, 7, 7)]
+    def test_recovery_convergence_requires_exact_input_contribution_on_both_replicas(self):
+        row = ["id", "project", "trace", "session", "user"]
+        good = [Replica(1, 1, 1), Replica(1, 1, 1)]
         self.assertEqual(
-            acceptance.prove_recovery_convergence(good + [Replica(0, 0, 0)], "id", "p"),
+            acceptance.prove_recovery_convergence(good + [Replica(0, 0, 0)], row, ["id"]),
             {"post_recovery_convergence": True},
         )
         for replica in good:
@@ -247,12 +248,25 @@ class ProofHelperTests(unittest.TestCase):
                 ],
             )
         for broken in (
-            [Replica(1, 7, 7), Replica(0, 7, 7)],  # quorum=1 row never replicated
-            [Replica(1, 7, 7), Replica(1, 6, 7)],  # session rollup diverged
-            [Replica(1, 7, 7), Replica(1, 7, 8)],  # user rollup diverged
+            [Replica(1, 0, 0), Replica(1, 0, 0)],  # both missed it
+            [Replica(1, 2, 2), Replica(1, 2, 2)],  # both doubled it
+            [Replica(1, 1, 1), Replica(0, 1, 1)],  # quorum=1 row never replicated
+            [Replica(1, 1, 1), Replica(1, 0, 1)],  # session rollup diverged
+            [Replica(1, 1, 1), Replica(1, 1, 2)],  # user rollup diverged
         ):
             with self.assertRaises(AssertionError):
-                acceptance.prove_recovery_convergence(broken, "id", "p")
+                acceptance.prove_recovery_convergence(broken, row, ["id"])
+
+    def test_each_live_coordinator_must_have_no_pending_or_broken_files(self):
+        from unittest.mock import Mock
+
+        for files in ((0, 2), (1, 0)):
+            healthy, unhealthy = Mock(), Mock()
+            healthy.query.return_value = _Result([(0, 0)])
+            unhealthy.query.return_value = _Result([files])
+            with self.assertRaises(AssertionError):
+                acceptance.check_distribution_files([healthy, unhealthy])
+            self.assertIn("sum(broken_data_files)", unhealthy.query.call_args.args[0])
 
     def test_bundled_outage_ack_requires_foreground_profile_and_physical_row(self):
         from unittest.mock import Mock
@@ -282,6 +296,10 @@ class ProofHelperTests(unittest.TestCase):
             "dictionary_named_collection",
             "ddl_queue_secret_free",
             "post_recovery_convergence",
+            "bundled_default_write_during_replica_loss",
+            "collector_bundled_storage_confirmed", "backend_bundled_storage_confirmed",
+            "collector_strict_unconfirmed", "backend_strict_unconfirmed",
+            "fault_rollups_exact_on_survivor_and_recovered", "no_pending_or_broken_files",
             # existing proofs stay required
             "schema_replay",
             "capture_update_delete",

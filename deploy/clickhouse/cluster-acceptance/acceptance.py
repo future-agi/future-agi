@@ -14,6 +14,7 @@ import subprocess
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 SPAN_COLUMNS = [
     "id",
@@ -28,9 +29,16 @@ SPAN_COLUMNS = [
 ]
 
 
-def run(directory, allow_faults, application=False):
+def run(directory, allow_faults, application=False, collector_probe=None):
     from runtime_paths import initialize_runtime
 
+    if application and allow_faults:
+        from fault_writers import rendered_policies
+
+        if not collector_probe or not Path(collector_probe).is_file():
+            raise ValueError("--application --allow-faults requires the compiled --collector-probe")
+        collector_probe = Path(collector_probe).resolve()
+        policies = rendered_policies()
     directory = initialize_runtime(directory)
     fixture = json.loads((directory / "fixture.json").read_text())
     if not re.fullmatch(r"fagi-cluster-[0-9a-f]{10}", fixture["project"]):
@@ -346,29 +354,31 @@ def run(directory, allow_faults, application=False):
                 raise
         else:
             raise AssertionError("quorum=2 incorrectly acknowledged one available copy")
-        # Keep the explicit one-copy override proof as well as the bundled default.
-        fault_row[0] = str(uuid.uuid4())
-        survivor.insert(
-            "acceptance_v1.spans",
-            [fault_row],
-            column_names=columns,
-            settings={"insert_quorum": 1},
-        )
-        assert (
-            survivor.query(
-                "SELECT count() FROM acceptance_v1.spans FINAL WHERE project_id = %(project)s",
-                parameters=scope,
-            ).first_row[0]
-            >= 91
-        )
-        # A count over the whole project could include an ambiguous strict insert.
-        # Prove the exact new ID is on the surviving physical replica. Do not
-        # override the quorum on this INSERT: that would mask a wrong default.
+        # Fresh project/session/user for confirmed writes ONLY. A refused strict
+        # write is ambiguous and must not contribute to the expected rollup.
+        fault_row = outage_row(clients[2], stamp)
+        survivor.insert("acceptance_v1.spans", [fault_row], column_names=columns, settings={"insert_quorum": 1})
         bundled_row = [str(uuid.uuid4()), *fault_row[1:]]
-        # ch21 is neither replica in shard 1. Its Distributed insert has to
-        # forward to ch12 while ch11 is unavailable, not merely insert locally.
         prove_bundled_outage_insert(clients[2], survivor, bundled_row, columns)
-        assert survivor.query("SELECT sum(data_files) FROM system.distribution_queue").first_row[0] == 0
+        confirmed_ids = [fault_row[0], bundled_row[0]]
+        check_fault_rows(survivor, fault_row, confirmed_ids)
+        if application:
+            from fault_writers import write_backend, write_collector
+
+            collector_row = [str(uuid.uuid4()), *fault_row[1:]]
+            bundled = (fixture, "fault_bundled", policies["fault_bundled"], collector_row, columns)
+            write_collector(collector_probe, *bundled)
+            confirmed_ids.append(collector_row[0])
+            check_fault_rows(survivor, fault_row, confirmed_ids)  # at ACK, before any retry or sync
+            write_backend(*bundled)
+            assert_trace_copy(survivor, collector_row)
+            # Separate production client processes/profiles, same coordinator,
+            # same affected shard, independent identities for uncertain inserts.
+            strict_row = outage_row(clients[2], stamp)
+            strict = (fixture, "fault_strict", policies["fault_strict"], strict_row, columns)
+            write_collector(collector_probe, *strict)
+            write_backend(*strict)
+        check_distribution_files(clients[1:])  # every live coordinator
         subprocess.run(compose + ["start", "ch11"], check=True)
         stopped.remove("ch11")
         deadline = time.monotonic() + 90
@@ -391,8 +401,15 @@ def run(directory, allow_faults, application=False):
             .first_row[0]
         )
         assert found == 90
-        evidence.update(prove_recovery_convergence(clients, fault_row[0], project))
-        evidence.update(prove_recovery_convergence(clients, bundled_row[0], project))
+        evidence.update(prove_recovery_convergence(clients, fault_row, confirmed_ids))
+        check_distribution_files(clients)
+        evidence.update(fault_rollups_exact_on_survivor_and_recovered=True, no_pending_or_broken_files=True)
+        if application:
+            for client in clients[:2]:
+                _sync(client, "traces_local")
+                assert_trace_copy(client, collector_row)
+            evidence.update(collector_bundled_storage_confirmed=True, backend_bundled_storage_confirmed=True,
+                            collector_strict_unconfirmed=True, backend_strict_unconfirmed=True)
         evidence["bundled_default_write_during_replica_loss"] = True
         evidence.update(prove_health_after_recovery(clients[0], topology, applied))
         evidence.update(
@@ -810,29 +827,57 @@ def prove_health_after_recovery(client, topology, steps, deadline_s=180, **wait)
     }
 
 
-def prove_recovery_convergence(clients, quorum_one_id, project):
-    """The returned replica holds the quorum=1 write and identical rollup states."""
+def outage_row(coordinator, stamp):
+    project, session, user = (str(uuid.uuid4()) for _ in range(3))
+    # Three equal-weight shards. Ask CH to hash the actual UUID/String types
+    # used by the reviewed routing expression. The survivor read independently
+    # establishes that we really did reach the stopped replica's shard.
+    trace = coordinator.query(
+        "SELECT trace FROM (SELECT arrayJoin(%(candidates)s) AS trace) "
+        "WHERE modulo(cityHash64(toUUID(%(project)s), trace), 3) = 0 LIMIT 1",
+        parameters={"project": project, "candidates": [str(uuid.uuid4()) for _ in range(100)]},
+    ).first_row[0]
+    return [str(uuid.uuid4()), project, trace, session, user, stamp, 1, stamp, stamp]
+
+
+def assert_trace_copy(client, row):
+    assert client.query(
+        "SELECT toString(id), toString(session_id) FROM acceptance_v1.traces_local WHERE project_id = %(project)s",
+        parameters={"project": row[1]},
+    ).result_rows == [(row[2], row[3])]
+
+
+def check_distribution_files(clients):
+    for client in clients:
+        files = client.query("SELECT sum(data_files), sum(broken_data_files) FROM system.distribution_queue").first_row
+        assert tuple(files) == (0, 0), files
+
+
+def check_fault_rows(client, row, ids):
+    project, trace, session, user = row[1:5]
+    scope = {"p": project}
+    actual = client.query(
+        "SELECT id, trace_id, toString(trace_session_id), toString(end_user_id) FROM acceptance_v1.spans_local "
+        "WHERE project_id = %(p)s ORDER BY id", parameters=scope,
+    ).result_rows
+    assert actual == [(i, trace, session, user) for i in sorted(ids)], actual
+    # No FINAL, no count comparison between peers: each replica must have the
+    # exact group and contribution predicted by the input IDs (including zero
+    # extra groups and zero duplicate rows).
+    for table, dimension, expected in (("spans_per_session_local", "trace_session_id", session),
+                                       ("span_user_rollup_local", "end_user_id", user)):
+        states = client.query(
+            f"SELECT toString({dimension}), countMerge(span_count) FROM acceptance_v1.{table} "
+            f"WHERE project_id = %(p)s GROUP BY {dimension}", parameters=scope,
+        ).result_rows
+        assert states == [(expected, len(ids))], (table, states)
+
+
+def prove_recovery_convergence(clients, row, ids):
     for client in clients[:2]:
         for table in ("spans_local", "spans_per_session_local", "span_user_rollup_local"):
             _sync(client, table)
-    copies = [
-        client.query(
-            "SELECT count() FROM acceptance_v1.spans_local WHERE id = %(id)s",
-            parameters={"id": quorum_one_id},
-        ).first_row[0]
-        for client in clients[:2]
-    ]
-    assert copies == [1, 1], copies
-    for table in ("spans_per_session_local", "span_user_rollup_local"):
-        states = [
-            client.query(
-                f"SELECT countMerge(span_count) FROM acceptance_v1.{table} WHERE project_id = %(p)s",
-                parameters={"p": project},
-            ).first_row[0]
-            for client in clients[:2]
-        ]
-        assert states[0] == states[1], (table, states)
-    print("PASS returned replica converged: quorum=1 row and rollup states match its peer")
+        check_fault_rows(client, row, ids)
     return {"post_recovery_convergence": True}
 
 
@@ -845,5 +890,6 @@ if __name__ == "__main__":
         action="store_true",
         help="Require real app migrations, full CDC bootstrap and insert/update/delete",
     )
+    parser.add_argument("--collector-probe", help="Compiled cluster_acceptance Go test binary for the real span writer.")
     args = parser.parse_args()
-    run(args.directory, args.allow_faults, args.application)
+    run(args.directory, args.allow_faults, args.application, args.collector_probe)

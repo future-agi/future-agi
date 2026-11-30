@@ -32,11 +32,11 @@ Renders nothing when the values are consistent.
 {{- if eq $v.clickhouse.database $v.clickhouse.propertyCatalogDatabase -}}
 {{- $errors = append $errors "clickhouse.propertyCatalogDatabase must differ from clickhouse.database" -}}
 {{- end -}}
-{{- if not $v.clickhouse.cluster.enabled -}}
 {{- $priorCluster := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-cluster" (include "futureagi.component" (dict "root" . "component" "clickhouse"))) -}}
-{{- if $priorCluster -}}
+{{- if and $priorCluster (ne $v.clickhouse.mode "bundled") -}}
+{{- $errors = append $errors "cannot replace this bundled ClickHouse cluster with an external service in place; stage a separate release and migrate before switching clients" -}}
+{{- else if and $priorCluster (not $v.clickhouse.cluster.enabled) -}}
 {{- $errors = append $errors "cannot disable cluster mode in place; switch clients back through the staged rollback procedure instead of replacing the cluster with an empty single node" -}}
-{{- end -}}
 {{- end -}}
 {{- if $v.clickhouse.cluster.enabled -}}
 {{- if or (eq $v.clickhouse.database "default") (not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $v.clickhouse.database)) -}}
@@ -54,9 +54,8 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.clickhouse.mode "external") (not $v.clickhouse.password) (not $v.clickhouse.existingSecret) -}}
 {{- $errors = append $errors "external cluster mode requires clickhouse.password or existingSecret" -}}
 {{- end -}}
-{{- $clusterConfig := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-cluster" (include "futureagi.component" (dict "root" . "component" "clickhouse"))) -}}
 {{- $identity := toJson (dict "database" $v.clickhouse.database "shards" $v.clickhouse.cluster.shards "replicas" $v.clickhouse.cluster.replicas "keeper" $v.clickhouse.cluster.keeperPathPrefix "cluster" $v.clickhouse.cluster.name "keeperReplicas" $v.clickhouse.cluster.keeper.replicas) -}}
-{{- if and $clusterConfig (ne (dig "metadata" "annotations" "futureagi.io/topology" "" $clusterConfig) $identity) -}}
+{{- if and $priorCluster (ne (dig "metadata" "annotations" "futureagi.io/topology" "" $priorCluster) $identity) -}}
 {{- $errors = append $errors "cluster topology is immutable on this release; migrate into a new database/release instead of changing shard count, replicas, name or Keeper path" -}}
 {{- end -}}
 {{- $old := lookup "apps/v1" "StatefulSet" .Release.Namespace (include "futureagi.component" (dict "root" . "component" "clickhouse")) -}}

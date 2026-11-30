@@ -511,7 +511,12 @@ Migration, backfill, cutover and rollback
 1. Inventory source databases, clients, active eval table, custom tables,
    materialized views, remaps, dictionaries and schema hashes. Back up ClickHouse,
    PostgreSQL and Keeper; restore the backup in an isolated environment. Reserve
-   room for both copies. Do not change the old release's topology flag.
+   room for both copies. Do not change the old release's topology flag or set
+   ``clickhouse.mode=external`` on a release that owns bundled shards/Keeper.
+   That removes their workload manifests; retaining PVCs will not keep the
+   servers running. Use a separate release, even for identical shard counts.
+   The Helm upgrade guard needs live ``lookup`` access. Offline/GitOps renders
+   cannot inspect installed resources: enforce the same rule before syncing.
 2. Provision a new release/cluster and new database. Keep application traffic on
    the source. Review the plan with the new database and cluster env settings::
 
@@ -579,8 +584,10 @@ Migration, backfill, cutover and rollback
    Check six physical copies and three logical shards, not six copies summed.
    Confirm no ``system.distribution_queue`` files, replication queue backlog,
    readonly replicas, lost parts or unresolved DDL tasks.
-7. Atomically switch **all** CH clients (API, workers, collector, read-only SQL
-   client, catalog consumers and admin jobs) to the target database/endpoint.
+7. With writers still paused, stage the new client configurations, collect the
+   deployment inventory below, and run the unfiltered ``--cutover-check``. On
+   success switch **all** CH clients together (API, workers, collector,
+   read-only SQL, catalog consumers and admin jobs).
    Keep single-node source volumes untouched. Resume outbox draining, then
    canonical ingestion; run product E2E and an explicit read/write smoke test.
 8. Before target-only writes, rollback is simply restoring all old client
@@ -635,17 +642,27 @@ reconcile. Before copying from a cluster source, confirm it is quiet with
   writing; empty means one INSERT with a stable ``insert_deduplication_token``
   and the cluster durability settings; partial presence is refused where a
   replay could double-count (MV sources, aggregates, plain MergeTree). The
-  JSON-lines checkpoint is bound to the exact plan and fsynced per chunk, so a
-  killed run resumes. Requires an authorized operator process.
+  JSON-lines checkpoint binds both stores' live table UUIDs (including the
+  physical tables on every routed replica), scope and window layout. Keep the
+  source paused and the same checkpoint file. Each resumed bucket must still
+  match the recorded fingerprint on **both** sides. A changed UUID, missing
+  replica, changed completed bucket, pre-upgrade receipt or changed scope is a
+  stop condition, not permission to replay. Inspect and reconcile both copies
+  before choosing a fresh staging database. The migration login needs read
+  access to ``system.tables`` and, for Distributed stores, ``system.clusters``
+  and table metadata on every replica. Backfill requires an authorized
+  operator process.
 ``--reconcile``
   Per table and window: identity count plus a wrapping sum of row hashes
   (``cityHash64`` of each row's TSV form, UTC) on both sides; windows present
   only in the target are mismatches. Exits non-zero on any mismatch.
-``--cutover-check --checkpoint FILE --watermark ISO``
-  Cluster targets only. Verifies no pending chunk, reconcile, no source or
-  target rows after the watermark (tables with a reviewed time column),
-  every configured client endpoint (v2,
-  legacy, CDC destination, collector, catalog host) points at the target, and
+``--cutover-check --checkpoint FILE --watermark ISO --client-inventory FILE``
+  Cluster targets only. Run without ``--table``, ``--project-id``, ``--since``
+  or ``--until``, using the checkpoint of an **unfiltered** backfill (even for an empty source). A scoped
+  copy can be reconciled but cannot authorize switching a whole deployment;
+  partial checkpoints cannot be combined. Verifies no pending chunk, full
+  reconciliation against both sides and the recorded bucket fingerprints, no source or target rows after the watermark (tables with a
+  reviewed time column), deployment routing (below), and
   no pending or broken Distributed background files (the ``data_files`` and
   ``broken_data_files`` counters of ``system.distribution_queue`` on every
   replica; a queue row whose files were all delivered is not a problem),
@@ -661,6 +678,40 @@ reconcile. Before copying from a cluster source, confirm it is quiet with
   blindly copy into overlapping MV sources; use reviewed reconciliation (possibly
   a fresh recovery database). Keep both databases and volumes. The tool has no
   complete write-provenance ledger and never certifies rollback safety.
+
+Client inventory for cutover
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Collect effective settings from each separately configured workload in the
+staged deployment, including workers and admin jobs. Do not copy the operator
+pod's environment as a proxy for the other workloads. Use the target release's
+``clickhouse.propertyCatalogDatabase`` for ``--target-catalog-database`` when
+any catalog role is active, independently of the observed client settings.
+The checker compares each attested transport, host, port and database with the
+operator's target CH25 host and corresponding HTTP/native ports. It does not
+interrogate a scheduler or certify that a manually supplied inventory is fresh.
+If a route, alias, pod revision or disabled role cannot be verified, **stop**.
+
+The inventory is a JSON object. Include **every** role below; use ``"disabled"``
+only after confirming there is no deployed workload for that role. ``v2-http``
+must be active. For each active role list every distinct workload (or revision
+when a rollout is mixed). Include only these five fields, never URLs containing
+credentials or secret values. Example entry for the collector role::
+
+  "collector": [{"workload":"collector/deployment-a", "transport":"http", "host":"ch-target",
+                 "port":8123, "database":"native_v2"}]
+
+* ``v2-http`` / ``v2-native``: resolved CH25 HTTP and native configurations of
+  API, workers and maintenance jobs; ``legacy``: resolved legacy native client.
+* ``collector``: the collector's resolved ``FI_CH_URL`` and ``FI_CH_DATABASE``,
+  not the backend's settings. Split the HTTP origin into host and integer port.
+* ``cdc-http`` / ``cdc-native``: resolved outbox/CDC destination host, database,
+  HTTP port and native port from the deployed drainer/installer.
+* ``catalog-reader``: native ``PROPERTY_CATALOG_CH_HOST``, ``PROPERTY_CATALOG_CH_PORT``
+  and the actual ``PROPERTY_CATALOG_DATABASE``. ``collector-catalog`` and
+  ``catalog-consumer``: observed-catalog HTTP writer in the collector (direct
+  mode) and in the Kafka consumer, respectively. Compare the catalog database,
+  not the span database. Keep the previous per-role inventory for recovery.
 
 Every source statement is a single SELECT, checked client-side and sent with
 ``readonly=2`` so the server refuses anything else; no mode drops, truncates,
@@ -728,8 +779,8 @@ Static/contract tests from the repository root::
 pinned development baseline (``hack/single-node-baseline.json``). Cluster-only
 environment variables are absent; the comparison excludes only the randomized
 values of generated Secrets, not their key names or any pod settings. Regenerate the digests only against a
-new merge-base: ``python deploy/helm/futureagi/hack/test_cluster.py
---write-single-node-baseline <sha>``. Keeper readiness and startup use kubelet
+reviewed development base, never the candidate: ``python deploy/helm/futureagi/hack/test_cluster.py
+--write-single-node-baseline 757330cacff2f66c2284d447669b81504d1926d0``. Keeper readiness and startup use kubelet
 TCP probes, which need no binary inside the image.
 
 The local 3x2 fixture uses approximately 5.3 GiB of container memory limits, six
@@ -755,7 +806,9 @@ argument. Version-only curated users/sessions are covered for replacement, not
 logical soft-delete filtering. It also checks a scan of the raw Keeper
 DDL-queue entries for the server password (dictionaries must name the
 collection, logins must use the salted digest), the replica-loss policy and,
-after the stopped replica returns, convergence of both one-copy writes and rollup states with its peer. The
+after the stopped replica returns, exact physical span IDs and expected session
+and user rollup counts on both copies. Strict failures use a separate project:
+an unconfirmed write is not proof that zero rows were committed. The
 bundled-default probe sends from another shard with no quorum override and
 checks the new row on the only available physical replica before restart. It also runs the ``ch25_cluster_health`` library three
 times: healthy on the fresh cluster, the stopped replica reported within 60 s
@@ -794,7 +847,13 @@ replays the native bootstrap, creates every inspected CDC mirror/dependent view,
 and proves captured insert/update/delete through the real outbox installer/drain.
 It then applies a later additive table/MV/column migration without replacing the
 baseline and checks global rollups, foreground writes on the bundled default
-during a replica outage, explicit one-copy writes and strict-quorum refusal. An evidence JSON gate refuses absent/skipped proofs. Only this job's
+during a replica outage, explicit one-copy writes and strict-quorum refusal.
+In application fault mode the fixture loads the bundled and explicit-two
+Helm writer settings and calls the production Go span writer's storage-confirmation
+API and the Python trace writer from another shard. It checks physical trace/span
+rows on the survivor and recovered replica, and pending **and** broken queue
+files. This exercises storage writers, not OTLP reception or PG post-commit
+scheduling. An evidence JSON gate refuses absent/skipped proofs. Only this job's
 uniquely named project is removed; sanitized logs/evidence are uploaded for seven
 days, never the generated password/config files. No GKE/EKS resources are created.
 
@@ -802,9 +861,14 @@ Equivalent explicitly provisioned isolated run::
 
   python deploy/clickhouse/cluster-acceptance/generate.py \
     --output /path/to/NEW/fixture --port 28123 --application-deps
+  # Before starting services, compile the collector probe; Helm and PyYAML
+  # must be available to the acceptance process. Use an absolute fixture path.
+  (cd fi-collector && go test -tags cluster_acceptance -c \
+    -o /path/to/NEW/fixture/collector-fault.test ./cmd/fi-collector)
   # Start the exact generated project on the approved host, then:
   futureagi/.venv/bin/python deploy/clickhouse/cluster-acceptance/acceptance.py \
-    --directory /path/to/NEW/fixture --application --allow-faults
+    --directory /path/to/NEW/fixture --application --allow-faults \
+    --collector-probe /path/to/NEW/fixture/collector-fault.test
 
 This mode publishes CH HTTP on 28123-28128, PostgreSQL on 28129, Redis on 28130
 and the first CH native port on 28131. The actual product UI/Temporal-worker E2E

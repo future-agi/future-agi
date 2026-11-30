@@ -12,6 +12,8 @@ on:
       - "futureagi/tracer/management/commands/ch25_cluster_schema.py"
       - "futureagi/tfc/management/commands/bootstrap_install.py"
       - "futureagi/model_hub/apps.py"
+      - "fi-collector/cmd/fi-collector/**"
+      - "fi-collector/config/collector.yaml"
       - "fi-collector/pkg/chwriter/**"
       - "fi-collector/pkg/observedcatalog/**"
 
@@ -38,6 +40,16 @@ jobs:
       - name: Set isolated fixture directory
         run: printf 'FIXTURE_DIR=%s/clickhouse-3x2\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: fi-collector/go.mod
+          cache-dependency-path: fi-collector/go.sum
+      - uses: ./.github/actions/setup-helm-tools
+        with:
+          helm: "3"
+      - name: Compile the real collector storage probe before starting the fixture
+        working-directory: fi-collector
+        run: go test -tags cluster_acceptance -c -o "$RUNNER_TEMP/collector-fault.test" ./cmd/fi-collector
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.11.16"
@@ -84,7 +96,7 @@ jobs:
         run: |
           set -o pipefail
           futureagi/.venv/bin/python deploy/clickhouse/cluster-acceptance/acceptance.py \
-            --directory "$FIXTURE_DIR" --application --allow-faults \
+            --directory "$FIXTURE_DIR" --application --allow-faults --collector-probe "$RUNNER_TEMP/collector-fault.test" \
             2>&1 | tee "$RUNNER_TEMP/cluster-acceptance.log"
       - name: Require executed proofs rather than skipped live tests
         run: |
@@ -95,6 +107,9 @@ jobs:
           required = ('schema_replay', 'capture_update_delete', 'observed_catalog_bootstrap', 'post_bootstrap_additive_upgrade',
                       'local_mv_fanout', 'eval_insert', 'rmt_update', 'curated_dimension_updates', 'global_membership',
                       'replica_loss', 'strict_quorum_refused_unsafe_ack', 'explicit_availability_mode',
+                      'bundled_default_write_during_replica_loss', 'collector_bundled_storage_confirmed',
+                      'backend_bundled_storage_confirmed', 'collector_strict_unconfirmed', 'backend_strict_unconfirmed',
+                      'fault_rollups_exact_on_survivor_and_recovered', 'no_pending_or_broken_files',
                       'session_user_merged_groups', 'user_rollup_trace_uniq', 'rmt_replacement_all_identity_tables',
                       'dictionary_named_collection', 'ddl_queue_secret_free', 'post_recovery_convergence',
                       'cluster_health_baseline', 'health_detected_replica_loss', 'cluster_health_after_recovery')
