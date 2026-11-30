@@ -122757,13 +122757,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode"],
+      required: ["mode", "host_update_status"],
       type: "object",
       properties: {
         mode: {
           title: "Mode",
           type: "string",
           enum: ["oss", "ee", "cloud"],
+        },
+        host_update_status: {
+          title: "Host update status",
+          type: "boolean",
         },
       },
     },
