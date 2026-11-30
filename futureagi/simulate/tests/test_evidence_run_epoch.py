@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from simulate.models import AgentFixIssueJob, EvidenceImportCase
+from simulate.models import AgentFixIssueJob, EvidenceImportCase, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors import agent_fix_issue as reads
 from simulate.services import agent_fix_issue as jobs
@@ -18,6 +18,9 @@ from simulate.tests.test_agent_fix_issue import LAUNCH, _drafted, _import
 from simulate.tests.test_agent_fix_issue import boundaries as boundaries
 from simulate.tests.test_agent_fix_issue import issues_entitled as issues_entitled
 from simulate.tests.test_agent_fix_issue import project as project
+from simulate.tests.test_agent_fix_services import (
+    _receipts,
+)
 from simulate.tests.test_agent_fix_services import (
     any_suite_may_launch as any_suite_may_launch,
 )
@@ -80,3 +83,30 @@ def test_run_epoch_waits_for_drafting_and_keeps_no_job(
 
     assert refused.value.code == "evidence_drafting_busy"
     assert not AgentFixIssueJob.no_workspace_objects.exists()
+
+
+def test_the_epoch_launches_from_the_imports_baseline_with_no_issue(
+    environment, project, user, boundaries, temporal, django_capture_on_commit_callbacks
+):
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    job.refresh_from_db()
+    baseline = job.baseline_run
+    _receipts(baseline, {case.scenario_key: {"refunded": False}})
+    HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+        state="completed"
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+    job.refresh_from_db()
+    epoch = job.fix_run
+    assert epoch.source_run_id == baseline.id
+    assert epoch.request["target_scenario_keys"] == [case.scenario_key]
+    assert [one["import_id"] for one in epoch.request["evidence"]] == [str(made.id)]
+    assert reads.issue_job_phase(job) == IssueJobPhase.LAUNCHED
+    temporal.start.assert_called_once_with(str(epoch.id))
