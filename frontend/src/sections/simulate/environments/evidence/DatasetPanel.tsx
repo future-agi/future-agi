@@ -412,8 +412,9 @@ function RowsPicker({
   const overCap = count > MAX_IMPORT_CASES;
   const updated = dataset?.updated_at ? fToNow(dataset.updated_at) : null;
 
+  // The table sits flat in the panel, with hairline rows (DS: never in a card).
   return (
-    <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
+    <Box>
       <Stack
         direction="row"
         alignItems="center"
