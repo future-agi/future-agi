@@ -160,6 +160,28 @@ describe("ReadyToRunSection", () => {
     expect(screen.queryByText(/Couldn't check/)).toBeNull();
   });
 
+  it("says in its row that it couldn't check, with Try again", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    render(<Section error={{ statusCode: 500 }} refetch={refetch} />);
+    expect(screen.getByText("Couldn't check")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("asks for picked scenarios when none is picked", () => {
+    render(
+      <ReadyToRunSection
+        envId="env-1"
+        picks={{}}
+        readiness={{ isLoading: false, isError: false }}
+        view={null}
+        nothingPicked
+      />,
+    );
+    expect(screen.getByText("Pick scenarios to check")).toBeInTheDocument();
+  });
+
   it("shows a re-check as running from the click, with nothing to press on the last results", () => {
     report = blockedReport("pair");
     recheckResult = { isPending: true };

@@ -4,7 +4,6 @@ import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
-import ErrorState from "src/components/error-state";
 import { useRecheck } from "src/api/simulate-environments/readiness";
 import {
   isVersioningDisabled,
@@ -57,6 +56,7 @@ export default function ReadyToRunSection({
   onOpenAgentVersions,
   onGoToChat,
   stale = false,
+  nothingPicked = false,
 }) {
   const recheck = useRecheck(envId);
   const retryAgent = useRetryAgentVersion(envId);
@@ -90,7 +90,62 @@ export default function ReadyToRunSection({
     resetRetry();
   }, [picksKey, resetRecheck, resetRetry]);
 
-  if (readiness.isLoading) {
+  // The Readiness row alone, for the states with no report to show.
+  const onlyRow = (value, action = null) => (
+    <Box
+      data-testid="ready-to-run"
+      sx={{ borderTop: "1px solid", borderColor: "divider" }}
+    >
+      <PlanRow label={COPY.rowLabel} action={action}>
+        {value}
+      </PlanRow>
+    </Box>
+  );
+  // Readiness is asked about picked scenarios only, so a kept answer about earlier picks doesn't apply.
+  if (nothingPicked) {
+    return onlyRow(
+      <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+        {COPY.summary.nothingPicked}
+      </Typography>,
+    );
+  }
+  if (!view) {
+    // No saved version yet: nothing to check, and the run still goes.
+    if (isVersioningDisabled(readiness.error)) {
+      return onlyRow(
+        <CustomTooltip show size="small" arrow title={COPY.noVersions}>
+          <Typography
+            data-testid="ready-to-run-no-versions"
+            sx={{ typography: "s1", color: "text.secondary" }}
+          >
+            {COPY.summary.noVersions}
+          </Typography>
+        </CustomTooltip>,
+      );
+    }
+    if (readiness.isError) {
+      return onlyRow(
+        <CustomTooltip show size="small" arrow title={COPY.loadError}>
+          <Box component="span" sx={{ display: "inline-flex" }}>
+            <StatusBadge
+              status="failed"
+              role="danger"
+              label={COPY.summary.loadError}
+              variant="dot"
+            />
+          </Box>
+        </CustomTooltip>,
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => readiness.refetch()}
+          sx={{ color: "text.secondary", py: 0 }}
+        >
+          {COPY.tryAgain}
+        </Button>,
+      );
+    }
+    // Loading, or waiting on what it is asked about (the suite's scenarios).
     return (
       <Box
         data-testid="ready-to-run"
@@ -102,22 +157,6 @@ export default function ReadyToRunSection({
         <PlanRowSkeleton label={COPY.rowLabel} width={96} />
       </Box>
     );
-  }
-  if (!view) {
-    // No saved version yet: nothing to check, and the run still goes.
-    if (isVersioningDisabled(readiness.error)) {
-      return (
-        <Typography
-          data-testid="ready-to-run-no-versions"
-          sx={{ typography: "s3", color: "text.secondary" }}
-        >
-          {COPY.noVersions}
-        </Typography>
-      );
-    }
-    return readiness.isError ? (
-      <ErrorState title={COPY.loadError} onRetry={() => readiness.refetch()} />
-    ) : null;
   }
 
   // A re-check reads as running from the click, not from the next report.
@@ -501,4 +540,6 @@ ReadyToRunSection.propTypes = {
   onGoToChat: PropTypes.func,
   // The report is the last pick's while a changed pick of scenarios is read: shown dimmed.
   stale: PropTypes.bool,
+  // No scenario is picked, so there is nothing to ask readiness about.
+  nothingPicked: PropTypes.bool,
 };

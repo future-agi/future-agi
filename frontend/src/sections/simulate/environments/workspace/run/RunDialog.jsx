@@ -576,6 +576,7 @@ export default function RunDialog({
               readiness={readiness}
               view={readyView}
               stale={refreshing}
+              nothingPicked={runIds?.length === 0}
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
