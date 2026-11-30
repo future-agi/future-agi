@@ -1,11 +1,28 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { Box, Button, Checkbox, Stack, Typography } from "@mui/material";
-import ContentSkeleton from "src/components/content-skeleton";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Skeleton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 
 // Rows drawn at a time; more come as the list scrolls to its end.
 const PAGE = 50;
+const ROW_SX = {
+  px: 1,
+  minHeight: 36,
+  borderBottom: "1px solid",
+  borderColor: "divider",
+  "&:last-of-type": { borderBottom: 0 },
+};
+// Loading rows: a checkbox and a name, each a little shorter, as a list looks.
+const SKELETON_WIDTHS = ["52%", "44%", "48%", "38%"];
+// The design system's skeleton tone, which reads on the drawer in both themes.
+const SKELETON_SX = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
 
 /**
  * Which scenarios run: the scenario version's whole list, ticked as picked, in a box of its own height so the plan
@@ -61,16 +78,21 @@ export default function ScenarioChecklist({
           spacing={1}
           sx={{ px: 1.5, py: 0.75 }}
         >
-          <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
-            <Box component="span" sx={{ fontWeight: "fontWeightMedium" }}>
-              {COPY.selectedCount(pickedCount)}
-            </Box>
-            {members && (
+          {members ? (
+            <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
+              <Box component="span" sx={{ fontWeight: "fontWeightMedium" }}>
+                {COPY.selectedCount(pickedCount)}
+              </Box>
               <Box component="span" sx={{ color: "text.secondary" }}>
                 {` · ${COPY.inVersion(total, versionLabel)}`}
               </Box>
-            )}
-          </Typography>
+            </Typography>
+          ) : (
+            // No count until the list is read: "0 selected" would be wrong.
+            <Box sx={{ flex: 1, ...SKELETON_SX }}>
+              <Skeleton variant="rounded" width={180} height={12} />
+            </Box>
+          )}
           <Button
             size="small"
             color="inherit"
@@ -100,12 +122,24 @@ export default function ScenarioChecklist({
           }}
         >
           {loading && !members ? (
-            <Box sx={{ p: 1.5 }}>
-              <ContentSkeleton
-                variant="panel"
-                rows={3}
-                label={COPY.scenariosTitle}
-              />
+            <Box
+              role="progressbar"
+              aria-busy="true"
+              aria-label={COPY.scenariosTitle}
+              sx={SKELETON_SX}
+            >
+              {SKELETON_WIDTHS.map((width) => (
+                <Stack
+                  key={width}
+                  direction="row"
+                  alignItems="center"
+                  spacing={1.5}
+                  sx={ROW_SX}
+                >
+                  <Skeleton variant="rounded" width={16} height={16} />
+                  <Skeleton variant="rounded" width={width} height={12} />
+                </Stack>
+              ))}
             </Box>
           ) : (
             (members || []).slice(0, shown).map((member) => (
@@ -116,11 +150,7 @@ export default function ScenarioChecklist({
                 alignItems="center"
                 spacing={1}
                 sx={{
-                  px: 1,
-                  minHeight: 36,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                  "&:last-of-type": { borderBottom: 0 },
+                  ...ROW_SX,
                   cursor: disabled ? "default" : "pointer",
                   "&:hover": { bgcolor: disabled ? undefined : "action.hover" },
                 }}

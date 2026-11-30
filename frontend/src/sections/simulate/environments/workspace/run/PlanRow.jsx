@@ -1,5 +1,25 @@
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box, Skeleton, Typography } from "@mui/material";
+
+/** A row whose value is still loading: its real label, a bar where the value will be. */
+export function PlanRowSkeleton({ label, width = 160 }) {
+  return (
+    <PlanRow label={label}>
+      <Skeleton
+        variant="rounded"
+        width={width}
+        height={20}
+        // The design system's skeleton tone, which reads on the drawer in both themes.
+        sx={{ bgcolor: "divider" }}
+      />
+    </PlanRow>
+  );
+}
+
+PlanRowSkeleton.propTypes = {
+  label: PropTypes.node.isRequired,
+  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+};
 
 /**
  * One row of the run plan: label column, value, an optional action on the right, hairline above. The first row of a

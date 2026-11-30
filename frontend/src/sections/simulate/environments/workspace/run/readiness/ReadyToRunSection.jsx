@@ -4,7 +4,6 @@ import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
-import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import { useRecheck } from "src/api/simulate-environments/readiness";
 import {
@@ -15,7 +14,7 @@ import { runStatusOf } from "src/utils/runStatus";
 import { refusalText } from "../../evals/refusalText";
 import CredentialsForm from "../../agents/CredentialsForm";
 import { checkMissing } from "../../agents/agentVersionStatus";
-import PlanRow from "../PlanRow";
+import PlanRow, { PlanRowSkeleton } from "../PlanRow";
 import FixGroups from "./FixGroups";
 import ReadinessLine from "./ReadinessLine";
 import SavedCredentials from "./SavedCredentials";
@@ -93,8 +92,14 @@ export default function ReadyToRunSection({
 
   if (readiness.isLoading) {
     return (
-      <Box sx={boxSx}>
-        <ContentSkeleton variant="panel" rows={3} label={COPY.title} />
+      <Box
+        data-testid="ready-to-run"
+        role="progressbar"
+        aria-busy="true"
+        aria-label={COPY.title}
+        sx={{ borderTop: "1px solid", borderColor: "divider" }}
+      >
+        <PlanRowSkeleton label={COPY.rowLabel} width={96} />
       </Box>
     );
   }

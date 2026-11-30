@@ -9,7 +9,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import ContentSkeleton from "src/components/content-skeleton";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -33,7 +32,7 @@ import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
 import PlanFactRows from "./PlanFactRows";
 import ScenarioChecklist from "./ScenarioChecklist";
-import PlanRow from "./PlanRow";
+import PlanRow, { PlanRowSkeleton } from "./PlanRow";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
@@ -519,7 +518,18 @@ export default function RunDialog({
 
   const body = (close) => {
     if (versions.isLoading) {
-      return <ContentSkeleton variant="panel" rows={2} label={COPY.loading} />;
+      return (
+        <Box role="progressbar" aria-busy="true" aria-label={COPY.loading}>
+          {ROW_ORDER.map((piece) => (
+            <PlanRowSkeleton
+              key={piece}
+              label={RUN_PLAN_COPY.pickers[piece]}
+              width={120}
+            />
+          ))}
+          <PlanRowSkeleton label={RUN_PLAN_COPY.trialsLabel} width={240} />
+        </Box>
+      );
     }
     if (lookupFailed) {
       return (
