@@ -1,0 +1,776 @@
+"""An outside trainer's stock ORS client, through Platform's front door, to a faked sandbox."""
+
+import json
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models import Organization, OrgApiKey, User
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from simulate.models import (
+    HarnessEnvironmentRelease,
+    HarnessLockedVersion,
+    HarnessSuiteMember,
+    HarnessSuiteRelease,
+    RlSession,
+)
+from simulate.services import harness_releases, rl_sessions
+from simulate.services.harness_versioning.locked_versions import lock_version
+from simulate.services.hosted_sandbox import SandboxNotFoundError, SandboxPreview
+from simulate.tests.test_harness_locked_versions import (
+    _environment,
+    _scenarios,
+    _suite,
+)
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
+
+pytestmark = pytest.mark.django_db
+
+BASE = "/simulate/api/rl/v1"
+ENV = "retail"
+SENTINEL = "SENTINEL-hidden-check-7f3a91"
+
+
+@pytest.fixture(autouse=True)
+def versioning_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
+    from tfc.utils import storage_client
+
+    fake = _RealisticStorage()
+    monkeypatch.setattr(storage_client, "_client", fake)
+    return fake
+
+
+# --- the faked sandbox: a provider and an in-process ORS server ---------------------------
+
+
+class _Response:
+    def __init__(self, status, body=b"", content_type="application/json"):
+        self.status_code = status
+        self.content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.headers = {"Content-Type": content_type}
+        self.text = self.content.decode()
+
+    def json(self):
+        return json.loads(self.content)
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"upstream {self.status_code}")
+
+    def iter_content(self, chunk_size=None):
+        # Two chunks, so the relay is seen streaming rather than passing one blob.
+        middle = len(self.content) // 2
+        yield from (
+            part for part in (self.content[:middle], self.content[middle:]) if part
+        )
+
+    def close(self):
+        pass
+
+
+def _sse(*events):
+    return "".join(f"event: {name}\ndata: {data}\n\n" for name, data in events).encode()
+
+
+class FakeSandbox:
+    """A stand-in for ALK's RL sandbox, holding the bearer it was started with."""
+
+    URL = "https://8788-sbx.example"
+
+    def __init__(self, token):
+        self.token = token
+        self.served = None
+        self.sessions = {}
+        self.seen_headers = []
+
+    def handle(self, method, url, headers, body):
+        self.seen_headers.append(dict(headers))
+        if headers.get("Authorization") != f"Bearer {self.token}":
+            return _Response(401, {"detail": "invalid token"})
+        path = url.removeprefix(self.URL + "/")
+        if path == "health":
+            return _Response(200, {"status": "ok"})
+        if path == "rl/serve":
+            request = json.loads(body)
+            self.served = request
+            return _Response(200, {"environment": request["environment"], "tasks": 20})
+        if path == "create_session":
+            sid = uuid.uuid4().hex
+            self.sessions[sid] = {"finished": False}
+            return _Response(
+                200, _sse(("task_id", sid), ("end", "")), "text/event-stream"
+            )
+        sid = headers.get("X-Session-ID")
+        if sid not in self.sessions:
+            return _Response(404, {"detail": f"unknown session {sid}"})
+        env = self.served["environment"]
+        if path == "create":
+            return _Response(200, {"sid": sid})
+        if path == f"{env}/task_tools":
+            return _Response(
+                200,
+                {
+                    "tools": [
+                        {
+                            "name": "lookup_order",
+                            "description": "",
+                            "input_schema": {"type": "object", "properties": {}},
+                        }
+                    ],
+                    "terminal_tool": {"name": "end_conversation", "arg": None},
+                },
+            )
+        if path == f"{env}/prompt":
+            return _Response(200, [{"type": "text", "text": "Hi, my order is late."}])
+        if path == f"{env}/call":
+            name = json.loads(body)["name"]
+            finished = name == "end_conversation"
+            result = {
+                "ok": True,
+                "output": {
+                    "blocks": [{"type": "text", "text": "done"}],
+                    "metadata": {"futureagi_grading": {"graded": True}}
+                    if finished
+                    else None,
+                    "reward": 1.0 if finished else None,
+                    "finished": finished,
+                },
+            }
+            return _Response(
+                200,
+                _sse(("task_id", "t1"), ("end", json.dumps(result))),
+                "text/event-stream",
+            )
+        if path in ("delete", "delete_session"):
+            return _Response(200, {"sid": sid})
+        return _Response(404, {"detail": "not found"})
+
+
+class FakeProvider:
+    max_egress_domains = None
+    create_timeout_seconds = 1
+
+    def __init__(self):
+        self.sandboxes = {}
+        self.server = None
+        self.deleted = []
+        self.fail_delete = False
+        self.launch_env = None
+        self.uploads = {}
+
+    def create(self, spec, *, timeout):
+        sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes)}")
+        provider = self
+
+        def exec_(command, timeout=None):
+            return SimpleNamespace(exit_code=0, result="")
+
+        def execute_session_command(name, request):
+            provider.launch_env = dict(request.env)
+            provider.server = FakeSandbox(request.env["ALK_SANDBOX_TOKEN"])
+
+        sandbox.fs = SimpleNamespace(
+            upload_file=lambda body, path: self.uploads.__setitem__(path, body)
+        )
+        sandbox.process = SimpleNamespace(
+            exec=exec_,
+            create_session=lambda name: None,
+            execute_session_command=execute_session_command,
+        )
+        self.sandboxes[sandbox.id] = sandbox
+        return sandbox
+
+    def get(self, sandbox_id, *, request_timeout=None):
+        if sandbox_id not in self.sandboxes:
+            raise SandboxNotFoundError("gone")
+        return self.sandboxes[sandbox_id]
+
+    def delete(self, sandbox, *, timeout, wait):
+        if self.fail_delete:
+            raise RuntimeError("provider is down")
+        self.deleted.append(sandbox.id)
+        self.sandboxes.pop(sandbox.id)
+        return True
+
+    def create_preview_url(self, sandbox, port, *, expires_in_seconds):
+        return SandboxPreview(
+            url=FakeSandbox.URL, headers={"X-Provider-Access": "provider-only"}
+        )
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    from simulate.services import hosted_harness_gateway, hosted_sandbox
+
+    # The platform's model routing for the simulated customer, as a deployment configures it.
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_platform_simulator_material",
+        lambda: {"AGENTCC_BASE_URL": "https://gateway.example", "AGENTCC_API_KEY": "k"},
+    )
+
+    fake = FakeProvider()
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: fake)
+
+    def call(method, url, headers=None, data=b"", json=None, **_kwargs):
+        body = data if json is None else __import__("json").dumps(json)
+        return fake.server.handle(method, url, headers or {}, body or b"")
+
+    monkeypatch.setattr(
+        rl_sessions.requests,
+        "request",
+        lambda method, url, **kw: call(method, url, **kw),
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "get", lambda url, **kw: call("GET", url, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda url, **kw: call("POST", url, **kw)
+    )
+    # The boot runs inline instead of as a workflow.
+    monkeypatch.setattr(rl_sessions, "_start_boot", rl_sessions.boot)
+    return fake
+
+
+# --- a locked, published environment and the trainer's key -------------------------------
+
+
+@pytest.fixture
+def lock(user, workspace, storage, monkeypatch):
+    environment = _environment(user, workspace, storage)
+    _suite(environment, _scenarios(20))
+    lock_version(
+        environment,
+        environment_version_id=environment.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    # A private check in the scenario data Platform holds.
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version_id=environment.suite_version_id
+    ).update(content={"hidden_check": SENTINEL})
+    archives = {
+        "releases/env": b"environment release archive",
+        "releases/suite": f"suite release archive {SENTINEL}".encode(),
+    }
+    monkeypatch.setattr(harness_releases, "_download", archives.__getitem__)
+    release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=environment.organization,
+        digest="sha256:" + "e" * 64,
+        name=ENV,
+        object_key="releases/env",
+        manifest={},
+    )
+    suite = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=environment.organization,
+        digest="sha256:" + "a" * 64,
+        name="retail_base",
+        environment=release,
+        object_key="releases/suite",
+        manifest={},
+    )
+    locked = HarnessLockedVersion.no_workspace_objects.get(environment=environment)
+    locked.environment_release = release
+    locked.suite_release = suite
+    locked.save(update_fields=["environment_release", "suite_release"])
+    return locked
+
+
+class _Client(APIClient):
+    """Starts every request from an empty tenant scope, as production's middleware does;
+    the test settings leave that middleware out."""
+
+    def request(self, **kwargs):
+        clear_workspace_context()
+        return super().request(**kwargs)
+
+
+def _key(organization, workspace, user):
+    return OrgApiKey.no_workspace_objects.create(
+        name="trainer",
+        organization=organization,
+        workspace=workspace,
+        type="user",
+        user=user,
+    )
+
+
+@pytest.fixture
+def trainer(user, workspace):
+    key = _key(workspace.organization, workspace, user)
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+    return client
+
+
+def _tenant():
+    organization = Organization.objects.create(name="Other Organization")
+    user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Other",
+        organization=organization,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    workspace = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    key = _key(organization, workspace, user)
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+    return client
+
+
+# --- what a stock client does ------------------------------------------------------------
+
+
+def _content(response):
+    return b"".join(response) if response.streaming else response.content
+
+
+def _events(body):
+    events, name = [], None
+    for line in body.decode().splitlines():
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:"):
+            events.append((name, line[5:].strip()))
+    return events
+
+
+def _open(client, env=ENV):
+    response = client.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=env)
+    assert response.status_code == 200, _content(response)
+    assert response["Content-Type"] == "text/event-stream"
+    events = dict(_events(_content(response)))
+    return events["task_id"]
+
+
+def _call(client, method, path, sid, body=None):
+    send = getattr(client, method)
+    return send(
+        f"{BASE}{path}",
+        body if body is not None else {},
+        format="json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+
+
+def _create(client, sid, body):
+    """`/create` as the stock client sends it, riding out 503 starting."""
+    for _ in range(3):
+        response = _call(client, "post", "/create", sid, body)
+        if not (
+            response.status_code == 503
+            and response.get("X-Backend-State") == "starting"
+        ):
+            return response
+    return response
+
+
+def _seen(*responses):
+    return b"".join(_content(response) for response in responses)
+
+
+class TestStockClientFlow:
+    def test_discovery_episode_reward_and_close(self, trainer, lock, provider):
+        listed = trainer.get(f"{BASE}/list_environments")
+        assert listed.json() == [ENV]
+
+        # Discovery: the stock client opens a session to list splits and tasks.
+        sid = _open(trainer)
+        splits = _call(trainer, "get", "/splits", sid)
+        tasks = _call(trainer, "post", "/tasks", sid, {"split": "train"})
+        assert splits.json() == [{"name": "train", "type": "train"}]
+        train = tasks.json()["tasks"]
+        roster = rl_sessions.Playable.of(lock).roster
+        assert train == sorted(k for k, s in roster.items() if s == "train")
+        assert provider.server is None  # Listing tasks starts no sandbox.
+        assert _call(trainer, "post", "/delete_session", sid).status_code == 200
+
+        # An episode.
+        sid = _open(trainer)
+        created = _create(trainer, sid, {"split": "train", "index": 0})
+        assert created.status_code == 200, created.content
+        assert created.json() == {"sid": sid}
+        assert provider.server.served == {
+            "environment": ENV,
+            "bundle_root": rl_sessions.BUNDLE_ROOT,
+            "roster": dict(roster),
+        }
+        assert provider.launch_env["ALK_SANDBOX_RL_SERVE"] == "1"
+        assert provider.launch_env["AGENTCC_API_KEY"] == "k"
+        assert set(provider.uploads) >= {
+            "/work/rl-environment.tar.gz",
+            "/work/rl-suite.tar.gz",
+        }
+        assert _call(trainer, "post", "/ping", sid).json() == {"status": "ok"}
+        tools = _call(trainer, "get", "/task_tools", sid)
+        prompt = _call(trainer, "get", "/prompt", sid)
+        step = _call(
+            trainer, "post", "/call", sid, {"name": "lookup_order", "input": {}}
+        )
+        end = _call(
+            trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}}
+        )
+        assert (
+            json.loads(_content(tools))["terminal_tool"]["name"] == "end_conversation"
+        )
+        assert json.loads(_content(prompt))[0]["type"] == "text"
+        assert end.streaming and end["Content-Type"] == "text/event-stream"
+        result = json.loads(dict(_events(_content(end)))["end"])
+        assert result["output"]["finished"] is True
+        assert result["output"]["reward"] == 1.0
+        assert _content(step)
+        assert _call(trainer, "post", "/delete", sid).json() == {"sid": sid}
+        assert _call(trainer, "post", "/delete_session", sid).json() == {"sid": sid}
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.CLOSED
+        assert session.sandbox_deleted_at is not None
+        assert provider.deleted == ["sbx-0"]
+
+    def test_env_prefixed_routes_work_too(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        response = _call(trainer, "get", f"/{ENV}/prompt", sid)
+        assert response.status_code == 200
+        assert _call(trainer, "get", "/other/prompt", sid).status_code == 404
+
+    def test_the_api_key_never_reaches_the_sandbox(self, trainer, lock, provider):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        _call(trainer, "get", "/prompt", sid)
+        _call(trainer, "post", "/call", sid, {"name": "lookup_order", "input": {}})
+        api_key = trainer._credentials["HTTP_X_API_KEY"]
+        for headers in provider.server.seen_headers:
+            lowered = {name.lower(): value for name, value in headers.items()}
+            assert "x-api-key" not in lowered and "x-secret-key" not in lowered
+            assert api_key not in json.dumps(headers)
+        # The sandbox's own session id goes upstream, never the trainer's.
+        assert all(
+            headers.get("X-Session-ID") != sid
+            for headers in provider.server.seen_headers
+        )
+
+    def test_the_bearer_token_is_stored_encrypted(self, trainer, lock, provider):
+        sid = _open(trainer)
+        stored = RlSession.no_workspace_objects.get(id=sid)
+        assert stored.sandbox_token.startswith("enc::")
+        assert stored.bearer() not in stored.sandbox_token
+
+
+class TestStarting:
+    def test_episode_calls_answer_starting_until_the_sandbox_serves(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        started = []
+        monkeypatch.setattr(rl_sessions, "_start_boot", started.append)
+        sid = _open(trainer)
+        first = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+        again = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+        for response in (first, again):
+            assert response.status_code == 503
+            assert response["X-Backend-State"] == "starting"
+            assert response["Retry-After"] == "5"
+        assert started == [uuid.UUID(sid)]  # Booted once, whatever the retries.
+        assert _call(trainer, "post", "/ping", sid).status_code == 200
+        assert _call(trainer, "get", "/prompt", sid).status_code == 503
+
+    def test_a_failed_boot_is_recorded_and_its_sandbox_deleted(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        monkeypatch.setattr(
+            rl_sessions.requests,
+            "post",
+            lambda url, **kw: _Response(
+                400, {"detail": f"roster_mismatch: {SENTINEL}"}
+            ),
+        )
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        assert response.status_code == 410
+        assert response.json()["error"] == "sandbox_serve_failed"
+        assert SENTINEL not in response.content.decode()
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.FAILED
+        assert provider.deleted == [session.provider_ref]
+
+
+class TestRefusals:
+    @pytest.mark.parametrize(
+        "credentials", [None, "wrong:wrong", "only-an-api-key"], ids=str
+    )
+    def test_a_missing_or_bad_key_is_401(self, lock, credentials):
+        client = _Client()
+        if credentials:
+            client.credentials(HTTP_X_API_KEY=credentials)
+        response = client.get(f"{BASE}/list_environments")
+        assert response.status_code == 401
+
+    def test_a_browser_token_alone_is_not_a_trainer_key(self, lock, user):
+        client = _Client()
+        client.credentials(HTTP_AUTHORIZATION="Bearer not-a-trainer-key")
+        assert client.get(f"{BASE}/list_environments").status_code == 401
+
+    def test_another_organizations_session_is_404(self, trainer, lock, provider):
+        sid = _open(trainer)
+        other = _tenant()
+        for method, path in (
+            ("post", "/ping"),
+            ("post", "/create"),
+            ("get", "/prompt"),
+            ("post", "/delete"),
+            ("post", "/delete_session"),
+        ):
+            response = _call(other, method, path, sid, {"split": "train", "index": 0})
+            assert response.status_code == 404, (path, response.content)
+            assert response.json()["error"] == "session_not_found"
+        assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.OPEN
+
+    def test_another_organization_sees_no_environment(self, lock):
+        other = _tenant()
+        assert other.get(f"{BASE}/list_environments").json() == []
+        response = other.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 404
+        assert response.json()["error"] == "environment_not_found"
+
+    def test_an_unknown_environment_is_404(self, trainer, lock):
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT="nope")
+        assert response.status_code == 404
+        assert response.json()["error"] == "environment_not_found"
+
+    def test_an_unlocked_environment_is_404(self, trainer, lock):
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        assert trainer.get(f"{BASE}/list_environments").json() == []
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 404
+        assert response.json()["error"] == "environment_not_found"
+
+    def test_a_lock_not_published_as_releases_is_404(self, trainer, lock):
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            environment_release=None, suite_release=None
+        )
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 404
+
+
+class TestTestSplitGate:
+    def _test_key(self, lock):
+        roster = rl_sessions.Playable.of(lock).roster
+        return next(key for key, split in roster.items() if split == "test")
+
+    def test_listing_test_tasks_is_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        for response in (
+            _call(trainer, "post", "/tasks", sid, {"split": "test"}),
+            _call(trainer, "post", f"/{ENV}/tasks", sid, {"split": "test"}),
+            trainer.post(
+                f"{BASE}/tasks", {"split": "test"}, format="json", HTTP_X_DEPLOYMENT=ENV
+            ),
+        ):
+            assert response.status_code == 403
+            assert response.json()["error"] == "test_split_refused"
+
+    def test_opening_the_test_split_is_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        response = _call(trainer, "post", "/create", sid, {"split": "test", "index": 0})
+        assert response.status_code == 403
+        assert response.json()["error"] == "test_split_refused"
+        assert provider.server is None  # Refused before any sandbox started.
+
+    def test_a_test_task_handle_is_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"task_spec": self._test_key(lock)}
+        )
+        assert response.status_code == 403
+        assert response.json()["error"] == "test_split_refused"
+
+    def test_a_test_handle_cannot_ride_along_a_train_split(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        response = _call(
+            trainer,
+            "post",
+            "/create",
+            sid,
+            {"task_spec": self._test_key(lock), "split": "train", "index": 0},
+        )
+        assert response.status_code == 403
+
+    def test_an_unknown_handle_never_reaches_the_sandbox(self, trainer, lock, provider):
+        sid = _open(trainer)
+        response = _call(trainer, "post", "/create", sid, {"task_spec": "not-a-task"})
+        assert response.status_code == 400
+        assert provider.server is None
+
+    def test_a_create_naming_no_split_is_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        response = _call(trainer, "post", "/create", sid, {"index": 0})
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_split"
+
+    def test_a_train_handle_opens(self, trainer, lock, provider):
+        train = rl_sessions.Playable.of(lock).train_tasks()[0]
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"task_spec": train}).status_code == 200
+
+
+class TestExpiry:
+    def test_an_expired_session_is_410(self, trainer, lock, provider):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        response = _call(trainer, "post", "/ping", sid)
+        assert response.status_code == 410
+        assert response.json()["error"] == "session_expired"
+        assert _call(trainer, "get", "/prompt", sid).status_code == 410
+
+    def test_a_call_moves_the_idle_deadline(self, trainer, lock, provider):
+        sid = _open(trainer)
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            expires_at=timezone.now() + timedelta(seconds=30)
+        )
+        _call(trainer, "post", "/ping", sid)
+        remaining = (
+            RlSession.no_workspace_objects.get(id=sid).expires_at - timezone.now()
+        )
+        assert remaining > timedelta(minutes=14)
+
+
+class TestSweep:
+    def _expired_session(self, trainer, provider):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        return sid
+
+    def test_the_sweep_deletes_an_expired_sessions_sandbox(
+        self, trainer, lock, provider
+    ):
+        sid = self._expired_session(trainer, provider)
+        counts = rl_sessions.sweep_sessions()
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert counts["expired"] == 1 and counts["sandboxes_deleted"] == 1
+        assert session.state == RlSession.State.EXPIRED
+        assert session.sandbox_deleted_at is not None
+        assert provider.deleted == [session.provider_ref]
+
+    def test_a_provider_failure_keeps_the_outcome_and_retries(
+        self, trainer, lock, provider
+    ):
+        sid = self._expired_session(trainer, provider)
+        provider.fail_delete = True
+        counts = rl_sessions.sweep_sessions()
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert counts == {"expired": 1, "sandboxes_deleted": 0, "delete_failures": 1}
+        assert session.state == RlSession.State.EXPIRED
+        assert session.ended_at is not None
+        assert session.sandbox_deleted_at is None
+
+        provider.fail_delete = False
+        assert rl_sessions.sweep_sessions()["sandboxes_deleted"] == 1
+        session.refresh_from_db()
+        assert session.state == RlSession.State.EXPIRED
+
+    def test_a_closed_sessions_failed_delete_is_finished_by_the_sweep(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        provider.fail_delete = True
+        assert _call(trainer, "post", "/delete_session", sid).status_code == 200
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.CLOSED
+        assert session.sandbox_deleted_at is None
+        provider.fail_delete = False
+        rl_sessions.sweep_sessions()
+        session.refresh_from_db()
+        assert (session.state, session.sandbox_deleted_at is not None) == (
+            RlSession.State.CLOSED,
+            True,
+        )
+
+    def test_the_sweep_is_scheduled(self):
+        from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+        [sweep] = [
+            one for one in SIMULATE_SCHEDULES if one.schedule_id == "sweep-rl-sessions"
+        ]
+        assert (sweep.activity_name, sweep.interval_seconds, sweep.queue) == (
+            "sweep_rl_sessions",
+            60,
+            "default",
+        )
+
+
+def test_no_response_carries_the_private_sentinel(trainer, lock, provider):
+    other = _tenant()
+    responses = [trainer.get(f"{BASE}/list_environments")]
+    sid = _open(trainer)
+    responses += [
+        _call(trainer, "get", "/splits", sid),
+        _call(trainer, "post", "/tasks", sid, {"split": "train"}),
+        _call(trainer, "post", "/tasks", sid, {"split": "test"}),
+        _call(trainer, "post", "/create", sid, {"split": "test", "index": 0}),
+        _call(trainer, "post", "/create", sid, {"task_spec": "nope"}),
+        _create(trainer, sid, {"split": "train", "index": 0}),
+        _call(trainer, "get", "/prompt", sid),
+        _call(trainer, "get", "/task_tools", sid),
+        _call(trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}}),
+        _call(other, "post", "/ping", sid),
+        _call(trainer, "post", "/delete", sid),
+        _call(trainer, "post", "/delete_session", sid),
+        _call(trainer, "post", "/ping", sid),
+    ]
+    # The sandbox was given the staged scenario data; no response hands it back.
+    assert SENTINEL.encode() in provider.uploads["/work/rl-suite.tar.gz"]
+    assert SENTINEL.encode() not in _seen(*responses)
