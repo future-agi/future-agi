@@ -4,8 +4,10 @@ import {
   Checkbox,
   Chip,
   FormControlLabel,
+  InputAdornment,
   InputBase,
   MenuItem,
+  OutlinedInput,
   Select,
   Stack,
   Typography,
@@ -25,12 +27,14 @@ const selectSx = {
   "& .MuiSelect-select": { typography: "s2", py: 0.75 },
 };
 
-export function Row({ k, center = false, children }) {
+// `firstLine` keeps the label beside the first line of a value that wraps under a
+// 34px control, instead of centred on the whole value.
+export function Row({ k, center = false, firstLine = false, children }) {
   return (
     <Stack
       direction="row"
       spacing={1.5}
-      alignItems={center ? "center" : "flex-start"}
+      alignItems={center && !firstLine ? "center" : "flex-start"}
       sx={{
         py: 1,
         minHeight: 38,
@@ -45,6 +49,7 @@ export function Row({ k, center = false, children }) {
           color: "text.subtitle",
           width: 110,
           flexShrink: 0,
+          ...(firstLine && { pt: 1 }),
         }}
       >
         {k}
@@ -56,6 +61,7 @@ export function Row({ k, center = false, children }) {
 Row.propTypes = {
   k: PropTypes.string.isRequired,
   center: PropTypes.bool,
+  firstLine: PropTypes.bool,
   children: PropTypes.node,
 };
 
@@ -166,11 +172,9 @@ SurfacesRow.propTypes = {
 // Without a time limit of its own, the platform sizes one from the suite at launch.
 const SUITE_SIZED = "";
 
-// Models, Reply time, Agent's cost, Budget and Stops at. The caller owns the values;
-// `modelsNote` replaces the model list when the agent's models can't be locked, and a
-// null `minutes` leaves the time limit to the platform.
-export default function LaunchLimits({
-  limits,
+// Models, Reply time and Agent's cost: what the winner must keep. `modelsNote`
+// replaces the model list when the agent's models can't be locked.
+export function LaunchGuards({
   modelsNote,
   models,
   onModels,
@@ -180,11 +184,6 @@ export default function LaunchLimits({
   onCostMargin,
   costLimit,
   onCostLimit,
-  budget,
-  onBudget,
-  minutes,
-  onMinutes,
-  minutesFromSuite = false,
 }) {
   return (
     <>
@@ -218,9 +217,9 @@ export default function LaunchLimits({
           ))}
         </Select>
       </Row>
-      <Row k="Agent's cost" center>
+      <Row k="Agent's cost" center firstLine>
         {/* One line where it fits; in a narrower form the limit moves under the
-            margin as one phrase, never word by word. */}
+            margin as one phrase, never word by word. Both boxes share one height. */}
         <Stack
           direction="row"
           alignItems="center"
@@ -243,37 +242,70 @@ export default function LaunchLimits({
           </Select>
           <Stack
             direction="row"
-            spacing={1.5}
+            spacing={1}
             alignItems="center"
             sx={{ whiteSpace: "nowrap" }}
             data-testid="agent-cost-limit"
           >
             <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
-              and at most $
+              and at most
             </Typography>
-            <InputBase
+            <OutlinedInput
+              size="small"
               value={costLimit}
               onChange={(e) => onCostLimit(e.target.value)}
-              placeholder="no limit"
+              placeholder="No limit"
+              startAdornment={
+                <InputAdornment position="start">
+                  <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+                    $
+                  </Typography>
+                </InputAdornment>
+              }
               inputProps={{
                 "aria-label": "Agent's cost limit per conversation",
                 inputMode: "decimal",
               }}
               sx={{
-                width: 80,
-                "& .MuiInputBase-input": {
-                  typography: "s2",
-                  p: 0,
-                  height: 22,
-                },
+                ...selectSx,
+                width: 110,
+                "& .MuiOutlinedInput-input": { typography: "s2", py: 0.75 },
               }}
             />
             <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
-              a conversation
+              per conversation
             </Typography>
           </Stack>
         </Stack>
       </Row>
+    </>
+  );
+}
+
+LaunchGuards.propTypes = {
+  modelsNote: PropTypes.string,
+  models: PropTypes.array.isRequired,
+  onModels: PropTypes.func.isRequired,
+  latencyMargin: PropTypes.number.isRequired,
+  onLatencyMargin: PropTypes.func.isRequired,
+  costMargin: PropTypes.number.isRequired,
+  onCostMargin: PropTypes.func.isRequired,
+  costLimit: PropTypes.string.isRequired,
+  onCostLimit: PropTypes.func.isRequired,
+};
+
+// Budget and Stops at: what the whole epoch may spend. A null `minutes` leaves
+// the time limit to the platform.
+export function LaunchBudget({
+  limits,
+  budget,
+  onBudget,
+  minutes,
+  onMinutes,
+  minutesFromSuite = false,
+}) {
+  return (
+    <>
       <Row k="Budget" center>
         <Stack direction="row" spacing={1.5}>
           <Select
@@ -323,6 +355,26 @@ export default function LaunchLimits({
           }, whichever comes first.`}
         </Typography>
       </Row>
+    </>
+  );
+}
+
+LaunchBudget.propTypes = {
+  limits: PropTypes.object.isRequired,
+  budget: PropTypes.number.isRequired,
+  onBudget: PropTypes.func.isRequired,
+  minutes: PropTypes.number,
+  onMinutes: PropTypes.func.isRequired,
+  minutesFromSuite: PropTypes.bool,
+};
+
+// Models, Reply time, Agent's cost, Budget and Stops at, in that order: the
+// Error Feed issue's Run Epoch shows them all; the run's Run Epoch splits them.
+export default function LaunchLimits(props) {
+  return (
+    <>
+      <LaunchGuards {...props} />
+      <LaunchBudget {...props} />
     </>
   );
 }

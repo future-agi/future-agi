@@ -72,6 +72,8 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.COMPLETED,
         HostedHarnessJob.State.FAILED,
         HostedHarnessJob.State.CANCELED,
+        # A parked copy's chat waits for Continue: nothing runs it until then.
+        HostedHarnessJob.State.PARKED,
     }
 )
 _ACTIVE_CONVERSATION_STATES = (
@@ -2903,7 +2905,7 @@ def store_workspace_archive(
             "workspace archive digest did not match",
             status_code=422,
         )
-    _validate_workspace_archive(body)
+    validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
     client = get_storage_client()
@@ -2952,7 +2954,7 @@ def _read_object(object_key: str) -> bytes | None:
         response.release_conn()
 
 
-def _validate_workspace_archive(body: bytes) -> None:
+def validate_workspace_archive(body: bytes) -> None:
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             for member in archive.getmembers():
