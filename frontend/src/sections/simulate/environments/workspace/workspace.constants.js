@@ -781,6 +781,9 @@ export const COMPARE_COPY = {
   cantVerifyHint:
     "Only one side was pinned to a scenario version, so we can't tell whether it played the same scenario as the baseline.",
   openRow: (name) => `Open calls for ${name}`,
+  // A run of a split compares with the baseline only on the same split of the same versions.
+  notComparable: (ordinals) =>
+    `Not comparable with the baseline: ${runsNamed(ordinals)} ran different versions or another split, so better or worse doesn't hold.`,
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };

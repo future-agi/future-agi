@@ -59714,14 +59714,29 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
 });
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
+export const simulateApiAgentFixRunsListQuerySearchMax = 255;
 
 export const simulateApiAgentFixRunsListQueryLimitMax = 100;
 
 export const SimulateApiAgentFixRunsListQueryParams = zod.object({
-  environment_id: zod.string().uuid(),
+  environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+    ),
+  search: zod
+    .string()
+    .min(1)
+    .max(simulateApiAgentFixRunsListQuerySearchMax)
+    .optional()
+    .describe(
+      "Only the epochs whose environment's name or agent's name holds it.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod
     .number()
@@ -60172,6 +60187,26 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
       created_at: zod.string().datetime({ offset: true }).optional(),
     }),
   ),
+  environment_counts: zod
+    .record(zod.string(), zod.number())
+    .describe(
+      "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+    ),
+  environments: zod
+    .array(
+      zod
+        .object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
+        })
+        .describe(
+          "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+        ),
+    )
+    .describe(
+      "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+    ),
 });
 
 /**
@@ -67346,6 +67381,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68267,6 +68307,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68866,6 +68911,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -71645,6 +71695,20 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         must_pass_failed: zod.array(zod.string().min(1)).optional(),
       }),
       is_baseline: zod.boolean(),
+      comparability: zod
+        .object({
+          comparable: zod
+            .boolean()
+            .describe(
+              "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+            ),
+          reasons: zod.array(
+            zod.enum(["different_versions", "different_split"]),
+          ),
+        })
+        .describe(
+          "Against the baseline; the baseline's own is always comparable.",
+        ),
       summary: zod.object({
         total: zod.number(),
         outcomes: zod.object({
@@ -78309,6 +78373,7 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
     "finalizing",
     "cleaning_up",
     "retry_wait",
+    "parked",
     "completed",
     "failed",
     "canceled",
@@ -78345,6 +78410,21 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   limited_validation: zod
     .boolean()
     .describe("Too few cases were held back to call a version verified."),
+  held_back_by: zod
+    .enum(["sample", "lock"])
+    .describe(
+      "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+    ),
+  locked_version: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      label: zod.string().min(1).optional(),
+      locked: zod.boolean().optional(),
+    })
+    .nullable()
+    .describe(
+      "The locked version the run of a split ran under; null without a split.",
+    ),
 });
 
 /**
@@ -83180,9 +83260,55 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
         .describe(
           "Null for a release sealed before catalogue metadata existed.",
         ),
+      derived_from: zod
+        .object({
+          digest: zod.string().min(1),
+          name: zod.string().min(1),
+          title: zod.string().min(1),
+        })
+        .describe(
+          "For a private copy, the ready environment it was customized from.",
+        ),
     }),
   ),
 });
+
+/**
+ * Build a private copy of a ready environment with the person's change. The builder
+starts from the ready world; the copy is sealed as this organization's own release and
+the original stays as it was. The job is followed like any harness job.
+ */
+export const simulateApiHarnessReleasesCustomizeBodyNameMax = 255;
+
+export const simulateApiHarnessReleasesCustomizeBodyChangeMax = 4000;
+
+export const simulateApiHarnessReleasesCustomizeBodyIdempotencyKeyMax = 255;
+
+export const SimulateApiHarnessReleasesCustomizeBody = zod.object({
+  suite_id: zod.string().uuid(),
+  name: zod.string().min(1).max(simulateApiHarnessReleasesCustomizeBodyNameMax),
+  change: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesCustomizeBodyChangeMax)
+    .describe("What should change in the copy, in the person's words."),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesCustomizeBodyIdempotencyKeyMax),
+});
+
+/**
+ * Continue a copy whose design paused on an unanswered question: it starts again from
+the workspace it paused in and asks that question again.
+ */
+export const SimulateApiHarnessReleasesCustomizeContinueCustomizationParams =
+  zod.object({
+    job_id: zod.string(),
+  });
+
+export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
+  zod.object({});
 
 /**
  * How a connected agent fits a release suite: its tools paired with the world's and
@@ -97252,6 +97378,13 @@ export const SimulateV3TestExecutionTrialRoutesQueryParams = zod.object({
     .describe(
       "Also a column for each tool called, by who called it and the tool.",
     ),
+  compare: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+    ),
 });
 
 export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
@@ -97278,6 +97411,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               state: zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97297,6 +97431,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                   zod.enum([
                     "step",
                     "failed",
+                    "refused",
                     "no_answer",
                     "cut_off",
                     "repeated",
@@ -97305,6 +97440,11 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                 )
                 .describe(
                   "Each occurrence's own state, in the order the trial took them.",
+                ),
+              inputs: zod
+                .array(zod.string().min(1))
+                .describe(
+                  "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
                 ),
             })
             .describe(
@@ -97319,9 +97459,9 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
   columns: zod.array(
     zod.object({
       key: zod.string().min(1),
-      kind: zod.enum(["handoff", "tool_call"]),
+      kind: zod.enum(["handoff", "tool_call", "said", "reply"]),
       from_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe(
           "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
         ),
@@ -97334,7 +97474,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
         .min(1)
         .describe("Null when the record does not name it."),
       to_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe("Null on a tool-call column."),
       to_id: zod.string().min(1),
       to_name: zod.string().min(1),
@@ -97350,6 +97490,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
           state: zod.enum([
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -97361,6 +97502,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97376,6 +97518,30 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
     })
     .describe("Null when every trial took the same route."),
   same_route: zod.boolean(),
+  comparison: zod
+    .object({
+      trials: zod.array(zod.number()),
+      rows: zod
+        .array(
+          zod
+            .object({
+              column: zod.number().describe("The column's index in `columns`."),
+              same: zod
+                .boolean()
+                .describe(
+                  "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                ),
+              differs: zod
+                .enum(["end", "input"])
+                .describe(
+                  "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                ),
+            })
+            .describe("Every column either trial took, in column order."),
+        )
+        .describe("Every column either trial took, in column order."),
+    })
+    .describe("Null unless `compare` was sent."),
 });
 
 export const telemetryHeartbeatCreateBodySchemaVersionDefault = 1;
