@@ -18,6 +18,7 @@ from model_hub.queries.tts_voices import resolve_voice_id
 from model_hub.utils import call_websocket
 from django.core.cache import cache
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import require_api_key_with_api_base
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
 from channels.db import sync_to_async
@@ -526,6 +527,8 @@ class RunPrompt:
                 image_params["api_base"] = api_key["api_base"]
         else:
             image_params["api_key"] = api_key
+        # A user-supplied API base never goes out without its own API key.
+        require_api_key_with_api_base(image_params)
 
         # Get configuration from run_prompt_config
         config = self.run_prompt_config or {}
@@ -1887,6 +1890,8 @@ class RunPrompt:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
 
+        # A user-supplied API base never goes out without its own API key.
+        require_api_key_with_api_base(payload)
         return payload
 
     def _litellm_response_old(

@@ -30,6 +30,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.parameter_valid
     ParametersValidator,
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import require_api_key_with_api_base
 
 logger = structlog.get_logger(__name__)
 
@@ -379,3 +380,6 @@ class PayloadBuilder:
             if provider != "openai":
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
+
+        # A user-supplied API base never goes out without its own API key.
+        require_api_key_with_api_base(payload)

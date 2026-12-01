@@ -22,6 +22,7 @@ import litellm
 import structlog
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from model_hub.utils.custom_model_credentials import require_api_key_with_api_base
 from tfc.utils.storage import upload_image_to_s3
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -203,6 +204,8 @@ class ImageHandler(BaseModelHandler):
                 image_params["api_base"] = api_key["api_base"]
         elif api_key:
             image_params["api_key"] = api_key
+        # A user-supplied API base never goes out without its own API key.
+        require_api_key_with_api_base(image_params)
 
         # Get configuration from run_prompt_config
         config = self.context.run_prompt_config or {}

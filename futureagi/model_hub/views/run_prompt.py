@@ -37,7 +37,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
@@ -2031,8 +2031,7 @@ class PreviewRunPromptColumnView(APIView):
                         remaining_rows=remaining_rows,
                     )
                     responses.extend(
-                        [f"Error: {missing_provider_key_message(exc.provider)}"]
-                        * remaining_rows
+                        [f"Error: {provider_key_error_message(exc)}"] * remaining_rows
                     )
                     break
                 except Exception as e:

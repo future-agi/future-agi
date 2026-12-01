@@ -24,6 +24,7 @@ from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import custom_model_credential_error
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
@@ -357,6 +358,11 @@ def get_evaluation_type(evaluation_type):
 
 
 def validate_model_working(model_name, api_key, provider):
+    # Refuse blank or missing credentials before LiteLLM can fill them in
+    # from the environment.
+    credential_error = custom_model_credential_error(provider, api_key)
+    if credential_error:
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},

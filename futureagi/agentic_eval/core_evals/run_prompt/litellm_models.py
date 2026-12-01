@@ -52,6 +52,31 @@ def missing_provider_key_message(provider):
     return f"API key not configured for {name}. Please add your API key in settings."
 
 
+class InvalidCustomModelKeyError(MissingProviderKeyError):
+    """A custom model's saved credentials are blank, missing or not a string.
+
+    Raised before any provider call, so the run never falls back to keys from
+    the environment.
+    """
+
+    def __init__(self, provider, detail):
+        self.provider = provider
+        ValueError.__init__(
+            self, f"{detail} Please update this custom model's credentials."
+        )
+
+
+def provider_key_error_message(error):
+    """User-facing text for a MissingProviderKeyError, from fixed templates.
+
+    A custom model with unusable saved credentials asks for those to be
+    updated; any other names the provider key to add in settings.
+    """
+    if isinstance(error, InvalidCustomModelKeyError):
+        return str(error)
+    return missing_provider_key_message(error.provider)
+
+
 class LiteLLMModelManager:
     def __init__(self, model_name, organization_id=None, exclude_providers=None):
         if exclude_providers is None:
@@ -194,9 +219,18 @@ class LiteLLMModelManager:
                 user_model_id=self.model_name,
                 deleted=False,
             )
-            return custom_models.actual_json
         except CustomAIModel.DoesNotExist:
             pass
+        else:
+            from model_hub.utils.custom_model_credentials import (
+                custom_model_credential_error,
+            )
+
+            credentials = custom_models.actual_json
+            error = custom_model_credential_error(custom_models.provider, credentials)
+            if error:
+                raise InvalidCustomModelKeyError(custom_models.provider, error)
+            return credentials
         if not provider:
             provider = self.get_provider(self.model_name)
 

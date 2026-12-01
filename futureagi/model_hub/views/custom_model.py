@@ -39,6 +39,7 @@ from model_hub.serializers.custom_models import (
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.custom_model_credentials import custom_model_credential_error
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 from tfc.utils.api_contracts import validated_request
@@ -310,11 +311,19 @@ class CustomAIModelCreateView(APIView):
             elif str(model_provider).strip().lower() == "openai":
                 if not config_json:
                     return self._gm.bad_request(get_error_message("MISSING_OPENAI_KEY"))
-                api_key_params = {"api_key": config_json["key"]}
+                api_key_params = {"api_key": config_json.get("key")}
                 if config_json.get("api_base"):
                     api_key_params.update({"api_base": config_json["api_base"]})
 
             config_copy = config_json.copy()
+            # Check both what is validated now and what later runs read back.
+            for credentials in (api_key_params, config_copy):
+                credential_error = custom_model_credential_error(
+                    model_provider, credentials
+                )
+                if credential_error:
+                    return self._gm.bad_request(credential_error)
+
             res = validate_model_working(
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
@@ -648,28 +657,36 @@ class EditCustomModel(APIView):
             if (key or config_json) and _vertex_sdk_missing(model.provider, model_name):
                 return self._gm.bad_request(VERTEX_SDK_MISSING_MESSAGE)
             if key or config_json:
+                if key:
+                    validation_params = {"api_key": key}
+                else:
+                    validation_config = (
+                        config_json.copy()
+                        if isinstance(config_json, dict)
+                        else config_json
+                    )
+                    validation_params = (
+                        {"config_json": validation_config}
+                        if model.provider in ["vertex_ai", "custom"]
+                        else validation_config
+                    )
+                # Check both what is validated now and what is saved below:
+                # with key and config_json both sent, config_json is saved.
+                to_check = [validation_params]
+                if key and config_json:
+                    to_check.append(config_json)
+                for credentials in to_check:
+                    credential_error = custom_model_credential_error(
+                        model.provider, credentials
+                    )
+                    if credential_error:
+                        return self._gm.bad_request(credential_error)
                 try:
-                    if key:
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key={"api_key": key},
-                            provider=model.provider,
-                        )
-                    else:
-                        validation_config = (
-                            config_json.copy()
-                            if isinstance(config_json, dict)
-                            else config_json
-                        )
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key=(
-                                {"config_json": validation_config}
-                                if model.provider in ["vertex_ai", "custom"]
-                                else validation_config
-                            ),
-                            provider=model.provider,
-                        )
+                    res = validate_model_working(
+                        model_name=model_name,
+                        api_key=validation_params,
+                        provider=model.provider,
+                    )
 
                     if isinstance(res, Exception):
                         return self._gm.bad_request(
