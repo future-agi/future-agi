@@ -14999,7 +14999,7 @@
             "get": {
                 "operationId": "api_health_clickhouse_list",
                 "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty\n- cdc_lag_verified: optional per-table boolean; true only for complete coverage\n  with an observed sync timestamp on every relevant destination. Incomplete\n  coverage alone does not degrade health; metadata-denial failures still do.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
+                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -72304,14 +72304,24 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "A user's epochs: start one from a finished run, follow it, stop it,\nand ship its winner: the environment's default, or a GitHub pull request.",
+                "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",
                         "in": "query",
-                        "required": true,
+                        "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only the epochs whose environment's name or agent's name holds it.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
                     },
                     {
                         "name": "page",
@@ -119464,7 +119474,7 @@
                 },
                 "cdc_lag": {
                     "title": "Cdc lag",
-                    "description": "Per-table lag in seconds; -1 means unverified, including empty tables.",
+                    "description": "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "number"
@@ -119472,7 +119482,7 @@
                 },
                 "cdc_lag_verified": {
                     "title": "Cdc lag verified",
-                    "description": "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+                    "description": "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "boolean"
@@ -185483,6 +185493,33 @@
                 }
             }
         },
+        "AgentFixListEnvironment": {
+            "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+            "required": [
+                "id",
+                "name",
+                "agent_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "description": "``voice`` or ``chat``.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentFixRunList": {
             "required": [
                 "count",
@@ -185490,7 +185527,9 @@
                 "previous",
                 "total_pages",
                 "current_page",
-                "results"
+                "results",
+                "environment_counts",
+                "environments"
             ],
             "type": "object",
             "properties": {
@@ -185522,6 +185561,21 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixRun"
+                    }
+                },
+                "environment_counts": {
+                    "title": "Environment counts",
+                    "description": "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "environments": {
+                    "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixListEnvironment"
                     }
                 }
             }
@@ -202408,7 +202462,9 @@
                 "total",
                 "trials",
                 "held_back_pass_rate",
-                "limited_validation"
+                "limited_validation",
+                "held_back_by",
+                "locked_version"
             ],
             "type": "object",
             "properties": {
@@ -202466,6 +202522,18 @@
                     "title": "Limited validation",
                     "description": "Too few cases were held back to call a version verified.",
                     "type": "boolean"
+                },
+                "held_back_by": {
+                    "title": "Held back by",
+                    "description": "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+                    "type": "string",
+                    "enum": [
+                        "sample",
+                        "lock"
+                    ]
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
                 }
             }
         },
