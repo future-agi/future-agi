@@ -82612,6 +82612,202 @@ export const SimulateApiHarnessJobsScenariosParams = zod.object({
   id: zod.string(),
 });
 
+export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
+  page: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe("A page number from 1, or last for the last page."),
+  limit: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe("Scenarios per page; any other value takes the default."),
+  search: zod.string().optional().describe("Every word must match."),
+  ordering: zod
+    .string()
+    .optional()
+    .describe("number, name or use_case; prefix - to reverse."),
+  group_by: zod
+    .string()
+    .optional()
+    .describe(
+      "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+    ),
+  lifecycle: zod
+    .string()
+    .optional()
+    .describe(
+      "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+    ),
+  agent_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  environment_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  suite_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  name: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario is one of these values."),
+  name_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario is not one of these values."),
+  use_case: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Use case is one of these values."),
+  use_case_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Use case is not one of these values."),
+  instruction: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation is one of these values."),
+  instruction_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation is not one of these values."),
+  "persona.name": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Name is one of these values."),
+  "persona.name_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Name is not one of these values."),
+  "persona.accent": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Accent is one of these values."),
+  "persona.accent_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Accent is not one of these values."),
+  "persona.languages": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Language is one of these values."),
+  "persona.languages_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Language is not one of these values."),
+  "persona.age_group": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Age is one of these values."),
+  "persona.age_group_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Age is not one of these values."),
+  "persona.gender": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Gender is one of these values."),
+  "persona.gender_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Gender is not one of these values."),
+  "persona.location": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Location is one of these values."),
+  "persona.location_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Location is not one of these values."),
+  "persona.personality": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Personality is one of these values."),
+  "persona.personality_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Personality is not one of these values."),
+  "persona.communication_style": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Style is one of these values."),
+  "persona.communication_style_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Style is not one of these values."),
+  background_noise: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Background is one of these values."),
+  background_noise_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Background is not one of these values."),
+  actors: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Actors is one of these values."),
+  actors_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Actors is not one of these values."),
+  "coverage.overlay": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack is one of these values."),
+  "coverage.overlay_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack is not one of these values."),
+  "coverage.overlay_intensity": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack intensity is one of these values."),
+  "coverage.overlay_intensity_not": zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Attack intensity is not one of these values.",
+    ),
+  "coverage.task": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Task is one of these values."),
+  "coverage.task_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Task is not one of these values."),
+  sub_goals: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Sub-goal is one of these values."),
+  sub_goals_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Sub-goal is not one of these values."),
+  keywords: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Keywords is one of these values."),
+  keywords_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Keywords is not one of these values."),
+  status: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Status is one of these values."),
+  status_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Status is not one of these values."),
+});
+
 export const SimulateApiHarnessJobsScenariosResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
