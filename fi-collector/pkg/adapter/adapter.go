@@ -86,9 +86,9 @@ func Split(
 			}
 		case pcommon.ValueTypeDouble:
 			f := v.Double()
-			// math.IsFinite isn't in the std library — it's a Plan9 builtin.
-			// Reproduce: finite iff neither NaN nor ±Inf.
-			if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			// Finite iff neither NaN nor ±Inf (the std library has no
+			// math.IsFinite).
+			if isFinite(f) {
 				attrsNumber[k] = f
 			} else {
 				// NaN / +Inf / -Inf survive into overflow as their JSON-encoded
@@ -244,7 +244,9 @@ func DeriveHotKeys(
 	//
 	// Three precise deviations from Django here, all a consequence of
 	// firstNumber returning ok=false on an unparseable string instead of
-	// Django's int()/float() coercion (which raised and was caught to 0):
+	// Django's int()/float() coercion (which raised and was caught to 0).
+	// A string that parses to NaN/±Inf also counts as unparseable (see
+	// firstNumber), so it takes the same paths:
 	//
 	//  1. Unparseable cost string on BOTH sides, or on the only side present
 	//     (e.g. cost.total alone is garbage): we fall through to token-based
@@ -371,6 +373,14 @@ func firstString(attrsString map[string]string, keys []string) string {
 // typed-number map first, then falls back to parsing a string-typed value —
 // Django's get_attribute read the raw attribute dict and int()/float()-coerced,
 // so numeric-as-string payloads must not be dropped here.
+//
+// A string that parses to NaN or ±Inf ("nan", "Inf", "-infinity", any case)
+// counts as absent, exactly like a typed non-finite double, which Split keeps
+// out of attrsNumber: the next alias is used, or the caller sees no value
+// (cost then falls through to token pricing; tokens stay 0). Django's float()
+// accepted these strings; here they take the unparseable-string paths that
+// DeriveHotKeys describes, since a non-finite cost or token count cannot be
+// stored, summed or JSON-encoded.
 func firstNumber(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
@@ -381,10 +391,15 @@ func firstNumber(
 			return v, true
 		}
 		if s, ok := attrsString[k]; ok {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && isFinite(v) {
 				return v, true
 			}
 		}
 	}
 	return 0, false
+}
+
+// isFinite reports whether f is neither NaN nor ±Inf.
+func isFinite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
