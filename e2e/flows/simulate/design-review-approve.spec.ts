@@ -63,6 +63,7 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, t
   const useCaseRemove = page.locator('div')
     .filter({ has: page.getByText(USE_CASE, { exact: true }) })
     .filter({ has: page.getByRole('button', { name: REMOVE, exact: true }) })
+    .filter({ hasNot: page.getByRole('button', { name: /^Undo removing / }) })
     .last()
     .getByRole('button', { name: REMOVE, exact: true });
   const removedUndos = page.getByRole('button', { name: /^Undo removing / });
