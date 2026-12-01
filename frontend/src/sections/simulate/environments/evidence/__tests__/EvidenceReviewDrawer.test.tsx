@@ -269,9 +269,7 @@ describe("EvidenceReviewDrawer", () => {
       }),
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Merge 2 — every source is kept" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Merge 2" }));
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(importUrl("merge/"), {

@@ -278,7 +278,7 @@ export default function EvidenceReviewDrawer({
                     noun="draft"
                     actions={[
                       {
-                        label: REVIEW_COPY.merge(k),
+                        label: REVIEW_COPY.mergeTicked(k),
                         icon: "solar:layers-minimalistic-linear",
                         disabled: merge.isPending,
                         onClick: () =>

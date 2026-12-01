@@ -190,6 +190,8 @@ export const REVIEW_COPY = {
   mergeSuggest: (s: number) =>
     `${plural(s, "set")} of drafts look like the same situation.`,
   merge: (k: number) => `Merge ${k} — every source is kept`,
+  // The selection bar sits in the narrow list pane: the short form.
+  mergeTicked: (k: number) => `Merge ${k}`,
   empty: "Nothing left to review in this import.",
   pickOne: "Pick a draft to see it.",
   // Right pane
