@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     dependencies = [
         # Only Organization and Workspace are needed from accounts (see 0108).
         ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
-        ("simulate", "0130_hostedharnessjob_locked_version_index"),
+        ("simulate", "0132_merge_readiness_fix_and_locked_version_index"),
     ]
 
     operations = [

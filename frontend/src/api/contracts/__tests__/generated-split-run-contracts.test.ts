@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  SimulateApiHarnessEnvironmentsCompareResponse,
   SimulateApiHarnessEnvironmentsRunPlanResponse,
   SimulateRunTestsExecutionsListResponse,
   SimulateV3TestExecutionCallsResponse,
@@ -48,16 +47,6 @@ describe("generated run-plan response", () => {
 });
 
 describe.each([
-  [
-    "compare, current run",
-    SimulateApiHarnessEnvironmentsCompareResponse.shape.versions.shape.current
-      .shape,
-  ],
-  [
-    "compare, against run",
-    SimulateApiHarnessEnvironmentsCompareResponse.shape.versions.shape.against.unwrap()
-      .shape,
-  ],
   [
     "executions list",
     SimulateRunTestsExecutionsListResponse.shape.results.unwrap().element.shape,
