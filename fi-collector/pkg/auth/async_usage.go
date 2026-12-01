@@ -172,7 +172,14 @@ collect:
 		}
 	}
 	if claimed {
-		u.writeClaimedBatch(ctx, batch)
+		// The worker checks parent only before it starts a batch, so the
+		// close deadline can cancel parent while this batch collects or
+		// writes. A claimed event is billing and is never dropped: its batch
+		// is written under a fresh usage write deadline that the close
+		// deadline does not cancel.
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(parent), usageWriteTimeout)
+		defer ccancel()
+		u.writeClaimedBatch(cctx, batch)
 		return
 	}
 	pipe := u.rdb.Pipeline()
@@ -432,7 +439,9 @@ func (u *UsageEmitter) dropUsage() {
 // and allows the worker's current pipeline (up to two seconds) plus a further
 // two-second drain budget to finish. Unclaimed events still queued after that
 // budget are dropped and counted; claimed events still queued are written in
-// one further MULTI/EXEC (up to two more seconds). Late unclaimed emissions
+// one further MULTI/EXEC (up to two more seconds). A batch holding a claimed
+// event that is in flight when the budget ends keeps its own two-second write
+// deadline, so Close can take up to about six seconds. Late unclaimed emissions
 // are counted as dropped instead of racing a closed channel; late claimed
 // emissions are written synchronously by their caller. The final totals are
 // in the close log.
