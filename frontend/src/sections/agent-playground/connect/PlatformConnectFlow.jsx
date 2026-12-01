@@ -17,8 +17,8 @@ import {
 } from "src/sections/simulate/environments/components/phoneNumber";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
-import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
+import { afterConnectPath } from "./connectReturn";
 
 // How each way saves its agent. Vapi, Retell and LiveKit take the labels the
 // build drawer uses for them; a phone number is the "others" provider.
@@ -181,14 +181,8 @@ export default function PlatformConnectFlow({ platform }) {
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
-      enqueueSnackbar(
-        data?.exists
-          ? "This agent is already connected"
-          : `${form.name.trim()} connected`,
-        { variant: data?.exists ? "info" : "success" },
-      );
-      if (agentId) navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
-      else navigate(CONNECTED_AGENTS_PATH);
+      enqueueSnackbar(`${form.name.trim()} connected`, { variant: "success" });
+      navigate(afterConnectPath(agentId));
     },
     onError: (error) => {
       const shown = refusalOf(error);

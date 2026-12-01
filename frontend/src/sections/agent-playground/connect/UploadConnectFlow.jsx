@@ -14,7 +14,6 @@ import {
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
-import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import { TextLink } from "./connectBits";
 import {
@@ -30,6 +29,7 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
+import { afterConnectPath } from "./connectReturn";
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
@@ -179,7 +179,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          navigate(afterConnectPath(data.agent_id));
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
         onSettled: () => {
