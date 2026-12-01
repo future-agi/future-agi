@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
@@ -647,6 +648,108 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 			props.RawBytes, billed, props.StoredBytes, props.DedupSavedBytes)
 	}
 }
+
+func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
+	ch := &fakeTrajectoryCH{}
+	f := newTrajFixture(t, trajectory.Config{}, ch, true)
+	const orgID = "99999999-9999-4999-8999-999999999999"
+	if err := f.rdb.SetEx(context.Background(), "tracing_billing_mode:"+orgID, "storage", 5*time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	usage := auth.NewBufferedUsageEmitter(f.rdb, nil, slog.Default(), 4096)
+	f.srv.usage = usage
+	t.Cleanup(usage.Close)
+
+	// Hold the first healthy XADD. The drain's deferred storage usage is one
+	// usage job; with no usage worker running it is emitted on the drain
+	// itself (dispatchUsage), so the drain waits for healthy Redis instead of
+	// dropping usage. The job is larger than the buffered request-path queue
+	// (1,024 entries), which an earlier drain path filled and then dropped.
+	started, release := make(chan struct{}), make(chan struct{})
+	var first, releaseOnce sync.Once
+	releaseWorker := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseWorker)
+	f.mr.Server().SetPreHook(func(_ *redisserver.Peer, cmd string, _ ...string) bool {
+		if strings.EqualFold(cmd, "xadd") {
+			first.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		return false
+	})
+
+	const count = 2*authUsageQueueSize + 1
+	f.srv.pendMu.Lock()
+	f.srv.pend = []map[string]any{{"trace_id": "11111111-1111-4111-8111-111111111111"}}
+	f.srv.bufferedRows = len(f.srv.pend)
+	f.srv.pendUsage = make([]*pendingUsage, count)
+	for i := range f.srv.pendUsage {
+		f.srv.pendUsage[i] = &pendingUsage{
+			kind:  usageDeferred,
+			orgID: orgID, traceCount: 1, spanCount: 1, rawBytes: 100,
+			dedupKey:   fmt.Sprintf("drain-%d", i),
+			report:     trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+			acceptedAt: time.Now().UTC(),
+		}
+	}
+	f.srv.pendMu.Unlock()
+
+	drainDone := make(chan struct{})
+	go func() { f.srv.drainNow(context.Background()); close(drainDone) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the drain's usage job did not begin the first XADD")
+	}
+
+	// An unrelated inline-ingest emission must not wait for the parked drain:
+	// it is queued on the buffered request-path worker, which the drain's
+	// usage job does not use, and it must return promptly while the drain is
+	// still waiting for Redis.
+	inlineDone := make(chan struct{})
+	go func() {
+		usage.EmitIngestion(orgID, 1, 1, 100, "inline")
+		close(inlineDone)
+	}()
+	select {
+	case <-inlineDone:
+	case <-time.After(200 * time.Millisecond):
+		releaseWorker()
+		select {
+		case <-drainDone:
+		case <-time.After(10 * time.Second):
+		}
+		t.Fatal("inline usage emission blocked behind a parked dedup drain")
+	}
+	select {
+	case <-drainDone:
+		releaseWorker()
+		t.Fatal("dedup drain finished while its usage write remained blocked")
+	default:
+	}
+	releaseWorker()
+	select {
+	case <-drainDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("server drain did not finish after healthy Redis resumed")
+	}
+	usage.Close()
+	// Every deferred record was written by the drain's job, none failed.
+	if got := f.srv.UsageStats(); got.Jobs != 1 || got.Records != count || got.RecordsFailed != 0 {
+		t.Fatalf("server usage stats=%+v, want one job with %d records and none failed", got, count)
+	}
+	// The request-path queue no longer carries the drain's usage, so the
+	// inline emission is not an overflow: it is written, nothing is dropped.
+	if got := usage.UsageSnapshot(); got.Dropped != 0 || got.Failed != 0 || got.Written != 1 {
+		t.Fatalf("usage snapshot=%+v, want only the inline event written, failed=0 dropped=0", got)
+	}
+	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count+1 {
+		t.Fatalf("stream length=%d err=%v, want %d", got, err, count+1)
+	}
+}
+
+const authUsageQueueSize = 8 * 128
 
 // lockedBuffer is a goroutine-safe log sink.
 type lockedBuffer struct {

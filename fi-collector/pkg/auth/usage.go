@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -17,6 +18,9 @@ import (
 
 const (
 	usageStreamKey = "usage:events"
+	// Eight batches absorb short stalls without growing process memory unboundedly.
+	usageQueueSize      = 8 * usageBatchSize
+	redisRequestTimeout = 100 * time.Millisecond
 	// DefaultUsageMaxLen caps the stream when USAGE_EVENTS_MAX_LEN is unset:
 	// at ~160 bytes an entry, ~160 MB while its consumer is behind or stopped.
 	// The Python emitter's default (tfc/settings/settings.py) is the same.
@@ -29,14 +33,24 @@ const (
 // unless USAGE_EVENTS_ENABLED=false, which every self-hosted install sets:
 // without that consumer the stream only grows.
 type UsageEmitter struct {
-	rdb    *redis.Client
-	pg     *pgxpool.Pool
-	log    *slog.Logger
-	maxLen int64
+	rdb      *redis.Client
+	pg       *pgxpool.Pool
+	log      *slog.Logger
+	maxLen   int64
+	modeMu   sync.Mutex
+	modeSeed maphash.Seed
+	modes    [1024]cachedBillingMode
+	worker   *usageWorker
 
 	billRawMu sync.Mutex
 	billRaw   bool
 	billRawAt time.Time
+}
+
+type cachedBillingMode struct {
+	orgID string
+	mode  string
+	at    time.Time
 }
 
 // NewUsageEmitter creates an emitter. Returns nil if rdb is nil (disabled).
@@ -49,7 +63,7 @@ func NewUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxL
 	if maxLen <= 0 {
 		maxLen = DefaultUsageMaxLen
 	}
-	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen}
+	return &UsageEmitter{rdb: rdb, pg: pg, log: log, maxLen: maxLen, modeSeed: maphash.MakeSeed()}
 }
 
 // Namespace for deterministic billing event_ids (re-poll → same id → consumer dedups).
@@ -74,36 +88,156 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
+	// Bind the billing dimension to acceptance, not to the time a queued
+	// write reaches Redis. A fresh mode needs no network round-trip.
+	mode := u.ingestionBillingMode(orgID)
 	now := time.Now().UTC().Format(time.RFC3339)
+	u.submit(func() map[string]any {
+		if mode == "storage" {
+			if payloadBytes > 0 {
+				return map[string]any{
+					"event_id":   billingEventID(dedupKey),
+					"org_id":     orgID,
+					"event_type": "observe_add",
+					"timestamp":  now,
+					"amount":     strconv.FormatInt(payloadBytes, 10),
+					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+				}
+			}
+			return nil
+		}
 
-	if u.tracingBillingMode(ctx, orgID) == "storage" {
-		if payloadBytes > 0 {
-			u.xadd(ctx, map[string]any{
+		// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
+		tracingUnits := numTraces + numSpans
+		if tracingUnits > 0 {
+			return map[string]any{
 				"event_id":   billingEventID(dedupKey),
 				"org_id":     orgID,
-				"event_type": "observe_add",
+				"event_type": "tracing_event",
 				"timestamp":  now,
-				"amount":     strconv.FormatInt(payloadBytes, 10),
-				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
-			})
+				"amount":     strconv.Itoa(tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+			}
 		}
+		return nil
+	})
+}
+
+// EmitIngestionDedup emits dedup-aware storage billing events alongside full
+// raw/stored/saved/item telemetry in `properties`. When billDeduped is true,
+// `amount` is storedBytes (lean spans + genuinely new unique trajectory items);
+// when false, `amount` remains rawBytes ("raw_shadow") so operators can audit
+// savings before enabling live dedup-adjusted billing. Events-mode orgs are
+// unaffected.
+func (u *UsageEmitter) EmitIngestionDedup(
+	orgID string,
+	numTraces, numSpans int,
+	rawBytes, storedBytes, newItemBytes, savedBytes int64,
+	newItems, reusedItems int,
+	billDeduped bool,
+	dedupKey string,
+) {
+	u.emitIngestionDedup(context.Background(), false, orgID, numTraces, numSpans, rawBytes,
+		storedBytes, newItemBytes, savedBytes, newItems, reusedItems, billDeduped, dedupKey)
+}
+
+// EmitIngestionDedupContext emits after the server's drain-time billing
+// decision. It waits for a bounded queue slot under the drain-wide context so a
+// healthy Redis burst larger than the queue is backpressured, not dropped.
+func (u *UsageEmitter) EmitIngestionDedupContext(
+	ctx context.Context,
+	orgID string,
+	numTraces, numSpans int,
+	rawBytes, storedBytes, newItemBytes, savedBytes int64,
+	newItems, reusedItems int,
+	billDeduped bool,
+	dedupKey string,
+) {
+	u.emitIngestionDedup(ctx, true, orgID, numTraces, numSpans, rawBytes,
+		storedBytes, newItemBytes, savedBytes, newItems, reusedItems, billDeduped, dedupKey)
+}
+
+func (u *UsageEmitter) emitIngestionDedup(
+	ctx context.Context,
+	backpressure bool,
+	orgID string,
+	numTraces, numSpans int,
+	rawBytes, storedBytes, newItemBytes, savedBytes int64,
+	newItems, reusedItems int,
+	billDeduped bool,
+	dedupKey string,
+) {
+	if u == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if backpressure && ctx.Err() != nil {
+		u.dropUsage()
 		return
 	}
 
-	// events mode: payloadBytes intentionally ignored (span storage isn't billed here).
-	tracingUnits := numTraces + numSpans
-	if tracingUnits > 0 {
-		u.xadd(ctx, map[string]any{
-			"event_id":   billingEventID(dedupKey),
-			"org_id":     orgID,
-			"event_type": "tracing_event",
-			"timestamp":  now,
-			"amount":     strconv.Itoa(tracingUnits),
-			"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
-		})
+	// Bind the billing dimension to acceptance, not to the time a queued
+	// write reaches Redis. A fresh mode needs no network round-trip.
+	mode := u.tracingBillingMode(ctx, orgID)
+	if backpressure && ctx.Err() != nil {
+		// Do not enqueue the cold-start "storage" fallback after the shared
+		// drain deadline: the lookup was interrupted before proving this mode.
+		u.dropUsage()
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	emit := func() map[string]any {
+		if mode == "storage" {
+			amount := rawBytes
+			basis := "raw_shadow"
+			if billDeduped {
+				amount = storedBytes
+				basis = "deduped_storage"
+			}
+			if amount > 0 {
+				return map[string]any{
+					"event_id":   billingEventID(dedupKey),
+					"org_id":     orgID,
+					"event_type": "observe_add",
+					"timestamp":  now,
+					"amount":     strconv.FormatInt(amount, 10),
+					"properties": fmt.Sprintf(
+						`{"spans":%d,"source":"fi-collector","billing_basis":%q,"raw_bytes":%d,"stored_bytes":%d,"new_item_bytes":%d,"dedup_saved_bytes":%d,"new_items":%d,"reused_items":%d}`,
+						numSpans, basis, rawBytes, storedBytes, newItemBytes, savedBytes, newItems, reusedItems,
+					),
+				}
+			}
+			return nil
+		}
+
+		tracingUnits := numTraces + numSpans
+		if tracingUnits > 0 {
+			return map[string]any{
+				"event_id":   billingEventID(dedupKey),
+				"org_id":     orgID,
+				"event_type": "tracing_event",
+				"timestamp":  now,
+				"amount":     strconv.Itoa(tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+			}
+		}
+		return nil
+	}
+	if backpressure {
+		u.submitContext(ctx, emit)
+	} else {
+		u.submit(emit)
+	}
+}
+
+func (u *UsageEmitter) xaddArgs(fields map[string]any) *redis.XAddArgs {
+	return &redis.XAddArgs{
+		Stream: usageStreamKey,
+		MaxLen: u.maxLen,
+		Approx: true,
+		Values: fields,
 	}
 }
 
@@ -302,7 +436,9 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // single-trace key the event_id is also claimed (BilledClaim) in the same
 // MULTI/EXEC as the XADD, so a later export chunk of the same trace knows it
 // is a duplicate. Events-mode orgs, empty keys and a nil claim take
-// EmitIngestion itself.
+// EmitIngestion itself. Like EmitIngestion it binds the mode at acceptance and
+// queues the write on the buffered usage worker, so a Redis stall never
+// blocks ingestion.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return
@@ -311,9 +447,7 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if u.tracingBillingMode(ctx, orgID) != "storage" {
+	if u.ingestionBillingMode(orgID) != "storage" {
 		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
@@ -322,36 +456,31 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := billingEventID(dedupKey)
-	pipe := u.rdb.TxPipeline()
-	pipe.SetNX(ctx, claim.key(id), "1", claim.TTL)
-	pipe.XAdd(ctx, &redis.XAddArgs{
-		Stream: usageStreamKey,
-		MaxLen: u.maxLen,
-		Approx: true,
-		Values: map[string]any{
-			"event_id":   id,
-			"org_id":     orgID,
-			"event_type": "observe_add",
-			"timestamp":  now,
-			"amount":     strconv.FormatInt(payloadBytes, 10),
-			"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+	u.submitEntry(usageEntry{
+		fields: func() map[string]any {
+			return map[string]any{
+				"event_id":   id,
+				"org_id":     orgID,
+				"event_type": "observe_add",
+				"timestamp":  now,
+				"amount":     strconv.FormatInt(payloadBytes, 10),
+				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+			}
 		},
+		claimKey: claim.key(id),
+		claimTTL: claim.TTL,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
-		u.log.Warn("usage event emit failed", "err", err)
-	}
 }
 
 // ResolveTracingBillingMode resolves the org's tracing billing mode as
-// EmitIngestion does. known is false only when no cached value exists and
-// Postgres failed (EmitIngestion then bills storage, and does not cache it).
+// EmitIngestion does (the same local cache and per-source deadlines). known
+// is false only when no known mode exists for the org and Postgres failed
+// (EmitIngestion then bills storage, and does not cache it).
 func (u *UsageEmitter) ResolveTracingBillingMode(orgID string) (mode string, known bool) {
 	if u == nil {
 		return "storage", true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return u.tracingBillingModeKnown(ctx, orgID)
+	return u.tracingBillingModeKnown(context.Background(), orgID)
 }
 
 // BillRawForced reports whether BillRawKey exists. The answer is cached for
@@ -373,16 +502,4 @@ func (u *UsageEmitter) BillRawForced(ctx context.Context) bool {
 	}
 	u.billRaw, u.billRawAt = n > 0, now
 	return u.billRaw
-}
-
-func (u *UsageEmitter) xadd(ctx context.Context, fields map[string]any) {
-	err := u.rdb.XAdd(ctx, &redis.XAddArgs{
-		Stream: usageStreamKey,
-		MaxLen: u.maxLen,
-		Approx: true,
-		Values: fields,
-	}).Err()
-	if err != nil {
-		u.log.Warn("usage event emit failed", "err", err)
-	}
 }

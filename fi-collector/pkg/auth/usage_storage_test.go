@@ -255,6 +255,63 @@ func TestEmitStorageBatchFieldsMatchSingleEmit(t *testing.T) {
 	}
 }
 
+// TestBufferedEmitIngestionClaimedWritesClaimWithEvent: on the buffered
+// worker (production), a claimed dev-path event is queued like EmitIngestion,
+// written in submission order with EmitIngestion's fields, and its claim is
+// set in the same transaction. Only XADDs count as written, and a later
+// storage record for the same key is not first.
+func TestBufferedEmitIngestionClaimedWritesClaimWithEvent(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	setTracingMode(t, rdb, goldenOrg, "storage")
+	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+	claim := testClaim()
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-claimed", claim)
+	u.Close()
+
+	got := streamFields(t, rdb)
+	if len(got) != 2 {
+		t.Fatalf("events %d, want 2", len(got))
+	}
+	if got[0]["event_id"] != billingEventID("trace-plain") || got[1]["event_id"] != billingEventID("trace-claimed") {
+		t.Fatalf("stream order %v", got)
+	}
+	plain, claimed := got[0], got[1]
+	delete(plain, "timestamp")
+	delete(claimed, "timestamp")
+	delete(plain, "event_id")
+	delete(claimed, "event_id")
+	if !reflect.DeepEqual(plain, claimed) {
+		t.Fatalf("claimed event %v, EmitIngestion %v", claimed, plain)
+	}
+	if mr.Exists(claim.KeyPrefix + billingEventID("trace-plain")) {
+		t.Fatal("the unclaimed event wrote a claim")
+	}
+	key := claim.KeyPrefix + billingEventID("trace-claimed")
+	if !mr.Exists(key) || mr.TTL(key) != claim.TTL {
+		t.Fatalf("claim exists=%v ttl=%s, want ttl %s", mr.Exists(key), mr.TTL(key), claim.TTL)
+	}
+	if s := u.UsageSnapshot(); s.Written != 2 || s.Failed != 0 || s.Dropped != 0 {
+		t.Fatalf("usage snapshot=%+v, want written=2 failed=0 dropped=0", s)
+	}
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{OrgID: goldenOrg, DedupKey: "trace-claimed", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim}})
+	if res[0].Err != nil || res[0].FirstBilled {
+		t.Fatalf("a chunk after a buffered claimed event must not be first: %+v", res[0])
+	}
+}
+
+// expireLocalBillingModes makes the next lookup read the shared Redis cache
+// again, after a test changed an org's mode there.
+func expireLocalBillingModes(u *UsageEmitter) {
+	u.modeMu.Lock()
+	defer u.modeMu.Unlock()
+	for i := range u.modes {
+		u.modes[i].at = time.Time{}
+	}
+}
+
 // testClaim is the claim the collector writes (server.billedClaim).
 func testClaim() *BilledClaim {
 	return &BilledClaim{KeyPrefix: "traj:billed:v2:", TTL: 73 * time.Hour}
@@ -408,6 +465,7 @@ func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 	for _, mode := range []string{"storage", "events"} {
 		mr.FlushAll()
 		setTracingMode(t, rdb, goldenOrg, mode)
+		expireLocalBillingModes(u)
 		u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-y")
 		dev := streamFields(t, rdb)[0]
 		mr.Del(usageStreamKey)
@@ -433,6 +491,7 @@ func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 	// not first.
 	mr.FlushAll()
 	setTracingMode(t, rdb, goldenOrg, "storage")
+	expireLocalBillingModes(u)
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-z", claim)
 	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{OrgID: goldenOrg, DedupKey: "trace-z", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim}})
 	if res[0].Err != nil || res[0].FirstBilled {

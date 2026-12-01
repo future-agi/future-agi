@@ -433,6 +433,15 @@ func (s *Server) Admission() Admission {
 // we attempt a final drain. A hard crash can lose acknowledged in-memory rows;
 // no time or loss bound is guaranteed by the flush-age trigger.
 func (s *Server) Run(ctx context.Context) error {
+	return s.RunWithReady(ctx, nil)
+}
+
+// RunWithReady is like Run, but calls ready after the configured listeners
+// have bound and the server has launched its serving loops. The addresses are
+// the actual bound endpoints (also when configured with port zero); a disabled
+// endpoint has an empty address. The callback must return promptly.
+func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr string)) error {
+	var httpAddr, grpcAddr string
 	if s.cfg.GRPCAddr == "" && s.cfg.HTTPAddr == "" {
 		return fmt.Errorf("at least one of GRPCAddr / HTTPAddr must be set")
 	}
@@ -456,7 +465,8 @@ func (s *Server) Run(ctx context.Context) error {
 		// are closed at once. Every connection's frames are watched for
 		// small DATA frames (frameGuardConn).
 		lis = frameGuardListener{Listener: newConnLimitListener(lis, s.limits.maxConns, &s.grpcConnsRefused), closed: &s.smallFrameConns, conns: &s.grpcConns}
-		s.log.Info("grpc listener", "addr", s.cfg.GRPCAddr, "max_recv_mib", float64(s.limits.maxRecv)/(1<<20))
+		grpcAddr = lis.Addr().String()
+		s.log.Info("grpc listener", "addr", grpcAddr, "max_recv_mib", float64(s.limits.maxRecv)/(1<<20))
 		// No gzip decompressor is registered, on purpose: gRPC stays
 		// uncompressed-only. A grpc-go decompressor is handed only the
 		// compressed bytes, not the call, so it cannot wait on the call for a
@@ -488,7 +498,6 @@ func (s *Server) Run(ctx context.Context) error {
 		if s.auth != nil {
 			handler = s.countAuthRefusals(s.auth.HTTPMiddleware(mux))
 		}
-		s.log.Info("http listener", "addr", s.cfg.HTTPAddr, "max_body_mib", float64(s.limits.maxBody)/(1<<20))
 		// Each body also has otlpReadTimeout to arrive once its wire lease
 		// is granted (readOTLPHTTPBody).
 		s.httpd = &http.Server{
@@ -505,6 +514,8 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			return fmt.Errorf("listen http %s: %w", s.cfg.HTTPAddr, err)
 		}
+		httpAddr = lis.Addr().String()
+		s.log.Info("http listener", "addr", httpAddr, "max_body_mib", float64(s.limits.maxBody)/(1<<20))
 		lis = newConnLimitListener(lis, s.limits.maxConns, &s.httpConnsRefused)
 		go func() { serveErr <- s.httpd.Serve(lis) }()
 	}
@@ -512,6 +523,9 @@ func (s *Server) Run(ctx context.Context) error {
 	s.startUsageWorkers()
 	s.wg.Add(1)
 	go s.flushLoop()
+	if ready != nil {
+		ready(httpAddr, grpcAddr)
+	}
 
 	select {
 	case <-ctx.Done():
