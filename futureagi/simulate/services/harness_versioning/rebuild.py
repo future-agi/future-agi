@@ -1905,6 +1905,7 @@ def _land(
     from simulate.services.harness_versioning.validation import (
         can_validate,
         gate_agent_move,
+        values_move_waiting,
     )
     from simulate.services.harness_versioning.versions import move_agent
 
@@ -1912,7 +1913,11 @@ def _land(
     reason = None
     if trigger is not None and locked.agent_version_id != trigger.id:
         reason = _agent_move_refusal(locked, nudge, trigger)
-    agent = trigger if trigger is not None and reason is None else None
+    # A move to production's values that waits is checked with what lands here: a
+    # check of the default would drop it, so that one follows only if it is not made.
+    held = trigger is not None and locked.agent_version_id == trigger.id
+    held = held and values_move_waiting(locked)
+    agent = trigger if reason is None and not held else None
     environment_before = locked.environment_version_id
     # The new pairing is validated before the agent moves; the draft lands for the
     # current agent.

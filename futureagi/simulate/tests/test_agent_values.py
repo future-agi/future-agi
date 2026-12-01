@@ -346,12 +346,13 @@ def test_a_value_the_environment_makes_can_always_be_removed(
     with patch(CONTRACT, return_value=LOCAL_AUTH):
         second = _set(auth_client, agent, remove_names=["AGENT_API_TOKEN"])
 
-    # The same set as the first version: that one stands for it again, and
-    # becomes production in place of the version with the token.
-    assert second["version"]["id"] == str(production.id)
-    production.refresh_from_db()
-    assert production.status == "active"
-    assert "AGENT_API_TOKEN" not in _names(production.id)
+    # The same set as the first version, which was production: a new version, which
+    # becomes production in place of the one with the token.
+    made = second["version"]["id"]
+    assert made not in (str(production.id), first["version"]["id"])
+    _passed(made)
+    assert AgentVersion.objects.get(id=made).status == "active"
+    assert "AGENT_API_TOKEN" not in _names(made)
 
 
 # --- a value the reading lists as required --------------------------------------------
@@ -535,13 +536,14 @@ def _restore_earlier_value(client, agent, production, *, with_follower):
     _values_production(client, agent, "pg://c")
 
     with patch(NUDGE):
-        restored = _set(client, agent, secret_values={"DB_URL": "pg://b"})
+        again = _values_production(client, agent, "pg://b")
 
-    assert restored["version"]["id"] == earlier["version"]["id"]
-    return AgentVersion.objects.get(id=earlier["version"]["id"]), following
+    assert again["created"] is True
+    assert again["version"]["id"] != earlier["version"]["id"]
+    return AgentVersion.objects.get(id=again["version"]["id"]), following
 
 
-def test_restoring_an_earlier_value_makes_that_version_production_again(
+def test_restoring_an_earlier_value_makes_a_new_version_production(
     auth_client, agent, production
 ):
     version, _ = _restore_earlier_value(
@@ -551,7 +553,7 @@ def test_restoring_an_earlier_value_makes_that_version_production_again(
     assert version.status == "active"
 
 
-def test_restoring_an_earlier_value_moves_the_followers_back_too(
+def test_restoring_an_earlier_value_moves_the_followers_to_it(
     auth_client, agent, production
 ):
     version, following = _restore_earlier_value(

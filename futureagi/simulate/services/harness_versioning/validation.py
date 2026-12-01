@@ -793,6 +793,17 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
         )
 
 
+def values_move_waiting(locked: HostedHarnessJob) -> bool:
+    """Whether a move to production that changes only the environment's values waits on
+    a check, or is still to be made after one."""
+    moves = HostedHarnessJob.no_workspace_objects.filter(
+        validation_jobs(),
+        environment_id=locked.id,
+        payload__metadata__validation_move__quiet=True,
+    )
+    return moves.exclude(payload__metadata__has_key=MOVE_RESULT).exists()
+
+
 def _create_job(
     locked: HostedHarnessJob,
     runtime: Any,
@@ -1010,6 +1021,9 @@ def _finish_move(job_id: Any) -> None:
             metadata[MOVE_RESULT] = result
         job.payload = {**(job.payload or {}), "metadata": metadata}
         job.save(update_fields=["payload", "updated_at"])
+        quiet = metadata["validation_move"].get("quiet")
+        if quiet and not again and result not in ("activated", "validating"):
+            _check_held_landing(job)
 
 
 def _unmade(jobs: Any) -> Any:
@@ -1179,6 +1193,27 @@ def _after_move_validated(
     return result, again
 
 
+def _check_held_landing(job: HostedHarnessJob) -> None:
+    """A values move was not made: the default's rebuild that landed under it, whose
+    check would have dropped it, is checked now."""
+    from simulate.services.harness_versioning.versions import lock_environment
+
+    if job.environment_id is None:
+        return
+    locked = lock_environment(job.environment)
+    default, landed = locked.agent_version, locked.environment_version
+    nudge = landed.nudge if landed is not None else None
+    if default and nudge and nudge.trigger_agent_version_id == default.id:
+        gate_agent_move(
+            "land",
+            locked,
+            default,
+            user=nudge.answered_by,
+            nudge=nudge,
+            from_environment_version_id=landed.parent_id,
+        )
+
+
 def _restart(
     environment: HostedHarnessJob, job: HostedHarnessJob, move: AgentMove
 ) -> str:
@@ -1260,6 +1295,7 @@ def complete_move(
         environment_policy,
         hand_move,
         lock_agent_production,
+        takes_values_back,
     )
     from simulate.services.harness_versioning.nudges import replace_offer
     from simulate.services.harness_versioning.versions import (
@@ -1282,7 +1318,10 @@ def complete_move(
         if _busy(locked):
             return "environment_busy"
         current = str(locked.agent_version_id) if locked.agent_version_id else None
-        if current != move["from_agent_version_id"]:
+        landing = move["caller"] in ("land", "no_change")
+        if current != move["from_agent_version_id"] or (
+            landing and takes_values_back(locked, version)
+        ):
             return "superseded"
         if move.get("production"):
             # As at the activation: still following, and the version still

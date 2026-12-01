@@ -248,7 +248,7 @@ def live_version_at(
     definition_id: Any,
     commit_sha: str,
     *,
-    credential_set_hash: str | None,
+    credential_fingerprints: Mapping[str, str],
     access: Mapping[str, Any],
     failed_stands: bool = False,
 ) -> AgentVersion | None:
@@ -267,7 +267,7 @@ def live_version_at(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=definition_id,
             source__commit_sha__iexact=commit_sha,
-            credential_set_hash=credential_set_hash,
+            credential_fingerprints=dict(credential_fingerprints),
             agent_payload__source_access=dict(access),
         )
         .exclude(preflight_status__in=not_standing)
@@ -321,7 +321,7 @@ def version_at_head(
     existing = live_version_at(
         definition.id,
         head_sha,
-        credential_set_hash=runtime.credential_set_hash,
+        credential_fingerprints=runtime.credential_fingerprints or {},
         access=source_access({"source": at_head}),
         failed_stands=trigger == Trigger.PUSH,
     )
@@ -516,7 +516,7 @@ def _same_upload_version(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=definition.id,
             source_kind=SourceKind.ARCHIVE,
-            credential_set_hash=parent_runtime.credential_set_hash,
+            credential_fingerprints=parent_runtime.credential_fingerprints or {},
         )
         .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
         .select_related("agent_version")
