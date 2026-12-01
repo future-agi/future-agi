@@ -185,62 +185,53 @@ class HarnessJobViewSet(viewsets.ViewSet):
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        # Managed sandboxes cannot dereference the local-sandbox
-        # ``harness_environment_file`` manager. Google ADC crosses the hosted seam as encrypted
-        # JSON; the guest recreates the 0600 file and exports GOOGLE_APPLICATION_CREDENTIALS.
-        if get_harness_provider().name == "hosted":
-            if environment_name != "GOOGLE_APPLICATION_CREDENTIALS":
-                return Response(
-                    {
-                        "detail": (
-                            "Hosted credential uploads currently support only "
-                            "GOOGLE_APPLICATION_CREDENTIALS JSON files"
-                        )
-                    },
-                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                )
-            # Named for the error reporters' scrubbers: it holds a private key.
-            secret_content = uploaded.read()
-            try:
-                secret_document = json.loads(secret_content.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return Response(
-                    {"detail": "Google credential file must contain valid UTF-8 JSON"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not isinstance(secret_document, dict):
-                return Response(
-                    {"detail": "Google credential JSON must contain an object"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            required_fields = {"type", "project_id", "client_email", "private_key"}
-            missing_fields = sorted(
-                field for field in required_fields if not secret_document.get(field)
-            )
-            if secret_document.get("type") != "service_account" or missing_fields:
-                detail = (
-                    "Google credential file must be service-account JSON containing "
-                    "type, project_id, client_email, and private_key"
-                )
-                return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+        from simulate.serializers.harness_job import check_credential_values
+        from simulate.services.harness_credentials import encode_credential_file
 
+        problems = check_credential_values({environment_name: ""})
+        if problems:
+            return Response({"detail": problems}, status=400)
+        if get_harness_provider().name == "hosted":
+            secret_content = uploaded.read(5 * 1024 * 1024 + 1)
+            if len(secret_content) > 5 * 1024 * 1024:
+                return Response({"detail": "credential file may not exceed 5 MiB"}, status=413)
+            if environment_name == "GOOGLE_APPLICATION_CREDENTIALS":
+                try:
+                    secret_document = json.loads(secret_content.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return Response(
+                        {"detail": "Google credential file must contain valid UTF-8 JSON"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not isinstance(secret_document, dict):
+                    return Response(
+                        {"detail": "Google credential JSON must contain an object"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                required_fields = {"type", "project_id", "client_email", "private_key"}
+                missing_fields = sorted(
+                    field for field in required_fields if not secret_document.get(field)
+                )
+                if secret_document.get("type") != "service_account" or missing_fields:
+                    detail = (
+                        "Google credential file must be service-account JSON containing "
+                        "type, project_id, client_email, and private_key"
+                    )
+                    return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+                secret_value = json.dumps(secret_document, separators=(",", ":"))
+                environment_name = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+            else:
+                secret_value = encode_credential_file(environment_name, secret_content)
             from simulate.models import HostedHarnessSecret
 
             key = staged_file_key(workspace)
             HostedHarnessSecret.objects.create(
-                organization=organization,
-                name=key,
-                version="1",
-                encrypted_value=json.dumps(secret_document, separators=(",", ":")),
+                organization=organization, name=key, version="1", encrypted_value=secret_value,
             )
             result = {
-                "environment_name": "GOOGLE_APPLICATION_CREDENTIALS_JSON",
-                "secret_ref": {
-                    "manager": "platform-vault",
-                    "key": key,
-                    "version": "1",
-                    "purpose": "target_provider",
-                },
+                "environment_name": environment_name,
+                "secret_ref": {"manager": "platform-vault", "key": key, "version": "1", "purpose": "target_provider"},
                 "size": len(secret_content),
             }
         else:

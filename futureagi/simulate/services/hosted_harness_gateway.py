@@ -1566,6 +1566,26 @@ def resolve_secret_reference(
     return secret.get_value()
 
 
+def mount_credential_files(sandbox, secret_values: dict[str, str]) -> list[str]:
+    """Mount encrypted file envelopes; return only private paths, never file contents."""
+    from simulate.services.harness_credentials import decode_credential_file
+    paths = []
+    for alias, secret_value in list(secret_values.items()):
+        secret_file = decode_credential_file(secret_value)
+        if secret_file is None:
+            continue
+        if secret_file[0] != alias:
+            raise HostedHarnessError("credential_file_invalid", "Credential file alias does not match", status_code=422)
+        path = f"/run/futureagi/credential-{alias}"
+        sandbox.fs.upload_file(secret_file[1], path)
+        result = sandbox.process.exec(f"chmod 0600 {shlex.quote(path)}", timeout=30)
+        if result.exit_code:
+            raise HostedHarnessError("credential_file_mount_failed", "Credential file permissions could not be set", status_code=502)
+        secret_values[alias] = path
+        paths.append(path)
+    return paths
+
+
 class PlatformSecretResolver:
     def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
@@ -3347,6 +3367,7 @@ class HostedHarnessGateway:
                 )
             for path, body in staged.uploads if staged is not None else ():
                 sandbox.fs.upload_file(body, path)
+            mount_credential_files(sandbox, secrets_map)
             sandbox.fs.upload_file(
                 json.dumps(secrets_map, sort_keys=True, separators=(",", ":")).encode(),
                 "/run/futureagi/secrets.json",

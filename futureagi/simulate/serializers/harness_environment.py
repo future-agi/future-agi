@@ -3166,3 +3166,17 @@ class HarnessSourceChangesSerializer(serializers.Serializer):
     to_version = serializers.IntegerField(allow_null=True)
     changes = HarnessSourceChangeSerializer(many=True)
     truncated = serializers.BooleanField()
+
+
+class HarnessSecretCompareSerializer(serializers.Serializer):
+    values = serializers.DictField(
+        child=serializers.CharField(trim_whitespace=False, allow_blank=True),
+        write_only=True,
+    )
+
+    def validate_values(self, secret_values):
+        from simulate.serializers.harness_job import check_credential_values
+        problems = check_credential_values(secret_values)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return secret_values
