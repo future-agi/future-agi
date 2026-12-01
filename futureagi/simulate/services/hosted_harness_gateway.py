@@ -3067,24 +3067,26 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        provided_bundle = bool((job.payload.get("metadata") or {}).get("provided_bundle"))
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
-        if validation and not only_reading and bundle_cache.assembled_bundle_ready(job):
+        if validation and not provided_bundle and not only_reading and bundle_cache.assembled_bundle_ready(job):
             # Certified meanwhile, by a run or another validation: nothing to launch.
             return self._complete_without_sandbox(job, endpoint_base_url)
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
-        assembled, assembly_error = _prepare_assembly(job)
+        assembled, assembly_error = (None, None) if provided_bundle else _prepare_assembly(job)
         if (
             validation
+            and not provided_bundle
             and not only_reading
             and assembly_error is None
             and (assembled is None or assembled.hit)
         ):
             assembly_error = bundle_cache.assembly_unavailable()
-        certify = assembled is not None and not assembled.hit
+        certify = provided_bundle or (assembled is not None and not assembled.hit)
         authoring_archive = _authoring_archive_for(job)
         from simulate.services.harness_releases import (
             adaptation_launch_for,
@@ -3488,6 +3490,7 @@ class HostedHarnessGateway:
             harness_builds = (
                 authoring_archive is None
                 and not simulation_only
+                and not provided_bundle
                 and release is None
                 and adaptation is None
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
@@ -3507,6 +3510,11 @@ class HostedHarnessGateway:
                     "cp -a /work/bundle /work/authoring/environment-bundle"
                 )
             )
+            if provided_bundle:
+                bundle_command = (
+                    "rm -rf /work/bundle && "
+                    "cp -a /work/authoring/environment-bundle /work/bundle"
+                )
             # ALK stops proving before the outer stop and the check's own end, so what it proved is written and read.
             deadline_at = (
                 check_deadline(job).timestamp()
@@ -3521,7 +3529,20 @@ class HostedHarnessGateway:
                 bundle_cache.agent_reading_command().removesuffix("; ")
             )
             bundle_steps: list[SandboxCommandStep] = []
-            if certify:
+            if provided_bundle:
+                bundle_steps.append(SandboxCommandStep(
+                    "rm -f /work/runtime-validation.json /work/authoring/runtime-validation.json "
+                    "/work/authoring/environment-bundle/runtime-validation.json"
+                ))
+                bundle_steps.extend(bundle_cache.certify_steps(prove=False, deadline_at=deadline_at))
+                source_check = bundle_cache.source_check_command(
+                    (dispatch_payload.get("metadata") or {}).get("bundle_source_digest")
+                )
+                if not source_check:
+                    raise HostedHarnessError("bundle_source_digest_missing", "Provided bundle has no source digest", status_code=422)
+                bundle_steps.append(SandboxCommandStep(source_check.removesuffix(" && ")))
+                bundle_steps.append(SandboxCommandStep(bundle_command))
+            elif certify:
                 if reads_agent(job):
                     bundle_steps.append(reading)
                 # A run's own certify on a cache miss never proves: its proofs would be discarded.
@@ -3591,6 +3612,8 @@ class HostedHarnessGateway:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
                 steps.append(entrypoint)
+            if provided_bundle:
+                steps = [*bundle_steps, *([] if validation else [entrypoint])]
             if adaptation is not None:
                 # An adaptation authors and runs nothing: its own process is the whole command.
                 steps = [SandboxCommandStep(adaptation.command)]
@@ -6483,6 +6506,13 @@ _SERVER_ONLY_METADATA = ("conversation_checkpoints", "draft_saves", "evidence_ad
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
     document = dict(payload)
+    if (document.get("source") or {}).get("kind") == "bundle":
+        # Bundle provenance stays in the platform; the guest acquires the original archive.
+        document["source"] = {
+            key: value for key, value in document["source"].items()
+            if key != "bundle_artifact_id"
+        }
+        document["source"]["kind"] = "archive"
     if isinstance(document.get("metadata"), dict):
         document["metadata"] = {
             key: value

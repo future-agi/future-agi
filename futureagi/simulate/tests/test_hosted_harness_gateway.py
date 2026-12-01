@@ -7888,3 +7888,67 @@ def test_chat_beside_a_run_on_e2b_starts_with_handler_isolation(
     assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
     assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
     _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.fixture
+def provided_bundle_launch(organization, settings, monkeypatch):
+    from simulate.services.harness_versioning.archives import pack_archive
+    from simulate.tests.bundle_v2_helpers import bundle_files
+
+    payload = _payload()
+    payload["source"] = {"kind": "remote", "endpoint": "https://agent.example.com"}
+    payload["metadata"] = {"provided_bundle": True, "bundle_source_digest": "a" * 64}
+    job, _ = create_hosted_job(organization, payload, idempotency_key="provided-bundle")
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+    monkeypatch.setattr("simulate.services.hosted_harness_gateway._platform_simulator_material", lambda: {})
+    monkeypatch.setattr("simulate.services.hosted_harness_gateway._authoring_archive_for", lambda job: pack_archive({
+        **{f"environment-bundle/{key}": value for key, value in bundle_files().items()},
+        "runtime-validation.json": b'{"status":"CERTIFIED"}',
+    }))
+    gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    return client.sandbox.process.session_request, client.sandbox.fs.uploads
+
+
+@pytest.mark.django_db
+def test_provided_bundle_never_copies_runtime_validation(provided_bundle_launch):
+    request, _ = provided_bundle_launch
+    assert "cp /work/authoring/runtime-validation.json" not in request.command
+    assert "rm -f /work/runtime-validation.json" in request.command
+
+
+@pytest.mark.django_db
+def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(provided_bundle_launch):
+    request, uploads = provided_bundle_launch
+    commands = [step.command for step in request.steps]
+    certify = next(i for i, text in enumerate(commands) if "--certify-only" in text)
+    source = next(i for i, text in enumerate(commands) if "bundle_source_mismatch" in text)
+    copy = next(i for i, text in enumerate(commands) if "cp -a /work/authoring/environment-bundle /work/bundle" in text)
+    entrypoint = next(i for i, text in enumerate(commands) if "python -m fi.alk.harness.hosted_entrypoint " in text)
+    assert certify < source < copy < entrypoint
+    assert "a" * 64 in commands[source]
+    assert "--prove-scenarios" not in request.command
+    assert "/work/certify-job.json" in uploads
+    # Uploaded certificates are removed before certification, not the newly created certificate afterward.
+    cleanup = next(i for i, text in enumerate(commands) if "rm -f /work/runtime-validation.json" in text)
+    assert cleanup < certify
+
+
+@pytest.mark.django_db
+def test_provided_bundle_skips_authoring(provided_bundle_launch):
+    request, _ = provided_bundle_launch
+    assert "bundle_author_v2" not in request.command
+    assert "--await-harness" not in request.command
+    assert all("hosted_authoring_entrypoint" not in step.command or "--certify-only" in step.command for step in request.steps)
+
+
+def test_uploaded_bundle_guest_source_uses_existing_archive_contract():
+    payload = {"source": {"kind": "bundle", "bundle_artifact_id": "bundle-id", "archive_artifact_id": "source-id"}, "metadata": {"provided_bundle": True}}
+    dispatched = guest_job_document(payload)
+    assert dispatched["source"] == {"kind": "archive", "archive_artifact_id": "source-id"}
+    assert payload["source"]["kind"] == "bundle"
