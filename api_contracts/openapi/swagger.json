@@ -14999,7 +14999,7 @@
             "get": {
                 "operationId": "api_health_clickhouse_list",
                 "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty\n- cdc_lag_verified: optional per-table boolean; true only for complete coverage\n  with an observed sync timestamp on every relevant destination. Incomplete\n  coverage alone does not degrade health; metadata-denial failures still do.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
+                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -72304,14 +72304,24 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "A user's epochs: start one from a finished run, follow it, stop it,\nand ship its winner: the environment's default, or a GitHub pull request.",
+                "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",
                         "in": "query",
-                        "required": true,
+                        "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only the epochs whose environment's name or agent's name holds it.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
                     },
                     {
                         "name": "page",
@@ -74386,7 +74396,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74462,7 +74472,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74494,7 +74504,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -78171,6 +78181,121 @@
                 ]
             },
             "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize",
+                "description": "Build a private copy of a ready environment with the person's change. The builder\nstarts from the ready world; the copy is sealed as this organization's own release and\nthe original stays as it was. The job is followed like any harness job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseCustomizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize_continue_customization",
+                "description": "Continue a copy whose design paused on an unanswered question: it starts again from\nthe workspace it paused in and asks that question again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/simulate/api/harness-releases/fit/": {
             "post": {
@@ -85186,6 +85311,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "description": "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -119464,7 +119597,7 @@
                 },
                 "cdc_lag": {
                     "title": "Cdc lag",
-                    "description": "Per-table lag in seconds; -1 means unverified, including empty tables.",
+                    "description": "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "number"
@@ -119472,7 +119605,7 @@
                 },
                 "cdc_lag_verified": {
                     "title": "Cdc lag verified",
-                    "description": "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+                    "description": "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "boolean"
@@ -185482,6 +185615,33 @@
                 }
             }
         },
+        "AgentFixListEnvironment": {
+            "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+            "required": [
+                "id",
+                "name",
+                "agent_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "description": "``voice`` or ``chat``.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentFixRunList": {
             "required": [
                 "count",
@@ -185489,7 +185649,9 @@
                 "previous",
                 "total_pages",
                 "current_page",
-                "results"
+                "results",
+                "environment_counts",
+                "environments"
             ],
             "type": "object",
             "properties": {
@@ -185521,6 +185683,21 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixRun"
+                    }
+                },
+                "environment_counts": {
+                    "title": "Environment counts",
+                    "description": "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "environments": {
+                    "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixListEnvironment"
                     }
                 }
             }
@@ -194025,6 +194202,150 @@
                 }
             }
         },
+        "HarnessActorWritten": {
+            "required": [
+                "actors",
+                "source",
+                "revision",
+                "record_schemas",
+                "actions",
+                "channels",
+                "loudness",
+                "reserved_ids",
+                "knowledge_sources",
+                "has_caller",
+                "record_max_chars",
+                "channel_options",
+                "id_hint",
+                "limit_fields",
+                "side_defaults",
+                "field_options",
+                "upload",
+                "trigger_fields",
+                "new_actor",
+                "role_note"
+            ],
+            "type": "object",
+            "properties": {
+                "actors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActor"
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "saved"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "record_schemas": {
+                    "title": "Record schemas",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessWorldAction"
+                    }
+                },
+                "channels": {
+                    "title": "Channels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "loudness": {
+                    "$ref": "#/definitions/HarnessActorLoudness"
+                },
+                "reserved_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "knowledge_sources": {
+                    "$ref": "#/definitions/HarnessActorKnowledgeSources"
+                },
+                "limits": {
+                    "$ref": "#/definitions/HarnessActorLimits"
+                },
+                "actor_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unresolved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorUnresolved"
+                    }
+                },
+                "has_caller": {
+                    "title": "Has caller",
+                    "type": "boolean"
+                },
+                "record_max_chars": {
+                    "title": "Record max chars",
+                    "type": "integer"
+                },
+                "channel_options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorChannelOption"
+                    }
+                },
+                "id_hint": {
+                    "title": "Id hint",
+                    "type": "string"
+                },
+                "limit_fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorLimitField"
+                    }
+                },
+                "side_defaults": {
+                    "$ref": "#/definitions/HarnessActorSideDefaults"
+                },
+                "field_options": {
+                    "$ref": "#/definitions/HarnessActorFieldOptions"
+                },
+                "upload": {
+                    "$ref": "#/definitions/HarnessActorUpload"
+                },
+                "trigger_fields": {
+                    "title": "Trigger fields",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "new_actor": {
+                    "$ref": "#/definitions/HarnessActor"
+                },
+                "role_note": {
+                    "title": "Role note",
+                    "description": "Set when the typed role took another actor's spelling of it; empty otherwise.",
+                    "type": "string"
+                }
+            }
+        },
         "HarnessActorSeen": {
             "required": [
                 "input",
@@ -197271,6 +197592,31 @@
                 }
             }
         },
+        "HarnessCompareRunComparability": {
+            "description": "Against the baseline; the baseline's own is always comparable.",
+            "required": [
+                "comparable",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "comparable": {
+                    "title": "Comparable",
+                    "description": "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "different_versions",
+                            "different_split"
+                        ]
+                    }
+                }
+            }
+        },
         "SimulateRunV3ScoringCounts": {
             "required": [
                 "not_applicable",
@@ -197359,6 +197705,7 @@
             "required": [
                 "execution",
                 "is_baseline",
+                "comparability",
                 "summary",
                 "status_counts",
                 "histograms"
@@ -197371,6 +197718,9 @@
                 "is_baseline": {
                     "title": "Is baseline",
                     "type": "boolean"
+                },
+                "comparability": {
+                    "$ref": "#/definitions/HarnessCompareRunComparability"
                 },
                 "summary": {
                     "$ref": "#/definitions/SimulateRunV3CallsSummary"
@@ -202392,6 +202742,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -202407,7 +202758,9 @@
                 "total",
                 "trials",
                 "held_back_pass_rate",
-                "limited_validation"
+                "limited_validation",
+                "held_back_by",
+                "locked_version"
             ],
             "type": "object",
             "properties": {
@@ -202423,6 +202776,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -202465,6 +202819,18 @@
                     "title": "Limited validation",
                     "description": "Too few cases were held back to call a version verified.",
                     "type": "boolean"
+                },
+                "held_back_by": {
+                    "title": "Held back by",
+                    "description": "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+                    "type": "string",
+                    "enum": [
+                        "sample",
+                        "lock"
+                    ]
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
                 }
             }
         },
@@ -204994,6 +205360,34 @@
             },
             "x-nullable": true
         },
+        "HarnessReleaseSource": {
+            "description": "For a private copy, the ready environment it was customized from.",
+            "required": [
+                "digest",
+                "name",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessRelease": {
             "required": [
                 "id",
@@ -205004,7 +205398,8 @@
                 "tools",
                 "policy",
                 "suites",
-                "catalogue"
+                "catalogue",
+                "derived_from"
             ],
             "type": "object",
             "properties": {
@@ -205047,6 +205442,9 @@
                 },
                 "catalogue": {
                     "$ref": "#/definitions/HarnessReleaseCatalogue"
+                },
+                "derived_from": {
+                    "$ref": "#/definitions/HarnessReleaseSource"
                 }
             }
         },
@@ -205061,6 +205459,41 @@
                     "items": {
                         "$ref": "#/definitions/HarnessRelease"
                     }
+                }
+            }
+        },
+        "HarnessReleaseCustomizeRequest": {
+            "required": [
+                "suite_id",
+                "name",
+                "change",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "suite_id": {
+                    "title": "Suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "change": {
+                    "title": "Change",
+                    "description": "What should change in the copy, in the person's words.",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -219487,7 +219920,8 @@
                 "step",
                 "steps",
                 "count",
-                "states"
+                "states",
+                "inputs"
             ],
             "type": "object",
             "properties": {
@@ -219497,6 +219931,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -219528,11 +219963,21 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
                             "absent"
                         ]
+                    }
+                },
+                "inputs": {
+                    "description": "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
                     }
                 }
             },
@@ -219609,7 +220054,9 @@
                     "type": "string",
                     "enum": [
                         "handoff",
-                        "tool_call"
+                        "tool_call",
+                        "said",
+                        "reply"
                     ]
                 },
                 "from_kind": {
@@ -219619,7 +220066,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ]
                 },
                 "from_id": {
@@ -219643,7 +220091,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ],
                     "x-nullable": true
                 },
@@ -219682,6 +220131,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -219700,6 +220150,7 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
@@ -219742,6 +220193,62 @@
             },
             "x-nullable": true
         },
+        "RouteComparisonRow": {
+            "description": "Every column either trial took, in column order.",
+            "required": [
+                "column",
+                "same",
+                "differs"
+            ],
+            "type": "object",
+            "properties": {
+                "column": {
+                    "title": "Column",
+                    "description": "The column's index in `columns`.",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "differs": {
+                    "title": "Differs",
+                    "description": "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                    "type": "string",
+                    "enum": [
+                        "end",
+                        "input"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "RouteComparison": {
+            "description": "Null unless `compare` was sent.",
+            "required": [
+                "trials",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "rows": {
+                    "description": "Every column either trial took, in column order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RouteComparisonRow"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "TrialRoutesResponse": {
             "required": [
                 "scenario_key",
@@ -219749,7 +220256,8 @@
                 "trials",
                 "columns",
                 "split",
-                "same_route"
+                "same_route",
+                "comparison"
             ],
             "type": "object",
             "properties": {
@@ -219780,6 +220288,9 @@
                 "same_route": {
                     "title": "Same route",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/RouteComparison"
                 }
             }
         },
