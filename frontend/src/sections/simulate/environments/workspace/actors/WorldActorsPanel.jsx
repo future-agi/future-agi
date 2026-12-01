@@ -296,7 +296,7 @@ export default function WorldActorsPanel({
         envId={envId}
         sources={data.knowledge_sources}
         revision={revision}
-        locked={locked}
+        locked={locked || Boolean(lockReason)}
       />
       <SectionCard
         title={C.groupTitle(C.title, cast.length)}

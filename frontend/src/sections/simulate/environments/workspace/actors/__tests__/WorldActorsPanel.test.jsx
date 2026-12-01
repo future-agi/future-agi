@@ -531,6 +531,24 @@ describe("WorldActorsPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps each file's role fixed while a build holds the panel", () => {
+    actorsData = cast([MANAGER], {
+      knowledge_sources: {
+        files: ["knowledge/refunds.md"],
+        records: [],
+        roles: { "knowledge/refunds.md": "policy" },
+      },
+    });
+    render(
+      <WorldActorsPanel envId="env-1" lockReason="A build is running." />,
+    );
+    const card = within(screen.getByTestId("file-roles"));
+    expect(card.getByLabelText("refunds.md")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
   it("shows a skeleton while loading, with no count and nothing to add yet", () => {
     actorsData = undefined;
     actorsState = { isPending: true, isError: false };
