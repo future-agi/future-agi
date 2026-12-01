@@ -9,6 +9,7 @@ from typing import Any, TypedDict
 
 import requests
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -26,6 +27,7 @@ Confirmation = HostedHarnessJob.CancelConfirmation
 
 CLEANUP_GRACE = timedelta(minutes=10)
 PROVIDER_CHECK_WINDOW = timedelta(minutes=5)
+_CHECK_MEMORY_TTL = PROVIDER_CHECK_WINDOW + timedelta(minutes=5)
 
 _CONFIRMED = frozenset({Confirmation.SANDBOX_ABSENT, Confirmation.PROVIDER_CALL_ENDED})
 _UNCHECKED = {
@@ -67,6 +69,7 @@ _RETELL_ENDED = frozenset({"ended", "not_connected", "error"})
 _RETELL_PAGE_LIMIT = 1000
 _REQUEST_TIMEOUT_SECONDS = 10
 _CALL_READ_BUDGET_SECONDS = 40
+_CALL_EVENTS = ("scenario_started", "call_connected")
 
 
 class ProviderCalls(StrEnum):
@@ -79,6 +82,7 @@ class ProviderCalls(StrEnum):
     NO_CALLS = "no_calls"
     TOO_MANY_CALLS = "too_many_calls"
     UNREACHABLE = "unreachable"
+    CALL_NOT_FOUND = "call_not_found"
 
 
 def unchecked_confirmation(outcome: ProviderCalls) -> str:
@@ -262,6 +266,28 @@ def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
     return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
 
 
+def _check_memory_key(job: HostedHarnessJob) -> str:
+    requested = job.cancel_requested_at.isoformat() if job.cancel_requested_at else ""
+    return f"hosted-harness-cancel-check:{job.id}:{requested}"
+
+
+def check_memory(job: HostedHarnessJob) -> dict[str, Any]:
+    stored = cache.get(_check_memory_key(job))
+    return stored if isinstance(stored, dict) else {}
+
+
+def remember_check(job: HostedHarnessJob, **values: Any) -> None:
+    cache.set(
+        _check_memory_key(job),
+        {**check_memory(job), **values},
+        timeout=int(_CHECK_MEMORY_TTL.total_seconds()),
+    )
+
+
+def forget_check(job: HostedHarnessJob) -> None:
+    cache.delete(_check_memory_key(job))
+
+
 def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
     payload = job.payload or {}
     connector = provider_connector(payload)
@@ -282,10 +308,11 @@ def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
     if not api_key:
         return ProviderCalls.NO_KEY
     call_ids = run_call_ids(job)
+    ended = set(check_memory(job).get("ended") or ())
     try:
         if call_ids is not None:
             return _known_calls(
-                connector, api_key, target, attempt.created_at, call_ids
+                connector, api_key, target, attempt.created_at, call_ids, ended
             )
         reader = _vapi_calls if connector == "vapi" else _retell_calls
         return reader(api_key, target, attempt.created_at)
@@ -297,6 +324,9 @@ def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
     except (requests.RequestException, ValueError) as error:
         _log_unreachable(job, connector, error)
         return ProviderCalls.UNREACHABLE
+    finally:
+        if ended:
+            remember_check(job, ended=sorted(ended))
 
 
 def _log_unreachable(job: HostedHarnessJob, connector: str, error: Exception) -> None:
@@ -309,13 +339,17 @@ def _log_unreachable(job: HostedHarnessJob, connector: str, error: Exception) ->
 
 
 def run_call_ids(job: HostedHarnessJob) -> list[str] | None:
+    attempt = HostedHarnessAttempt.no_workspace_objects.filter(
+        job=job, attempt_number=job.current_attempt_number
+    ).first()
+    if attempt is None or not _events_complete(attempt):
+        return None
     starts: Counter[str] = Counter()
     connected: dict[str, set[str]] = defaultdict(set)
     for event_type, payload in HostedHarnessEvent.no_workspace_objects.filter(
-        attempt__job=job,
-        attempt__attempt_number=job.current_attempt_number,
+        attempt=attempt,
         accepted=True,
-        event_type__in=("scenario_started", "call_connected"),
+        event_type__in=_CALL_EVENTS,
     ).values_list("event_type", "payload"):
         body = payload or {}
         key = str(body.get("scenario_key") or "")
@@ -325,12 +359,21 @@ def run_call_ids(job: HostedHarnessJob) -> list[str] | None:
             connected[key].add(str(body["provider_call_id"]))
     received = _received_call_ids(job)
     ids: set[str] = set()
-    for key in starts.keys() | connected.keys():
+    for key in starts.keys() | connected.keys() | received.keys():
         known = connected[key] | ({received[key]} if received.get(key) else set())
         if len(known) < starts[key]:
             return None
         ids |= known
     return sorted(ids) if ids else None
+
+
+def _events_complete(attempt: HostedHarnessAttempt) -> bool:
+    if not attempt.terminal_event_received or attempt.released_event_gaps:
+        return False
+    events = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt)
+    if events.filter(accepted=False, event_type__in=_CALL_EVENTS).exists():
+        return False
+    return not events.filter(sequence__gt=attempt.event_watermark).exists()
 
 
 def _received_call_ids(job: HostedHarnessJob) -> dict[str, str]:
@@ -478,8 +521,16 @@ def _retell_calls(api_key: str, agent_id: str, since: datetime) -> ProviderCalls
 
 
 def _known_calls(
-    connector: str, api_key: str, target: str, since: datetime, call_ids: list[str]
+    connector: str,
+    api_key: str,
+    target: str,
+    since: datetime,
+    call_ids: list[str],
+    ended_ids: set[str],
 ) -> ProviderCalls:
+    remaining = [call_id for call_id in call_ids if call_id not in ended_ids]
+    if not remaining:
+        return ProviderCalls.ENDED
     deadline = time.monotonic() + _CALL_READ_BUDGET_SECONDS
     listed = (
         _vapi_statuses(api_key, target, since)
@@ -488,16 +539,24 @@ def _known_calls(
     )
     ended = _VAPI_ENDED if connector == "vapi" else _RETELL_ENDED
     read_one = _vapi_status if connector == "vapi" else _retell_status
-    for call_id in call_ids:
+    not_found = False
+    for call_id in remaining:
         status = listed.get(call_id)
         if status is None:
             left = deadline - time.monotonic()
             if left <= 0:
                 return ProviderCalls.UNREACHABLE
-            status = read_one(api_key, call_id, min(left, _REQUEST_TIMEOUT_SECONDS))
+            try:
+                status = read_one(api_key, call_id, min(left, _REQUEST_TIMEOUT_SECONDS))
+            except requests.HTTPError as error:
+                if error.response is None or error.response.status_code != 404:
+                    raise
+                not_found = True
+                continue
         if status not in ended:
             return ProviderCalls.ACTIVE
-    return ProviderCalls.ENDED
+        ended_ids.add(call_id)
+    return ProviderCalls.CALL_NOT_FOUND if not_found else ProviderCalls.ENDED
 
 
 def _vapi_statuses(api_key: str, assistant_id: str, since: datetime) -> dict[str, str]:

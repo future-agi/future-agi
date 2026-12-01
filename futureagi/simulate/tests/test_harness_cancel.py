@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from simulate.models import (
     CallExecution,
+    HostedHarnessAttempt,
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -24,6 +25,7 @@ from simulate.services.harness_cancel import (
     ProviderCalls,
     ProviderCallsActive,
     cancel_status,
+    check_memory,
     confirm_cancel,
     provider_calls,
     provider_connector,
@@ -93,6 +95,13 @@ def _response(body):
     return SimpleNamespace(json=lambda: body, raise_for_status=lambda: None)
 
 
+def _not_found():
+    def raise_for_status():
+        raise requests.HTTPError(response=SimpleNamespace(status_code=404))
+
+    return SimpleNamespace(json=lambda: {}, raise_for_status=raise_for_status)
+
+
 def _job(agent, job_id="12345678-aaaa-bbbb-cccc-1234567890ab"):
     return SimpleNamespace(id=job_id, payload={"agent": agent})
 
@@ -126,25 +135,42 @@ class TestConnector:
 
 
 class TestRunCallIds:
-    def _event(self, attempt, event_type, key, call_id=None):
+    def _store(self, attempt, event_type, payload, *, accepted=True, sequence=None):
+        if sequence is None:
+            sequence = (
+                HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt).count()
+                + 1
+            )
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=uuid.uuid4().hex,
+            attempt=attempt,
+            sequence=sequence,
+            stage="running",
+            event_type=event_type,
+            payload=payload if accepted else None,
+            digest="sha256:" + "0" * 64,
+            emitted_at=timezone.now(),
+            accepted=accepted,
+            rejection_code=None if accepted else "digest_mismatch",
+        )
+
+    def _event(self, attempt, event_type, key, call_id=None, *, accepted=True):
         payload = {"scenario_key": key}
         if event_type == "scenario_started":
             payload.update(world_index=0, scenario_attempt=1)
         else:
             payload["provider_call_id"] = call_id
-        sequence = HostedHarnessEvent.no_workspace_objects.filter(
-            attempt=attempt
-        ).count()
-        HostedHarnessEvent.no_workspace_objects.create(
-            event_id=uuid.uuid4().hex,
-            attempt=attempt,
-            sequence=sequence + 1,
-            stage="running",
-            event_type=event_type,
-            payload=payload,
-            digest="sha256:" + "0" * 64,
-            emitted_at=timezone.now(),
+        self._store(attempt, event_type, payload, accepted=accepted)
+
+    def _all_arrived(self, attempt):
+        self._store(attempt, "terminal", {"stage": "canceled"})
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+            terminal_event_received=True,
+            event_watermark=HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt
+            ).count(),
         )
+        attempt.refresh_from_db()
 
     def _receive(self, run, attempt, execution, call_id):
         CallExecution.no_workspace_objects.filter(
@@ -161,6 +187,20 @@ class TestRunCallIds:
             body={},
         )
 
+    def _next_attempt(self, run, attempt):
+        later = HostedHarnessAttempt.no_workspace_objects.create(
+            job=run,
+            attempt_number=attempt.attempt_number + 1,
+            token_hash="0" * 64,
+            fence_hash="1" * 64,
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            current_attempt_number=later.attempt_number
+        )
+        run.refresh_from_db()
+        return later
+
     def _keys(self, run):
         first, second = HostedHarnessExecution.no_workspace_objects.filter(job=run)
         return first, second
@@ -172,8 +212,67 @@ class TestRunCallIds:
         first, _ = self._keys(run)
         self._event(attempt, "scenario_started", first.execution_key)
         self._event(attempt, "call_connected", first.execution_key, "call-live")
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == ["call-live"]
+
+    def test_a_scenario_with_no_event_holds_until_every_event_has_arrived(
+        self, running_run
+    ):
+        run, attempt = running_run
+        first, _ = self._keys(run)
+        self._event(attempt, "scenario_started", first.execution_key)
+        self._event(attempt, "call_connected", first.execution_key, "call-a")
+
+        assert run_call_ids(run) is None
+
+        self._all_arrived(attempt)
+
+        assert run_call_ids(run) == ["call-a"]
+
+    def test_a_receipt_without_its_start_event_still_has_its_call_checked(
+        self, running_run
+    ):
+        run, attempt = running_run
+        first, second = self._keys(run)
+        self._event(attempt, "scenario_started", first.execution_key)
+        self._event(attempt, "call_connected", first.execution_key, "call-a")
+        self._receive(run, attempt, second, "call-b")
+
+        assert run_call_ids(run) is None
+
+        self._all_arrived(attempt)
+
+        assert run_call_ids(run) == ["call-a", "call-b"]
+
+    @pytest.mark.parametrize("event_type", ["scenario_started", "call_connected"])
+    def test_a_rejected_start_or_call_event_falls_back_to_the_time_window(
+        self, running_run, event_type
+    ):
+        run, attempt = running_run
+        first, second = self._keys(run)
+        self._event(attempt, "scenario_started", first.execution_key)
+        self._event(attempt, "call_connected", first.execution_key, "call-a")
+        self._event(attempt, event_type, second.execution_key, "call-b", accepted=False)
+        self._all_arrived(attempt)
+
+        assert run_call_ids(run) is None
+
+    def test_a_gap_in_the_events_falls_back_to_the_time_window(self, running_run):
+        run, attempt = running_run
+        first, _ = self._keys(run)
+        self._event(attempt, "scenario_started", first.execution_key)
+        self._event(attempt, "call_connected", first.execution_key, "call-a")
+        self._all_arrived(attempt)
+        self._store(attempt, "log", {"level": "info", "message": "late"}, sequence=9)
+
+        assert run_call_ids(run) is None
+
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+            event_watermark=9, released_event_gaps=[{"from": 4, "through": 8}]
+        )
+
+        assert run_call_ids(run) is None
 
     def test_a_call_sealed_by_the_stop_is_still_checked_with_its_provider(
         self, running_run
@@ -185,6 +284,7 @@ class TestRunCallIds:
         self._receive(run, attempt, first, "call-cut")
         self._event(attempt, "scenario_started", second.execution_key)
         self._event(attempt, "call_connected", second.execution_key, "call-live")
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == ["call-cut", "call-live"]
 
@@ -197,23 +297,28 @@ class TestRunCallIds:
         self._event(attempt, "call_connected", first.execution_key, "call-1")
         self._event(attempt, "scenario_started", first.execution_key)
         self._receive(run, attempt, first, "call-2")
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == ["call-1", "call-2"]
 
-    def test_a_retried_scenario_needs_an_id_for_each_try(self, running_run):
+    @pytest.mark.parametrize(
+        ("second_id", "expected"), [(None, None), ("call-2", ["call-1", "call-2"])]
+    )
+    def test_a_retried_scenario_needs_an_id_for_each_try(
+        self, running_run, second_id, expected
+    ):
         run, attempt = running_run
         first, _ = self._keys(run)
         self._event(attempt, "scenario_started", first.execution_key)
         self._event(attempt, "call_connected", first.execution_key, "call-1")
         self._event(attempt, "scenario_started", first.execution_key)
+        if second_id:
+            self._event(attempt, "call_connected", first.execution_key, second_id)
+        self._all_arrived(attempt)
 
-        assert run_call_ids(run) is None
+        assert run_call_ids(run) == expected
 
-        self._event(attempt, "call_connected", first.execution_key, "call-2")
-
-        assert run_call_ids(run) == ["call-1", "call-2"]
-
-    def test_a_placed_call_whose_start_has_not_arrived_is_still_checked(
+    def test_a_call_that_named_its_id_is_checked_even_without_a_start(
         self, running_run
     ):
         run, attempt = running_run
@@ -221,6 +326,7 @@ class TestRunCallIds:
         self._event(attempt, "scenario_started", first.execution_key)
         self._event(attempt, "call_connected", first.execution_key, "call-a")
         self._event(attempt, "call_connected", second.execution_key, "call-b")
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == ["call-a", "call-b"]
 
@@ -229,6 +335,7 @@ class TestRunCallIds:
         first, _ = self._keys(run)
         self._event(attempt, "scenario_started", first.execution_key)
         self._receive(run, attempt, first, "call-r")
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == ["call-r"]
 
@@ -237,6 +344,7 @@ class TestRunCallIds:
         first, _ = self._keys(run)
         self._event(attempt, "scenario_started", first.execution_key)
         self._receive(run, attempt, first, None)
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) is None
 
@@ -248,6 +356,7 @@ class TestRunCallIds:
         self._event(attempt, "scenario_started", first.execution_key)
         self._event(attempt, "call_connected", first.execution_key, "call-1")
         self._event(attempt, "scenario_started", second.execution_key)
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) is None
 
@@ -258,11 +367,13 @@ class TestRunCallIds:
             self._event(
                 attempt, "call_connected", f"s-{number:02}", f"call-{number:02}"
             )
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) == [f"call-{number:02}" for number in range(30)]
 
     def test_nothing_started_falls_back_rather_than_reading_stopped(self, running_run):
-        run, _ = running_run
+        run, attempt = running_run
+        self._all_arrived(attempt)
 
         assert run_call_ids(run) is None
 
@@ -271,12 +382,37 @@ class TestRunCallIds:
         first, _ = self._keys(run)
         self._event(attempt, "scenario_started", first.execution_key)
         self._event(attempt, "call_connected", first.execution_key, "call-old")
-        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
-            current_attempt_number=attempt.attempt_number + 1
-        )
-        run.refresh_from_db()
+        later = self._next_attempt(run, attempt)
+        self._all_arrived(later)
 
         assert run_call_ids(run) is None
+
+    def test_an_earlier_attempt_s_receipt_does_not_stand_in_for_this_try_s_id(
+        self, running_run
+    ):
+        run, attempt = running_run
+        first, _ = self._keys(run)
+        self._receive(run, attempt, first, "call-old")
+        later = self._next_attempt(run, attempt)
+        self._event(later, "scenario_started", first.execution_key)
+        self._all_arrived(later)
+
+        assert run_call_ids(run) is None
+
+
+def _wire(attempt, sequence, event_type, payload, stage="running"):
+    return {
+        "event_id": f"wire-{attempt.id}-{sequence}",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "sequence": sequence,
+        "stage": stage,
+        "type": event_type,
+        "payload": payload,
+        "digest": canonical_digest(payload),
+        "emitted_at": timezone.now(),
+    }
 
 
 class TestCallConnectedEvent:
@@ -297,6 +433,34 @@ class TestCallConnectedEvent:
         found = _event_payload_error("call_connected", "running", payload)
 
         assert (found is not None) is bool(error)
+
+    def test_a_placed_call_is_accepted_only_for_a_scenario_the_run_has(
+        self, running_run
+    ):
+        run, attempt = running_run
+        known = HostedHarnessExecution.no_workspace_objects.filter(job=run).first()
+
+        result = ingest_event_batch(
+            attempt,
+            [
+                _wire(
+                    attempt,
+                    1,
+                    "call_connected",
+                    {"scenario_key": known.execution_key, "provider_call_id": "c-1"},
+                ),
+                _wire(
+                    attempt,
+                    2,
+                    "call_connected",
+                    {"scenario_key": "not-in-this-run", "provider_call_id": "c-2"},
+                ),
+            ],
+        )
+
+        assert [(r["sequence"], r["code"]) for r in result["rejected"]] == [
+            (2, "scenario_unknown")
+        ]
 
 
 class TestConfirmCancel:
@@ -515,7 +679,10 @@ class TestVapiCalls:
         def get(url, **kwargs):
             if url == "https://api.vapi.ai/call":
                 return _response(listed)
-            return _response(by_id[url.rsplit("/", 1)[1]])
+            found = (by_id or {}).get(url.rsplit("/", 1)[1])
+            if isinstance(found, Exception):
+                raise found
+            return _not_found() if found is None else _response(found)
 
         with (
             patch.object(harness_cancel, "run_call_ids", return_value=["c1", "c2"]),
@@ -553,6 +720,47 @@ class TestVapiCalls:
         outcome, urls = self._known(
             job, [{"id": "c1", "status": "ended"}], by_id={"c2": {"status": "ended"}}
         )
+
+        assert outcome is ProviderCalls.ENDED
+        assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
+
+    @pytest.mark.parametrize(
+        ("listed", "by_id"),
+        [
+            ([{"id": "c1", "status": "ended"}, {"id": "c2"}], None),
+            ([{"id": "c1", "status": "ended"}], {"c2": {}}),
+        ],
+    )
+    def test_a_known_call_with_no_status_is_not_read_as_ended(self, job, listed, by_id):
+        outcome, _ = self._known(job, listed, by_id=by_id)
+
+        assert outcome is ProviderCalls.ACTIVE
+
+    def test_a_call_vapi_does_not_know_is_unchecked_not_retried(self, job):
+        outcome, urls = self._known(job, [{"id": "c1", "status": "ended"}])
+
+        assert outcome is ProviderCalls.CALL_NOT_FOUND
+        assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
+
+    def test_a_live_call_outweighs_one_vapi_does_not_know(self, job):
+        outcome, _ = self._known(job, [{"id": "c2", "status": "in-progress"}])
+
+        assert outcome is ProviderCalls.ACTIVE
+
+    def test_a_retry_reads_only_the_calls_not_yet_seen_ended(self, job):
+        outcome, urls = self._known(
+            job,
+            [],
+            by_id={"c1": {"status": "ended"}, "c2": requests.ConnectionError("down")},
+        )
+
+        assert outcome is ProviderCalls.UNREACHABLE
+        assert urls[1:] == [
+            "https://api.vapi.ai/call/c1",
+            "https://api.vapi.ai/call/c2",
+        ]
+
+        outcome, urls = self._known(job, [], by_id={"c2": {"status": "ended"}})
 
         assert outcome is ProviderCalls.ENDED
         assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
@@ -644,7 +852,13 @@ class TestRetellCalls:
 
         get.assert_not_called()
 
-    def test_a_known_call_missing_from_the_listing_is_read_by_its_id(self, job):
+    @pytest.mark.parametrize(
+        ("status", "outcome"),
+        [("ended", ProviderCalls.ENDED), ("ongoing", ProviderCalls.ACTIVE)],
+    )
+    def test_a_known_call_missing_from_the_listing_is_read_by_its_id(
+        self, job, status, outcome
+    ):
         with (
             patch.object(harness_cancel, "run_call_ids", return_value=["call-9"]),
             patch.object(
@@ -656,10 +870,10 @@ class TestRetellCalls:
             patch.object(
                 harness_cancel.requests,
                 "get",
-                return_value=_response({"call_status": "ended"}),
+                return_value=_response({"call_status": status}),
             ) as get,
         ):
-            assert provider_calls(job) is ProviderCalls.ENDED
+            assert provider_calls(job) is outcome
 
         assert get.call_args.args[0] == "https://api.retellai.com/v2/get-call/call-9"
 
@@ -784,6 +998,26 @@ class TestProviderCheckTask:
         job.refresh_from_db()
         assert job.cancel_confirmed_by == Confirmation.PROVIDER_UNCHECKED
 
+    def test_a_call_read_live_then_unreachable_is_recorded_open(self, job):
+        requested = timezone.now()
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            cancel_requested_at=requested
+        )
+        job.refresh_from_db()
+        with patch(
+            "django.utils.timezone.now", return_value=requested + timedelta(minutes=4)
+        ):
+            with pytest.raises(ProviderCallsActive):
+                self._run(job, ProviderCalls.ACTIVE)
+        with patch(
+            "django.utils.timezone.now", return_value=requested + timedelta(minutes=6)
+        ):
+            assert self._run(job, ProviderCalls.UNREACHABLE)["confirmed"] is False
+
+        job.refresh_from_db()
+        assert job.cancel_confirmed_by == Confirmation.PROVIDER_CALL_OPEN
+        assert check_memory(job) == {}
+
     def test_an_ended_call_confirms_the_stop(self, job):
         assert self._run(job, ProviderCalls.ENDED)["confirmed"] is True
 
@@ -807,6 +1041,7 @@ class TestProviderCheckTask:
                 Confirmation.UNCHECKED_TOO_MANY_CALLS,
                 "too_many_calls",
             ),
+            (ProviderCalls.CALL_NOT_FOUND, Confirmation.PROVIDER_UNCHECKED, None),
         ],
     )
     def test_calls_that_cannot_be_checked_give_up_as_not_confirmed_and_say_why(
@@ -1049,21 +1284,7 @@ class _FakeVapi:
 class TestFakeVapiStopJourney:
     """A Vapi web run is stopped mid-call; its calls are checked against a local Vapi."""
 
-    def _event(self, attempt, sequence, event_type, payload):
-        return {
-            "event_id": f"journey-{attempt.id}-{sequence}",
-            "job_id": str(attempt.job_id),
-            "attempt_id": str(attempt.id),
-            "attempt_number": attempt.attempt_number,
-            "sequence": sequence,
-            "stage": "running",
-            "type": event_type,
-            "payload": payload,
-            "digest": canonical_digest(payload),
-            "emitted_at": timezone.now(),
-        }
-
-    def _stopped_vapi_run(self, running_run, *, send_ids):
+    def _stopped_vapi_run(self, running_run, *, send_ids, only_first=False):
         run, attempt = running_run
         keys = [
             execution.execution_key
@@ -1072,9 +1293,9 @@ class TestFakeVapiStopJourney:
             ).order_by("execution_key")
         ]
         events = []
-        for number, key in enumerate(keys):
+        for number, key in enumerate(keys[:1] if only_first else keys):
             events.append(
-                self._event(
+                _wire(
                     attempt,
                     len(events) + 1,
                     "scenario_started",
@@ -1083,13 +1304,29 @@ class TestFakeVapiStopJourney:
             )
             if send_ids:
                 events.append(
-                    self._event(
+                    _wire(
                         attempt,
                         len(events) + 1,
                         "call_connected",
                         {"scenario_key": key, "provider_call_id": f"run-call-{number}"},
                     )
                 )
+        if not only_first:
+            counts = {"passed": 0, "failed": 0, "errored": 0, "skipped": 0}
+            events.append(
+                _wire(
+                    attempt,
+                    len(events) + 1,
+                    "terminal",
+                    {
+                        "stage": "canceled",
+                        "reason": "user_canceled",
+                        "failure": None,
+                        "scenario_counts": counts,
+                    },
+                    stage="canceled",
+                )
+            )
         result = ingest_event_batch(attempt, events)
         assert result["rejected"] == []
         payload = {**run.payload, "agent": _VAPI}
@@ -1154,3 +1391,15 @@ class TestFakeVapiStopJourney:
                 self._check(run, vapi)
         finally:
             vapi.close()
+
+    def test_a_call_whose_events_have_not_arrived_holds_the_stop(self, running_run):
+        run = self._stopped_vapi_run(running_run, send_ids=True, only_first=True)
+        vapi = _FakeVapi({"run-call-0": "ended", "run-call-1": "in-progress"})
+        try:
+            with pytest.raises(ProviderCallsActive):
+                self._check(run, vapi)
+        finally:
+            vapi.close()
+
+        run.refresh_from_db()
+        assert stop_summary(run)["status"] == "requested"

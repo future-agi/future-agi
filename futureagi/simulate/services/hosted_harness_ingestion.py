@@ -629,7 +629,7 @@ def _validate_event(
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
-    if event["type"] == "scenario_started":
+    if event["type"] in ("scenario_started", "call_connected"):
         scenario_key = event["payload"]["scenario_key"]
         if not (
             HostedHarnessExecution.no_workspace_objects.filter(
