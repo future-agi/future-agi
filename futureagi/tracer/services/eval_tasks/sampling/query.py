@@ -227,6 +227,7 @@ class SamplingQuery:
 
     def _source(self) -> str:
         from tracer.selectors.eval_tasks.row_resolver import _build_sample_query
+        from tracer.services.clickhouse.query_builders.base import _unix_microseconds
         from tracer.services.clickhouse.query_builders.session_list import (
             ResolvedSpanSource,
         )
@@ -247,14 +248,19 @@ class SamplingQuery:
                 },
             }
         )
+        row_type = self.task.row_type
+        # Pending proofs use current winners, but the same logical span key
+        # and trace-local dependencies as closed admission.
+        closed_spans = self.policy["mode"] == "closed" and row_type == "spans"
         eligible, params = _build_sample_query(
             project_id=str(self.task.project_id),
-            row_type=self.task.row_type,
+            row_type=row_type,
             salt=self.version,
             sampling_rate=100,
             filters=filters,
             limit=None,
             resolved_source=ResolvedSpanSource.SAMPLING,
+            trace_scoped_span_ids=closed_spans,
         )
         self.params.update(params)
         session = "toString(s.trace_session_id)"
@@ -270,7 +276,6 @@ class SamplingQuery:
                 "session": session,
                 "user": user,
             }[unit]
-        row_type = self.task.row_type
         row_id = {"spans": "s.id", "traces": "s.trace_id", "sessions": session}[
             row_type
         ]
@@ -308,28 +313,51 @@ class SamplingQuery:
         groups_expr = (
             "[" + ", ".join(groups) + "]" if groups else "CAST([], 'Array(String)')"
         )
-        root = "" if row_type == "spans" else "AND s.parent_span_id = ''"
-        eligible_id = {"spans": "id", "traces": "trace_id", "sessions": "session_id"}[
-            row_type
-        ]
+        output_scope = "" if row_type == "spans" else "AND s.parent_span_id = ''"
+        if closed_spans and self.proof_row_ids is not None:
+            # Other spans can witness eligibility, but aren't pending rows in
+            # this batch; don't evaluate their units or group bounds.
+            output_scope = "AND s.id IN %(sp_current_ids)s"
+        eligible_key = "(s.trace_id, s.id)" if closed_spans else row_id
+        eligible_id = {
+            "spans": "trace_id, id" if closed_spans else "id",
+            "traces": "trace_id",
+            "sessions": "session_id",
+        }[row_type]
         from tracer.services.clickhouse.v2.query_builders.span_list import (
             SpanListQueryBuilderV2,
         )
 
         hour_scope = """toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(sp_start)s, 6, 'UTC'))
             AND toStartOfHour(start_time) <= toStartOfHour(toDateTime64(%(sp_end)s, 6, 'UTC') - INTERVAL 1 MICROSECOND)"""
+        closed_snapshot = self.policy["mode"] == "closed" and not self.current_state
+        if closed_snapshot or self.proof_unit_ids is not None:
+            self.params["sp_snapshot_ns"] = (
+                _unix_microseconds(self.params["sp_snapshot"]) * 1000
+            )
+        # The three inequalities are the half-open bound on source_arrival's
+        # greatest(created_at, updated_at, version clock), on physical rows.
+        cutoff = (
+            " AND _version < %(sp_snapshot_ns)s AND created_at < %(sp_snapshot)s"
+            " AND updated_at < %(sp_snapshot)s"
+            if closed_snapshot
+            else ""
+        )
+        seed_bounds = hour_scope + cutoff
+        if closed_spans:
+            # Only discovery uses event time. A correction or tombstone under
+            # a different hour, and an earlier root, belong to the same trace.
+            seed_bounds += " AND start_time >= %(sp_start)s AND start_time < %(sp_end)s"
         root_only = " WHERE parent_span_id = ''"
-        if row_type == "sessions" and self._session_usage_filtered(filters):
-            # Session usage counts every in-window member span, including the
-            # children of a trace whose root precedes the window's first hour
-            # or has not arrived. Replay every trace with a span in the window.
+        if closed_spans or (
+            row_type == "sessions" and self._session_usage_filtered(filters)
+        ):
+            # Any in-window span (not necessarily the root) can seed its trace.
             root_only = ""
-        root_traces = f"trace_id IN (SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s AND {hour_scope}{root_only})"
+        candidate_traces = f"trace_id IN (SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s AND {seed_bounds}{root_only})"
         scope = f"project_id = %(sp_project)s AND {hour_scope}"
-        if row_type != "spans":
-            # Row filters can match a child outside the root's event interval.
-            # Replay complete traces, not only the root-window slice.
-            scope = f"project_id = %(sp_project)s AND {root_traces}"
+        if row_type != "spans" or closed_spans:
+            scope = f"project_id = %(sp_project)s AND {candidate_traces}"
         elif self.live_floor is not None:
             self.params["sp_arrival_floor_ns"] = (
                 int(self.live_floor.timestamp() * 1_000_000) * 1000
@@ -347,24 +375,18 @@ class SamplingQuery:
             if unit == "attribute":
                 exists, value = self.attribute(self.policy["unit_attribute"])
                 attribute_value = f"if({exists}, {value}, '')".replace("s.", "")
-            snapshot = self.params["sp_snapshot"]
-            self.params["sp_snapshot_ns"] = int(snapshot.timestamp() * 1_000_000) * 1000
-            # Every seed scan is bounded to the eligibility hours (immutable
-            # key coordinates shared by all versions) and to arrivals before
-            # the snapshot, which the latest-state watermark excludes anyway.
-            seed_bounds = f"{hour_scope} AND _version < %(sp_snapshot_ns)s"
             if self.proof_unit_ids is not None:
                 unit_scope, unit_params = physical_unit_scope(
                     unit_ids=self.proof_unit_ids,
                     sampling_unit=unit,
                     row_type=row_type,
                     attribute_value_sql=attribute_value,
-                    bounds_sql=seed_bounds,
+                    bounds_sql=f"{hour_scope} AND _version < %(sp_snapshot_ns)s",
                 )
                 scope = (
                     unit_scope
                     if row_type == "spans"
-                    else f"{unit_scope} AND {root_traces}"
+                    else f"{unit_scope} AND {candidate_traces}"
                 )
             else:
                 assert self.member_unit_ids is not None
@@ -381,11 +403,17 @@ class SamplingQuery:
                     span_closure="trace",
                     param_prefix="sp_member",
                 )
-                scope = f"({scope}) AND ({unit_scope})"
+                # For span pages this already restricts the trace seed to the
+                # window. Intersecting with the full seed would rescan it.
+                scope = unit_scope if closed_spans else f"({scope}) AND ({unit_scope})"
             self.params.update(unit_params)
         if self.proof_row_ids is not None:
             self.params["sp_current_ids"] = self.proof_row_ids
-            if row_type == "spans":
+            if closed_spans:
+                scope = """project_id = %(sp_project)s AND trace_id IN (
+                    SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s
+                    WHERE id IN %(sp_current_ids)s)"""
+            elif row_type == "spans":
                 scope = "project_id = %(sp_project)s AND id IN %(sp_current_ids)s"
             elif row_type == "traces":
                 scope = "project_id = %(sp_project)s AND trace_id IN %(sp_current_ids)s"
@@ -402,6 +430,7 @@ class SamplingQuery:
                     WHERE trace_session_id IN %(sp_current_ids)s OR trace_session_id IN (
                         SELECT any_id FROM ({aliases}) WHERE survivor_id IN %(sp_current_ids)s
                     ))"""
+        scope += cutoff
         latest_builder = SpanListQueryBuilderV2(project_id=str(self.task.project_id))
         # Remap groups are expanded only for ids touched by this scope. ClickHouse
         # inlines a CTE at every reference, so discovering those ids from ``raw``
@@ -447,6 +476,7 @@ class SamplingQuery:
             "sampling_latest",
             scope_sql=scope,
             consumer_sql=consumer,
+            logical_span_key=closed_spans,
         )
         from tracer.services.eval_tasks.sampling.errors import (
             MAX_GROUP_VALUE_BYTES,
@@ -469,10 +499,10 @@ class SamplingQuery:
         )
         canonical_session = resolved_id_expr("s.trace_session_id", "sm")
         canonical_user = resolved_id_expr("s.end_user_id", "um")
-        watermark = (
-            ""
-            if self.current_state
-            else "AND created_at < %(sp_snapshot)s AND source_arrival < %(sp_snapshot)s"
+        live_watermark = (
+            "WHERE created_at < %(sp_snapshot)s AND source_arrival < %(sp_snapshot)s"
+            if self.policy["mode"] == "live" and not self.current_state
+            else ""
         )
         # Eligibility can change when only a child changes (including a
         # tombstone). Root timestamps are not the row's dependency watermark.
@@ -484,7 +514,7 @@ class SamplingQuery:
         )
         return f"""WITH raw AS (
             SELECT *, {arrival} AS source_arrival FROM {latest}
-            WHERE 1 {watermark}
+            {live_watermark}
         ), {", ".join(maps)}, dependency_source AS (
             SELECT s.* EXCEPT(trace_session_id, end_user_id),
                    {canonical_session} AS trace_session_id, {canonical_user} AS end_user_id
@@ -500,7 +530,7 @@ class SamplingQuery:
             SELECT {row_id} AS row_id, {unit_id} AS unit_id, {rule_expr} AS rule_index,
                    {groups_expr} AS groups, s.start_time AS event_time, s.id AS span_id, {dependency_arrival} AS arrival
             FROM sampling_source AS s {dependency_join}
-            WHERE {row_id} IN (SELECT {eligible_id} FROM eligible) {root}
+            WHERE {eligible_key} IN (SELECT {eligible_id} FROM eligible) {output_scope}
               AND s.start_time >= %(sp_start)s AND s.start_time < %(sp_end)s
         ), rows AS (
             SELECT p.row_id AS row_id, argMin(p.unit_id, tuple(p.event_time, p.span_id)) AS unit_id,
