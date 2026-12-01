@@ -1695,6 +1695,7 @@ def _newer_asked_for(environment: HostedHarnessJob | None) -> bool:
     ):
         return True
     return HarnessNudge.no_workspace_objects.filter(
+        ~Q(facts__contains={"agent_default_moved": True}),
         job=environment,
         target=Target.ENVIRONMENT,
         state__in=(State.PENDING, State.FAILED),

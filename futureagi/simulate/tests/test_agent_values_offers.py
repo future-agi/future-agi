@@ -240,6 +240,56 @@ def test_a_default_made_production_since_the_refused_landing_gets_its_own_card(
     assert _cards_of(world, world.base) == [State.PENDING]
 
 
+def test_a_left_over_card_of_an_older_production_is_closed_once_its_default_moved(
+    world, lands, inline
+):
+    code = world.code(production=False, head="c")
+    lands(_open_card(world))
+    # The landing is still being checked, so the default is what it was built without.
+    _reconciled(world, "completion")
+    assert world.open_cards == [(world.base, State.PENDING)]
+    _ends(world, "pass")
+    assert (world.default, _production(world)) == (code, world.base)
+
+    _reconciled(world, "completion")
+
+    assert world.open_cards == []
+    assert world.default == code
+
+
+def test_a_card_of_a_default_since_moved_back_by_hand_is_closed(world, inline):
+    code = world.code()
+    assert (world.default, world.open_cards) == (code, [(code, State.PENDING)])
+    with patch.object(nudges, "_start"), world.committed(execute=True):
+        _by_hand(world, world.base, "make")
+    _ends(world, "pass")
+    assert (world.default, _production(world)) == (world.base, code)
+
+    world.reconcile()
+
+    assert world.open_cards == []
+    assert world.default == world.base
+
+
+def test_an_offer_with_no_default_moved_fact_is_productions_card_too(
+    world, lands, inline
+):
+    newer = _landed_under_new_values(world, lands)
+    card = _open_card(world)
+    _answered(world, card)
+    with world.committed(execute=True):
+        rebuild.stop_rebuild(world.env, card.id, user=None)
+    card.refresh_from_db()
+    card.facts.pop("agent_default_moved")
+    card.save(update_fields=["facts"])
+    # Nothing but the open card keeps the default's own away.
+    HarnessNudge.no_workspace_objects.exclude(id=card.id).update(summary={})
+
+    world.reconcile()
+
+    assert world.open_cards == [(newer, State.FAILED)]
+
+
 # --- production's version with no card ------------------------------------------------
 
 
