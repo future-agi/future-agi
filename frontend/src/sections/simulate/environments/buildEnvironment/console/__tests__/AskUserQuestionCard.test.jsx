@@ -24,6 +24,7 @@ it.each([
       />,
     );
     const first = screen.getByRole(role, { name: "Returns" });
+    expect(screen.queryByRole(role, { name: "Other" })).not.toBeInTheDocument();
     await user.tab();
     expect(first).toHaveFocus();
     await user.keyboard("[Space]");
