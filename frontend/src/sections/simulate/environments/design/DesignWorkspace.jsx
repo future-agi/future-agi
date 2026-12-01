@@ -52,6 +52,8 @@ function withApproveRoutedTo(turns, question, approve) {
   );
 }
 
+const CHANNELS = { chat: "Chat", voice: "Voice" };
+
 // The builder's answer choices as {id, label}; it sends them as words or cards.
 const typeOptions = (options) =>
   (options || [])
@@ -136,7 +138,7 @@ function ProposedPlan({
       description: proposal
         ? [proposal.one_liner, proposal.summary].filter(Boolean).join("\n\n")
         : question?.prompt || requirements,
-      channel: modality,
+      channel: CHANNELS[modality] || modality,
       agentType: proposal?.agent_type
         ? {
             askId: question.message_id,
