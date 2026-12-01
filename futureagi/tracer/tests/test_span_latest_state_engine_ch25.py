@@ -59,6 +59,10 @@ import pytest
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -468,6 +472,20 @@ KEYSET = ("three", "trace", PROJECT, "span", "service-a")
 
 
 def statements():
+    """Every statement below, built for a schema without the 040 pointer columns.
+
+    The engine here holds only 002 and 019, so the statements are the ones dev
+    sends before 040 exists. The read state is pinned instead of probed: this
+    runs at import (``STATEMENT_NAMES``), where a probe would reach the live
+    ClickHouse client during collection and bind its structlog proxy before any
+    test's log capture is installed.
+    """
+
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        return _statements()
+
+
+def _statements():
     """Every span statement whose FROM source is a latest-state collapse.
 
     Names match the adversarial verification that found the analyzer rejection,
