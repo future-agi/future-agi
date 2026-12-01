@@ -1351,14 +1351,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
     ),
   ];
   const flakyTrials = Math.max(5, (sourceRun?.repeats || 3) + 2);
-  /* Failed only (the Failing chip's scenarios); flaky are counted apart. */
-  const failedIds = [
-    ...new Set(
-      tasks
-        .filter((t) => !t.pulled && t.status === "failed")
-        .map((t) => t.scenarioId || t.id),
-    ),
-  ];
   /* How each scenario ended here, for the plan's scope list. */
   const scenarioStatus = useMemo(() => {
     const out = {};
@@ -2191,73 +2183,31 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
         )}
         {/* Re-run the whole run, in one of the two modes (§4.10.8). Selecting
             rows offers the same modes for just those scenarios. */}
-        {!candidate &&
-          !trialMeta &&
-          (failingScenarioIds.length ? (
-            /* What a reader re-runs after a failed run is the failures — one
-             click; the whole-run modes sit behind the caret. */
-            <Stack direction="row" sx={{ flexShrink: 0 }}>
-              <Tooltip
-                arrow
-                title={`Run the ${failedIds.length || flakyIds.length} ${failedIds.length ? "failed" : "flaky"} scenario${(failedIds.length || flakyIds.length) === 1 ? "" : "s"} again${flakyIds.length && failedIds.length ? ` · the ${flakyIds.length} flaky are in the menu` : ""}`}
-              >
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() =>
-                    /* Failed only, as the label says; the flaky re-run
-                       (more trials) is second in the menu. */
-                    rerun(failedIds.length ? failedIds : flakyIds, {
-                      mode: canSnapshot ? "snapshot" : "now",
-                      ...(!failedIds.length && { trials: flakyTrials }),
-                    })
-                  }
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-                  sx={{
-                    color: "text.primary",
-                    borderColor: "divider",
-                    borderTopRightRadius: 0,
-                    borderBottomRightRadius: 0,
-                  }}
-                >
-                  Run again · failing only
-                </Button>
-              </Tooltip>
-              <Button
-                variant="outlined"
-                size="small"
-                aria-label="More ways to repeat this run"
-                onClick={(e) => setRunRerunAnchor(e.currentTarget)}
-                sx={{
-                  minWidth: 0,
-                  color: "text.tertiary",
-                  borderColor: "divider",
-                  borderLeft: "none",
-                  borderTopLeftRadius: 0,
-                  borderBottomLeftRadius: 0,
-                }}
-              >
-                <Iconify icon="solar:alt-arrow-down-linear" width={12} />
-              </Button>
-            </Stack>
-          ) : (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={(e) => setRunRerunAnchor(e.currentTarget)}
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-              endIcon={
-                <Iconify
-                  icon="solar:alt-arrow-down-linear"
-                  width={12}
-                  sx={{ color: "text.tertiary" }}
-                />
-              }
-              sx={{ color: "text.primary", borderColor: "divider" }}
-            >
-              Repeat
-            </Button>
-          ))}
+        {/* One small Run again; the dropdown holds the choices, the failing
+            ones first (Vel, 1 Dec: no long button labels). */}
+        {!candidate && !trialMeta && (
+          <Button
+            variant="outlined"
+            size="small"
+            aria-label="Run again"
+            onClick={(e) => setRunRerunAnchor(e.currentTarget)}
+            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            endIcon={
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={12}
+                sx={{ color: "text.tertiary" }}
+              />
+            }
+            sx={{
+              color: "text.primary",
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
+          >
+            Run again
+          </Button>
+        )}
         {/* Run Epoch lives in Debug failures. Fix with your coding agent
             stays here, outside it: inside, it would become a paid step for
             no reason (Kartik, 1 Dec). */}
