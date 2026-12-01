@@ -111,15 +111,33 @@ const ProfileSettings = lazyWithRetry(
 const OrgSettings = lazyWithRetry(
   () => import("src/pages/dashboard/settings/OrgSettings"),
 );
-const SkillsSpendPolicyPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsSpendPolicyPage'));
-const SkillsWorkspaceLayout = lazyWithRetry(() => import('src/sections/skills/components/SkillsWorkspaceLayout'));
-const ContextLibraryPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextLibraryPage'));
-const ContextDetailPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextDetailPage'));
-const ContextEditorPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextEditorPage'));
-const ContextReviewPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextReviewPage'));
-const ContextCampaignPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextCampaignPage'));
-const SkillsReviewsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsReviewsPage'));
-const ArchivedSkillsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/ArchivedSkillsPage'));
+const SkillsSpendPolicyPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
+);
+const SkillsWorkspaceLayout = lazyWithRetry(
+  () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
+);
+const ContextLibraryPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextLibraryPage"),
+);
+const ContextDetailPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextDetailPage"),
+);
+const ContextEditorPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextEditorPage"),
+);
+const ContextReviewPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextReviewPage"),
+);
+const ContextCampaignPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextCampaignPage"),
+);
+const SkillsReviewsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsReviewsPage"),
+);
+const ArchivedSkillsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/ArchivedSkillsPage"),
+);
 const SkillsLibraryPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsLibraryPage"),
 );
@@ -367,6 +385,9 @@ const WorkspaceRunCompare = lazyWithRetry(
     import(
       "src/sections/simulate/environments/workspace/runs/compare/WorkspaceRunCompare"
     ),
+);
+const SimulateEpochs = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/Epochs"),
 );
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
@@ -1366,15 +1387,18 @@ export const dashboardRoutes = (
       element: <SkillsWorkspaceLayout />,
       children: [
         { index: true, element: <SkillsLibraryPage /> },
-        { path: 'contexts', element: <ContextLibraryPage /> },
-        { path: 'contexts/rollouts', element: <ContextCampaignPage /> },
-        { path: 'contexts/rollouts/:campaignId', element: <ContextCampaignPage /> },
-        { path: 'contexts/:contextId/review', element: <ContextReviewPage /> },
-        { path: 'contexts/:contextId/edit', element: <ContextEditorPage /> },
-        { path: 'contexts/:contextId', element: <ContextDetailPage /> },
-        { path: 'reviews', element: <SkillsReviewsPage /> },
-        { path: 'archived', element: <ArchivedSkillsPage /> },
-        { path: 'allowance', element: <SkillsSpendPolicyPage /> },
+        { path: "contexts", element: <ContextLibraryPage /> },
+        { path: "contexts/rollouts", element: <ContextCampaignPage /> },
+        {
+          path: "contexts/rollouts/:campaignId",
+          element: <ContextCampaignPage />,
+        },
+        { path: "contexts/:contextId/review", element: <ContextReviewPage /> },
+        { path: "contexts/:contextId/edit", element: <ContextEditorPage /> },
+        { path: "contexts/:contextId", element: <ContextDetailPage /> },
+        { path: "reviews", element: <SkillsReviewsPage /> },
+        { path: "archived", element: <ArchivedSkillsPage /> },
+        { path: "allowance", element: <SkillsSpendPolicyPage /> },
         { path: ":skillId", element: <SkillDetailPage /> },
         { path: ":skillId/edit", element: <SkillEditorPage /> },
         { path: ":skillId/compare", element: <SkillComparePage /> },
@@ -1519,6 +1543,14 @@ export const dashboardRoutes = (
         {
           path: "environments/templates",
           element: <SimulatePrebuiltEnvironments />,
+        },
+        {
+          path: "improvements",
+          element: (
+            <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
+              <SimulateEpochs />
+            </CapabilityGate>
+          ),
         },
         {
           // Build is no longer a page of its own — the source panels create the
