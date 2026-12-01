@@ -2067,8 +2067,8 @@ def move_default(
             # setting one would turn on every authored flow that tests them.
             raise HostedHarnessError(
                 "version_not_pickable",
-                "An environment started from a prebuilt one changes its scenarios"
-                " through its chat. Its versions can't be made the default by hand.",
+                "An environment started from a prebuilt one picks its default itself;"
+                " to change it, change its scenarios in its chat.",
                 status_code=422,
                 details={"piece": piece},
             )

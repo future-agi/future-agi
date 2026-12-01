@@ -349,7 +349,10 @@ class TestLock:
         assert response.status_code == 422, response.content
         assert response.json()["error"] == "version_not_pickable"
         # The copy's own refusal, not the one a job without pointers would get.
-        assert "changes its scenarios through its chat" in response.json()["message"]
+        assert response.json()["message"] == (
+            "An environment started from a prebuilt one picks its default itself;"
+            " to change it, change its scenarios in its chat."
+        )
         assert _no_pointers(copy)
 
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
