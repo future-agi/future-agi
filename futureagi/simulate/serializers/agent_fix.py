@@ -111,7 +111,16 @@ class AgentFixLaunchSerializer(serializers.Serializer):
 
 
 class AgentFixListQuerySerializer(serializers.Serializer):
-    environment_id = serializers.UUIDField()
+    environment_id = serializers.UUIDField(
+        required=False,
+        help_text="The environment whose epochs to list; left out, the epochs of every"
+        " environment in the workspace.",
+    )
+    search = serializers.CharField(
+        required=False,
+        max_length=255,
+        help_text="Only the epochs whose environment's name or agent's name holds it.",
+    )
     # Named as ExtendedPageNumberPagination reads them.
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
@@ -694,6 +703,12 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
         ]
 
 
+class AgentFixListEnvironmentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    agent_type = serializers.CharField(help_text="``voice`` or ``chat``.")
+
+
 class AgentFixRunListSerializer(serializers.Serializer):
     count = serializers.IntegerField()
     next = serializers.CharField(allow_null=True)
@@ -701,6 +716,16 @@ class AgentFixRunListSerializer(serializers.Serializer):
     total_pages = serializers.IntegerField()
     current_page = serializers.IntegerField()
     results = AgentFixRunSerializer(many=True)
+    environment_counts = serializers.DictField(
+        child=serializers.IntegerField(),
+        help_text="For each environment on this page, by id, how many of the listed"
+        " epochs it has across every page.",
+    )
+    environments = AgentFixListEnvironmentSerializer(
+        many=True,
+        help_text="Every environment in the workspace that has an epoch, newest first,"
+        " whatever the page, state or search: what a filter by environment offers.",
+    )
 
 
 class AgentFixShipSerializer(serializers.Serializer):

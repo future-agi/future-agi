@@ -542,6 +542,15 @@ logging:
 #       mode: "sync"
 #       action: "warn"
 #       threshold: 0.7
+#     - name: "granite-guardian"
+#       stage: "pre"
+#       mode: "sync"
+#       action: "block"
+#       config:
+#         provider: "ibm_ai"
+#         api_key: "${IBM_API_KEY}"
+#         project_id: "${IBM_PROJECT_ID}"
+#         max_new_tokens: 20            # Generation token limit (default: 20)
 #     - name: "usage-logger"
 #       stage: "pre"
 #       mode: "async"                   # Async guardrails don't block the pipeline
