@@ -100377,6 +100377,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["project", "sampling_policy"],
       type: "object",
       properties: {
+        task: {
+          title: "Task",
+          description:
+            "Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them.",
+          type: "string",
+          format: "uuid",
+        },
         project: {
           title: "Project",
           type: "string",
@@ -124147,6 +124154,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["version", "sampling_unit", "window"],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          description:
+            "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+          type: "string",
+          enum: ["overflow-v1"],
+        },
         version: {
           title: "Version",
           type: "integer",
@@ -143458,6 +143472,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     SamplingPreviewResult: {
       required: [
+        "attribute_semantics",
         "policy_version",
         "sampling_unit",
         "mode",
@@ -143475,6 +143490,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          type: "string",
+          enum: ["legacy", "overflow-v1"],
+        },
         policy_version: {
           title: "Policy version",
           type: "string",
@@ -160619,6 +160639,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["version", "sampling_unit", "window"],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          description:
+            "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+          type: "string",
+          enum: ["overflow-v1"],
+        },
         version: {
           title: "Version",
           type: "integer",
@@ -181912,7 +181939,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         value: {
           title: "Value",
           description:
-            "The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty.",
+            "The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true).",
           type: "string",
           "x-nullable": true,
         },
