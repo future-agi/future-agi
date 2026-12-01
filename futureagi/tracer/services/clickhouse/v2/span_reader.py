@@ -4882,6 +4882,9 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "resource_attributes": _ch_json_obj(span.resource_attrs, default={}),
         # empty (not omitted) for PG-branch shape parity — CH has no per-eval dict
         "eval_attributes": {},
+        # A side listed here is the stored preview, not the full content: the
+        # annotator UI marks it and exports refuse or mark it (inline: no key).
+        **_unavailable_marker(span),
     }
 
 

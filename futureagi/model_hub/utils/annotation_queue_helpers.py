@@ -204,11 +204,15 @@ def filter_available_source_ids_for_annotation(
         return root is None or _is_terminal_span_status(getattr(root, "status", None))
 
     available_ids = [sid for sid in ordered_ids if _available(sid)]
-    previews_by_id = {
-        trace_id: _trace_preview_payload(root)
-        for trace_id, root in roots_by_trace.items()
-        if root is not None
-    }
+    previews_by_id = {}
+    for trace_id, root in roots_by_trace.items():
+        if root is None:
+            continue
+        payload = _trace_preview_payload(root)
+        # A root whose content could not be read is not persisted: the item
+        # keeps a NULL preview and the live read marks it.
+        if not _is_content_unavailable_payload(payload):
+            previews_by_id[trace_id] = payload
     unavailable_count = len(ordered_ids) - len(available_ids)
     if unavailable_count <= 0:
         return available_ids, 0, None, previews_by_id
@@ -1549,6 +1553,28 @@ def _get_source_workspace(obj):
     return None
 
 
+def _content_unavailable_marker(ch_span):
+    """``{"content_unavailable": [...]}`` when a side of the hydrated CH span is
+    only its stored preview, else ``{}`` (inline spans are unchanged)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        content_unavailable_sides,
+    )
+
+    sides = content_unavailable_sides(ch_span)
+    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
+
+
+def _is_content_unavailable_payload(payload):
+    """A preview built from a side that is only the stored preview: never
+    persisted as ``QueueItem.source_preview`` (the live read re-checks it)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    return bool(isinstance(payload, dict) and payload.get(CONTENT_UNAVAILABLE_KEY))
+
+
 def _trace_preview_payload(root_span):
     """Grid payload for a trace, from its CH root span."""
     return {
@@ -1560,6 +1586,7 @@ def _trace_preview_payload(root_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": root_span.latency_ms,
         "response_time_ms": root_span.latency_ms,
+        **_content_unavailable_marker(root_span),
     }
 
 
@@ -1574,6 +1601,7 @@ def _span_preview_payload(ch_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": ch_span.latency_ms,
         "response_time_ms": ch_span.latency_ms,
+        **_content_unavailable_marker(ch_span),
     }
 
 
@@ -1606,9 +1634,14 @@ def preview_payload_for_source(source_type, source_obj):
     try:
         if source_type == QueueItemSourceType.TRACE.value:
             root_span = getattr(source_obj, "root_span", None)
-            return _trace_preview_payload(root_span) if root_span is not None else None
+            payload = (
+                _trace_preview_payload(root_span) if root_span is not None else None
+            )
+            # A preview of content that could not be read is not persisted.
+            return None if _is_content_unavailable_payload(payload) else payload
         if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            return _span_preview_payload(source_obj)
+            payload = _span_preview_payload(source_obj)
+            return None if _is_content_unavailable_payload(payload) else payload
         if source_type == QueueItemSourceType.TRACE_SESSION.value:
             return _session_preview_payload(
                 getattr(source_obj, "id", ""),

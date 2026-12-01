@@ -10,6 +10,10 @@ import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/get
 import CustomTooltip from "src/components/tooltip";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import {
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 
 const SHOW_TOOLTIPS = ["first_message", "last_message"];
 
@@ -182,11 +186,19 @@ const SessionCellRenderer = (params) => {
     );
   };
 
+  // first_message / last_message that is only the stored preview: the cell
+  // says so instead of showing the preview as the full message.
+  const messageUnavailable =
+    SHOW_TOOLTIPS.includes(colId) && isSideUnavailable(data, colId);
+
   return (
     <CustomTooltip
       show={SHOW_TOOLTIPS.includes(colId)}
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
+          {messageUnavailable && (
+            <ContentUnavailableChip sides={[colId]} subject="session" />
+          )}
           {renderValue()}
         </Box>
       }
@@ -197,9 +209,13 @@ const SessionCellRenderer = (params) => {
           height: "100%",
           display: "flex",
           justifyContent: "flex-end",
+          ...(messageUnavailable && { alignItems: "center", gap: 0.5 }),
         }}
         className="session-cell-text"
       >
+        {messageUnavailable && (
+          <ContentUnavailableChip sides={[colId]} subject="session" compact />
+        )}
         {renderValue(true)}
       </Box>
     </CustomTooltip>

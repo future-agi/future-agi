@@ -3,11 +3,13 @@ import PropTypes from "prop-types";
 import { Grid, Box } from "@mui/material";
 import Conversation from "../SessionsView/Conversation";
 import TraceCardRightSection from "../SessionsView/TraceCardRightSection";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 
 const ShowTrace = ({
   traceId,
   human,
   ai,
+  contentUnavailable,
   systemMetrics,
   evaluationMetrics,
   activeSessionId,
@@ -56,6 +58,14 @@ const ShowTrace = ({
           borderColor: "divider",
         }}
       >
+        {/* The input/output below is only the stored preview */}
+        {contentUnavailable?.length > 0 && (
+          <Box
+            sx={{ position: "absolute", top: 0, left: 0, p: 1, zIndex: 1 }}
+          >
+            <ContentUnavailableChip sides={contentUnavailable} subject="trace" />
+          </Box>
+        )}
         <Conversation activeSessionId={activeSessionId} human={human} ai={ai} />
       </Grid>
 
@@ -85,6 +95,7 @@ ShowTrace.propTypes = {
   traceId: PropTypes.string.isRequired,
   human: PropTypes.string.isRequired,
   ai: PropTypes.string.isRequired,
+  contentUnavailable: PropTypes.arrayOf(PropTypes.string),
   systemMetrics: PropTypes.object,
   evaluationMetrics: PropTypes.object,
   activeSessionId: PropTypes.string,
