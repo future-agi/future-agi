@@ -27,16 +27,16 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from agentic_eval.core.llm.provider_keys import (
+    optional_provider_key,
+    required_provider_key,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.audio_utils import (
     is_audio_url,
     messages_contain_audio,
     preprocess_messages_for_provider,
-)
-from agentic_eval.core.llm.provider_keys import (
-    optional_provider_key,
-    required_provider_key,
 )
 from tfc.ee_stub import _ee_stub
 
