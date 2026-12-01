@@ -7991,7 +7991,9 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
-    metadata = {"folder-name": quote((name or "uploaded-agent")[:255])}
+    metadata: dict[str, str | list[str] | tuple[str]] = {
+        "folder-name": quote((name or "uploaded-agent")[:255])
+    }
     if digest := fingerprint.hexdigest():
         metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()

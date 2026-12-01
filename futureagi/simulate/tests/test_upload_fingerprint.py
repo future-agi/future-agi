@@ -4,6 +4,7 @@ import io
 import tarfile
 import uuid
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from minio.error import S3Error
@@ -64,6 +65,11 @@ AGENT = {"agent.py": b"print('agent')"}
 OTHER = {"agent.py": b"print('another agent')"}
 
 
+class _Body(io.BytesIO):
+    def release_conn(self):
+        pass
+
+
 class _Uploads:
     def __init__(self):
         self.objects = {}
@@ -81,9 +87,7 @@ class _Uploads:
 
     def get_object(self, _bucket, object_name):
         self._reach(object_name)
-        body = io.BytesIO(self.objects[object_name])
-        body.release_conn = lambda: None
-        return body
+        return _Body(self.objects[object_name])
 
     def stat_object(self, _bucket, object_name):
         self._reach(object_name)
@@ -99,7 +103,7 @@ class _Uploads:
         if self.down is not None:
             raise self.down
         if object_name not in self.objects:
-            raise S3Error(None, "NoSuchKey", "missing", object_name, "req", "host")
+            raise S3Error(Mock(), "NoSuchKey", "missing", object_name, "req", "host")
 
 
 @pytest.fixture(autouse=True)
@@ -210,7 +214,11 @@ class TestTheUploadsFingerprint:
 
         body = uploads.objects[_source_object_key(organization.id, source_id)]
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
-            held = {one.name: tar.extractfile(one).read() for one in tar}
+            held = {}
+            for one in tar:
+                member = tar.extractfile(one)
+                assert member is not None
+                held[one.name] = member.read()
             modes = {one.name: one.mode for one in tar.getmembers()}
         assert held == {f"source/{path}": data for path, data in KIT_FILES.items()}
         assert modes["source/run.sh"] == 0o755
@@ -323,7 +331,7 @@ class TestAVersionsFingerprint:
     def test_storage_out_of_reach_makes_the_version_without_one(self, agent, uploads):
         source_id = _upload(agent.organization, AGENT)
         uploads.down = S3Error(
-            None, "SlowDown", "busy", "key", "request", "host", "bucket"
+            Mock(), "SlowDown", "busy", "key", "request", "host", "bucket"
         )
         assert _on(_version(agent, source_id)) is None
 
