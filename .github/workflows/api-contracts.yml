@@ -274,12 +274,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@c644cbfac8cf4732e8ae06a5c126778094d4d8cd
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -371,12 +382,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@c644cbfac8cf4732e8ae06a5c126778094d4d8cd
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Start ClickHouse test service
         run: |
