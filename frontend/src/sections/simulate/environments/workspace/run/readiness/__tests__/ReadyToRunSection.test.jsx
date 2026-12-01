@@ -7,6 +7,7 @@ import { enqueueSnackbar } from "notistack";
 // The report the server answered, and what the buttons asked for.
 let report;
 let recheckResult = {};
+let fixPending = false;
 let cases = [];
 const recheck = vi.fn();
 const reset = vi.fn();
@@ -55,7 +56,7 @@ vi.mock("src/api/simulate-environments/readinessFix", () => ({
   useFixRun: () => ({ data: fixRun }),
   useStartGroupFix: () => ({
     mutate: startFix,
-    isPending: false,
+    isPending: fixPending,
     reset: resetFix,
   }),
 }));
@@ -150,6 +151,7 @@ const picks = { agent: "agent-v2" };
 
 beforeEach(() => {
   recheckResult = {};
+  fixPending = false;
   cases = [];
   agentVersions = [];
   fixRun = null;
@@ -450,6 +452,24 @@ describe("ReadyToRunSection", () => {
       { group: "builder", rows: ["tool_routing"], picks: {} },
       expect.anything(),
     );
+  });
+
+  it("spins the button that sent the fix and holds the line's own until it lands", async () => {
+    report = groupedReport();
+    const { rerender } = render(<Section />);
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Details for Tools wired to the test world",
+      }),
+    );
+    const send = screen.getByRole("button", { name: "Fix with builder chat" });
+    await userEvent.click(send);
+    fixPending = true;
+    rerender(<Section />);
+    expect(send).toContainElement(screen.getByRole("progressbar"));
+    expect(
+      screen.getByRole("button", { name: "Fix just this one" }),
+    ).toBeDisabled();
   });
 
   it("says where a fix saved from these versions put its changes", () => {

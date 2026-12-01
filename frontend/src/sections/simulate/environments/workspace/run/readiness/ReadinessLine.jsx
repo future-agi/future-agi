@@ -343,7 +343,8 @@ export default function ReadinessLine({
                   <Button
                     size="small"
                     variant={primary && !agentFix ? "contained" : "outlined"}
-                    disabled={checking || chatFix.locked}
+                    disabled={checking || chatFix.locked || chatFix.busy}
+                    startIcon={chatFix.sending ? <Spinner /> : null}
                     onClick={chatFix.onFixOne}
                   >
                     {chatFix.fixOneLabel}
@@ -411,6 +412,9 @@ ReadinessLine.propTypes = {
     onSelect: PropTypes.func,
     onFixOne: PropTypes.func,
     fixOneLabel: PropTypes.string,
+    // A fix is being sent; `sending` when this line's own button sent it.
+    busy: PropTypes.bool,
+    sending: PropTypes.bool,
     locked: PropTypes.bool,
   }),
   // The form for the agent's missing values, and the version they were saved as.
