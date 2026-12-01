@@ -228,7 +228,11 @@ function AgentPicker({
         if (reason === "input") setSearch(text);
         if (reason === "clear" || reason === "reset") setSearch("");
       }}
-      noOptionsText={query ? "No agent matches" : "No agents yet"}
+      noOptionsText={
+        query
+          ? "No agent matches"
+          : "No agents connected yet. Connect one from Agents first."
+      }
       renderOption={(props, agent) => (
         <Box component="li" {...props} key={agent.id}>
           <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -245,7 +249,7 @@ function AgentPicker({
       renderInput={(params) => (
         <TextField
           {...params}
-          placeholder="Search agents"
+          placeholder="Choose an agent"
           inputProps={{ ...params.inputProps, "aria-label": "Agent" }}
         />
       )}
@@ -469,7 +473,7 @@ export default function NewEpochDrawer({
   } else if (!environment) {
     body = (
       <Note testId="new-epoch-not-editable">
-        {`Epoch changes agents uploaded to Future AGI or connected from GitHub. ${agent.name} runs outside Future AGI, so an epoch can't change it yet.`}
+        {`${agent.name} runs outside Future AGI, so an epoch can't change it yet. Epoch changes agents uploaded to Future AGI or connected from GitHub.`}
       </Note>
     );
   } else if (!sourceRunId) {
@@ -489,7 +493,7 @@ export default function NewEpochDrawer({
     const name = fixName(running);
     body = (
       <Note testId="new-epoch-running">
-        {`${name} is already improving ${agent.name} in ${environment.name}. One epoch runs in an environment at a time.`}
+        {`${name} is already running on ${agent.name} in ${environment.name}. One epoch runs in an environment at a time.`}
       </Note>
     );
     action = primary(`Open ${name}`, () =>
