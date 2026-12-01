@@ -222,8 +222,43 @@ const HARNESS_READINESS_NULLABLE_REFS = {
   WorkerBoundary: ["fix"],
   HarnessCapabilityFix: ["recheck"],
 };
+// An evidence import's review, its cases and their detail send these as null: no
+// project or dataset for a transcript import, no Epoch yet or nothing that blocks one,
+// not stopped, a case that is no variant or merged into nothing, a source that cannot be
+// read now, and a case with no draft or notes yet. EvidenceImportCase itself is
+// patched in the post-processing below, with the import it is part of.
+const EVIDENCE_IMPORT_NULLABLE_REFS = {
+  EvidenceImportReview: [
+    "source_name",
+    "project_id",
+    "dataset_id",
+    "epoch_blocker",
+    "epoch",
+  ],
+  EvidenceProgress: ["stopped_reason"],
+  EvidenceEpoch: [
+    "baseline_run_id",
+    "baseline_run_test_id",
+    "fix_run_id",
+    "ending",
+  ],
+  EvidenceReviewCase: ["variant_of", "merged_into"],
+  EvidenceImportCaseDetail: [
+    "changed_since_import",
+    "duplicate_of",
+    "started_at",
+    "ended_at",
+    "draft",
+    "notes",
+  ],
+  EvidenceDraft: ["fixture", "door_problem"],
+  EvidenceImportListItem: ["source_name"],
+  EvidenceDatasetColumns: ["expected"],
+  EvidenceImportRunEpoch: ["cost_limit_usd"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
+  ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
 };
@@ -911,6 +946,19 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${name}.${field} nullable`,
       );
     }
+    // A drafted scenario's fixture and door problem are any JSON the builder wrote, or
+    // null when it wrote none.
+    for (const jsonAlias of [
+      "EvidenceDraftApiFixture",
+      "EvidenceDraftApiDoorProblem",
+    ]) {
+      schemas = assertReplace(
+        schemas,
+        `export type ${jsonAlias} = { [key: string]: unknown } | null;`,
+        `export type ${jsonAlias} = JsonValueApi;`,
+        `${jsonAlias} → recursive JSON value`,
+      );
+    }
     schemas = assertReplace(
       schemas,
       "export type SQLResultApiRowsItemItem = { [key: string]: unknown };",
@@ -920,8 +968,10 @@ export type ${jsonAlias} = JsonValueApi;`,
 
     for (const rowType of [
       "TracePrototypeListResultApiTableItem",
+      "TraceObserveListResultApiTableItem",
       "SpanPrototypeListResultApiTableItem",
       "SpanObserveListResultApiTableItem",
+      "TraceVoiceCallListResponseApiResultsItem",
       "TraceVoiceCallDetailResultApiTranscriptItem",
       "TraceVoiceCallDetailResultApiMessagesItem",
       "TraceVoiceCallDetailResultApiObservationSpanItem",
@@ -2125,6 +2175,14 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         );
       }
     }
+    // A case's draft holds the builder's fixture and door problem as any JSON, or null.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "evidence case draft JSON values → recursive JSON value",
+    );
     // Add sends a null draft id for a piece with no open draft.
     zod = assertReplaceRegexInNamedBlock(
       zod,

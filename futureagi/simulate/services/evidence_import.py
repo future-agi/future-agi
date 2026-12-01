@@ -34,11 +34,12 @@ from simulate.selectors.dataset_evidence import (
 )
 from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
-    MAX_IMPORT_CASES,
+    MAX_IMPORT_SOURCES,
     OPEN_CASE_STATUSES,
     RETRIED_LATER,
     ROW_NOT_FOUND,
     SOURCE_NOT_FOUND,
+    VARIANTS,
     content_digest,
     current_evidence,
     evidence_digest,
@@ -89,12 +90,17 @@ class ImportSettings:
         }
 
 
-# The generated variants a ``variants`` import drafts of each source.
-VARIANTS = (1, 2)
-TOO_MANY = (
-    f"An import takes up to {MAX_IMPORT_CASES:,} cases. Pick fewer, or narrow the "
-    "filter."
-)
+def too_many(source_kind: str) -> HostedHarnessError:
+    """The refusal of a pick larger than an import takes, in the words the
+    import dialog uses for what was picked."""
+    if source_kind == EvidenceImport.SourceKind.DATASET:
+        message = f"An import takes up to {MAX_IMPORT_SOURCES:,} rows. Pick fewer."
+    else:
+        message = (
+            f"An import takes up to {MAX_IMPORT_SOURCES:,} {source_kind}s. Pick "
+            "fewer, or narrow the filter."
+        )
+    return HostedHarnessError("evidence_import_too_large", message, status_code=400)
 
 
 def create_evidence_import(
@@ -249,7 +255,7 @@ def selected_sources(
         "exclude_ids": selection.get("exclude_ids") or [],
         "organization": project.organization,
         "workspace": workspace,
-        "cap": MAX_IMPORT_CASES,
+        "cap": MAX_IMPORT_SOURCES,
         "user": user,
     }
     if source_kind == "session":
@@ -262,7 +268,7 @@ def selected_sources(
             remove_simulation_calls=bool(selection.get("remove_simulation_calls")),
         )
     if found.truncated:
-        raise HostedHarnessError("evidence_import_too_large", TOO_MANY, status_code=400)
+        raise too_many(source_kind)
     if not found.ids:
         raise HostedHarnessError(
             "evidence_selection_empty",
@@ -291,9 +297,9 @@ def create_dataset_import(
     recording, so a dataset import drafts no variants."""
     _check_columns(dataset, columns)
     if all_rows:
-        row_ids = dataset_row_ids(dataset, exclude=row_ids, cap=MAX_IMPORT_CASES)
-    if len(row_ids) > MAX_IMPORT_CASES:
-        raise HostedHarnessError("evidence_import_too_large", TOO_MANY, status_code=400)
+        row_ids = dataset_row_ids(dataset, exclude=row_ids, cap=MAX_IMPORT_SOURCES)
+    if len(row_ids) > MAX_IMPORT_SOURCES:
+        raise too_many(EvidenceImport.SourceKind.DATASET)
     if not row_ids:
         raise HostedHarnessError(
             "evidence_selection_empty", "No rows are picked.", status_code=400

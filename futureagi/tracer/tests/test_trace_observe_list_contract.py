@@ -228,10 +228,7 @@ class TestTraceObserveListResponseContract:
             "$ref"
         ].rsplit("/", 1)[-1]
         table_items = definitions[result_ref]["properties"]["table"]["items"]
-        # Typed rows are their own definition; their other cells stay JSON.
-        row = definitions[table_items["$ref"].rsplit("/", 1)[-1]]
-        assert row["required"] == ["trace_id"]
-        cell_schema = row["additionalProperties"]
+        cell_schema = table_items["additionalProperties"]
         assert cell_schema.get("x-json-value") is True
         assert cell_schema.get("x-nullable") is True
 

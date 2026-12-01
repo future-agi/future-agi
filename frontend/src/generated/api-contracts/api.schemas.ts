@@ -33376,11 +33376,7 @@ export const EvidenceImportListItemApiStatus = {
 export interface EvidenceImportListItemApi {
   id: string;
   source_kind: EvidenceImportListItemApiSourceKind;
-  /**
-   * The Observe project's or dataset's name; a transcript import's first transcript name, or null when it has none.
-   * @minLength 1
-   */
-  source_name: string;
+  source_name: string | null;
   /** False once the Observe project or dataset was deleted. */
   source_available: boolean;
   /** @minimum 0 */
@@ -33547,8 +33543,7 @@ export interface EvidenceDatasetColumnsApi {
    * @maxItems 10
    */
   labels?: string[];
-  /** Older shape: the column that says what should happen. */
-  expected?: string;
+  expected?: string | null;
 }
 
 /**
@@ -33633,7 +33628,7 @@ export interface EvidenceExpectedDraftsApi {
 export interface EvidenceImportAddApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   expected_drafts: EvidenceExpectedDraftsApi;
@@ -33711,32 +33706,42 @@ export interface EvidenceDraftCheckApi {
   new: boolean;
 }
 
-/**
- * Any valid JSON value.
- */
-export type EvidenceDraftApiFixture = { [key: string]: unknown };
+export type EvidenceDraftActorActionApiArguments = { [key: string]: unknown };
+
+export interface EvidenceDraftActorActionApi {
+  /** @minLength 1 */
+  action: string;
+  arguments?: EvidenceDraftActorActionApiArguments;
+  trigger?: HarnessEnvironmentCallActorTriggerApi;
+}
+
+export type EvidenceDraftActorApiKnowledgeItem = { [key: string]: unknown };
 
 /**
- * Any valid JSON value.
+ * The scenario's actors, as a run reads them.
  */
-export type EvidenceDraftApiActors = { [key: string]: unknown };
+export interface EvidenceDraftActorApi {
+  /** @minLength 1 */
+  id: string;
+  instruction?: string;
+  knowledge?: EvidenceDraftActorApiKnowledgeItem[];
+  trigger?: HarnessEnvironmentCallActorTriggerApi;
+  actions?: EvidenceDraftActorActionApi[];
+}
 
-/**
- * Any valid JSON value.
- */
-export type EvidenceDraftApiDoorProblem = { [key: string]: unknown };
+export type EvidenceDraftApiFixture = JsonValueApi;
+
+export type EvidenceDraftApiDoorProblem = JsonValueApi;
 
 export interface EvidenceDraftApi {
   name: string;
   instruction: string;
   tests: string;
   use_case: string;
-  /** Any valid JSON value. */
   fixture: EvidenceDraftApiFixture;
   sub_goals: EvidenceDraftCheckApi[];
-  /** Any valid JSON value. */
-  actors: EvidenceDraftApiActors;
-  /** Any valid JSON value. */
+  /** The scenario's actors, as a run reads them. */
+  actors: EvidenceDraftActorApi[];
   door_problem: EvidenceDraftApiDoorProblem;
 }
 
@@ -33761,7 +33766,8 @@ export interface EvidenceRedactionCountApi {
   entity: EvidenceRedactionCountApiEntity;
   /** @minimum 0 */
   count: number;
-  examples?: unknown;
+  /** One replacement, never the value it replaced. */
+  replacement: string;
 }
 
 export interface EvidenceToolApi {
@@ -33787,17 +33793,16 @@ export interface EvidenceImportCaseDetailApi {
   scenario_name: string;
   /** Checks this case adds to the environment when it is added: each one is new, never a change to an existing check. */
   new_checks: EvidenceNewCheckApi[];
-  /** Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again. */
-  changed_since_import: boolean;
+  changed_since_import: boolean | null;
   /**
    * How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.
    * @minimum 0
    */
   also_from: number;
-  duplicate_of: EvidenceDuplicateOfApi;
+  duplicate_of: EvidenceDuplicateOfApi | null;
   trace_ids: string[];
-  started_at: string;
-  ended_at: string;
+  started_at: string | null;
+  ended_at: string | null;
   transcript: EvidenceTranscriptApi;
   tool_calls: EvidenceToolCallsApi;
   tool_inputs: EvidencePartApi;
@@ -33808,8 +33813,8 @@ export interface EvidenceImportCaseDetailApi {
   source_ref: string;
   reason_code: EvidenceImportCaseDetailApiReasonCode;
   shows: EvidenceImportCaseDetailApiShows;
-  draft: EvidenceDraftApi;
-  notes: EvidenceDraftNotesApi;
+  draft: EvidenceDraftApi | null;
+  notes: EvidenceDraftNotesApi | null;
   /** observed: the starting state was recorded. synthetic: the starting records are made up and labelled. conversation: no starting state, so checks on records are unmeasured. */
   evidence_class: EvidenceImportCaseDetailApiEvidenceClass;
   redaction_counts: EvidenceRedactionCountApi[];
@@ -33826,7 +33831,7 @@ export type EvidenceImportDraftApiShows = {
 export interface EvidenceImportDraftApi {
   /**
    * The import's waiting cases the environment's builder drafts, 20 at a time.
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids?: string[];
   /** Every waiting case of the import, instead of case_ids. */
@@ -33862,17 +33867,6 @@ export const EvidenceImportReviewApiStartingData = {
   synthetic: "synthetic",
   conversation: "conversation",
   blocked: "blocked",
-} as const;
-
-/**
- * Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.
- */
-export type EvidenceProgressApiStoppedReason =
-  (typeof EvidenceProgressApiStoppedReason)[keyof typeof EvidenceProgressApiStoppedReason];
-
-export const EvidenceProgressApiStoppedReason = {
-  user: "user",
-  usage_limit: "usage_limit",
 } as const;
 
 export interface EvidenceProgressApi {
@@ -33914,8 +33908,7 @@ export interface EvidenceProgressApi {
   batches_total: number;
   /** Stop was asked: no further batch starts. */
   stopped: boolean;
-  /** Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped. */
-  stopped_reason: EvidenceProgressApiStoppedReason;
+  stopped_reason: "user" | "usage_limit" | null;
   /** What the drafting view says about the stop, in plain words; blank while not stopped. */
   stopped_message: string;
 }
@@ -33932,12 +33925,10 @@ export const EvidenceEpochApiState = {
 export interface EvidenceEpochApi {
   state: EvidenceEpochApiState;
   job_id: string;
-  /** The baseline run's page id (its test execution); null until the run has one. */
-  baseline_run_id: string;
-  /** The baseline run's test, for its page's path. */
-  baseline_run_test_id: string;
-  fix_run_id: string;
-  ending: AgentFixFailureApi;
+  baseline_run_id: string | null;
+  baseline_run_test_id: string | null;
+  fix_run_id: string | null;
+  ending: AgentFixFailureApi | null;
 }
 
 export type EvidenceReviewCaseApiStatus =
@@ -34013,8 +34004,8 @@ export interface EvidenceReviewCaseApi {
    * @minimum 0
    */
   variant: number;
-  variant_of: string;
-  merged_into: string;
+  variant_of: string | null;
+  merged_into: string | null;
   /** Its own source, then the sources merged into it. */
   sources: EvidenceSourceRefApi[];
 }
@@ -34022,13 +34013,9 @@ export interface EvidenceReviewCaseApi {
 export interface EvidenceImportReviewApi {
   id: string;
   source_kind: EvidenceImportReviewApiSourceKind;
-  /**
-   * The Observe project's or dataset's name; a transcript import's first transcript name, or null.
-   * @minLength 1
-   */
-  source_name: string;
-  project_id: string;
-  dataset_id: string;
+  source_name: string | null;
+  project_id: string | null;
+  dataset_id: string | null;
   created_at: string;
   production: boolean;
   simulated: boolean;
@@ -34039,16 +34026,16 @@ export interface EvidenceImportReviewApi {
   suite: string;
   tags: string[];
   progress: EvidenceProgressApi;
-  epoch_blocker: AgentFixFailureApi;
+  epoch_blocker: AgentFixFailureApi | null;
   epoch_defaults: AgentFixIssueDefaultsApi;
-  epoch: EvidenceEpochApi;
+  epoch: EvidenceEpochApi | null;
   cases: EvidenceReviewCaseApi[];
 }
 
 export interface EvidenceImportMergeApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   /** The drafted case that stays; the others merge into it. */
@@ -34058,7 +34045,7 @@ export interface EvidenceImportMergeApi {
 export interface EvidenceImportRejectApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   /**
@@ -34105,11 +34092,11 @@ export interface EvidenceImportRunEpochApi {
    * @maximum 1000
    */
   cost_margin_pct?: number;
-  cost_limit_usd?: number;
+  cost_limit_usd?: number | null;
   /**
    * The import's drafted cases to keep; every other case of the import is discarded.
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
 }
@@ -53853,48 +53840,14 @@ export interface TraceListQueryApi {
 }
 
 /**
- * Any valid JSON value.
- */
-export type TraceListTableRowApiInput = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type TraceListTableRowApiOutput = { [key: string]: unknown };
-
-/**
- * Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.
- */
-export interface TraceListTableRowApi {
-  /** @minLength 1 */
-  trace_id: string;
-  project_id?: string;
-  trace_name?: string;
-  start_time?: string;
-  created_at?: string;
-  latency?: number;
-  status?: string;
-  node_type?: string;
-  model?: string;
-  provider?: string;
-  user_id?: string;
-  cost?: number;
-  total_tokens?: number;
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  tags?: string[];
-  /** Any valid JSON value. */
-  input?: TraceListTableRowApiInput;
-  /** Any valid JSON value. */
-  output?: TraceListTableRowApiOutput;
-  [key: string]: unknown;
-}
-
-/**
  * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
  */
 export type TraceObserveListResultApiTraceCaptureCoverage = {
   [key: string]: { [key: string]: CaptureCoverageApi };
+};
+
+export type TraceObserveListResultApiTableItem = {
+  [key: string]: JsonValueApi;
 };
 
 export interface TraceObserveListResultApi {
@@ -53902,7 +53855,7 @@ export interface TraceObserveListResultApi {
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
   /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. */
-  table: TraceListTableRowApi[];
+  table: TraceObserveListResultApiTableItem[];
   config: TraceObserveColumnConfigApi[];
 }
 
@@ -53950,6 +53903,10 @@ export interface TraceObserveListQueryApi {
   interval?: string;
 }
 
+export type TraceVoiceCallListResponseApiResultsItem = {
+  [key: string]: JsonValueApi;
+};
+
 export type TraceVoiceCallListResponseApiQueryStatus =
   (typeof TraceVoiceCallListResponseApiQueryStatus)[keyof typeof TraceVoiceCallListResponseApiQueryStatus];
 
@@ -53965,27 +53922,6 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
   "canonical-json-sha256-v1": "canonical-json-sha256-v1",
 } as const;
 
-export interface TraceVoiceCallRowApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  trace_id: string;
-  project_id?: string;
-  call_id?: string;
-  phone_number?: string;
-  customer_name?: string;
-  status?: string;
-  call_type?: string;
-  ended_reason?: string;
-  call_summary?: string;
-  started_at?: string;
-  created_at?: string;
-  ended_at?: string;
-  duration_seconds?: number;
-  cost_cents?: number;
-  [key: string]: unknown;
-}
-
 export interface TraceVoiceCallListResponseApi {
   /** @minimum 0 */
   count: number;
@@ -53998,7 +53934,7 @@ export interface TraceVoiceCallListResponseApi {
   next: number | null;
   /** @minimum 1 */
   previous: number | null;
-  results: TraceVoiceCallRowApi[];
+  results: TraceVoiceCallListResponseApiResultsItem[];
   config: TraceObserveColumnConfigApi[];
   has_more: boolean;
   /** @minLength 1 */

@@ -19,12 +19,17 @@ from simulate.selectors.dataset_evidence import MAX_LABEL_COLUMNS
 from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
     MAX_IMPORT_CASES,
+    MAX_IMPORT_SOURCES,
     MAX_SOURCES,
 )
 from simulate.serializers.agent_fix import (
     AgentFixFailureSerializer,
     AgentFixIssueDefaultsSerializer,
     AgentFixIssueRunSerializer,
+)
+from simulate.serializers.harness_environment import (
+    HarnessEnvironmentScenarioActorActionSerializer,
+    HarnessEnvironmentScenarioCallActorSerializer,
 )
 from simulate.utils.transcript_parse import FORMATS, MAX_TRANSCRIPT_CHARS
 from tfc.utils.serializer_fields import JsonValueField
@@ -189,7 +194,7 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
     )
     ids = serializers.ListField(
         child=serializers.UUIDField(),
-        max_length=MAX_IMPORT_CASES,
+        max_length=MAX_IMPORT_SOURCES,
         required=False,
         help_text="Session, call and trace imports: session ids, or the trace ids "
         "of calls or traces, in the order picked. Dataset imports: row ids, or "
@@ -789,6 +794,24 @@ class EvidenceDraftCheckSerializer(serializers.Serializer):
     )
 
 
+class EvidenceDraftActorActionSerializer(
+    HarnessEnvironmentScenarioActorActionSerializer
+):
+    class Meta:
+        # The scenario rows publish the resolved action under the plain name.
+        ref_name = "EvidenceDraftActorAction"
+
+
+class EvidenceDraftActorSerializer(HarnessEnvironmentScenarioCallActorSerializer):
+    """An actor the drafted scenario includes, as a run reads it."""
+
+    class Meta:
+        # The scenario rows publish the resolved actor under the plain name.
+        ref_name = "EvidenceDraftActor"
+
+    actions = EvidenceDraftActorActionSerializer(many=True, required=False)
+
+
 class EvidenceDraftSerializer(serializers.Serializer):
     """The drafted scenario, as its scenario.json holds it."""
 
@@ -798,7 +821,9 @@ class EvidenceDraftSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_blank=True)
     fixture = JsonValueField(allow_null=True)
     sub_goals = EvidenceDraftCheckSerializer(many=True)
-    actors = JsonValueField(help_text="The scenario's actors, as it names them.")
+    actors = EvidenceDraftActorSerializer(
+        many=True, help_text="The scenario's actors, as a run reads them."
+    )
     door_problem = JsonValueField(allow_null=True)
 
 
@@ -810,7 +835,7 @@ class EvidenceDraftNotesSerializer(serializers.Serializer):
 class EvidenceRedactionCountSerializer(serializers.Serializer):
     entity = serializers.ChoiceField(choices=get_args(RedactedEntity))
     count = serializers.IntegerField(min_value=0)
-    example = serializers.CharField(
+    replacement = serializers.CharField(
         allow_blank=True, help_text="One replacement, never the value it replaced."
     )
 

@@ -10527,7 +10527,7 @@
               "format": "uuid"
             },
             "default": [],
-            "maxItems": 2000
+            "maxItems": 6000
           },
           "all_pending": {
             "title": "All pending",
@@ -10604,7 +10604,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "maxItems": 2000,
+            "maxItems": 6000,
             "minItems": 1
           },
           "expected_drafts": {
