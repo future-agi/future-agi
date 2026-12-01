@@ -22,6 +22,7 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
 WORKFLOW = (ROOT / ".github/workflows/backend-ci.yml").read_text(encoding="utf-8")
+CHECKER = (CI / "check_collected_ids.py").read_text(encoding="utf-8")
 
 
 def load(name):
@@ -1709,6 +1710,13 @@ class PluginProtocolTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_agentic_eval_is_a_disjoint_suite_and_oss_empty_is_deliberate(self):
+        self.assertIn('not metrics and not agentic_eval', WORKFLOW)
+        self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
+        self.assertIn('AGENTIC_EVAL_SPLITS', WORKFLOW)
+        self.assertIn('SUITE == agentic_eval && $status == 5 && ! -d ee/tests/agentic_eval', WORKFLOW)
+        self.assertIn('suite == "agentic_eval" and not expected[suite] and not rows', CHECKER)
+
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
             "  saml-multiworker:\n", 1

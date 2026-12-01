@@ -65,6 +65,9 @@ env:
   # keep the job count and bring the slowest leg near that floor.
   SPLITS: "20"
   METRICS_SPLITS: "20"
+  # Agentic eval is isolated because it is only present in internal EE runs;
+  # two measured legs keep collection and execution below the 30-minute cap.
+  AGENTIC_EVAL_SPLITS: "2"
   # pytest.ini's addopts -m, which a command-line -m replaces. Each shard
   # adds its suite's term (futureagi/.ci/test_backend_ci_output.py pins this).
   PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
@@ -96,6 +99,7 @@ jobs:
       update_safety: ${{ steps.filter.outputs.update_safety }}
       executor_base: ${{ steps.filter.outputs.executor_base }}
       metrics: ${{ steps.filter.outputs.metrics }}
+      agentic_eval: ${{ steps.filter.outputs.backend }}
       scope: ${{ steps.filter.outputs.scope }}
       shards: ${{ steps.shards.outputs.matrix }}
       internal: ${{ steps.overlay.outputs.internal }}
@@ -193,6 +197,7 @@ jobs:
         env:
           BACKEND: ${{ steps.filter.outputs.backend }}
           METRICS: ${{ steps.filter.outputs.metrics }}
+          AGENTIC_EVAL: ${{ steps.filter.outputs.backend }}
         run: |
           set -euo pipefail
           legs() { # suite, check name, marker term, timeout minutes, shard count
@@ -203,13 +208,15 @@ jobs:
           }
           [[ "$METRICS" == true || "$METRICS" == false ]]
           [[ "$BACKEND" == "$METRICS" ]]
-          [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ ]]
-          main='[]' metrics='[]'
+          [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
+          [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
+          main='[]' metrics='[]' agentic_eval='[]'
           if [[ $BACKEND == true ]]; then
-            main=$(legs main pytest "not metrics" 45 "$SPLITS")
+            main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
             metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
+            agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
           fi
-          echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" '{include: ($a + $b)}')" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
 
   update-safety:
     name: OSS migrations and unattended update safety
@@ -564,9 +571,14 @@ jobs:
           # A failure in the independent inventory must not preempt the real shard.
           # The terminal verifier requires a successful exit as well as the inventory.
           status=0
-          uv run pytest --collect-only -q --ignore=tests/stress -p collected_ids \
-            --ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json" \
-            -m "($PYTEST_MARKERS) and $SUITE_MARKERS" > "$RUNNER_TEMP/collection.log" || status=$?
+          if [[ $SUITE_MARKERS == agentic_eval && ! -d ee/tests/agentic_eval ]]; then
+            # OSS and merge-group checkouts intentionally have no EE suite.
+            printf '[]\n' > "$RUNNER_TEMP/shard-receipt/eligible.json"
+          else
+            uv run pytest --collect-only -q --ignore=tests/stress -p collected_ids \
+              --ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json" \
+              -m "($PYTEST_MARKERS) and $SUITE_MARKERS" > "$RUNNER_TEMP/collection.log" || status=$?
+          fi
           printf '%s\n' "$status" > "$RUNNER_TEMP/shard-receipt/inventory-exit.txt"
           if [[ $status != 0 ]]; then tail -c 8192 "$RUNNER_TEMP/collection.log"; fi
 
@@ -595,6 +607,7 @@ jobs:
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
+          set +e
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
@@ -605,7 +618,12 @@ jobs:
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
             --junitxml=junit-${{ matrix.group }}.xml
-          echo "Restore through last test: $(( $(date +%s) - $(cat "$RUNNER_TEMP/backend-setup-start") ))s" >> "$GITHUB_STEP_SUMMARY"
+          status=$?
+          set -e
+          # Fork/merge-group checkouts omit EE, so the isolated leg has no
+          # tests. Pytest's exit 5 is a deliberate zero-test pass only there.
+          if [[ $SUITE == agentic_eval && $status == 5 && ! -d ee/tests/agentic_eval ]]; then status=0; fi
+          exit "$status"
 
       - name: Upload JUnit results
         # Skip when the shard never ran: a missing-file error here would bury
