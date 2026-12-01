@@ -2,9 +2,10 @@
 profile, the document it maps to, and how a Sync decides there is a new version."""
 
 import copy
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from simulate.models import (
     AgentDefinition,
@@ -23,9 +24,11 @@ from simulate.services.harness_design_review import (
     begin_design_review,
     stored_review,
 )
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.provider_profile import (
     _safe,
     _secret_key,
+    connect_document,
     profile_bytes_for_version,
     profile_digest,
     profile_document,
@@ -43,6 +46,7 @@ pytestmark = pytest.mark.django_db
 Trigger = HarnessAgentVersionRuntime.Trigger
 READ = "simulate.services.provider_profile.read_profile"
 STORE = "simulate.services.agent_setup.store_agent"
+GET = "simulate.services.provider_profile.requests.get"
 TASKS = "simulate.tasks.harness_agent_versions"
 SCHEDULE_READING = f"{TASKS}.schedule_agent_contract_reading"
 SCHEDULE_DESIGN_READING = f"{TASKS}.schedule_design_reading"
@@ -107,6 +111,12 @@ def _parent_row(definition):
         agent_version__agent_definition=definition,
         agent_version__version_number=1,
     )
+
+
+def provider_answer(status, body=None):
+    response = MagicMock(status_code=status)
+    response.json.return_value = body if body is not None else {}
+    return response
 
 
 def _sync(definition, profile):
@@ -503,3 +513,106 @@ class TestProfileForVersion:
             profile = profile_for_version(version)
 
         assert profile == _safe(VAPI)
+
+
+class TestConnectDocument:
+    def _connect(self, connector="vapi", agent_type="voice", **ids):
+        return connect_document(
+            connector,
+            assistant_id=ids.get("assistant_id", "asst-1"),
+            api_key=ids.get("api_key", "sk-vapi-key-123456"),
+            agent_type=agent_type,
+        )
+
+    def test_a_known_assistant_gives_the_document_a_sync_would_store(self):
+        with patch(GET, return_value=provider_answer(200, VAPI)) as get:
+            document = self._connect()
+
+        assert get.call_args.args[0] == "https://api.vapi.ai/assistant/asst-1"
+        assert [tool["name"] for tool in document["tools"]] == ["check_rooms"]
+        assert document["extension"]["profile"]["source_target_id"] == "asst-1"
+        assert (
+            document["setup_hash"]
+            == profile_document(
+                "vapi",
+                "asst-1",
+                document["extension"]["profile"],
+                modality="voice",
+            )["setup_hash"]
+        )
+
+    @pytest.mark.parametrize("status", [404, 400])
+    def test_an_assistant_vapi_does_not_know_is_refused(self, status):
+        with patch(GET, return_value=provider_answer(status)):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect(assistant_id="00000000-0000-0000-0000-000000000000")
+
+        assert refused.value.code == "provider_agent_not_found"
+        assert refused.value.status_code == 422
+        assert refused.value.message == (
+            "Vapi has no assistant with this ID; check the ID and try again"
+        )
+
+    def test_a_key_vapi_refuses_is_refused(self):
+        with patch(GET, return_value=provider_answer(401)):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect()
+
+        assert refused.value.code == "provider_key_rejected"
+        assert refused.value.status_code == 422
+        assert refused.value.message == (
+            "Vapi refused this API key; check the key and try again"
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"side_effect": requests.ConnectionError("down")},
+            {"return_value": provider_answer(502)},
+        ],
+    )
+    def test_a_provider_that_cant_be_reached_can_be_tried_again(self, answer):
+        with patch(GET, **answer):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect()
+
+        assert refused.value.code == "provider_unreachable"
+        assert refused.value.status_code == 503
+        assert refused.value.retryable
+
+    def test_a_retell_chat_agent_is_read_as_a_chat_agent(self):
+        with patch(GET, return_value=provider_answer(404)) as get:
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect(connector="retell", agent_type="text")
+
+        assert get.call_args.args[0] == (
+            "https://api.retellai.com/get-chat-agent/asst-1"
+        )
+        assert refused.value.message == (
+            "Retell has no agent with this ID; check the ID and try again"
+        )
+
+    def test_a_retell_agent_whose_engine_cant_be_read_still_connects(self):
+        agent = {"agent_name": "front desk", "response_engine": {"type": "custom-llm"}}
+
+        with patch(GET, return_value=provider_answer(200, agent)) as get:
+            assert self._connect(connector="retell") is None
+
+        assert get.call_args.args[0] == "https://api.retellai.com/get-agent/asst-1"
+
+    @pytest.mark.parametrize(
+        "connector, ids",
+        [
+            ("vapi", {"api_key": ""}),
+            ("vapi", {"assistant_id": ""}),
+            ("livekit_bridge", {}),
+            ("others", {}),
+        ],
+    )
+    def test_nothing_is_read_without_an_id_and_a_key_of_vapi_or_retell(
+        self, connector, ids
+    ):
+        with patch(GET) as get:
+            assert self._connect(connector=connector, **ids) is None
+
+        get.assert_not_called()

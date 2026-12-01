@@ -15,11 +15,16 @@ import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.services.agent_versions import sync_version
+from simulate.services.provider_profile import profile_for_version
+from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from simulate.views import agent_definition as agent_definition_views
 from tracer.services import observability_switch
 from tracer.tests.test_observability_switch import (
@@ -228,11 +233,12 @@ class TestCreateAgentDefinition:
             "authentication_method": "api_key",
         }
 
-        response = auth_client.post(
-            "/simulate/agent-definitions/create/",
-            payload,
-            format="json",
-        )
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            response = auth_client.post(
+                "/simulate/agent-definitions/create/",
+                payload,
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_201_CREATED
         serialized = response.json()
@@ -245,6 +251,75 @@ class TestCreateAgentDefinition:
         )
         assert detail.status_code == status.HTTP_200_OK
         assert raw_api_key not in str(detail.json())
+
+    def _connect_vapi(self, auth_client, name, assistant_id="asst-1"):
+        return auth_client.post(
+            "/simulate/agent-definitions/create/",
+            {
+                "agent_type": "voice",
+                "agent_name": name,
+                "provider": "vapi",
+                "languages": ["en"],
+                "commit_message": "Connected from Agents",
+                "inbound": True,
+                "target_speaks_first": False,
+                "authentication_method": "api_key",
+                "api_key": "sk-vapi-key-123456",
+                "assistant_id": assistant_id,
+                "livekit_max_concurrency": 5,
+            },
+            format="json",
+        )
+
+    def test_a_connected_vapi_agent_has_its_profile_at_once(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            response = self._connect_vapi(auth_client, "Harbor connect")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        version = AgentVersion.objects.get(
+            agent_definition_id=response.json()["agent"]["id"]
+        )
+        assert (
+            AgentVersionSetup.objects.get(agent_version=version).origin
+            == AgentVersionSetup.Origin.READING
+        )
+        with patch(GET, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+        assert profile["name"] == "Harbor Hotels"
+        assert profile["source_target_id"] == "asst-1"
+
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            synced = sync_version(version.agent_definition)
+        assert synced.id == version.id
+        assert version.agent_definition.version_count == 1
+
+    def test_an_assistant_vapi_does_not_know_is_refused(self, auth_client):
+        with patch(GET, return_value=provider_answer(404)):
+            response = self._connect_vapi(
+                auth_client,
+                "Unknown assistant",
+                assistant_id="00000000-0000-0000-0000-000000000000",
+            )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        body = response.json()
+        assert body["code"] == "provider_agent_not_found"
+        assert body["error"] == (
+            "Vapi has no assistant with this ID; check the ID and try again"
+        )
+        assert not AgentDefinition.objects.filter(
+            agent_name="Unknown assistant"
+        ).exists()
+
+    def test_an_unreachable_provider_is_named_and_nothing_is_made(self, auth_client):
+        with patch(GET, side_effect=requests.ConnectionError("down")):
+            response = self._connect_vapi(auth_client, "Vapi down")
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        body = response.json()
+        assert body["code"] == "provider_unreachable"
+        assert body["error"] == "The provider could not be reached; try again"
+        assert not AgentDefinition.objects.filter(agent_name="Vapi down").exists()
 
     def test_create_text_agent_success(self, auth_client):
         payload = {
@@ -499,23 +574,24 @@ class TestEditAgentDefinition:
 
     def test_edit_masked_api_key_preserves_existing_secret(self, auth_client):
         raw_api_key = "sk-edit-preserve-secret-123456"
-        create_response = auth_client.post(
-            "/simulate/agent-definitions/create/",
-            {
-                "agent_name": "Edit Masked Secret Bot",
-                "agent_type": "voice",
-                "provider": "vapi",
-                "contact_number": "+12345678901",
-                "inbound": True,
-                "commit_message": "Initial version",
-                "languages": ["en"],
-                "description": "A voice bot with credentials",
-                "api_key": raw_api_key,
-                "assistant_id": "asst_edit_masked",
-                "authentication_method": "api_key",
-            },
-            format="json",
-        )
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            create_response = auth_client.post(
+                "/simulate/agent-definitions/create/",
+                {
+                    "agent_name": "Edit Masked Secret Bot",
+                    "agent_type": "voice",
+                    "provider": "vapi",
+                    "contact_number": "+12345678901",
+                    "inbound": True,
+                    "commit_message": "Initial version",
+                    "languages": ["en"],
+                    "description": "A voice bot with credentials",
+                    "api_key": raw_api_key,
+                    "assistant_id": "asst_edit_masked",
+                    "authentication_method": "api_key",
+                },
+                format="json",
+            )
         assert create_response.status_code == status.HTTP_201_CREATED
         agent_id = create_response.json()["agent"]["id"]
         masked_api_key = create_response.json()["agent"]["api_key"]
@@ -1435,6 +1511,11 @@ class TestCreateAgentDefinitionObservability:
     """The create view turns observability on only through the switch."""
 
     URL = "/simulate/agent-definitions/create/"
+
+    @pytest.fixture(autouse=True)
+    def vapi_knows_the_assistant(self):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            yield
 
     def test_create_refused_leaves_no_agent(self, auth_client):
         name = f"Refused {uuid.uuid4().hex[:8]}"
