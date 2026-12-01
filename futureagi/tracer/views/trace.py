@@ -649,6 +649,19 @@ def _safe_parse_metadata(raw):
         return {}
 
 
+def _voice_content_unavailable_marker(row: Mapping[str, Any]) -> dict[str, list[str]]:
+    """``{"content_unavailable": [...]}`` for a hydrated voice-detail row
+    whose input or output is only the stored preview, else ``{}`` (inline
+    rows and fully hydrated rows are unchanged)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        content_unavailable_sides,
+    )
+
+    sides = content_unavailable_sides(row)
+    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
+
+
 def _pivot_voice_detail_eval_rows(
     eval_rows: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     *,
@@ -4272,6 +4285,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "provider": provider,
                 "span_attributes": span_attrs,
                 "metadata": metadata,
+                # A side whose full content could not be read is only the
+                # stored preview: its promoted attribute is absent from
+                # span_attributes, and the UI marks it (inline: no key).
+                **_voice_content_unavailable_marker(row),
             }
         ]
 
@@ -4331,6 +4348,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     "span_attributes": child_span_attrs,
                     "metadata": _safe_parse_metadata(child.get("metadata_json")),
                     "tags": child.get("tags") or [],
+                    # input/output above are the stored preview for a side
+                    # listed here, never the full content.
+                    **_voice_content_unavailable_marker(child),
                 }
             )
 

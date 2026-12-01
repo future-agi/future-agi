@@ -1549,6 +1549,46 @@ def _extract_input_output(content):
     return _to_cell_str(content.get("input")), _to_cell_str(content.get("output"))
 
 
+def _content_unavailable_sides(content):
+    """The sides (``input`` / ``output``) of a resolved source whose full
+    content could not be read: their values are only the stored preview."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    if not isinstance(content, dict):
+        return []
+    return [
+        side
+        for side in content.get(CONTENT_UNAVAILABLE_KEY) or ()
+        if side in ("input", "output")
+    ]
+
+
+def _mark_unavailable_export_content(content):
+    """Prefix each side listed in ``content_unavailable`` with the fixed
+    marker, so an exported preview never reads as the full content. Sources
+    without the marker (inline spans, non-tracer sources) are returned as is."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+    )
+
+    sides = _content_unavailable_sides(content)
+    if not sides:
+        return content
+    marked = dict(content)
+    for side in sides:
+        value = marked.get(side)
+        text = (
+            value
+            if isinstance(value, str)
+            else ("" if value is None else json.dumps(value, default=str))
+        )
+        if not text.startswith(CSV_UNAVAILABLE_PREFIX):
+            marked[side] = CSV_UNAVAILABLE_PREFIX + text
+    return marked
+
+
 def _first_existing(content, *keys):
     for key in keys:
         if content.get(key) is not None:
@@ -3545,7 +3585,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         scores_by_item.get(item.id, [])
                     ),
                     "evals": evals,
-                    "source": content,
+                    # A side that is only the stored preview is exported
+                    # marked, never as if it were the full content.
+                    "source": _mark_unavailable_export_content(content),
                 }
             )
 
@@ -3923,13 +3965,36 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
+        # A source whose input or output is only the stored preview would land
+        # in the dataset as that preview: its row is refused (never a silent
+        # preview), as the trace-to-dataset task does, and the other rows are
+        # still created. ``rows_created`` counts only the rows written.
+        contents_by_item = {}
+        refused_item_ids = []
+        for item in items_list:
+            content = resolve_source_content(
+                item, ch_cache=ch_source_cache, cell_cache=cell_cache
+            )
+            if _content_unavailable_sides(content):
+                refused_item_ids.append(str(item.id))
+                continue
+            contents_by_item[item.id] = content
+        if refused_item_ids:
+            logger.error(
+                "annotation_queue_export_content_unavailable",
+                queue_id=str(queue.id),
+                dataset_id=str(dataset.id),
+                count=len(refused_item_ids),
+                item_ids=refused_item_ids[:10],
+                surface="annotation_queue_export_to_dataset",
+            )
+            items_list = [item for item in items_list if item.id in contents_by_item]
+
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
         for i, item in enumerate(items_list):
-            content = resolve_source_content(
-                item, ch_cache=ch_source_cache, cell_cache=cell_cache
-            )
+            content = contents_by_item[item.id]
             scores = scores_by_item.get(item.id, [])
             annotations_metadata = {}
             for score in scores:

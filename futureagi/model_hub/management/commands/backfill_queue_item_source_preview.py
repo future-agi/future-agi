@@ -127,10 +127,13 @@ def backfill_queue_item_source_previews(
                         # A source that no longer resolves comes back as the
                         # ``deleted`` sentinel. Don't freeze that into the cache —
                         # leave it NULL so the live path keeps telling the truth.
+                        # The same holds for a preview of content that could not
+                        # be read (``content_unavailable``).
                         if (
                             not payload
                             or payload.get("deleted")
                             or payload.get("error")
+                            or payload.get("content_unavailable")
                         ):
                             chunk_skipped += 1
                             continue

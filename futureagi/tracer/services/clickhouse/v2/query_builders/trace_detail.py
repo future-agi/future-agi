@@ -591,6 +591,10 @@ def retrieve_trace_detail_ch(
             "external_id": None,
             "tags": root_obs.get("tags") or [],
         }
+        # The header copies the root's input/output: when a side is only the
+        # stored preview, the header says so too (inline roots are unchanged).
+        if root_unavailable := root_obs.get(CONTENT_UNAVAILABLE_KEY):
+            trace_data[CONTENT_UNAVAILABLE_KEY] = list(root_unavailable)
 
     result: TraceDetail = {
         "trace": trace_data,
