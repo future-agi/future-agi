@@ -57,7 +57,7 @@ from simulate.selectors.agent_fix_issue import (
     pick_reasons,
     runnable_cases,
 )
-from simulate.selectors.evidence_import import MAX_SOURCES
+from simulate.selectors.evidence_import import MAX_SOURCES, import_evidence
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
 from simulate.services.agent_fix_runs import (
@@ -198,22 +198,31 @@ def create_issue_job(
                 "This issue already has an epoch in progress. Open it.",
                 job_id=str(held.id),
             )
-        # Different issues can pick the same session. Hold the imports' shared
-        # environment row from this check through creation of the new cases.
-        environment = lock_import_environment(environment.id)
-        # Asked of the cases alone, before importing: the import retires another
-        # import's waiting case whose source changed or has no fingerprint, and
-        # an Observe read that fails must not let a pick past another's review.
-        if in_review := sources_awaiting_review(
-            environment, project=issue.project, source_kind=unit, source_ids=sources
-        ):
-            raise _refused(
-                "issue_epoch_picks_in_review",
-                _IN_REVIEW,
-                member_ids=[
-                    member_of_source[one] for one in sources if one in in_review
-                ],
+        # Lock order is issue advisory -> sorted source advisories -> environment row.
+        # No path may take the environment row before its source advisory.
+        for source in sorted(sources):
+            advisory_xact_lock(
+                f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
             )
+
+        def refuse_reviewed(environment):
+            if in_review := sources_awaiting_review(
+                environment, project=issue.project, source_kind=unit, source_ids=sources
+            ):
+                raise _refused(
+                    "issue_epoch_picks_in_review",
+                    _IN_REVIEW,
+                    member_ids=[
+                        member_of_source[one] for one in sources if one in in_review
+                    ],
+                )
+
+        refuse_reviewed(environment)
+        evidence = import_evidence(issue.project, unit, sources)
+        # Other imports need not take the pick reservation. Recheck on the fresh,
+        # locked environment before an import can retire another's waiting case.
+        environment = lock_import_environment(environment.id)
+        refuse_reviewed(environment)
         evidence_import, _evidence = create_evidence_import(
             environment=environment,
             project=issue.project,
@@ -221,6 +230,7 @@ def create_issue_job(
             source_ids=sources,
             user=user,
             source_issue=issue,
+            evidence=evidence,
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that
