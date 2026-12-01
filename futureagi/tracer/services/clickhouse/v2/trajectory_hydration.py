@@ -1596,3 +1596,69 @@ def raise_if_content_unavailable(objs: Iterable[Any], *, surface: str) -> None:
             span_ids=tuple(str(s or "") for s, _sides in unavailable),
             surface=surface,
         )
+
+
+# What a display or worker record shows in place of a side whose full content
+# could not be read: a fixed marker, never the stored preview.
+CONTENT_UNAVAILABLE_TEXT = "[full content unavailable]"
+
+
+def unavailable_sides(obj: Any) -> list[str]:
+    """The sides of ``obj`` whose full content could not be read, in every
+    shape a reader hands out: a hydrated ``CHSpan`` (``content_state``), a
+    hydrated dict row (``_content_state``), or a UI/API payload that carries
+    the ``content_unavailable`` list (``CHSpanReader.to_django_dict`` output,
+    a span namespace built from it, or a ``span_context`` dict). Inline rows
+    and fully hydrated rows give ``[]``."""
+    if obj is None:
+        return []
+    sides = set(content_unavailable_sides(obj))
+    marked = (
+        obj.get(CONTENT_UNAVAILABLE_KEY)
+        if isinstance(obj, Mapping)
+        else getattr(obj, CONTENT_UNAVAILABLE_KEY, None)
+    )
+    if isinstance(marked, (list, tuple, set, frozenset)):
+        sides.update(str(side) for side in marked if side in ("input", "output"))
+    return [side for side in ("input", "output") if side in sides]
+
+
+def require_full_content(
+    span_or_spans: Any,
+    *,
+    consumer: str,
+    sides: Iterable[str] | None = None,
+) -> Any:
+    """Fail closed for a consumer that must never use a preview as content
+    (an LLM, an eval, a background job, an export).
+
+    Raises ``TrajectoryContentUnavailable`` naming ``consumer`` (as its
+    ``surface``) when any requested side of any given span is not full
+    content. ``span_or_spans`` is one span/row/payload or an iterable of
+    them; every shape ``unavailable_sides`` reads is accepted. ``sides``
+    limits the check to the sides the consumer actually reads (default:
+    input and output). Inline and fully hydrated spans pass unchanged, and
+    the argument is returned so a call can wrap a read."""
+    if span_or_spans is None:
+        return span_or_spans
+    wanted = {"input", "output"} if sides is None else set(sides)
+    single = isinstance(span_or_spans, (Mapping, str, bytes)) or not isinstance(
+        span_or_spans, Iterable
+    )
+    objs = [span_or_spans] if single else list(span_or_spans)
+    refused: list[tuple[str, list[str]]] = []
+    for obj in objs:
+        missing = [side for side in unavailable_sides(obj) if side in wanted]
+        if missing:
+            span_id = obj.get("id") if isinstance(obj, Mapping) else None
+            if span_id is None and not isinstance(obj, Mapping):
+                span_id = getattr(obj, "id", None)
+            refused.append((str(span_id or ""), missing))
+    if refused:
+        raise TrajectoryContentUnavailable(
+            f"{consumer}: full trajectory content unavailable for "
+            f"{len(refused)} span(s)",
+            span_ids=tuple(span_id for span_id, _sides in refused),
+            surface=consumer,
+        )
+    return span_or_spans
