@@ -36,6 +36,8 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
     queryFn: () => getCodingAgentBrief(sourceRunId),
     staleTime: 0,
     gcTime: 0,
+    // A failed background read would show an error over a brief still copyable.
+    refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
   const [copied, setCopied] = useState(false);
