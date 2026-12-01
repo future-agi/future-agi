@@ -3,6 +3,7 @@ package adapter
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -121,8 +122,9 @@ func metadataNumber(literal string) (float64, bool) {
 		return float64(n), true
 	}
 	f, err := strconv.ParseFloat(literal, 64)
-	if err != nil {
-		// Out of range parses to ±Inf with an error: not finite.
+	// Out of range parses to ±Inf with an error. A non-finite value must
+	// never reach attrsNumber: the row could not be encoded for insert.
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
 	}
 	return f, true

@@ -27,8 +27,8 @@
     },
     {
       "name": "integers beyond 2^53 and out-of-range floats are skipped",
-      "attributes": {"metadata": "{\"safe\": 9007199254740992, \"unsafe\": 9007199254740993, \"neg\": -9007199254740993, \"huge\": 1e400}"},
-      "number": {"metadata.safe": 9007199254740992},
+      "attributes": {"metadata": "{\"safe\": 9007199254740992, \"unsafe\": 9007199254740993, \"neg\": -9007199254740993, \"huge\": 1e400, \"neghuge\": -1e400, \"tiny\": 1e-400}"},
+      "number": {"metadata.safe": 9007199254740992, "metadata.tiny": 0},
       "bool": {}
     },
     {
