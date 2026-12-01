@@ -501,13 +501,13 @@ class TestLeftEmpty:
         self._left(version, "broken")
 
     def test_a_refused_archive_takes_little_memory(self):
-        one = _header(b"g", _octal(512)) + b"x" * 512
-        room = io.BytesIO(one * 2_000 + _header() + END)
+        size = 3 << 20
+        room = io.BytesIO(_header(b"x", _octal(size)) + bytes(size) + _header() + END)
         tracemalloc.start()
         try:
             with pytest.raises(source_fingerprint.NoFingerprint):
                 source_fingerprint.archive_fingerprint(room)
-            assert tracemalloc.get_traced_memory()[1] < 5_000_000
+            assert tracemalloc.get_traced_memory()[1] < 1 << 20
         finally:
             tracemalloc.stop()
 
