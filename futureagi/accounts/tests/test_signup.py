@@ -2490,7 +2490,7 @@ class TestDisposableEmailDomains:
         "domain",
         ["acme-corp.io", "euploading.com", "futureagi-probe.com", "securitytest.net"],
     )
-    def test_bulk_signup_domains_are_refused(self, domain):
+    def test_bulk_signup_domains_are_refused(self, db, domain):
         """Domains seen only on bulk throwaway sign-ups are refused, and so is
         any subdomain of them."""
         from accounts.utils import is_disposable_email_domain, is_work_email
