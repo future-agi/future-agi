@@ -204,7 +204,12 @@ def _evidence(
     labels: tuple[Label, ...],
 ) -> SourceEvidence:
     if source_kind in ("session", "trace"):
-        turns, unreadable = _session_turns(roots), False
+        if _session_content_unavailable(roots):
+            # A turn would be a preview, not what was said: no turn is
+            # kept, and the transcript reads as unreadable.
+            turns, unreadable = [], True
+        else:
+            turns, unreadable = _session_turns(roots), False
     else:
         turns, unreadable = _call_turns(roots)
     calls, calls_truncated = _tool_calls(roots, activity)
@@ -228,6 +233,37 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
     if len(turns) <= keep:
         return tuple(turns)
     return tuple(turns[: keep - keep // 2] + turns[len(turns) - keep // 2 :])
+
+
+OBSERVE_EVIDENCE_CONSUMER = "observe_evidence"
+
+
+def _session_content_unavailable(roots: list[CHSpan]) -> bool:
+    """Whether a text session's turns would be read from a preview: a root
+    side whose full content could not be read and that no exact attribute
+    (``input.value`` / ``output.value``, which ``_session_turns`` prefers)
+    replaces."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    for root in roots:
+        attrs = root.attrs_string or {}
+        used = [
+            side
+            for side, key in (("input", "input.value"), ("output", "output.value"))
+            if not attrs.get(key)
+        ]
+        try:
+            require_full_content(root, consumer=OBSERVE_EVIDENCE_CONSUMER, sides=used)
+        except TrajectoryContentUnavailable:
+            logger.warning(
+                "observe_evidence_transcript_content_unavailable",
+                trace_id=str(root.trace_id),
+            )
+            return True
+    return False
 
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:

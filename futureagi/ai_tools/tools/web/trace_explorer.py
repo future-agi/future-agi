@@ -25,6 +25,8 @@ from ai_tools.registry import register_tool
 
 logger = structlog.get_logger(__name__)
 
+TRACE_EXPLORER_CONSUMER = "falcon_trace_explorer"
+
 # In-memory store for eval context data during an eval run.
 # Keyed by (eval_id, root) so each auto-context root (row/span/trace/
 # session/call) has its own slot. Cleared per eval run in the evaluator
@@ -180,6 +182,9 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(params.query)
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
+                refused = _content_unavailable_error(full_span)
+                if refused is not None:
+                    return refused
                 # Render using the same format as _span_detail's tail.
                 lines = [f"## Span Detail: {full_span.get('name', '?')}\n"]
                 for key, val in full_span.items():
@@ -515,12 +520,26 @@ class TraceExplorerTool(BaseTool):
         # If the span is a lightweight summary (no input/output), fetch
         # the full span from DB for detailed inspection.
         if target.get("id") and "input" not in target and "output" not in target:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryContentUnavailable,
+                TrajectoryHydrationUnavailable,
+            )
+
             try:
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
+            except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                return ToolResult.error(
+                    f"The content of span '{target.get('id')}' cannot be read "
+                    "right now. Do not quote or infer its input or output.",
+                    error_code="CONTENT_UNAVAILABLE",
+                )
             except Exception as e:
                 logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+        refused = _content_unavailable_error(target)
+        if refused is not None:
+            return refused
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -893,7 +912,17 @@ def _fetch_full_span(span_id: str) -> dict | None:
     Org scoping is mandatory — if no org is in context (e.g. background worker
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
+
+    A side whose full content could not be read keeps ``content_unavailable``
+    in the result (callers refuse it); a read that cannot be answered now
+    raises instead of reading as "not found".
     """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
+
     try:
         from tfc.middleware.workspace_context import get_current_organization
         from tracer.models.project import Project
@@ -954,7 +983,34 @@ def _fetch_full_span(span_id: str) -> dict | None:
             "parent_span_id": full["parent_span_id"],
             "span_attributes": full["span_attributes"] or {},
         }
+        if full.get(CONTENT_UNAVAILABLE_KEY):
+            # The sides that hold a preview, not the span's content: kept so
+            # every caller can refuse them.
+            result[CONTENT_UNAVAILABLE_KEY] = list(full[CONTENT_UNAVAILABLE_KEY])
         return result
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # Content that cannot be read now is not "span not found".
+        raise
     except Exception as e:
         logger.warning(f"_fetch_full_span failed for {span_id}: {e}")
         return None
+
+
+def _content_unavailable_error(span: dict) -> ToolResult | None:
+    """A tool error when a span's full input or output could not be read, so
+    its preview is never shown to the agent as the span's content."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    try:
+        require_full_content(span, consumer=TRACE_EXPLORER_CONSUMER)
+    except TrajectoryContentUnavailable:
+        return ToolResult.error(
+            f"The full content of span '{span.get('id', '?')}' is unavailable "
+            "(its stored trajectory content could not be read). Do not quote or "
+            "infer its input or output.",
+            error_code="CONTENT_UNAVAILABLE",
+        )
+    return None

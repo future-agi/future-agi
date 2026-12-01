@@ -1520,10 +1520,21 @@ def custom_exception_handler(exc, context):
 
     from tfc.ee_gating import FeatureUnavailable
     from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
         TrajectoryHydrationUnavailable,
     )
 
-    if isinstance(exc, TrajectoryHydrationUnavailable):
+    if isinstance(exc, TrajectoryContentUnavailable):
+        # The full content is gone (lost items, checksum mismatch, kill
+        # switch): a preview is never served in its place, and retrying the
+        # same request cannot help.
+        logger.warning(
+            "api_trajectory_content_unavailable",
+            surface=exc.surface,
+            span_count=len(exc.span_ids),
+        )
+        exc = TraceContentUnsupported()
+    elif isinstance(exc, TrajectoryHydrationUnavailable):
         logger.warning(
             "api_trajectory_read_unavailable",
             error_code=exc.code,

@@ -13,6 +13,10 @@ from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -66,6 +70,10 @@ class TraceToGraphView(APIView):
             )
         except ValidationError as e:
             return self._gm.bad_request(str(e))
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The global handler answers 503: the trace's content cannot be
+            # read, which is not a server fault and never a preview.
+            raise
         except Exception:
             logger.exception("Error creating graph from trace", trace_id=trace_id)
             return self._gm.internal_server_error_response(

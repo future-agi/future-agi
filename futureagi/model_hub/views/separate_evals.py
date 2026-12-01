@@ -173,6 +173,11 @@ from tracer.services.clickhouse.query_builders.base import (
     BoundedDateTimeRange,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    require_full_content,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.exact_aggregation_cache import (
     mark_refresh_failed,
@@ -7124,7 +7129,13 @@ def _chspan_to_eval_playground_view(ch_span):
         total_tokens=d["total_tokens"],
         metadata=d["metadata"] or {},
         tags=d["tags"] or [],
+        # A side whose full content could not be read holds a preview: the
+        # marker travels with it so the playground refuses it.
+        content_unavailable=d.get("content_unavailable") or [],
     )
+
+
+EVAL_PLAYGROUND_CONSUMER = "eval_playground"
 
 
 class EvalPlayGroundAPIView(APIView):
@@ -7182,6 +7193,11 @@ class EvalPlayGroundAPIView(APIView):
             _session_id = validated_data.get("session_id")
             _call_id = validated_data.get("call_id")
             _run_test_id = validated_data.get("run_test_id")
+            if span_context is not None:
+                # A span_context the client built from a span detail whose
+                # content was not all read carries the marker: its preview
+                # is never evaluated as the span's content (503).
+                require_full_content(span_context, consumer=EVAL_PLAYGROUND_CONSUMER)
             if span_context is None and _span_id:
                 try:
                     # Codex consolidated review P1 (2026-05-26): the legacy ORM
@@ -7218,8 +7234,13 @@ class EvalPlayGroundAPIView(APIView):
                         ).exists()
                     ):
                         span_context = _build_span_context(
-                            _chspan_to_eval_playground_view(_s)
+                            _chspan_to_eval_playground_view(_s),
+                            consumer=EVAL_PLAYGROUND_CONSUMER,
                         )
+                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                    # Never evaluated against a preview or without the span
+                    # it names: the request answers 503.
+                    raise
                 except Exception as _e:
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
             if trace_context is None and _trace_id:
@@ -7616,6 +7637,10 @@ class EvalPlayGroundAPIView(APIView):
                     "Evaluation could not be completed. Please retry."
                 )
 
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The global handler answers 503: never a preview evaluated as
+            # content, never a 400 that reads like a bad request.
+            raise
         except Exception as exc:
             logger.exception(
                 "eval_playground_request_failed",

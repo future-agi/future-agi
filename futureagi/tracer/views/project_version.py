@@ -1262,9 +1262,14 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             trace_ids_str = [str(tid) for tid in trace_ids]
             # Pinned to the version's project: the same trace id can exist in
             # another project, whose spans must not enter these metrics.
+            # Only scalar metrics are read here: the lean select leaves out
+            # the fat JSON columns (attributes_extra, span_events,
+            # resource_attrs).
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace_ids(
-                    trace_ids_str, project_id=str(project_version.project_id)
+                    trace_ids_str,
+                    project_id=str(project_version.project_id),
+                    include_heavy=False,
                 )
 
             # CH stores parent_span_id as non-nullable String (schema 001);

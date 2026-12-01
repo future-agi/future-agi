@@ -25,8 +25,15 @@ from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    require_full_content,
+)
 
 logger = structlog.get_logger(__name__)
+
+TRACE_TO_GRAPH_CONSUMER = "agent_playground_trace_to_graph"
 
 
 def _chspan_to_legacy_dict(span) -> dict[str, Any]:
@@ -118,6 +125,12 @@ def _legacy_spans_from_clickhouse(
         # the trace's project: the same trace id can exist in another
         # project or organization.
         chspans = reader.list_by_trace(trace_id, project_id=project_id)
+    # The LLM spans become persisted prompt templates: one whose full input
+    # or output could not be read is refused, never templated from a preview.
+    require_full_content(
+        [s for s in chspans if s.observation_type == "llm"],
+        consumer=TRACE_TO_GRAPH_CONSUMER,
+    )
     return [_chspan_to_legacy_dict(s) for s in chspans]
 
 
@@ -141,6 +154,10 @@ def convert_trace_to_graph(
         spans = _legacy_spans_from_clickhouse(
             trace_id, project_id=str(trace.project_id)
         )
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # Content that cannot be read now is not "no ClickHouse spans": the
+        # Postgres copy is not a substitute, and the request answers 503.
+        raise
     except Exception:
         logger.warning(
             "trace_to_graph_clickhouse_failed, falling back to postgres",

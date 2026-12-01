@@ -2808,7 +2808,12 @@ class CHSpanReader:
         *,
         org_id: str | None = None,
         exclude_ids: list[str] | None = None,
+        observation_type: str | None = None,
+        project_version_id: str | None = None,
     ) -> list[str]:
+        """Live span ids of a project in (start_time, id) order. Reads no
+        content, so nothing is hydrated. ``observation_type`` and
+        ``project_version_id`` narrow it as ``list_by_project`` does."""
         if not project_id:
             return []
         where = ["project_id = %(pid)s", "is_deleted = 0"]
@@ -2816,6 +2821,12 @@ class CHSpanReader:
         if org_id:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
+        if observation_type:
+            where.append("observation_type = %(otype)s")
+            params["otype"] = observation_type
+        if project_version_id:
+            where.append("project_version_id = %(pvid)s")
+            params["pvid"] = project_version_id
         if exclude_ids:
             where.append("id NOT IN %(exclude_ids)s")
             params["exclude_ids"] = tuple(exclude_ids)
