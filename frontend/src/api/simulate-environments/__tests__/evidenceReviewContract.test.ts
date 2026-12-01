@@ -215,7 +215,9 @@ describe("the generated evidence review contract", () => {
       status: 202,
       data: drafting,
     });
-    expect([checked.ok, checked.skipped]).toEqual([true, undefined]);
+    // Only the branches that skip validation carry `skipped`.
+    const skipped = "skipped" in checked ? checked.skipped : undefined;
+    expect([checked.ok, skipped]).toEqual([true, undefined]);
   });
 
   it("keeps a real case detail whole: its actors, fixture, missing door problem and redaction replacement", () => {
