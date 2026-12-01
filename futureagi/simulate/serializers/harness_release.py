@@ -55,13 +55,6 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     policy_profile = serializers.JSONField()
 
 
-class HarnessReleaseDerivedFromSerializer(serializers.Serializer):
-    digest = serializers.CharField()
-    name = serializers.CharField(
-        allow_null=True, help_text="Null when the template is not visible to you."
-    )
-
-
 class HarnessReleaseProvenanceSerializer(serializers.Serializer):
     target = serializers.CharField(
         help_text="`table:<name>` for imported rows, else the attached file's path."
@@ -95,6 +88,14 @@ class HarnessReleaseCatalogueSerializer(serializers.Serializer):
     example_requests = serializers.ListField(child=serializers.CharField())
 
 
+class HarnessReleaseSourceSerializer(serializers.Serializer):
+    """The ready environment a private copy was made from."""
+
+    digest = serializers.CharField()
+    name = serializers.CharField()
+    title = serializers.CharField(allow_null=True)
+
+
 class HarnessReleaseSerializer(serializers.Serializer):
     """An environment release an organization may compose: a system release or its own."""
 
@@ -103,10 +104,6 @@ class HarnessReleaseSerializer(serializers.Serializer):
     name = serializers.CharField()
     system = serializers.BooleanField()
     parent = HarnessReleaseParentSerializer(allow_null=True)
-    derived_from = HarnessReleaseDerivedFromSerializer(
-        allow_null=True,
-        help_text="The template a designed release was customized from.",
-    )
     provenance = HarnessReleaseProvenanceSerializer(many=True)
     tools = HarnessReleaseToolSerializer(many=True)
     policy = HarnessReleasePolicySerializer()
@@ -114,6 +111,10 @@ class HarnessReleaseSerializer(serializers.Serializer):
     catalogue = HarnessReleaseCatalogueSerializer(
         allow_null=True,
         help_text="Null for a release sealed before catalogue metadata existed.",
+    )
+    derived_from = HarnessReleaseSourceSerializer(
+        allow_null=True,
+        help_text="For a private copy, the ready environment it was customized from.",
     )
 
 
@@ -168,6 +169,20 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
             "the binding is drafted and checked without a session, then the measurable cases run."
         ),
     )
+
+
+class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
+    """A private copy of a ready environment with the person's change (contract §7.5's
+    design, started from the ready world). No agent: the copy is the organization's own release,
+    used with any agent once it is sealed."""
+
+    suite_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=255)
+    change = serializers.CharField(
+        max_length=4000,
+        help_text="What should change in the copy, in the person's words.",
+    )
+    idempotency_key = serializers.CharField(max_length=255)
 
 
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
