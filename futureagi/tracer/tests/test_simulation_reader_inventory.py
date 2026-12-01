@@ -2950,6 +2950,14 @@ def operator_tooling(module):
         or last == "oss_native_bootstrap"
         or module == "tracer.services.clickhouse.v2.backfill"
         or module == "tracer.services.clickhouse.v2.validate"
+        # Sharded-cluster schema apply, health and migration: run only by the
+        # ch25_cluster_* management commands and bootstrap, never a request.
+        or module
+        in {
+            "tracer.services.clickhouse.v2.cluster_apply",
+            "tracer.services.clickhouse.v2.cluster_health",
+            "tracer.services.clickhouse.v2.cluster_migrate",
+        }
         or last.startswith("migrate_")
         # Enterprise operator scripts, run by hand inside the backend container.
         or module.startswith("ee.cloud.internal.scripts.")
