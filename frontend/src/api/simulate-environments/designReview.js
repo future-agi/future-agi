@@ -33,6 +33,21 @@ const discardPath = (envId) =>
 
 export const designReviewKey = (envId) => ["design-review", envId];
 
+const CLOSED_CODES = new Set([
+  "design_review_closed",
+  "design_review_not_waiting",
+]);
+
+export const isDesignClosed = (error) =>
+  error?.statusCode === 409 && CLOSED_CODES.has(error?.error);
+
+const readAgainOnConflict = (queryClient, envId, error) => {
+  if (error?.statusCode !== 409) return;
+  queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
+  queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+  queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+};
+
 export const getDesignReview = async (envId) =>
   (await axios.get(reviewPath(envId))).data;
 
@@ -52,6 +67,7 @@ function useReviewMutation(envId, mutationFn) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn,
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: (review) => {
       queryClient.setQueryData(designReviewKey(envId), review);
     },
@@ -76,10 +92,7 @@ export function useApproveDesign(envId) {
     meta: { errorHandled: true },
     mutationFn: async (revision) =>
       (await axios.post(approvePath(envId), { revision })).data,
-    onError: (error) => {
-      if (error?.statusCode === 409)
-        queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
-    },
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: (review) => {
       queryClient.setQueryData(designReviewKey(envId), review);
       queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
@@ -94,6 +107,7 @@ export function useDiscardDesign(envId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: async () => (await axios.post(discardPath(envId), {})).data,
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: designReviewKey(envId) });
       queryClient.removeQueries({ queryKey: harnessEnvironmentKey(envId) });

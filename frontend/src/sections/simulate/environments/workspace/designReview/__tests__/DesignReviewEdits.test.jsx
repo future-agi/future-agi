@@ -2,7 +2,13 @@ import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
 import {
   MAX_RULE_LENGTH,
@@ -71,10 +77,11 @@ beforeEach(() => {
   );
   axios.post.mockImplementation(async (url, edit) => {
     if (edit.op === "remove") {
+      const key = { tool: "tools", use_case: "use_cases" }[edit.kind];
       review = {
         ...review,
-        tools: review.tools.map((tool) =>
-          tool.id === edit.id ? { ...tool, removed: true } : tool,
+        [key]: review[key].map((item) =>
+          item.id === edit.id ? { ...item, removed: true } : item,
         ),
         edits: [
           ...review.edits,
@@ -261,5 +268,156 @@ describe("DesignReviewStage edits", () => {
     expect(
       screen.getByRole("button", { name: REVIEW_COPY.save }),
     ).toBeDisabled();
+  });
+});
+
+const isApprove = (url) => String(url).includes("/design-review/approve/");
+
+describe("DesignReviewStage approve", () => {
+  it("sends one approve when Approve and build is clicked twice", async () => {
+    axios.post.mockImplementation(() => new Promise(() => {}));
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    fireEvent.click(approveButton());
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(isApprove(axios.post.mock.calls[0][0])).toBe(true);
+  });
+
+  it("shows the approved design, not an error, when the server says it is already approved", async () => {
+    axios.post.mockImplementation(async (url) => {
+      if (!isApprove(url)) return { data: review };
+      review = { ...review, status: "approved" };
+      throw {
+        statusCode: 409,
+        error: "design_review_closed",
+        message: "This design was already approved",
+      };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(approveButton());
+
+    expect(await screen.findByText(REVIEW_COPY.approved)).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("says the design was discarded, never approved, when another tab discarded it", async () => {
+    const closed = "This design was already discarded";
+    axios.post.mockImplementation(async () => {
+      review = { ...review, status: REVIEW_STATUS.DISCARDED };
+      throw { statusCode: 409, error: "design_review_closed", message: closed };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(approveButton());
+
+    expect(await screen.findByText(REVIEW_COPY.discarded)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.approved)).toBeNull();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
+  });
+});
+
+describe("DesignReviewStage in a stale tab", () => {
+  it("closes the editor and the edit controls when an edit finds the design already approved", async () => {
+    const closed = "This design was already approved";
+    axios.post.mockImplementation(async () => {
+      review = { ...review, status: REVIEW_STATUS.APPROVED };
+      throw { statusCode: 409, error: "design_review_closed", message: closed };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
+    await user.type(field, " Always.{enter}");
+
+    expect(await screen.findByText(REVIEW_COPY.approved)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: REVIEW_COPY.ruleLabel }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: REVIEW_COPY.edit })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: REVIEW_COPY.removeNamed("lookup_order"),
+      }),
+    ).toBeNull();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
+  });
+});
+
+describe("DesignReviewStage removed items", () => {
+  it("keeps every removed use case restorable, each by its own change", async () => {
+    review = {
+      ...base,
+      use_cases: [
+        { id: "u1", text: "Check an order.", planned_scenarios: 1 },
+        { id: "u2", text: "Cancel an order.", planned_scenarios: 1 },
+        { id: "u3", text: "Track a parcel.", planned_scenarios: 1 },
+      ],
+    };
+    axios.delete.mockImplementation(async (url) => {
+      const editId = String(url).split("/edits/")[1].replace("/", "");
+      const undone = review.edits.find((edit) => edit.edit_id === editId);
+      review = {
+        ...review,
+        use_cases: review.use_cases.map((one) =>
+          one.id === undone.id ? { ...one, removed: false } : one,
+        ),
+        edits: review.edits.filter((edit) => edit.edit_id !== editId),
+      };
+      return { data: review };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    const removeUseCase = async (text) => {
+      const row = (await screen.findByText(text)).closest(".MuiStack-root");
+      await user.click(
+        within(row).getByRole("button", { name: REVIEW_COPY.remove }),
+      );
+    };
+
+    await removeUseCase("Check an order.");
+    await screen.findByRole("button", {
+      name: REVIEW_COPY.undoNamed("Check an order."),
+    });
+    const firstEdit = review.edits[0].edit_id;
+    await removeUseCase("Cancel an order.");
+
+    expect(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.undoNamed("Cancel an order."),
+      }),
+    ).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", {
+        name: REVIEW_COPY.undoNamed("Check an order."),
+      }),
+    );
+
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledTimes(1));
+    expect(String(axios.delete.mock.calls[0][0])).toContain(
+      `/design-review/edits/${firstEdit}/`,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.undoNamed("Cancel an order."),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: REVIEW_COPY.undoNamed("Check an order."),
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: REVIEW_COPY.undo }),
+    ).toBeInTheDocument();
   });
 });

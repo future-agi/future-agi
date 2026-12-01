@@ -13,7 +13,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -35,6 +35,14 @@ import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
 
 const TRACED = new Set(["traceai", "opentelemetry"]);
+
+const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
+  const on = format(new Date(storedAt), "dd-MM-yyyy");
+  if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
+  return isProviderSource(source)
+    ? `Read from ${sourceLabel(source)} on ${on}`
+    : `Read from the code on ${on} · SDK ${sdkVersion}`;
+};
 
 function DefinitionRow({ row }) {
   const [expanded, setExpanded] = useState(false);
@@ -301,11 +309,7 @@ export default function AgentDefinitionTab() {
     configRows = storedAgentRows(details);
     configNote = (
       <>
-        <Note>
-          {details.origin === "reading"
-            ? `Read from the code on ${format(new Date(details.storedAt), "dd-MM-yyyy")} · SDK ${details.sdkVersion}`
-            : `Stored by SDK ${details.sdkVersion} on ${format(new Date(details.storedAt), "dd-MM-yyyy")}`}
-        </Note>
+        <Note>{storedNote(details, source)}</Note>
         {details.setupStale && (
           <Note tone="warning">
             This setup may be out of date. The agent changed after it was

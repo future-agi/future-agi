@@ -2,6 +2,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 export const REVIEW_STATUS = {
   AWAITING: "awaiting_approval",
+  APPROVED: "approved",
+  DISCARDED: "discarded",
 };
 
 export const PARK_AFTER_MS = 15 * 60 * 1000;
@@ -39,6 +41,7 @@ export const REVIEW_COPY = {
   approve: "Approve and build",
   continue: "Continue",
   approved: "Approved. The build is running from this design.",
+  discarded: "Discarded. Nothing is built from this design.",
   finishEditing: "Save or cancel the rule you're changing first.",
   emptyWorldTip:
     "There is nothing to build yet. Discard this design and create the environment again.",
@@ -130,6 +133,14 @@ export const REVIEW_COPY = {
   agentStillCalls:
     "Your agent still calls it, so the world won't answer and those calls fail. Keep it unless you're testing that.",
   undo: "Undo",
+  undoNamed: (label) => `Undo removing ${label}`,
+  removed: "Removed",
+  removedKind: {
+    table: "Record",
+    tool: "Tool",
+    rule: "Rule",
+    use_case: "Use case",
+  },
   removeTitle: (name) => `Remove ${name}?`,
   removeContent: ({ tools, rules }) =>
     [

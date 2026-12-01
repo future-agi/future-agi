@@ -60,6 +60,7 @@ from simulate.services.agent_overview import (
     recent_agent_runs,
     version_list_context,
 )
+from simulate.services.agent_versions import store_provider_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     connected_agent,
@@ -71,6 +72,7 @@ from simulate.services.production_project import (
     ProductionProjectError,
     link_production_project,
 )
+from simulate.services.provider_profile import connect_document
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from tfc.ee_stub import _ee_stub
 
@@ -300,7 +302,9 @@ class CreateAgentDefinitionView(APIView):
             201: AgentDefinitionCreateResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            422: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
+            503: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -395,11 +399,21 @@ class CreateAgentDefinitionView(APIView):
                         workspace=agent.workspace,
                     )
 
+                document = connect_document(
+                    provider or "",
+                    assistant_id=assistant_id or "",
+                    api_key=api_key or "",
+                    agent_type=validated["agent_type"],
+                )
+
                 # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
                 version.configuration_snapshot = version.create_snapshot(
                     commit_message=version.commit_message or ""
                 )
                 version.save(update_fields=["configuration_snapshot"])
+
+            if document is not None:
+                store_provider_document(version, document)
 
             if replay_session_id:
                 link_agent_to_replay_session(
@@ -414,6 +428,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except ReplaySession.DoesNotExist:
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
         except ResourceLimitError:

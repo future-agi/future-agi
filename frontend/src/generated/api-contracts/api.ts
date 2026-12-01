@@ -658,6 +658,7 @@ import type {
   HarnessActorValidationApi,
   HarnessActorViewApi,
   HarnessActorWriteApi,
+  HarnessActorWrittenApi,
   HarnessAdaptationApprovedApi,
   HarnessAdaptationDesignApi,
   HarnessAgentCredentialsResponseApi,
@@ -77589,14 +77590,24 @@ export type simulateAgentDefinitionsCreateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse422 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 422;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse503 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 503;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 422 | 500 | 503>;
 };
 
 export type simulateAgentDefinitionsCreateCreateResponseSuccess =
@@ -77607,7 +77618,9 @@ export type simulateAgentDefinitionsCreateCreateResponseError = (
   | simulateAgentDefinitionsCreateCreateResponse400
   | simulateAgentDefinitionsCreateCreateResponse403
   | simulateAgentDefinitionsCreateCreateResponse404
+  | simulateAgentDefinitionsCreateCreateResponse422
   | simulateAgentDefinitionsCreateCreateResponse500
+  | simulateAgentDefinitionsCreateCreateResponse503
   | simulateAgentDefinitionsCreateCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -83488,7 +83501,7 @@ export const simulateApiHarnessEnvironmentsActors = async (
 };
 
 export type simulateApiHarnessEnvironmentsCreateActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83606,7 +83619,7 @@ export const simulateApiHarnessEnvironmentsActorView = async (
 };
 
 export type simulateApiHarnessEnvironmentsReplaceActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83663,7 +83676,7 @@ export const simulateApiHarnessEnvironmentsReplaceActor = async (
 };
 
 export type simulateApiHarnessEnvironmentsDeleteActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 

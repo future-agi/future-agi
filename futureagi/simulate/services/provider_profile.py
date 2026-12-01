@@ -270,6 +270,50 @@ def read_profile(
 
 
 CONNECTOR_PROVIDERS = {"vapi": VAPI, "retell": RETELL, "retell_chat": RETELL}
+_PROVIDER_LABELS = {VAPI: ("Vapi", "assistant"), RETELL: ("Retell", "agent")}
+_ID_REFUSED_STATUSES = frozenset({400, 404, 422})
+
+
+def _modality(connector: str, agent_type: str) -> str:
+    return "chat" if connector == "retell_chat" or agent_type != "voice" else "voice"
+
+
+def connect_document(
+    connector: str, *, assistant_id: str, api_key: str, agent_type: str
+) -> dict[str, Any] | None:
+    """The agent document of a Vapi or Retell agent about to be connected, read from
+    its provider so an ID the provider does not know, or a key it refuses, is
+    refused before anything is made. None for any other connector, when the ID or
+    the key is missing, and for a Retell agent whose response engine can't be read
+    (the agent exists, its profile just isn't readable). An unreachable provider
+    raises ``provider_unreachable``, which the caller can try again."""
+    provider = CONNECTOR_PROVIDERS.get(connector)
+    if provider is None or not assistant_id or not api_key:
+        return None
+    modality = _modality(connector, agent_type)
+    name, noun = _PROVIDER_LABELS[provider]
+    try:
+        profile = read_profile(
+            provider, assistant_id=assistant_id, api_key=api_key, modality=modality
+        )
+    except HostedHarnessError as exc:
+        if exc.code == "retell_response_engine_unsupported":
+            return None
+        status = (exc.details or {}).get("status")
+        if exc.code == "provider_agent_not_found" or status in _ID_REFUSED_STATUSES:
+            raise HostedHarnessError(
+                "provider_agent_not_found",
+                f"{name} has no {noun} with this ID; check the ID and try again",
+                status_code=422,
+            ) from exc
+        if exc.code == "provider_key_rejected":
+            raise HostedHarnessError(
+                "provider_key_rejected",
+                f"{name} refused this API key; check the key and try again",
+                status_code=422,
+            ) from exc
+        raise
+    return profile_document(provider, assistant_id, profile, modality=modality)
 
 
 def profile_for_version(version) -> dict[str, Any] | None:
@@ -289,22 +333,17 @@ def profile_for_version(version) -> dict[str, Any] | None:
         .defer("credential_blob", "diff")
         .first()
     )
-    if runtime is None or runtime.source_kind != "provider":
+    if runtime is not None and runtime.source_kind != "provider":
         return None
     definition = AgentDefinition.no_workspace_objects.filter(
         id=version.agent_definition_id
     ).first()
-    source = runtime.source or {}
+    source = (runtime.source if runtime is not None else None) or {}
     connector = str(source.get("provider") or getattr(definition, "provider", "") or "")
     provider = CONNECTOR_PROVIDERS.get(connector)
     if provider is None or definition is None:
         return None
-    modality = (
-        "chat"
-        if connector == "retell_chat"
-        or definition.agent_type != AgentDefinition.AgentTypeChoices.VOICE
-        else "voice"
-    )
+    modality = _modality(connector, definition.agent_type)
     try:
         return read_profile(
             provider,

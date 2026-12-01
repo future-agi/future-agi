@@ -1737,23 +1737,24 @@ def test_create_view_puts_the_project_in_the_request_workspace(
     other = _other_workspace(organization, user)
     auth_client.set_workspace(other)
 
-    response = auth_client.post(
-        "/simulate/agent-definitions/create/",
-        {
-            "agent_name": f"Elsewhere {uuid.uuid4().hex[:8]}",
-            "agent_type": "voice",
-            "provider": "vapi",
-            "contact_number": "+12345678901",
-            "inbound": True,
-            "commit_message": "Initial version",
-            "languages": ["en"],
-            "api_key": "test-key",
-            "assistant_id": "assistant-1",
-            "authentication_method": "api_key",
-            "observability_enabled": True,
-        },
-        format="json",
-    )
+    with patch("simulate.views.agent_definition.connect_document", return_value=None):
+        response = auth_client.post(
+            "/simulate/agent-definitions/create/",
+            {
+                "agent_name": f"Elsewhere {uuid.uuid4().hex[:8]}",
+                "agent_type": "voice",
+                "provider": "vapi",
+                "contact_number": "+12345678901",
+                "inbound": True,
+                "commit_message": "Initial version",
+                "languages": ["en"],
+                "api_key": "test-key",
+                "assistant_id": "assistant-1",
+                "authentication_method": "api_key",
+                "observability_enabled": True,
+            },
+            format="json",
+        )
 
     assert response.status_code == 201
     agent = AgentDefinition.no_workspace_objects.get(pk=response.json()["agent"]["id"])

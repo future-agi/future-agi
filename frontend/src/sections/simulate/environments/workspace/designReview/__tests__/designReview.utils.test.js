@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sourceLabel } from "../designReview.utils";
+import { removedItems, sourceLabel } from "../designReview.utils";
 import { AGENT_TOOL_SOURCES, sourceWords } from "../designReview.constants";
 
 describe("where a reviewed item came from", () => {
@@ -15,5 +15,25 @@ describe("where a reviewed item came from", () => {
     expect(AGENT_TOOL_SOURCES.has("agent_settings")).toBe(true);
     expect(AGENT_TOOL_SOURCES.has("agent_code")).toBe(true);
     expect(AGENT_TOOL_SOURCES.has("your_change")).toBe(false);
+  });
+});
+
+describe("removed items", () => {
+  it("lists each removal with the change that undoes it, in the order removed", () => {
+    const review = {
+      tools: [{ id: "t1", name: "lookup_order", removed: true }],
+      rules: [{ id: "r1", text: "Greet the caller." }],
+      use_cases: [{ id: "u1", text: "Check an order.", removed: true }],
+      edits: [
+        { edit_id: "e1", op: "remove", kind: "use_case", id: "u1" },
+        { edit_id: "e2", op: "edit", kind: "rule", id: "r1", text: "Hi." },
+        { edit_id: "e3", op: "remove", kind: "tool", id: "t1" },
+        { edit_id: "e4", op: "remove", kind: "tool", id: "gone" },
+      ],
+    };
+    expect(removedItems(review)).toEqual([
+      { editId: "e1", kind: "use_case", label: "Check an order." },
+      { editId: "e3", kind: "tool", label: "lookup_order" },
+    ]);
   });
 });

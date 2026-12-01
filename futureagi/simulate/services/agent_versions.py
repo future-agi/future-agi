@@ -345,15 +345,9 @@ def provider_sync(
     """Read the agent as its provider holds it now. The first Sync records what it
     found on the parent; a later one that finds a change makes a version carrying
     the new document, and the parent stands when nothing changed."""
-    from simulate.models.agent_setup import AgentVersionSetup
     from simulate.services.agent_definition import resolve_api_key_for_version
-    from simulate.services.agent_setup import (
-        AgentStoreError,
-        store_agent,
-        stored_agent,
-    )
+    from simulate.services.agent_setup import stored_agent
     from simulate.services.provider_profile import (
-        PLATFORM_SDK_VERSION,
         PROVIDERS,
         profile_digest,
         profile_document,
@@ -388,19 +382,7 @@ def provider_sync(
     current = stored_agent(parent.id, include_stale=True)
     if known is None and current is None:
         # The first look at this agent: what it holds now is what the parent is.
-        try:
-            store_agent(
-                agent_version_id=parent.id,
-                agent=document,
-                sdk_version=PLATFORM_SDK_VERSION,
-                origin=AgentVersionSetup.Origin.READING,
-            )
-        except AgentStoreError as exc:
-            logger.warning(
-                "provider_sync_not_stored",
-                agent_version_id=str(parent.id),
-                code=exc.code,
-            )
+        store_provider_document(parent, document)
         if read:
             _read_synced(parent)
         return parent
@@ -430,6 +412,28 @@ def provider_sync(
         trigger=Trigger.PROVIDER_SYNC,
         user=user,
     )
+    store_provider_document(version, document)
+    if read:
+        _read_synced(version)
+    logger.info(
+        "provider_sync_version",
+        agent_definition_id=str(definition.id),
+        version_id=str(version.id),
+        provider=provider,
+        tools=len(document["tools"]),
+    )
+    return version
+
+
+def store_provider_document(version: AgentVersion, document: dict[str, Any]) -> None:
+    """Keep the agent document read from a Vapi or Retell agent's provider on one of
+    its versions, as a reading, so its profile is there for whatever reads it next.
+    A document the store refuses is logged and the version stands without it; a
+    later Sync stores it."""
+    from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.agent_setup import AgentStoreError, store_agent
+    from simulate.services.provider_profile import PLATFORM_SDK_VERSION
+
     try:
         store_agent(
             agent_version_id=version.id,
@@ -444,16 +448,6 @@ def provider_sync(
                 agent_version_id=str(version.id),
                 code=exc.code,
             )
-    if read:
-        _read_synced(version)
-    logger.info(
-        "provider_sync_version",
-        agent_definition_id=str(definition.id),
-        version_id=str(version.id),
-        provider=provider,
-        tools=len(document["tools"]),
-    )
-    return version
 
 
 def _read_synced(version: AgentVersion) -> None:

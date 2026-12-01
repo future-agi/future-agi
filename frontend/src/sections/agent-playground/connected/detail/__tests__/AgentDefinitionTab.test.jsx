@@ -431,6 +431,39 @@ describe("AgentDefinitionTab", () => {
     expect(screen.queryByText(/may be out of date/i)).toBeNull();
   });
 
+  it("says a code agent's reading came from the code", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: { ...STORED_AGENT, origin: "reading" } },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(
+      await screen.findByText("Read from the code on 14-10-2026 · SDK 0.2.3"),
+    ).toBeInTheDocument();
+  });
+
+  it("says a hosted agent's reading came from its provider", async () => {
+    const hosted = { ...HOSTED_AGENT_DETAIL, agent_kind: "hosted" };
+    serve(
+      hosted,
+      { "v2-id": { ...HOSTED_VERSION_DETAIL, agent_kind: "hosted" } },
+      {
+        "v2-id": {
+          ...STORED_AGENT,
+          origin: "reading",
+          sdk_version: "platform",
+        },
+      },
+    );
+    renderAt(hosted);
+    expect(
+      await screen.findByText("Read from Vapi on 14-10-2026"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SDK platform/)).toBeNull();
+    expect(screen.queryByText(/from the code/)).toBeNull();
+  });
+
   it("warns when the stored setup is stale", async () => {
     serve(
       CODE_AGENT_DETAIL,
