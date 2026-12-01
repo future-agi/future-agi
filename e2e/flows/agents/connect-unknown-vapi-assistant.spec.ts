@@ -37,7 +37,7 @@ test(
         'open Agents › New agent › Vapi',
         'name the agent, enter an assistant id Vapi does not know and an API key',
         'press Connect agent',
-        'see the refusal naming the unknown assistant and stay on the Vapi form',
+        'see the refusal on the Assistant ID field and stay on the Vapi form',
       ],
       backendChecks: [
         'the create response the page received is 422 with code provider_agent_not_found',
@@ -70,6 +70,7 @@ test(
       expect(response.status(), body).toBe(422);
       refusal = JSON.parse(body);
       await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByLabel(ID_LABEL, { exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(page).toHaveURL(/\/dashboard\/agents\/connect\?source=vapi$/);
       await expect(page.getByLabel(NAME_LABEL, { exact: true })).toHaveValue(agentName);
     }, { timeout: UI_READY });
