@@ -3568,7 +3568,6 @@ simulate/services/harness_usage.py:0: error: Value of type "Any | None" is not i
 simulate/services/harness_verify.py:0: error: Argument "suite_version_id" to "HeldBack" has incompatible type "UUID | None"; expected "UUID"  [arg-type]
 simulate/services/harness_verify.py:0: error: Argument 1 to "_suite_keys" has incompatible type "UUID | None"; expected "UUID"  [arg-type]
 simulate/services/harness_verify.py:0: error: Incompatible type for lookup 'id': (got "UUID | None", expected "UUID | str")  [misc]
-simulate/services/harness_verify.py:0: error: Item "None" of "HeldBack | None" has no attribute "suite_version_id"  [union-attr]
 simulate/services/harness_versioning/assembly.py:0: error: "fallback" does not return a value (it only ever returns None)  [func-returns-value]
 simulate/services/harness_versioning/assembly.py:0: error: "fallback" does not return a value (it only ever returns None)  [func-returns-value]
 simulate/services/harness_versioning/assembly.py:0: error: Incompatible type for lookup 'id': (got "UUID | None", expected "UUID | str")  [misc]

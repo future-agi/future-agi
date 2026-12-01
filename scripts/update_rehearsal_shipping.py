@@ -38,6 +38,9 @@ from scripts.update_rehearsal_usage_reference import (
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
+from scripts.update_rehearsal_call_snapshot_reference import (
+    CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_snapshot_reference,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -1269,6 +1272,11 @@ class ShippingRehearsal:
                     and entry.get('table')==INVESTIGATION_REFERENCE_MODELS[key]):
                 return self.seed_investigation_reference_family(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_SNAPSHOT_REFERENCE_MODELS or entry.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_SNAPSHOT_REFERENCE_MODELS
+                    and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
+                return self.seed_call_snapshot_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1286,6 +1294,9 @@ class ShippingRehearsal:
 
     def seed_investigation_reference_family(self, rows):
         return seed_investigation_reference_family(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_snapshot_reference(self, rows):
+        return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.
