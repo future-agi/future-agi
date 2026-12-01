@@ -196,6 +196,7 @@ export const TRIAL_COMPARE_COPY = {
   earlier: "earlier",
   later: "later",
   aria: (a, b) => `Trial ${a} compared with trial ${b}`,
+  openStep: (a, step) => `Open ${step} in trial ${a}`,
   footer: (a) =>
     `Click a row to open that step in trial ${a}. Rows are matched by who asked whom, in order, never by what was said.`,
   loading: "Reading the other trial's record…",

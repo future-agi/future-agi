@@ -4,7 +4,14 @@ import { Box, Stack, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { TRIAL_COMPARE_COPY as C } from "../callTraces.constants";
 import { alignTrials } from "./alignTrials";
-import { CH, SVG_TYPE, coloursOf, cut, useWidth } from "./sequenceLayout";
+import {
+  CH,
+  SVG_TYPE,
+  coloursOf,
+  cut,
+  onEnter,
+  useWidth,
+} from "./sequenceLayout";
 import { Toggle } from "./SequenceParts";
 
 const GUT = 150;
@@ -351,7 +358,15 @@ export default function CompareSequence({ seqA, seqB, a, b, onStop, onPick }) {
                 key={`r-${r.top}`}
                 data-testid="compare-row"
                 data-same={r.same}
-                onClick={() => r.a && onPick(r.a.step.n)}
+                {...(r.a
+                  ? {
+                      role: "button",
+                      tabIndex: 0,
+                      "aria-label": C.openStep(a, gutterText(r.a)),
+                      onClick: () => onPick(r.a.step.n),
+                      onKeyDown: onEnter(() => onPick(r.a.step.n)),
+                    }
+                  : {})}
                 style={{ cursor: r.a ? "pointer" : "default" }}
               >
                 <rect

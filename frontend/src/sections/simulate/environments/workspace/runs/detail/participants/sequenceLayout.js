@@ -34,6 +34,15 @@ export const took = (sec) => {
   return r ? `${m} min ${r} s` : `${m} min`;
 };
 
+// A drawn row works from the keyboard as from a click.
+export const onEnter = (act) => (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    e.stopPropagation();
+    act();
+  }
+};
+
 export function useWidth(ref) {
   const [w, setW] = useState(820);
   useLayoutEffect(() => {

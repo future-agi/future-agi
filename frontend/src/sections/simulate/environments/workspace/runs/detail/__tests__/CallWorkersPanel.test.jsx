@@ -630,7 +630,11 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     expect(rows.filter((one) => one.dataset.same === "false")).not.toHaveLength(
       0,
     );
-    fireEvent.click(rows[0]);
+    // From the keyboard as from a click.
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Open Step 1 in trial 1" }),
+      { key: "Enter" },
+    );
     expect(screen.queryByTestId("compare-sequence")).toBeNull();
     expect(screen.getByTestId("step-detail")).toBeInTheDocument();
     routes = undefined;
