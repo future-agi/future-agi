@@ -226,19 +226,25 @@ def _write_card(
 ) -> None:
     """The card for ``version`` in place of the closed ``card`` for the same code with
     older values. Written from what is stored, so an environment that is being built
-    keeps its offer; none where the same rebuild stands, was answered or was built."""
+    keeps its offer; none where the same rebuild was built, is open or running, or was
+    answered since ``card`` was made."""
     from simulate.services.harness_agent_versions import _side_row, values_only
 
     default_moved = locked.agent_version_id == version.id
     built = getattr(locked.environment_version, "agent_version_id", None)
     runtime = _side_row(version.id)
     base = AgentVersion._base_manager.filter(id=card.base_agent_version_id).first()
+    standing = _standing(locked, version.id, default_moved, runtime=runtime)
+    if standing is not None and standing.state not in (State.PENDING, *_IN_FLIGHT):
+        # An answer given before ``card`` was made did not stop it.
+        answered = standing.answered_at
+        standing = standing if answered and answered > card.created_at else None
     if (
         locked.environment_version_id is None
         or _superseded(locked, version.id, default_moved)
         or built == version.id
         or (built is not None and values_only(runtime, _side_row(built)))
-        or _standing(locked, version.id, default_moved, runtime=runtime) is not None
+        or standing is not None
     ):
         return
     variables = _variables(
