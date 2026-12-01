@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1371,
+  endpointCount: 1373,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -41626,10 +41626,409 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/{id}/scenarios/": {
       get: {
         operationId: "simulate_api_harness-jobs_scenarios",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          ordering: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          lifecycle: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          agent_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          environment_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          suite_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          name: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          name_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          use_case: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          use_case_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.name": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.name_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.accent": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.accent_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.languages": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.languages_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.age_group": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.age_group_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.gender": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.gender_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.location": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.location_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.personality": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.personality_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.communication_style": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.communication_style_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          background_noise: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          background_noise_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          actors: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          actors_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_intensity": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_intensity_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.task": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.task_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          sub_goals: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          sub_goals_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          keywords: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          keywords_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          status_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/HarnessScenarioListResponse",
@@ -41686,6 +42085,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessReleaseListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/customize/": {
+      post: {
+        operationId: "simulate_api_harness-releases_customize",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessReleaseCustomizeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+      post: {
+        operationId:
+          "simulate_api_harness-releases_customize_continue_customization",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -45482,6 +45938,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "boolean",
               default: false,
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
             },
           },
         },
@@ -84139,6 +84602,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseCustomizeRequest: {
+      required: ["suite_id", "name", "change", "idempotency_key"],
+      type: "object",
+      properties: {
+        suite_id: {
+          title: "Suite id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        change: {
+          title: "Change",
+          description: "What should change in the copy, in the person's words.",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
     HarnessReleaseFitRequest: {
       required: ["suite_id", "agent_version_id"],
       type: "object",
@@ -85601,6 +86094,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -85634,6 +86128,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -111138,6 +111633,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "columns",
         "split",
         "same_route",
+        "comparison",
       ],
       type: "object",
       properties: {
@@ -111168,6 +111664,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         same_route: {
           title: "Same route",
           type: "boolean",
+        },
+        comparison: {
+          $ref: "#/definitions/RouteComparison",
         },
       },
     },
@@ -129935,6 +130434,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: [
         "execution",
         "is_baseline",
+        "comparability",
         "summary",
         "status_counts",
         "histograms",
@@ -129947,6 +130447,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_baseline: {
           title: "Is baseline",
           type: "boolean",
+        },
+        comparability: {
+          $ref: "#/definitions/HarnessCompareRunComparability",
         },
         summary: {
           $ref: "#/definitions/SimulateRunV3CallsSummary",
@@ -133080,6 +133583,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "policy",
         "suites",
         "catalogue",
+        "derived_from",
       ],
       type: "object",
       properties: {
@@ -133122,6 +133626,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         catalogue: {
           $ref: "#/definitions/HarnessReleaseCatalogue",
+        },
+        derived_from: {
+          $ref: "#/definitions/HarnessReleaseSource",
         },
       },
     },
@@ -155700,14 +156207,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["handoff", "tool_call"],
+          enum: ["handoff", "tool_call", "said", "reply"],
         },
         from_kind: {
           title: "From kind",
           description:
             "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
         },
         from_id: {
           title: "From id",
@@ -155727,7 +156234,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "To kind",
           description: "Null on a tool-call column.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
           "x-nullable": true,
         },
         to_id: {
@@ -155749,6 +156256,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RouteComparison: {
+      description: "Null unless `compare` was sent.",
+      required: ["trials", "rows"],
+      type: "object",
+      properties: {
+        trials: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        rows: {
+          description: "Every column either trial took, in column order.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/RouteComparisonRow",
+          },
+        },
+      },
+      "x-nullable": true,
     },
     RouteSplit: {
       description: "Null when every trial took the same route.",
@@ -164934,6 +165462,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCompareRunComparability: {
+      description:
+        "Against the baseline; the baseline's own is always comparable.",
+      required: ["comparable", "reasons"],
+      type: "object",
+      properties: {
+        comparable: {
+          title: "Comparable",
+          description:
+            "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+          type: "boolean",
+        },
+        reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["different_versions", "different_split"],
+          },
+        },
+      },
+    },
     CallActorFacetValue: {
       required: [
         "value",
@@ -166367,6 +166916,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    HarnessReleaseSource: {
+      description:
+        "For a private copy, the ready environment it was customized from.",
+      required: ["digest", "name", "title"],
+      type: "object",
+      properties: {
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessReleaseTool: {
       required: ["name", "description", "mutates_state"],
@@ -179080,6 +179654,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RouteComparisonRow: {
+      description: "Every column either trial took, in column order.",
+      required: ["column", "same", "differs"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          description: "The column's index in `columns`.",
+          type: "integer",
+        },
+        same: {
+          title: "Same",
+          description:
+            "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        differs: {
+          title: "Differs",
+          description:
+            "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+          type: "string",
+          enum: ["end", "input"],
+          "x-nullable": true,
+        },
+      },
+    },
     RouteSplitGroup: {
       required: ["state", "count", "states", "trials"],
       type: "object",
@@ -179090,6 +179691,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -179109,6 +179711,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             enum: [
               "step",
               "failed",
+              "refused",
               "no_answer",
               "cut_off",
               "repeated",
@@ -179127,7 +179730,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RouteCell: {
       description:
         "One per column; null when the trial has no route to compare.",
-      required: ["state", "step", "steps", "count", "states"],
+      required: ["state", "step", "steps", "count", "states", "inputs"],
       type: "object",
       properties: {
         state: {
@@ -179136,6 +179739,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -179169,11 +179773,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             enum: [
               "step",
               "failed",
+              "refused",
               "no_answer",
               "cut_off",
               "repeated",
               "absent",
             ],
+          },
+        },
+        inputs: {
+          description:
+            "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+            "x-nullable": true,
           },
         },
       },

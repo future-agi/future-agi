@@ -32351,6 +32351,23 @@ export interface RunExecutionApi {
   must_pass_failed?: string[];
 }
 
+export type HarnessCompareRunComparabilityApiReasonsItem =
+  (typeof HarnessCompareRunComparabilityApiReasonsItem)[keyof typeof HarnessCompareRunComparabilityApiReasonsItem];
+
+export const HarnessCompareRunComparabilityApiReasonsItem = {
+  different_versions: "different_versions",
+  different_split: "different_split",
+} as const;
+
+/**
+ * Against the baseline; the baseline's own is always comparable.
+ */
+export interface HarnessCompareRunComparabilityApi {
+  /** False when the run or the baseline ran a split and the two differ in environment version, suite version or split. */
+  comparable: boolean;
+  reasons: HarnessCompareRunComparabilityApiReasonsItem[];
+}
+
 export interface SimulateRunV3ScoringCountsApi {
   /** @minimum 0 */
   not_applicable: number;
@@ -32384,6 +32401,7 @@ export type HarnessCompareRunApiHistograms = { [key: string]: number[] };
 export interface HarnessCompareRunApi {
   execution: RunExecutionApi;
   is_baseline: boolean;
+  comparability: HarnessCompareRunComparabilityApi;
   summary: SimulateRunV3CallsSummaryApi;
   status_counts: OutcomeCountsApi;
   /** Per evaluation, matching calls' scores in ten 10% bands. */
@@ -34537,6 +34555,7 @@ export const HarnessVerifyCreateResponseApiState = {
   finalizing: "finalizing",
   cleaning_up: "cleaning_up",
   retry_wait: "retry_wait",
+  parked: "parked",
   completed: "completed",
   failed: "failed",
   canceled: "canceled",
@@ -34559,6 +34578,7 @@ export const HarnessVerifyResultApiState = {
   finalizing: "finalizing",
   cleaning_up: "cleaning_up",
   retry_wait: "retry_wait",
+  parked: "parked",
   completed: "completed",
   failed: "failed",
   canceled: "canceled",
@@ -35723,6 +35743,18 @@ export interface HarnessReleaseCatalogueApi {
   example_requests: string[];
 }
 
+/**
+ * For a private copy, the ready environment it was customized from.
+ */
+export interface HarnessReleaseSourceApi {
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  title: string;
+}
+
 export interface HarnessReleaseApi {
   id: string;
   /** @minLength 1 */
@@ -35735,10 +35767,31 @@ export interface HarnessReleaseApi {
   policy: HarnessReleasePolicyApi;
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
+  derived_from: HarnessReleaseSourceApi;
 }
 
 export interface HarnessReleaseListResponseApi {
   results: HarnessReleaseApi[];
+}
+
+export interface HarnessReleaseCustomizeRequestApi {
+  suite_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /**
+   * What should change in the copy, in the person's words.
+   * @minLength 1
+   * @maxLength 4000
+   */
+  change: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  idempotency_key: string;
 }
 
 export type HarnessReleaseFitRequestApiPairing = { [key: string]: string };
@@ -41844,6 +41897,7 @@ export type RouteCellApiState =
 export const RouteCellApiState = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -41856,6 +41910,7 @@ export type RouteCellApiStatesItem =
 export const RouteCellApiStatesItem = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -41874,6 +41929,8 @@ export interface RouteCellApi {
   count: number;
   /** Each occurrence's own state, in the order the trial took them. */
   states: RouteCellApiStatesItem[];
+  /** Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept. */
+  inputs: string[];
 }
 
 export interface RouteTrialApi {
@@ -41893,6 +41950,8 @@ export type RouteColumnApiKind =
 export const RouteColumnApiKind = {
   handoff: "handoff",
   tool_call: "tool_call",
+  said: "said",
+  reply: "reply",
 } as const;
 
 /**
@@ -41905,6 +41964,7 @@ export const RouteColumnApiFromKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 /**
@@ -41917,6 +41977,7 @@ export const RouteColumnApiToKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 export interface RouteColumnApi {
@@ -41951,6 +42012,7 @@ export type RouteSplitGroupApiState =
 export const RouteSplitGroupApiState = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -41963,6 +42025,7 @@ export type RouteSplitGroupApiStatesItem =
 export const RouteSplitGroupApiStatesItem = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -41987,6 +42050,38 @@ export interface RouteSplitApi {
   groups: RouteSplitGroupApi[];
 }
 
+/**
+ * What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).
+ */
+export type RouteComparisonRowApiDiffers =
+  (typeof RouteComparisonRowApiDiffers)[keyof typeof RouteComparisonRowApiDiffers];
+
+export const RouteComparisonRowApiDiffers = {
+  end: "end",
+  input: "input",
+} as const;
+
+/**
+ * Every column either trial took, in column order.
+ */
+export interface RouteComparisonRowApi {
+  /** The column's index in `columns`. */
+  column: number;
+  /** Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept. */
+  same: boolean;
+  /** What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`). */
+  differs: RouteComparisonRowApiDiffers;
+}
+
+/**
+ * Null unless `compare` was sent.
+ */
+export interface RouteComparisonApi {
+  trials: number[];
+  /** Every column either trial took, in column order. */
+  rows: RouteComparisonRowApi[];
+}
+
 export interface TrialRoutesResponseApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -41995,6 +42090,7 @@ export interface TrialRoutesResponseApi {
   columns: RouteColumnApi[];
   split: RouteSplitApi;
   same_route: boolean;
+  comparison: RouteComparisonApi;
 }
 
 export interface DeploymentHeartbeatApi {
@@ -59564,6 +59660,199 @@ export const SimulateApiHarnessJobsConversationConversationHistoryKind = {
   events: "events",
 } as const;
 
+export type SimulateApiHarnessJobsScenariosParams = {
+  /**
+   * A page number from 1, or last for the last page.
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * Scenarios per page; any other value takes the default.
+   * @minimum 1
+   */
+  limit?: number;
+  /**
+   * Every word must match.
+   */
+  search?: string;
+  /**
+   * number, name or use_case; prefix - to reverse.
+   */
+  ordering?: string;
+  /**
+   * goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.
+   */
+  group_by?: string;
+  /**
+   * Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.
+   */
+  lifecycle?: string;
+  /**
+   * Absent or empty: the environment's default.
+   */
+  agent_version_id?: string;
+  /**
+   * Absent or empty: the environment's default.
+   */
+  environment_version_id?: string;
+  /**
+   * Absent or empty: the environment's default.
+   */
+  suite_version_id?: string;
+  /**
+   * Only scenarios whose Scenario is one of these values.
+   */
+  name?: string[];
+  /**
+   * Only scenarios whose Scenario is not one of these values.
+   */
+  name_not?: string[];
+  /**
+   * Only scenarios whose Use case is one of these values.
+   */
+  use_case?: string[];
+  /**
+   * Only scenarios whose Use case is not one of these values.
+   */
+  use_case_not?: string[];
+  /**
+   * Only scenarios whose Situation is one of these values.
+   */
+  instruction?: string[];
+  /**
+   * Only scenarios whose Situation is not one of these values.
+   */
+  instruction_not?: string[];
+  /**
+   * Only scenarios whose Name is one of these values.
+   */
+  "persona.name"?: string[];
+  /**
+   * Only scenarios whose Name is not one of these values.
+   */
+  "persona.name_not"?: string[];
+  /**
+   * Only scenarios whose Accent is one of these values.
+   */
+  "persona.accent"?: string[];
+  /**
+   * Only scenarios whose Accent is not one of these values.
+   */
+  "persona.accent_not"?: string[];
+  /**
+   * Only scenarios whose Language is one of these values.
+   */
+  "persona.languages"?: string[];
+  /**
+   * Only scenarios whose Language is not one of these values.
+   */
+  "persona.languages_not"?: string[];
+  /**
+   * Only scenarios whose Age is one of these values.
+   */
+  "persona.age_group"?: string[];
+  /**
+   * Only scenarios whose Age is not one of these values.
+   */
+  "persona.age_group_not"?: string[];
+  /**
+   * Only scenarios whose Gender is one of these values.
+   */
+  "persona.gender"?: string[];
+  /**
+   * Only scenarios whose Gender is not one of these values.
+   */
+  "persona.gender_not"?: string[];
+  /**
+   * Only scenarios whose Location is one of these values.
+   */
+  "persona.location"?: string[];
+  /**
+   * Only scenarios whose Location is not one of these values.
+   */
+  "persona.location_not"?: string[];
+  /**
+   * Only scenarios whose Personality is one of these values.
+   */
+  "persona.personality"?: string[];
+  /**
+   * Only scenarios whose Personality is not one of these values.
+   */
+  "persona.personality_not"?: string[];
+  /**
+   * Only scenarios whose Style is one of these values.
+   */
+  "persona.communication_style"?: string[];
+  /**
+   * Only scenarios whose Style is not one of these values.
+   */
+  "persona.communication_style_not"?: string[];
+  /**
+   * Only scenarios whose Background is one of these values.
+   */
+  background_noise?: string[];
+  /**
+   * Only scenarios whose Background is not one of these values.
+   */
+  background_noise_not?: string[];
+  /**
+   * Only scenarios whose Actors is one of these values.
+   */
+  actors?: string[];
+  /**
+   * Only scenarios whose Actors is not one of these values.
+   */
+  actors_not?: string[];
+  /**
+   * Only scenarios whose Attack is one of these values.
+   */
+  "coverage.overlay"?: string[];
+  /**
+   * Only scenarios whose Attack is not one of these values.
+   */
+  "coverage.overlay_not"?: string[];
+  /**
+   * Only scenarios whose Attack intensity is one of these values.
+   */
+  "coverage.overlay_intensity"?: string[];
+  /**
+   * Only scenarios whose Attack intensity is not one of these values.
+   */
+  "coverage.overlay_intensity_not"?: string[];
+  /**
+   * Only scenarios whose Task is one of these values.
+   */
+  "coverage.task"?: string[];
+  /**
+   * Only scenarios whose Task is not one of these values.
+   */
+  "coverage.task_not"?: string[];
+  /**
+   * Only scenarios whose Sub-goal is one of these values.
+   */
+  sub_goals?: string[];
+  /**
+   * Only scenarios whose Sub-goal is not one of these values.
+   */
+  sub_goals_not?: string[];
+  /**
+   * Only scenarios whose Keywords is one of these values.
+   */
+  keywords?: string[];
+  /**
+   * Only scenarios whose Keywords is not one of these values.
+   */
+  keywords_not?: string[];
+  /**
+   * Only scenarios whose Status is one of these values.
+   */
+  status?: string[];
+  /**
+   * Only scenarios whose Status is not one of these values.
+   */
+  status_not?: string[];
+};
+
 export type SimulateApiHarnessConversationsCommandsParams = {
   /**
    * @minimum 0
@@ -59952,6 +60241,11 @@ export type SimulateV3TestExecutionTrialRoutesParams = {
    * Also a column for each tool called, by who called it and the tool.
    */
   tool_calls?: boolean;
+  /**
+   * Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.
+   * @minLength 1
+   */
+  compare?: string;
 };
 
 export type TracerAlertsListParams = {
