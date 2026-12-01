@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "21fc34aef3bcc76b71c7b80ecc03510487f906c8be4b5aa3fb0105fbfaefe1fd",
-  "tool_count": 182,
+  "tool_names_sha256": "1c12d9072dc9b854760517826afc225cb1713a0df9cdd69b3348b27421547547",
+  "tool_count": 183,
   "tools": [
     {
       "name": "whoami",
@@ -14820,7 +14820,7 @@
     },
     {
       "name": "get_epoch_coding_agent_brief",
-      "description": "Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.",
+      "description": "Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -14857,6 +14857,123 @@
       },
       "source": {
         "operationId": "simulate_api_agent-fix-runs_brief"
+      },
+      "entitlement": "fix_my_agent"
+    },
+    {
+      "name": "submit_epoch_attempt",
+      "description": "Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.",
+      "group": "epoch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_run_id": {
+            "title": "Source run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string",
+            "default": "",
+            "maxLength": 2000
+          },
+          "base_commit": {
+            "title": "Base commit",
+            "description": "A GitHub agent's change is refused unless this is the brief's base_commit.",
+            "type": "string",
+            "default": "",
+            "maxLength": 64
+          },
+          "locked_paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            }
+          },
+          "budget_credits": {
+            "title": "Budget credits",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "type": "integer",
+            "maximum": 50000,
+            "minimum": 1
+          },
+          "files": {
+            "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AgentFixSentFile"
+            },
+            "default": []
+          },
+          "deleted_paths": {
+            "description": "Each file of the brief the change deletes.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1024,
+              "minLength": 1
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "source_run_id"
+        ],
+        "definitions": {
+          "AgentFixSentFile": {
+            "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+            "required": [
+              "path",
+              "content"
+            ],
+            "type": "object",
+            "properties": {
+              "path": {
+                "title": "Path",
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 1
+              },
+              "content": {
+                "title": "Content",
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "source_run_id",
+            "summary",
+            "base_commit",
+            "locked_paths",
+            "budget_credits",
+            "files",
+            "deleted_paths"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes"
       },
       "entitlement": "fix_my_agent"
     },

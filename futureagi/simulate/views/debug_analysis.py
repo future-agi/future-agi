@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from simulate.selectors.agent_fix_outside import held_back_calls
 from simulate.selectors.runs import user_executions
 from simulate.serializers.test_execution import (
     TestExecutionDebugAnalysisErrorSerializer,
@@ -37,6 +38,14 @@ class TestExecutionDebugAnalysisView(APIView):
             run_test__deleted=False,
         )
 
+    def _state(self, request, execution):
+        """The run's analysis as this caller may read it: an MCP sign-in granted only a
+        coding agent's tools reads none of the calls on cases its environment holds back,
+        as no other read it has names them."""
+        return debug_analysis_state(
+            execution, hidden_calls=held_back_calls(execution, request)
+        )
+
     @swagger_auto_schema(
         operation_id="simulate_test_execution_debug_analysis_retrieve",
         operation_summary="Get Test Execution debug analysis",
@@ -47,7 +56,7 @@ class TestExecutionDebugAnalysisView(APIView):
     )
     def get(self, request, test_execution_id):
         execution = self._execution(request, test_execution_id)
-        return Response(debug_analysis_state(execution), status=status.HTTP_200_OK)
+        return Response(self._state(request, execution), status=status.HTTP_200_OK)
 
     @validated_request(
         request_serializer=EmptyRequestSerializer,
@@ -74,6 +83,6 @@ class TestExecutionDebugAnalysisView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
         return Response(
-            debug_analysis_state(execution),
+            self._state(request, execution),
             status=status.HTTP_202_ACCEPTED,
         )
