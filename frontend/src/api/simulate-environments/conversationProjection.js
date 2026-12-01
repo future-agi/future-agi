@@ -239,7 +239,14 @@ export function projectConversation(conversation) {
         // resolved ask card (answerText) — don't also render it as a bubble.
         if (m.reply_to) continue;
         endBuilder();
-        turns.push({ id: m.message_id, role: "user", text: m.content });
+        turns.push({
+          id: m.message_id,
+          role: "user",
+          text: m.content,
+          ...(m.payload?.source_review_id
+            ? { sourceReviewId: m.payload.source_review_id }
+            : {}),
+        });
         continue;
       }
       // A nudge card is its own system turn: never inside a builder turn or the
@@ -346,9 +353,13 @@ export function projectConversation(conversation) {
           ? toolByCall.get(e.function_call_id)
           : null;
         const isError = Boolean(e.payload?.is_error);
-        const result =
-          e.payload?.text ||
+        const tool = e.payload?.tool || existing?.label;
+        const sourceRead = tool === "read_source" || tool === "read source";
+        let result = e.payload?.text ||
           (e.payload?.artifact ? `wrote ${e.payload.artifact}` : "");
+        if (sourceRead) {
+          result = isError ? "Couldn’t read the reviewed source." : "Read reviewed source material.";
+        }
         if (existing) {
           existing.state = isError ? "failed" : "completed";
           existing.result = result;

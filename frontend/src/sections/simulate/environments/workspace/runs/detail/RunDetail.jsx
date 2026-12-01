@@ -230,7 +230,8 @@ export default function RunDetail({
     !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
   const canOfferEpoch = fixAllowed && fixable;
   // A person's own coding agent fixes a finished run from its brief, gated as the
-  // Epoch page's "Copy for coding agent" is. Opening it starts no diagnosis.
+  // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
+  // failures charges for a diagnosis, and the brief needs none.
   const codingAgentOn = useCodingAgentAttemptsEnabled();
   const canOfferCodingAgent = codingAgentOn && fixable;
   // finishedAt is a known gap (the executions row carries no end time), so the
@@ -841,15 +842,6 @@ export default function RunDetail({
           setDebugging(false);
           openCallsWith({ callExecutionId: callExecutionIds });
         }}
-        onCodingAgent={
-          canOfferCodingAgent
-            ? () => {
-                // One side drawer at a time: the brief replaces Debug failures.
-                setDebugging(false);
-                setBriefOpen(true);
-              }
-            : null
-        }
       />
 
       {canOfferCodingAgent && (
