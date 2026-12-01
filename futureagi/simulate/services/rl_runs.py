@@ -26,9 +26,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from django.db.models import Prefetch
 
 from agentcc.services.url_safety import ensure_public_http_url
-from simulate.models import HostedHarnessJob, HostedHarnessSecret
+from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
 from simulate.models.harness_versioning import TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_provider import request_organization, scope_jobs
@@ -43,9 +44,9 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 REWARD_DEFINITION = "futureagi.reward.v1"
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
-
-_REQUEST_FIELDS = frozenset({"env_name", "task_specs", "trials", "policy"})
-_POLICY_FIELDS = frozenset({"base_url", "api_key"})
+# A receipt scored under another definition than ours: its verdict is not our reward.
+REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
+_POLICY_SECRET_PREFIX = "rl-policy:"
 # Source kinds whose code we run in the sandbox. ``remote`` is an HTTP endpoint and ``provider``
 # a provider-hosted agent, whose model we cannot reach.
 _SOURCE_KINDS = frozenset({"github", "archive"})
@@ -62,17 +63,12 @@ def _refuse(code: str, message: str, status_code: int = 400) -> HostedHarnessErr
 # --- POST /rl/runs ---------------------------------------------------------------------------
 
 
-def _policy(value: object) -> tuple[str, str]:
-    """The trainer's endpoint as (base URL, key): public HTTPS only."""
-    if not isinstance(value, Mapping) or set(value) - _POLICY_FIELDS:
-        raise _refuse(
-            "policy_invalid", "policy is {base_url, api_key} and nothing else."
-        )
-    base_url, api_key = value.get("base_url"), value.get("api_key")
-    if not isinstance(api_key, str) or not api_key.strip():
-        raise _refuse("policy_invalid", "policy.api_key is required.")
-    target = urlsplit(base_url) if isinstance(base_url, str) else None
-    if target is None or target.scheme != "https" or not target.hostname:
+def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
+    """The trainer's endpoint as (base URL, key): public HTTPS only. Its shape is the
+    request serializer's; this checks where it points."""
+    base_url, api_key = policy["base_url"], policy["api_key"]
+    target = urlsplit(base_url)
+    if target.scheme != "https" or not target.hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
@@ -112,29 +108,11 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
         )
 
 
-def _request(body: Mapping[str, Any]) -> tuple[list[str] | None, int, tuple[str, str]]:
-    unknown = sorted(set(body) - _REQUEST_FIELDS)
-    if unknown:
-        # ``split`` among them: a run is always the train split, so it is not a field.
-        raise _refuse(
-            "unknown_field", f"Unknown field(s): {', '.join(unknown)}.", status_code=400
-        )
-    task_specs = body.get("task_specs")
-    if task_specs is not None and (
-        not isinstance(task_specs, list)
-        or not all(isinstance(one, str) and one for one in task_specs)
-    ):
-        raise _refuse("task_specs_invalid", "task_specs is a list of task handles.")
-    trials = body.get("trials", 1)
-    if not isinstance(trials, int) or isinstance(trials, bool):
-        raise _refuse("trials_invalid", "trials is a whole number.")
-    return task_specs, trials, _policy(body.get("policy"))
-
-
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
     """Start a train-split run of the named environment whose agent calls the trainer's model.
+    ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
     from simulate.services.hosted_harness import (
@@ -144,7 +122,8 @@ def start_run(
     )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-    task_specs, trials, (base_url, api_key) = _request(body)
+    task_specs, trials = body.get("task_specs"), body["trials"]
+    base_url, api_key = _policy(body["policy"])
     playable = rl_sessions.resolve_playable(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
@@ -155,7 +134,7 @@ def start_run(
     _require_eligible(environment)
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
-        name=f"rl-policy:{uuid.uuid4()}",
+        name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
     try:
@@ -193,7 +172,9 @@ def start_run(
             retry["max_backoff_seconds"],
         )
     except Exception as exc:
-        fail_unscheduled_run(run)
+        # A run still queued never launches, so nothing reads its key again.
+        if fail_unscheduled_run(run):
+            secret.delete()
         raise _refuse(
             "scheduler_unavailable",
             "The run could not be scheduled; start it again.",
@@ -236,6 +217,24 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
     return endpoint["base_url"], secret.get_value()
 
 
+def forget_ended_policy_keys() -> int:
+    """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
+    never launches again. Returns how many were deleted."""
+    from simulate.services.hosted_harness import _TERMINAL_STATES
+
+    stored = HostedHarnessSecret.no_workspace_objects.filter(
+        name__startswith=_POLICY_SECRET_PREFIX
+    )
+    ended = HostedHarnessJob.no_workspace_objects.filter(
+        state__in=_TERMINAL_STATES,
+        payload__metadata__policy_endpoint__secret__in=list(
+            stored.values_list("name", flat=True)
+        ),
+    ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    deleted, _ = stored.filter(name__in=list(ended)).delete()
+    return deleted
+
+
 # --- GET /rl/runs/<id>/episodes --------------------------------------------------------------
 
 
@@ -267,11 +266,16 @@ def run_of(request, run_id: str) -> HostedHarnessJob:
     return run
 
 
-def reward(status: str, policy_calls: int | None) -> tuple[float | None, str | None]:
+def reward(
+    status: str, policy_calls: int | None, reward_definition: str | None = None
+) -> tuple[float | None, str | None]:
     """The trainer's reward for one receipt, and the code that says why it is null when it is.
 
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
-    zero."""
+    zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
+    mapping does not know, so it earns none; one naming none predates the stamp."""
+    if reward_definition not in (None, REWARD_DEFINITION):
+        return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED
     if status == "skipped":
@@ -311,7 +315,7 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
     call = body.get("call") or {}
     failure = body.get("failure") or {}
     policy_calls = call.get("policy_calls")
-    value, code = reward(receipt.status, policy_calls)
+    value, code = reward(receipt.status, policy_calls, call.get("reward_definition"))
     episode.update(
         reward=value,
         policy_calls=policy_calls,
@@ -324,10 +328,8 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             "provenance": _provenance(run, task),
         },
         transcript=[
-            {"role": role, "content": content}
-            for role, content in execution.call_execution.transcripts.order_by(
-                "start_time_ms", "id"
-            ).values_list("speaker_role", "content")
+            {"role": line.speaker_role, "content": line.content}
+            for line in execution.call_execution.transcripts.all()
         ],
     )
     return episode
@@ -335,9 +337,18 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
 
 def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
     executions = (
-        run.scenario_executions.select_related("source_scenario", "receipt")
+        run.scenario_executions.select_related(
+            "source_scenario", "receipt", "call_execution"
+        )
+        .prefetch_related(
+            Prefetch(
+                "call_execution__transcripts",
+                queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
+                    "call_execution_id", "speaker_role", "content"
+                ),
+            )
+        )
         .order_by("source_scenario__scenario_key", "trial_index")
-        .all()
     )
     return [_episode(run, execution) for execution in executions]
 
@@ -347,7 +358,9 @@ __all__ = [
     "POLICY_SECRET_ALIAS",
     "POLICY_SECRET_PURPOSE",
     "REWARD_DEFINITION",
+    "REWARD_DEFINITION_MISMATCH",
     "episodes",
+    "forget_ended_policy_keys",
     "policy_launch",
     "reward",
     "run_of",

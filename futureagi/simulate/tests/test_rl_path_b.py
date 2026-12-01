@@ -19,15 +19,7 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-from simulate.tests.test_rl_front_door import (  # noqa: F401 - fixtures
-    BASE,
-    ENV,
-    _tenant,
-    lock,
-    storage,
-    trainer,
-    versioning_on,
-)
+from simulate.tests.test_rl_front_door import BASE, ENV, _tenant
 
 pytestmark = pytest.mark.django_db
 
@@ -35,8 +27,13 @@ KEY = "sk-trainer-SENTINEL-4be1"
 POLICY = {"base_url": "https://trainer.example.com/v1", "api_key": KEY}
 
 
+@pytest.fixture(autouse=True)
+def versioning_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
 @pytest.fixture
-def chat_agent(lock):  # noqa: F811
+def chat_agent(lock):
     """The locked environment's agent: chat, its code run in our sandbox."""
     environment = lock.environment
     payload = dict(environment.payload)
@@ -70,7 +67,7 @@ def _start(client, body=None, **headers):
     )
 
 
-def _tasks(lock, split):  # noqa: F811
+def _tasks(lock, split):
     return sorted(
         HarnessLockedVersionMember.no_workspace_objects.filter(
             locked_version=lock, split=split
@@ -78,7 +75,7 @@ def _tasks(lock, split):  # noqa: F811
     )
 
 
-def _train_tasks(lock):  # noqa: F811
+def _train_tasks(lock):
     return _tasks(lock, "train")
 
 
@@ -88,7 +85,7 @@ def _train_tasks(lock):  # noqa: F811
 def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     trainer,
     chat_agent,
-    started,  # noqa: F811
+    started,
 ):
     response = _start(trainer, {"trials": 2})
 
@@ -106,7 +103,7 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
 def test_the_key_is_stored_encrypted_and_never_echoed_or_kept_in_the_run(
     trainer,
     chat_agent,
-    started,  # noqa: F811
+    started,
 ):
     response = _start(trainer)
 
@@ -125,7 +122,7 @@ def test_the_key_is_stored_encrypted_and_never_echoed_or_kept_in_the_run(
 def test_a_repeated_request_answers_with_its_run_and_stores_no_second_key(
     trainer,
     chat_agent,
-    started,  # noqa: F811
+    started,
 ):
     first = _start(trainer, HTTP_IDEMPOTENCY_KEY="batch-1")
     again = _start(trainer, HTTP_IDEMPOTENCY_KEY="batch-1")
@@ -146,7 +143,7 @@ def test_a_split_cannot_be_requested_the_field_is_not_accepted(
     trainer,
     chat_agent,
     started,
-    split,  # noqa: F811
+    split,
 ):
     response = _start(trainer, {"split": split})
 
@@ -160,7 +157,7 @@ def test_a_split_cannot_be_requested_the_field_is_not_accepted(
 def test_a_test_task_is_refused_as_the_front_door_refuses_it(
     trainer,
     chat_agent,
-    started,  # noqa: F811
+    started,
 ):
     held_out = _tasks(chat_agent, "test")[0]
 
@@ -193,7 +190,7 @@ def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(
     agent,
     source,
     modality,
-    code,  # noqa: F811
+    code,
 ):
     environment = lock.environment
     payload = dict(environment.payload)
@@ -228,7 +225,7 @@ def test_a_private_or_plain_http_endpoint_is_refused_with_a_clear_code(
     chat_agent,
     started,
     base_url,
-    code,  # noqa: F811
+    code,
 ):
     response = _start(trainer, {"policy": {**POLICY, "base_url": base_url}})
 
@@ -241,7 +238,7 @@ def test_a_private_or_plain_http_endpoint_is_refused_with_a_clear_code(
 def test_a_policy_without_a_key_or_with_extra_fields_is_refused(
     trainer,
     chat_agent,
-    started,  # noqa: F811
+    started,
 ):
     for policy in ({"base_url": POLICY["base_url"]}, {**POLICY, "model": "x"}):
         response = _start(trainer, {"policy": policy})
@@ -254,7 +251,16 @@ def test_a_policy_without_a_key_or_with_extra_fields_is_refused(
 # --- GET /rl/runs/<id>/episodes --------------------------------------------------------------
 
 
-def _receipt(run, attempt, execution, status, *, policy_calls=None, failure=None):
+def _receipt(
+    run,
+    attempt,
+    execution,
+    status,
+    *,
+    policy_calls=None,
+    failure=None,
+    reward_definition=None,
+):
     call = None
     if status != "skipped":
         call = {
@@ -267,10 +273,13 @@ def _receipt(run, attempt, execution, status, *, policy_calls=None, failure=None
         }
         if policy_calls is not None:
             call["policy_calls"] = policy_calls
-        # The receipt's call as the ingestion route reads it: the count is a field it keeps.
+        if reward_definition is not None:
+            call["reward_definition"] = reward_definition
+        # The receipt's call as the ingestion route reads it: both are fields it keeps.
         serializer = HarnessCallSerializer(data=call)
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data.get("policy_calls") == policy_calls
+        assert serializer.validated_data.get("reward_definition") == reward_definition
     HostedHarnessReceipt.no_workspace_objects.create(
         job=run,
         execution=execution,
@@ -289,7 +298,7 @@ def _receipt(run, attempt, execution, status, *, policy_calls=None, failure=None
 
 
 @pytest.fixture
-def finished(trainer, chat_agent, started):  # noqa: F811
+def finished(trainer, chat_agent, started):
     response = _start(
         trainer, {"trials": 6, "task_specs": _train_tasks(chat_agent)[:1]}
     )
@@ -329,7 +338,7 @@ def finished(trainer, chat_agent, started):  # noqa: F811
 
 def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
     trainer,
-    finished,  # noqa: F811
+    finished,
 ):
     run, executions = finished
 
@@ -369,7 +378,7 @@ def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
 def test_each_grading_names_its_reward_definition_and_provenance(
     trainer,
     finished,
-    chat_agent,  # noqa: F811
+    chat_agent,
 ):
     run, executions = finished
 
@@ -393,7 +402,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
 def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
     trainer,
     finished,
-    chat_agent,  # noqa: F811
+    chat_agent,
 ):
     run, _ = finished
     ordinary, _ = create_selected_harness_run(
@@ -409,17 +418,111 @@ def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
     assert trainer.get(f"{BASE}/runs/not-a-uuid/episodes").status_code == 404
 
 
-def test_rewards_are_alks():
-    """Pinned to agent-learning-kit ``fi/alk/harness/terminal_verdict.py``: a change on either
-    side changes both and this test."""
-    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v1"
-    assert [
-        rl_runs.reward(status, 1) for status in ("passed", "failed", "errored")
-    ] == [
+def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
+    trainer, chat_agent, started
+):
+    response = _start(
+        trainer, {"trials": 3, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    for execution, definition in zip(
+        executions,
+        ("futureagi.reward.v2", rl_runs.REWARD_DEFINITION, None),
+        strict=True,
+    ):
+        _receipt(
+            run,
+            attempt,
+            execution,
+            "passed",
+            policy_calls=1,
+            reward_definition=definition,
+        )
+
+    episodes = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"]
+
+    assert [(one["reward"], one["grading"]["code"]) for one in episodes] == [
+        (None, rl_runs.REWARD_DEFINITION_MISMATCH),
         (1.0, None),
-        (0.0, None),
-        (None, None),
+        # A receipt from before ALK stamped its definition keeps today's mapping.
+        (1.0, None),
     ]
+
+
+def test_reading_episodes_costs_the_same_queries_however_many_there_are(
+    trainer, finished, django_assert_max_num_queries
+):
+    run, _ = finished
+    # As run_of reads it: with its lock's releases.
+    run = HostedHarnessJob.no_workspace_objects.select_related(
+        "locked_version__environment_release", "locked_version__suite_release"
+    ).get(id=run.id)
+    # The run's executions with their receipts and calls, then every transcript at once.
+    with django_assert_max_num_queries(2):
+        episodes = rl_runs.episodes(run)
+    assert len(episodes) == 6
+
+
+# --- the trainer's stored key ----------------------------------------------------------------
+
+
+def _stored_keys():
+    return HostedHarnessSecret.no_workspace_objects.filter(
+        name__startswith="rl-policy:"
+    )
+
+
+def test_a_run_that_cannot_be_scheduled_keeps_no_key(trainer, chat_agent, monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError("temporal is down")
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow", unavailable
+    )
+
+    response = _start(trainer)
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "scheduler_unavailable"
+    assert not _stored_keys().exists()
+
+
+def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, started):
+    ended = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="ended").json()["run_id"]
+    )
+    live = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="live").json()["run_id"]
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=ended.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+
+    assert rl_runs.forget_ended_policy_keys() == 1
+
+    assert list(_stored_keys().values_list("name", flat=True)) == [
+        live.payload["metadata"]["policy_endpoint"]["secret"]
+    ]
+    assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY)
+
+
+@pytest.mark.parametrize(
+    "body,code",
+    [
+        ({"trials": "many"}, "trials_invalid"),
+        ({"task_specs": "one-task"}, "task_specs_invalid"),
+        ({"policy": {**POLICY, "api_key": "  "}}, "policy_invalid"),
+    ],
+)
+def test_a_malformed_run_request_is_refused_with_its_fields_code(
+    trainer, chat_agent, started, body, code
+):
+    response = _start(trainer, body)
+
+    assert (response.status_code, response.json()["error"]) == (400, code)
+    assert not _stored_keys().exists()
 
 
 # --- what the sandbox gets -------------------------------------------------------------------
@@ -430,7 +533,7 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     chat_agent,
     started,
     settings,
-    monkeypatch,  # noqa: F811
+    monkeypatch,
 ):
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 

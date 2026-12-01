@@ -43,16 +43,6 @@ def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
 
 
-@pytest.fixture
-def storage(monkeypatch):
-    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
-    from tfc.utils import storage_client
-
-    fake = _RealisticStorage()
-    monkeypatch.setattr(storage_client, "_client", fake)
-    return fake
-
-
 # --- the faked sandbox: a provider and an in-process ORS server ---------------------------
 
 
@@ -253,8 +243,8 @@ def provider(monkeypatch):
 # --- a locked, published environment and the trainer's key -------------------------------
 
 
-@pytest.fixture
-def lock(user, workspace, storage, monkeypatch):
+def published_lock(user, workspace, storage, monkeypatch):
+    """A locked environment published as sealed releases: the conftest's ``lock``."""
     environment = _environment(user, workspace, storage)
     _suite(environment, _scenarios(20))
     lock_version(
@@ -313,8 +303,8 @@ def _key(organization, workspace, user):
     )
 
 
-@pytest.fixture
-def trainer(user, workspace):
+def trainer_client(user, workspace):
+    """A stock client holding a key of ``workspace``: the conftest's ``trainer``."""
     key = _key(workspace.organization, workspace, user)
     client = _Client()
     client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
