@@ -344,23 +344,31 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup)
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
-    from model_hub.models.develop_dataset import Dataset, Row
+    from model_hub.models.develop_dataset import Dataset
 
     user = signup(seed_demo_data=False)
     broken = Dataset.objects.create(
         name="Demo-dataset", source="demo", organization_id=user.organization_id
     )
+    at_old: dict = {}
 
     def fake_upload(org_id, user_id):
-        dataset = Dataset.objects.create(
+        # Written through the schema migrated back to, not today's models: a column
+        # added since (one that migration unapplies) is not there to write.
+        apps = at_old["apps"]
+        dataset = apps.get_model("model_hub", "Dataset").objects.create(
             name="Demo-dataset", source="demo", organization_id=org_id
         )
-        Row.objects.create(dataset=dataset, order=1, metadata={})
+        apps.get_model("model_hub", "Row").objects.create(
+            dataset=dataset, order=1, metadata={}
+        )
 
     old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     executor = MigrationExecutor(connection)
     try:
         executor.migrate([old])
+        applied = MigrationExecutor(connection).loader
+        at_old["apps"] = applied.project_state(list(applied.applied_migrations)).apps
         assert (
             "accounts_demotracepublication"
             not in connection.introspection.table_names()
