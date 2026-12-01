@@ -439,3 +439,28 @@ describe("New agent", () => {
     expect(findChildRoute(agents.children[0], "connect")).toBeUndefined();
   });
 });
+
+// The navbar hides Epochs without the capability; a direct URL must not reach
+// the page either, and the gate names the feature, not its key.
+describe("The Epochs page route", () => {
+  const url = paths.dashboard.simulate.epochs;
+
+  it("is gated on fix_my_agent", () => {
+    const element = leafRoute(UNRESTRICTED, url)?.element;
+    expect(element?.type).toBe(CapabilityGate);
+    expect(element.props.feature).toBe("fix_my_agent");
+  });
+
+  it("shows the upgrade gate, not the page, without the capability", async () => {
+    renderMetricsRoute(url, {
+      features: { fix_my_agent: { allowed: false, reason_code: "plan" } },
+    });
+    expect(
+      await screen.findByText(/Epochs is not included in your current/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/fix_my_agent/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Epochs" }),
+    ).not.toBeInTheDocument();
+  });
+});

@@ -11,7 +11,7 @@ const SIMULATE = '/dashboard/simulate';
 
 // The Simulate menu of an org created before the cutoff, in order
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const SIMULATE_MENU = ['Environment', 'Scenarios', 'Run Simulation'];
+const SIMULATE_MENU = ['Environment', 'Epochs', 'Scenarios', 'Run Simulation'];
 
 // Each non-Environment menu item and the page it must open (Helmet titles:
 // Scenarios.jsx, RunTests.jsx).
@@ -114,7 +114,7 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
             'open a finished Run Simulation run with 15 connected calls, 14 completed calls and a failing call',
             'click Debug failures'],
     backendChecks: ["user-info for the actor's org reports restrict_simulate_to_environments: false"],
-    browserChecks: ['the Simulate menu is exactly Environment, Scenarios, Run Simulation',
+    browserChecks: ['the Simulate menu is exactly Environment, Epochs, Scenarios, Run Simulation',
                     'each of those two items opens its page by URL and title, never /404',
                     'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly '
                       + '"You need at least 15 connected calls to debug failures."',
