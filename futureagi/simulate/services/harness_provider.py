@@ -104,7 +104,10 @@ def _receive_source_zip(request, store) -> Response:
     archives = request.FILES.getlist("archive")
     if len(archives) != 1 or "files" in request.FILES or "paths" in request.data:
         return Response(
-            {"detail": "Choose a single ZIP or a source folder."}, status=400
+            build_error_envelope(
+                "Choose a single ZIP or a source folder.", status_code=400
+            ),
+            status=400,
         )
     try:
         with unpack_source_zip(
@@ -2118,7 +2121,10 @@ class HostedHarnessProvider:
                 "knowledge_base"
             ):
                 return Response(
-                    {"detail": "Choose files or organization knowledge."}, status=422
+                    build_error_envelope(
+                        "Choose files or organization knowledge.", status_code=422
+                    ),
+                    status=422,
                 )
             payload["metadata"]["build_source_selection"] = json.loads(
                 json.dumps(selection, default=str)
@@ -2962,7 +2968,10 @@ class HostedHarnessProvider:
                 owner=job,
                 owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
             ).exists():
-                return Response({"detail": "Source review not found."}, status=404)
+                return Response(
+                    build_error_envelope("Source review not found.", status_code=404),
+                    status=404,
+                )
             attachment["source_review_id"] = str(review_id)
 
         # Checked before queueing, so a message never waits on a runtime that cannot call back.
@@ -4606,10 +4615,16 @@ class SandboxHarnessProvider:
             try:
                 return _receive_source_zip(request, self._client().upload_source)
             except HarnessSandboxRejected as exc:
-                return Response({"detail": str(exc)}, status=exc.status_code)
+                return Response(
+                    build_error_envelope(str(exc), status_code=exc.status_code),
+                    status=exc.status_code,
+                )
             except HarnessSandboxUnavailable as exc:
                 return Response(
-                    {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+                    build_error_envelope(
+                        str(exc), status_code=status.HTTP_503_SERVICE_UNAVAILABLE
+                    ),
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
