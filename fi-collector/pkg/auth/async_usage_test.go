@@ -286,9 +286,9 @@ func (l *lockedLog) records(t *testing.T, msg string) []map[string]any {
 	return out
 }
 
-// lossSource is a usage snapshot that counts its reads. The reporter reads it
-// once at start and once per interval, so a read count marks how many
-// intervals it has finished.
+// lossSource is a usage snapshot that counts its reads. The test reads the
+// baseline once and the reporter reads it once per interval, so a read count
+// marks how many intervals it has finished.
 type lossSource struct {
 	mu    sync.Mutex
 	snap  UsageSnapshot
@@ -336,10 +336,11 @@ func TestUsageLossReporterLogsOnlyIncreases(t *testing.T) {
 	const interval = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	baseline := src.snapshot()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		reportUsageLoss(ctx, src.snapshot, slog.New(slog.NewJSONHandler(logs, nil)), interval)
+		reportUsageLoss(ctx, baseline, src.snapshot, slog.New(slog.NewJSONHandler(logs, nil)), interval)
 	}()
 
 	// Totals carried in from before the start are the baseline, not a loss.

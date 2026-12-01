@@ -83,7 +83,9 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 	u.worker = w
 	go func() {
 		defer close(w.lossDone)
-		reportUsageLoss(lossCtx, u.UsageSnapshot, u.log, lossInterval)
+		// A new worker's totals are zero, so a loss before this goroutine
+		// first runs is still reported.
+		reportUsageLoss(lossCtx, UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval)
 	}()
 	go func() {
 		defer close(w.done)
@@ -224,16 +226,15 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 }
 
 // reportUsageLoss logs one "usage loss" warning per interval in which the
-// dropped or failed totals grew, and nothing while they are unchanged, until
-// ctx ends. It only reads the snapshot, so it never holds up ingestion. The
-// line carries totals and deltas only, for log-based alerting.
-func reportUsageLoss(ctx context.Context, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration) {
+// dropped or failed totals grew past last, and nothing while they are
+// unchanged, until ctx ends. It only reads the snapshot, so it never holds up
+// ingestion. The line carries totals and deltas only, for log-based alerting.
+func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration) {
 	if interval <= 0 {
 		interval = usageLossInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	last := snapshot()
 	for {
 		select {
 		case <-ctx.Done():
