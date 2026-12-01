@@ -14,7 +14,8 @@ import { refreshDrafts, refreshFollowers } from "./versions";
 // environment's tests, or transcripts a person added, and the review that
 // drafts and adds them (simulate/serializers/evidence_import.py).
 
-// Observe picks outside a filter selection, at most, per import.
+// The Observe pages' own cap on ticked sources. The create body takes up to
+// 2,000 ids (the contract's IdsMax); a filter selection has no such cap.
 export const MAX_EVIDENCE_SOURCES = 20;
 // The transcript limits of the create body, from the contract.
 export const MAX_TRANSCRIPTS =
