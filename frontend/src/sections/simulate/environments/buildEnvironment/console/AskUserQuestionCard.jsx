@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Box,
   Stack,
@@ -82,6 +82,7 @@ export default function AskUserQuestionCard({
   answerText,
   answerFailed,
 }) {
+  const groupName = useId();
   const [answer, setAnswer] = useState({ pick: null, picks: [], other: "" });
   const [resolved, setResolved] = useState(null);
   const otherInput = useRef(null);
@@ -198,6 +199,7 @@ export default function AskUserQuestionCard({
             selected={rowIsSelected(i)}
             multi={question.multiSelect}
             onSelect={() => pick(i)}
+            groupName={groupName}
           />
         ))}
         {!question.optionsOnly && (
@@ -284,15 +286,21 @@ function AskOptionRow({
   multi,
   onSelect,
   bottomChildren,
+  groupName,
 }) {
-  const Control = multi ? Checkbox : Radio;
+  const descriptionId = useId();
   return (
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
       role={multi ? "checkbox" : "radio"}
+      aria-label={label}
+      aria-describedby={description ? descriptionId : undefined}
       aria-checked={Boolean(selected)}
       tabIndex={0}
-      onClick={onSelect}
+      onClick={(event) => {
+        if (bottomChildren && event.target.closest("input")) return;
+        onSelect();
+      }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === " " || event.key === "Enter") {
@@ -316,14 +324,26 @@ function AskOptionRow({
       }}
     >
       <Stack direction="row" alignItems="flex-start" spacing={1.25}>
-        <Control
-          checked={Boolean(selected)}
-          tabIndex={-1}
-          size="small"
-          onChange={() => {}}
-          inputProps={{ "aria-hidden": true }}
-          sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
-        />
+        {multi ? (
+          <Checkbox
+            checked={Boolean(selected)}
+            tabIndex={-1}
+            size="small"
+            onChange={() => {}}
+            inputProps={{ "aria-hidden": true }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
+          />
+        ) : (
+          <Radio
+            checked={Boolean(selected)}
+            tabIndex={-1}
+            size="small"
+            name={groupName}
+            onChange={() => {}}
+            inputProps={{ "aria-hidden": true }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
+          />
+        )}
         <Box flex={1} minWidth={0}>
           <Typography
             sx={{
@@ -336,6 +356,7 @@ function AskOptionRow({
           </Typography>
           {description && (
             <Typography
+              id={descriptionId}
               sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
             >
               {description}
@@ -354,6 +375,7 @@ AskOptionRow.propTypes = {
   multi: PropTypes.bool,
   onSelect: PropTypes.func,
   bottomChildren: PropTypes.node,
+  groupName: PropTypes.string,
 };
 
 /**

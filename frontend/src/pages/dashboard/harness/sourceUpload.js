@@ -105,12 +105,22 @@ export function prepareSourceFolder(selectedFiles) {
 
 // Sends a prepared folder as one upload, each file with its `paths` field, and
 // reports progress in percent.
+export function prepareSourceZip(file) {
+  if (!file?.name.toLowerCase().endsWith(".zip") || !file.size)
+    throw new Error("Choose a ZIP containing the agent source.");
+  if (file.size > MAX_UPLOAD_BYTES)
+    throw new Error("Source uploads support at most 200 MiB.");
+  return { archive: file, name: file.name, totalBytes: file.size };
+}
+
 export function uploadSourceFolder(prepared, onPercent) {
   const formData = new FormData();
-  prepared.files.forEach((file, i) => {
-    formData.append("files", file, file.name);
-    formData.append("paths", prepared.paths[i]);
-  });
+  if (prepared.archive) formData.append("archive", prepared.archive);
+  else
+    prepared.files.forEach((file, i) => {
+      formData.append("files", file, file.name);
+      formData.append("paths", prepared.paths[i]);
+    });
   formData.append("name", prepared.name);
   return uploadHarnessSource(formData, (evt) => {
     if (evt?.total) onPercent(Math.round((evt.loaded / evt.total) * 100));

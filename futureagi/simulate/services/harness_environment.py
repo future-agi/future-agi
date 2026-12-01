@@ -137,6 +137,8 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    from simulate.services.harness_designs import annotate_design_phase
+
     # Count each relation separately. Joining both multiplies scenarios by runs
     # before pagination and forces the paginator to count grouped job rows.
     scenarios = (
@@ -158,7 +160,8 @@ def annotate_for_list(
         .values("n")
     )
     return (
-        queryset.annotate(
+        annotate_design_phase(queryset)
+        .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
             simulation_run_count=Coalesce(Subquery(runs), 0),
             approval_requested=Exists(
@@ -572,7 +575,8 @@ def status_for(job: HostedHarnessJob) -> str:
 
     Everything before the calls start is "building", because from the outside
     acquiring a source and seeding a world are the same activity: the
-    environment is not ready yet.
+    environment is not ready yet. An unfinished design says instead whether it is
+    still being drafted or waiting on the person (`design_phase`).
     """
     if job.state == HostedHarnessJob.State.COMPLETED:
         return STATUS_COMPLETED
@@ -581,8 +585,14 @@ def status_for(job: HostedHarnessJob) -> str:
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
     if job.state == HostedHarnessJob.State.PARKED:
-        # A copy paused on a question: it waits for the person, as an approval does.
+        # A copy paused on a question: it waits for the person, as an approval does. A copy
+        # carries `metadata.design`, so this comes before the design's own phase.
         return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_designs import design_phase
+
+    phase = design_phase(job)
+    if phase:
+        return phase
     adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
     if adaptation.get("mode") == "review":
         asked = getattr(job, "approval_requested", None)
@@ -627,6 +637,11 @@ def scenario_count(job: HostedHarnessJob) -> int:
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
+    # A design has no source; its row opens the design's own page.
+    from simulate.services.harness_designs import is_design
+
+    if is_design((job.payload or {}).get("metadata") or {}):
+        return "design"
     source = (job.payload or {}).get("source") or {}
     return str(source.get("kind") or "") or "unknown"
 
