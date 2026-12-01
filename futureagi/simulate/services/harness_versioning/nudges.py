@@ -344,7 +344,12 @@ def _superseded(
             trigger_agent_version__version_number__gt=offered.version_number or 0,
         )
         .exclude(state=State.REPLACED)
-        .exclude(state=State.APPLIED, summary__has_key="agent_not_moved")
+        .exclude(
+            # Production is offered again after one that landed and did not move it.
+            Q(state=State.APPLIED, summary__has_key="agent_not_moved")
+            if offered.status == AgentVersion.StatusChoices.ACTIVE
+            else Q(pk__in=())
+        )
         .exclude(facts__agent_default_moved=True)
         .exists()
     )
@@ -1678,8 +1683,9 @@ def _reconcile_suite(environment: HostedHarnessJob) -> None:
 
 
 def _newer_asked_for(environment: HostedHarnessJob | None) -> bool:
-    """Whether the default's own card would take the place of production's open one, or
-    undo a rebuild that landed and left this default where it was for changed values."""
+    """Whether the default's own card would take the place of an open offer of a newer
+    version that is production, or undo a rebuild that landed and left this default where
+    it was for changed values. A card for a moved default is not an offer."""
     from simulate.services.harness_agent_versions import production_of
 
     default = environment.agent_version if environment is not None else None
@@ -1700,6 +1706,7 @@ def _newer_asked_for(environment: HostedHarnessJob | None) -> bool:
         target=Target.ENVIRONMENT,
         state__in=(State.PENDING, State.FAILED),
         trigger_agent_version=production,
+        trigger_agent_version__version_number__gt=default.version_number or 0,
     ).exists()
 
 

@@ -271,6 +271,32 @@ def test_a_card_of_a_default_since_moved_back_by_hand_is_closed(world, inline):
     assert world.default == world.base
 
 
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_an_open_card_of_an_older_production_holds_back_no_newer_defaults_card(
+    world, inline, state
+):
+    code = world.code(document=_with_a_new_tool())
+    card = _open_card(world)
+    _answered(world, card)
+    with world.committed(execute=True):
+        rebuild.stop_rebuild(world.env, card.id, user=None)
+    with patch.object(nudges, "_start"):
+        newer = world.code(production=False, head="c")
+        with world.committed(execute=True):
+            _by_hand(world, newer, "make")
+        _ends(world, "pass")
+    HarnessNudge.no_workspace_objects.filter(
+        job=world.env, trigger_agent_version_id=newer
+    ).delete()
+    HarnessNudge.no_workspace_objects.filter(id=card.id).update(state=state)
+    assert (world.default, _production(world)) == (newer, code)
+    assert world.open_cards == [(code, state)]
+
+    world.reconcile()
+
+    assert _cards_of(world, newer) == [State.PENDING]
+
+
 def test_an_offer_with_no_default_moved_fact_is_productions_card_too(
     world, lands, inline
 ):
@@ -288,6 +314,38 @@ def test_an_offer_with_no_default_moved_fact_is_productions_card_too(
     world.reconcile()
 
     assert world.open_cards == [(newer, State.FAILED)]
+
+
+@pytest.mark.parametrize("how", ["fail", "cancel"])
+def test_an_older_offer_is_not_made_again_where_a_newer_ones_check_does_not_pass(
+    world, lands, inline, how
+):
+    older = world.code(production=False)
+    newer = world.code(production=False, head="c")
+    assert world.open_cards == [(newer, State.PENDING)]
+    lands(_open_card(world))
+
+    _ends(world, how)
+    world.reconcile()
+
+    assert State.PENDING not in _cards_of(world, older)
+    assert world.default == world.base
+
+
+@pytest.mark.parametrize("route", ["reconcile", "completion"])
+def test_a_reconcile_while_productions_rebuild_is_checked_changes_nothing_after_it(
+    world, lands, inline, route
+):
+    newer = _landed_under_new_values(world, lands)
+    _reconciled(world, route)
+    lands(_open_card(world))
+
+    _reconciled(world, route)
+    _ends(world, "pass")
+    _reconciled(world, route)
+
+    assert world.default == newer == _production(world)
+    assert world.open_cards == []
 
 
 # --- production's version with no card ------------------------------------------------
