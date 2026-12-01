@@ -5,6 +5,7 @@ Run on the test sidecar protected by conftest's target guard, never a live DB.
 
 import json
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pytest
@@ -23,7 +24,7 @@ from tracer.services.eval_tasks.sampling.query import (
     stream_query,
 )
 from tracer.services.eval_tasks.sampling.service import preview_policy, task_policy
-from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
+from tracer.tests._ch_seed import _get_ch_client, delete_ch_spans, seed_ch_spans
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -390,8 +391,278 @@ def test_population_filters_use_latest_values_not_stale_versions(project, ch_see
     assert members[0][2] == 1
 
 
+@contextmanager
+def _retained_span_revisions():
+    client = _get_ch_client()
+    try:
+        client.command("SYSTEM STOP MERGES spans")
+        try:
+            yield client
+        finally:
+            client.command("SYSTEM START MERGES spans")
+    finally:
+        client.close()
+
+
+def test_closed_watermark_precedes_physical_winner_election(project, ch_seed):
+    snapshot = sampling_clock().replace(microsecond=0)
+    before = snapshot - timedelta(seconds=1)
+    cutoff_ns = int(snapshot.timestamp()) * 1_000_000_000
+    old_clock = (before, before, cutoff_ns - 1000)
+    event = snapshot - timedelta(minutes=5)
+    trace_id = str(uuid.uuid4())
+    ids = [uuid.uuid4().hex[:16] for _ in range(3)]
+    original, revised = uuid.uuid4(), uuid.uuid4()
+    columns = [
+        "project_id",
+        "trace_id",
+        "id",
+        "start_time",
+        "trace_session_id",
+        "created_at",
+        "updated_at",
+        "_version",
+    ]
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        filters={},
+        sampling_policy=make_policy(
+            default={"rate": 100},
+            window={"start": event.isoformat(), "end": before.isoformat()},
+        ),
+    )
+    policy, version = task_policy(task, now=snapshot)
+
+    def rows(at):
+        query = SamplingQuery(task, policy, version, at)
+        return {(row[0], row[1]) for row in _rows(query.rows())}
+
+    with _retained_span_revisions() as client:
+        client.insert(
+            "spans",
+            [(project.id, trace_id, span, event, original, *old_clock) for span in ids],
+            column_names=columns,
+        )
+        expected = {(span, f"session:{original}") for span in ids}
+        assert rows(snapshot) == expected
+        # In each pair only one of the three arrival clocks crosses the cutoff.
+        # Equality is already too late, including for the nanosecond version.
+        clocks = [
+            (before, before, cutoff_ns),
+            (before, snapshot, cutoff_ns - 1),
+            (snapshot, before, cutoff_ns - 1),
+        ]
+        client.insert(
+            "spans",
+            [
+                (project.id, trace_id, span, event, revised, *clock)
+                for span, clock in zip(ids, clocks, strict=True)
+            ],
+            column_names=columns,
+        )
+        assert rows(snapshot) == expected
+        frozen = _rows(SamplingQuery(task, policy, version, snapshot).members())
+        assert [row[0] for row in frozen] == [f"session:{original}"]
+        assert rows(snapshot + timedelta(seconds=1)) == {
+            (span, f"session:{revised}") for span in ids
+        }
+
+
+def test_closed_annotation_uses_root_role_at_cutoff(project, ch_seed):
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        filters={
+            "filters": [
+                {
+                    "column_id": "has_annotation",
+                    "filter_config": {
+                        "filter_type": "boolean",
+                        "filter_op": "equals",
+                        "filter_value": True,
+                    },
+                }
+            ]
+        },
+        sampling_policy=make_policy(sampling_unit="span", default={"rate": 100}),
+    )
+    with _retained_span_revisions() as client:
+        root, child = seed_contact(project, None, {}, traces=1)
+        score_id = uuid.uuid4()
+        client.insert(
+            "model_hub_score",
+            [(score_id, project.id, root.trace_id, uuid.uuid4(), root.created_at)],
+            column_names=[
+                "id",
+                "tracer_project_id",
+                "trace_id",
+                "label_id",
+                "created_at",
+            ],
+        )
+        try:
+            cutoff = sampling_clock()
+            policy, version = task_policy(task, now=cutoff)
+
+            def matched(at):
+                query = SamplingQuery(task, policy, version, at)
+                return {row[0] for row in _rows(query.rows())}
+
+            assert matched(cutoff) == {root.id}
+            child.parent_span_id = None
+            seed_ch_spans([child], client=client)
+            # The Score never changed. Only the later snapshot sees two roots.
+            assert matched(cutoff) == {root.id}
+            assert matched(sampling_clock()) == {root.id, child.id}
+        finally:
+            client.command(
+                "ALTER TABLE model_hub_score DELETE WHERE id = {id:UUID} SETTINGS mutations_sync=2",
+                parameters={"id": str(score_id)},
+            )
+
+
+def test_closed_span_type_cannot_match_a_different_trace(project, ch_seed):
+    event = sampling_clock() - timedelta(minutes=5)
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    root, child, other = (uuid.uuid4().hex[:16] for _ in range(3))
+    base = {
+        "project_id": str(project.id),
+        "org_id": str(project.organization_id),
+        "start_time": event,
+        "created_at": event,
+        "updated_at": event,
+        "observation_type": "llm",
+    }
+    seed_ch_spans(
+        [
+            {
+                **base,
+                "trace_id": a,
+                "id": root,
+                "start_time": event - timedelta(days=1),
+            },
+            {**base, "trace_id": a, "id": child, "parent_span_id": root},
+            {**base, "trace_id": b, "id": other},
+            # Reuse both A's out-of-window root ID and its in-window child ID.
+            # Neither embedding is eligible, even when both traces are on the page.
+            {**base, "trace_id": b, "id": root, "observation_type": "embedding"},
+            {
+                **base,
+                "trace_id": b,
+                "id": child,
+                "observation_type": "embedding",
+                "start_time": event - timedelta(minutes=1),
+            },
+        ]
+    )
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        filters={"observation_type": ["llm"]},
+        sampling_policy=make_policy(sampling_unit="trace", default={"rate": 100}),
+    )
+    snapshot = sampling_clock()
+    policy, version = task_policy(task, now=snapshot)
+    expected = {(child, f"trace:{a}"), (other, f"trace:{b}")}
+    for page in (None, [f"trace:{a}", f"trace:{b}"]):
+        query = SamplingQuery(task, policy, version, snapshot)
+        rows = _rows(query.rows(unit_ids=page))
+        assert {(row[0], row[1]) for row in rows} == expected
+
+
+def test_closed_span_rows_replay_out_of_hour_tombstone_and_root(project, ch_seed):
+    hour = (sampling_clock() - timedelta(hours=2)).replace(
+        minute=0, second=0, microsecond=0
+    )
+    prior_day = hour - timedelta(days=1)
+    event = hour + timedelta(minutes=5)
+    trace_id = str(uuid.uuid4())
+    root, child, sibling, dead, unrelated = (uuid.uuid4().hex[:16] for _ in range(5))
+    base = {
+        "project_id": str(project.id),
+        "org_id": str(project.organization_id),
+        "trace_id": trace_id,
+        "parent_span_id": root,
+        "start_time": event,
+        "observation_type": "llm",
+        "created_at": event,
+        "updated_at": event,
+    }
+    seed_ch_spans(
+        [
+            {
+                **base,
+                "id": root,
+                "start_time": prior_day,
+                "parent_span_id": None,
+                "end_user_id": str(uuid.uuid4()),
+            },
+            {**base, "id": child},
+            {**base, "id": sibling},
+            {**base, "id": dead},
+            {
+                **base,
+                "id": dead,
+                "deleted": True,
+                "start_time": prior_day,
+                "created_at": event + timedelta(minutes=1),
+            },
+            {
+                **base,
+                "id": unrelated,
+                "trace_id": str(uuid.uuid4()),
+                "start_time": prior_day,
+            },
+        ],
+        version_from_created_at=True,
+    )
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        filters={
+            "filters": [
+                {
+                    "column_id": "user_id",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "is_not_null",
+                    },
+                }
+            ]
+        },
+        sampling_policy=make_policy(
+            sampling_unit="span",
+            default={"rate": 100},
+            window={
+                "start": hour.isoformat(),
+                "end": (hour + timedelta(hours=1)).isoformat(),
+            },
+        ),
+    )
+    snapshot = sampling_clock()
+    policy, version = task_policy(task, now=snapshot)
+    query = SamplingQuery(task, policy, version, snapshot)
+    # The root is available to a child's row filters, but the unrelated trace
+    # isn't replayed and the superseded live version can't witness a match.
+    source = query._source()
+    dependencies = _rows((source + " SELECT id FROM sampling_source", query.params))
+    assert {row[0] for row in dependencies} == {root, child, sibling}
+    assert {row[0] for row in _rows(query.rows())} == {child, sibling}
+    page = query.rows(unit_ids=[f"span:{child}", f"span:{dead}"])
+    assert {row[0] for row in _rows(page)} == {child}
+    # The child alone has no end user. Its pending proof needs the same root.
+    proof = SamplingQuery(task, policy, version, snapshot).current_rows([child])
+    assert {row[0] for row in _rows(proof)} == {child}
+
+
+@pytest.mark.parametrize(
+    "corrected_offset",
+    [timedelta(minutes=40), timedelta(days=-1)],
+    ids=["same-hour", "previous-partition"],
+)
 def test_corrected_timestamp_outside_window_does_not_resurrect_old_version(
-    project, ch_seed
+    project, ch_seed, corrected_offset
 ):
     hour = (sampling_clock() - timedelta(hours=2)).replace(
         minute=0, second=0, microsecond=0
@@ -404,7 +675,7 @@ def test_corrected_timestamp_outside_window_does_not_resurrect_old_version(
         span.start_time = hour + timedelta(minutes=5)
     seed_ch_spans([*changed, *kept])
     for span in changed:
-        span.start_time = hour + timedelta(minutes=40)
+        span.start_time = hour + corrected_offset
         span.updated_at = timezone.now()
     seed_ch_spans(changed)
     task = EvalTask(
@@ -422,9 +693,13 @@ def test_corrected_timestamp_outside_window_does_not_resurrect_old_version(
     preview = preview_policy(task)
     assert sum(cell["eligible_units"] for cell in preview["strata"]) == 1
     assert sum(cell["selected_rows"] for cell in preview["strata"]) == 2
+    snapshot = sampling_clock()
+    policy, version = task_policy(task, now=snapshot)
+    rows = _rows(SamplingQuery(task, policy, version, snapshot).rows())
+    assert {row[0] for row in rows} == {span.id for span in kept}
 
 
-@pytest.mark.parametrize("change", ["filter", "unit", "deleted"])
+@pytest.mark.parametrize("change", ["filter", "unit", "deleted", "previous_partition"])
 def test_pending_negative_proof_preserves_unaffected_old_backlog(
     project, custom_eval_config, ch_seed, change
 ):
@@ -465,6 +740,8 @@ def test_pending_negative_proof_preserves_unaffected_old_backlog(
             project=project, name="not-in-frozen-cohort"
         )
         changed.trace_session_id = other.id
+    elif change == "previous_partition":
+        changed.start_time -= timedelta(days=1)
     else:
         changed.deleted = True
     changed.updated_at = timezone.now()
@@ -1611,17 +1888,26 @@ def test_closed_audit_endpoint_reports_frozen_design_weights_and_balance(
     assert balance["locale"]["weighted_imbalance"] is False
     assert balance["slice"]["weighted_imbalance"] is True  # "excluded" is not sampled
 
-    # A selected cell loses a contact after the freeze: the re-read population
-    # no longer reproduces the persisted membership and the stratum is flagged.
+    # A later tombstone is not historical data loss: while the original rows
+    # are retained, the frozen read still sees the entire contact.
     _session, deleted = contacts[("std", "en")][0]
-    for span in deleted:
-        span.deleted = True
-        span.updated_at = timezone.now()
-    seed_ch_spans(deleted)
+    with _retained_span_revisions() as client:
+        for span in deleted:
+            span.deleted = True
+            span.updated_at = timezone.now()
+        seed_ch_spans(deleted, client=client)
+        retained, _ = audit()
+        assert retained == result  # every cell still matches; integrity is still ok
+
+    # Remove the contact's history explicitly rather than waiting for an RMT
+    # merge. The re-read can no longer reproduce the persisted design.
+    delete_ch_spans(deleted)
     result, rows = audit()
+    assert {k for k, row in rows.items() if row["population_check"] != "match"} == {
+        ("default", "en")
+    }
     assert rows[("default", "en")]["population_check"] == "changed"
     assert rows[("default", "en")]["population_size"] == 20  # persisted N kept
-    assert rows[("default", "fr")]["population_check"] == "match"
     assert result["summary"]["integrity"] == "attention"
 
 
