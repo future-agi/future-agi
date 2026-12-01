@@ -550,6 +550,35 @@ class APIKeyBulkResponseSerializer(serializers.Serializer):
     result = APIKeyBulkItemSerializer(many=True)
 
 
+class APIKeyAccessPreviewModelCountSerializer(serializers.Serializer):
+    model = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class APIKeyAccessPreviewProviderCountSerializer(serializers.Serializer):
+    provider = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class APIKeyAccessPreviewResultSerializer(serializers.Serializer):
+    window_days = serializers.IntegerField()
+    total_requests = serializers.IntegerField()
+    denied_requests = serializers.IntegerField(
+        help_text="Requests in the window that the candidate rules would refuse."
+    )
+    denied_models = APIKeyAccessPreviewModelCountSerializer(
+        many=True, help_text="Most-refused models, highest count first."
+    )
+    denied_providers = APIKeyAccessPreviewProviderCountSerializer(
+        many=True, help_text="Most-refused providers, highest count first."
+    )
+
+
+class APIKeyAccessPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = APIKeyAccessPreviewResultSerializer()
+
+
 class OrgConfigBulkItemSerializer(serializers.Serializer):
     providers = serializers.DictField(child=serializers.JSONField())
     guardrails = serializers.JSONField()

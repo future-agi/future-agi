@@ -180,8 +180,7 @@ func checkDecisionProviderACL(rc *models.RequestContext) error {
 	if rc.Metadata["key_type"] == "internal" {
 		return nil
 	}
-	allowed, ok := rc.Metadata["auth_allowed_providers"]
-	if !ok || slices.Contains(splitCSV(allowed), rc.Provider) {
+	if keyAllowsProvider(rc, rc.Provider) {
 		return nil
 	}
 	return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)

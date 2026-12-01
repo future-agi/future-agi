@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -225,7 +226,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	if _, ok := s.adapters.Get(service); !ok {
 		return fail(api(503, "provider_not_configured"))
 	}
-	if allowed := rc.Metadata["auth_allowed_providers"]; allowed != "" && !slices.Contains(strings.Split(allowed, ","), service) {
+	if allowed := rc.Metadata["auth_allowed_providers"]; allowed != "" && !auth.MatchPatterns(strings.Split(allowed, ","), service) {
 		return fail(api(403, "provider_not_allowed"))
 	}
 	if s.redis != nil {

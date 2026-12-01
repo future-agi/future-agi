@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,7 +122,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return models.ErrForbidden(fmt.Sprintf(
 				"%s is relayed with the platform's credentials, which this API key cannot use", vendor))
 		}
-		if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowed), rc.Provider) {
+		if !keyAllowsProvider(rc, rc.Provider) {
 			return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
 		if rc.Model != "" {

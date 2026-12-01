@@ -24,6 +24,55 @@ export function normalizeApiKey(key) {
   };
 }
 
+// The preview response may arrive in snake_case or camelCase.
+export function normalizeAccessPreview(preview) {
+  if (!preview) return preview;
+
+  return {
+    windowDays: preview.windowDays ?? preview.window_days ?? 0,
+    totalRequests: preview.totalRequests ?? preview.total_requests ?? 0,
+    deniedRequests: preview.deniedRequests ?? preview.denied_requests ?? 0,
+    deniedModels: preview.deniedModels ?? preview.denied_models ?? [],
+    deniedProviders: preview.deniedProviders ?? preview.denied_providers ?? [],
+  };
+}
+
+export function accessPreviewUrl(keyId) {
+  return `/agentcc/api-keys/${keyId}/access-preview/`;
+}
+
+// Counts this key's recent logged requests that the given rules would refuse.
+// Read-only: the endpoint saves nothing.
+export function useKeyAccessPreview({
+  keyId,
+  allowedModels,
+  allowedProviders,
+  enabled = true,
+}) {
+  return useQuery({
+    queryKey: [
+      QUERY_KEY,
+      "access-preview",
+      keyId,
+      allowedModels,
+      allowedProviders,
+    ],
+    queryFn: async () => {
+      const { data } = await axios.post(accessPreviewUrl(keyId), {
+        allowed_models: allowedModels,
+        allowed_providers: allowedProviders,
+      });
+      return normalizeAccessPreview(data.result);
+    },
+    enabled: Boolean(keyId) && enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30000,
+    retry: false,
+    // Shown inside the dialog; keep it off the app-wide error toast.
+    meta: { errorHandled: true },
+  });
+}
+
 export function useApiKeys(gatewayId) {
   const params = {};
   if (gatewayId) params.gateway_id = gatewayId;

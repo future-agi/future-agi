@@ -1315,18 +1315,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	if rc.Metadata["key_type"] != "internal" {
 		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-				return
-			}
+		if rc.Provider != "" && !keyAllowsProvider(rc, rc.Provider) {
+			models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
+			return
 		}
 	}
 

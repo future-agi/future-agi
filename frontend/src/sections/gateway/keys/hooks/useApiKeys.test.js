@@ -1,5 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { normalizeApiKey } from "./useApiKeys";
+import {
+  accessPreviewUrl,
+  normalizeAccessPreview,
+  normalizeApiKey,
+} from "./useApiKeys";
+
+describe("normalizeAccessPreview", () => {
+  it("reads the snake_case preview shape", () => {
+    expect(
+      normalizeAccessPreview({
+        window_days: 7,
+        total_requests: 6,
+        denied_requests: 4,
+        denied_models: [{ model: "claude-opus-4", count: 3 }],
+        denied_providers: [{ provider: "openai", count: 1 }],
+      }),
+    ).toEqual({
+      windowDays: 7,
+      totalRequests: 6,
+      deniedRequests: 4,
+      deniedModels: [{ model: "claude-opus-4", count: 3 }],
+      deniedProviders: [{ provider: "openai", count: 1 }],
+    });
+  });
+
+  it("reads the camelCase preview shape", () => {
+    expect(
+      normalizeAccessPreview({
+        windowDays: 7,
+        totalRequests: 2,
+        deniedRequests: 0,
+        deniedModels: [],
+        deniedProviders: [],
+      }),
+    ).toMatchObject({ windowDays: 7, totalRequests: 2, deniedRequests: 0 });
+  });
+
+  it("targets the key's read-only preview action", () => {
+    expect(accessPreviewUrl("key-uuid")).toBe(
+      "/agentcc/api-keys/key-uuid/access-preview/",
+    );
+  });
+});
 
 describe("normalizeApiKey", () => {
   it("maps canonical snake_case API key fields to UI field names", () => {

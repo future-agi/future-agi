@@ -14,12 +14,27 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useUpdateApiKey } from "./hooks/useApiKeys";
+import KeyAccessPreview from "./KeyAccessPreview";
+
+const PATTERN_HELP =
+  "Use * as a wildcard and a leading - to exclude; an exclude wins.";
+
+const sameList = (a, b) => {
+  const other = b || [];
+  return (
+    a.length === other.length &&
+    a.every((value, index) => value === other[index])
+  );
+};
 
 const EditKeyDialog = ({ open, onClose, keyData }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
+  // The key whose rules the fields hold; the preview waits for it so it never
+  // runs on the initial or a previous session's lists.
+  const [syncedKeyId, setSyncedKeyId] = useState(null);
 
   const updateMutation = useUpdateApiKey();
 
@@ -29,28 +44,31 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
       setOwner(keyData.owner || "");
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
+      setSyncedKeyId(keyData.id);
+    } else if (!open) {
+      setSyncedKeyId(null);
     }
   }, [keyData, open]);
 
   const handleSave = () => {
-    updateMutation.mutate(
-      {
-        keyId: keyData.id,
-        name,
-        owner,
-        allowed_models: allowedModels,
-        allowed_providers: allowedProviders,
+    const payload = { keyId: keyData.id, name, owner };
+    // Send a list only when it changed, so a key saved before pattern
+    // validation can still be renamed without rewriting its rules.
+    if (!sameList(allowedModels, keyData.allowedModels)) {
+      payload.allowed_models = allowedModels;
+    }
+    if (!sameList(allowedProviders, keyData.allowedProviders)) {
+      payload.allowed_providers = allowedProviders;
+    }
+    updateMutation.mutate(payload, {
+      onSuccess: () => {
+        enqueueSnackbar("API key updated", { variant: "success" });
+        onClose();
       },
-      {
-        onSuccess: () => {
-          enqueueSnackbar("API key updated", { variant: "success" });
-          onClose();
-        },
-        onError: () => {
-          enqueueSnackbar("Failed to update API key", { variant: "error" });
-        },
+      onError: () => {
+        enqueueSnackbar("Failed to update API key", { variant: "error" });
       },
-    );
+    });
   };
 
   return (
@@ -100,8 +118,8 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
               <TextField
                 {...params}
                 label="Allowed Models"
-                placeholder="Type model name + Enter (empty = all)"
-                helperText="Leave empty to allow all models"
+                placeholder="Type model name or pattern + Enter (empty = all)"
+                helperText={`${PATTERN_HELP} Leave empty to allow all models.`}
               />
             )}
           />
@@ -126,11 +144,18 @@ const EditKeyDialog = ({ open, onClose, keyData }) => {
               <TextField
                 {...params}
                 label="Allowed Providers"
-                placeholder="Type provider name + Enter (empty = all)"
-                helperText="Leave empty to allow all providers"
+                placeholder="Type provider name or pattern + Enter (empty = all)"
+                helperText={`${PATTERN_HELP} Leave empty to allow all providers.`}
               />
             )}
           />
+          {open && keyData?.id && syncedKeyId === keyData.id && (
+            <KeyAccessPreview
+              keyId={keyData.id}
+              allowedModels={allowedModels}
+              allowedProviders={allowedProviders}
+            />
+          )}
           {updateMutation.isError && (
             <Alert severity="error">
               {updateMutation.error?.message || "Failed to update key"}

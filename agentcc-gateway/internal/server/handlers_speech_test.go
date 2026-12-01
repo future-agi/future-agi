@@ -24,13 +24,20 @@ import (
 // model the key may not use never reaches Cartesia, whether it is the connection's first
 // request or a later one on a connection that started with an allowed model.
 func TestCartesiaSynthesisEnforcesTheKeysModelRestrictions(t *testing.T) {
+	exactModels, exactProviders := []string{"cartesia/sonic-2"}, []string{"cartesia"}
+	// Globs and excludes; an exclude wins over an include.
+	globModels, globProviders := []string{"cartesia/sonic-*", "-*sonic-3"}, []string{"cart*", "-openai"}
 	cases := []struct {
 		name      string
+		models    []string
+		providers []string
 		requests  []string
 		forwarded []string
 	}{
-		{"first request names a disallowed model", []string{"sonic-3"}, nil},
-		{"connection switches to a disallowed model", []string{"sonic-2", "sonic-3", "sonic-2"}, []string{"sonic-2"}},
+		{"first request names a disallowed model", exactModels, exactProviders, []string{"sonic-3"}, nil},
+		{"connection switches to a disallowed model", exactModels, exactProviders, []string{"sonic-2", "sonic-3", "sonic-2"}, []string{"sonic-2"}},
+		{"first request names an excluded model", globModels, globProviders, []string{"sonic-3"}, nil},
+		{"connection switches to an excluded model", globModels, globProviders, []string{"sonic-2", "sonic-3", "sonic-2"}, []string{"sonic-2"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,8 +74,8 @@ func TestCartesiaSynthesisEnforcesTheKeysModelRestrictions(t *testing.T) {
 				Key:       "sk-internal",
 				Owner:     "platform",
 				KeyType:   "internal",
-				Models:    []string{"cartesia/sonic-2"},
-				Providers: []string{"cartesia"},
+				Models:    tc.models,
+				Providers: tc.providers,
 			}}
 			cfg.Providers["cartesia"] = config.ProviderConfig{
 				BaseURL:   cartesia.URL,

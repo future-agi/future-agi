@@ -1425,6 +1425,15 @@ func TestDecisionModelsListingRespectsKeyAccess(t *testing.T) {
 		// Auth checks the requested name exactly; a bare-name grant must not
 		// advertise a qualified ID that would be refused when submitted.
 		{"bare name is not a qualified grant", nil, []string{"jev-latest"}, []string{}},
+		// Globs and excludes; an exclude wins over an include.
+		{"model glob", nil, []string{"typesafe/*"}, []string{"typesafe/jev-1.13.0", "typesafe/jev-latest"}},
+		{"model glob with exclude", nil, []string{"typesafe/*", "-*latest"}, []string{"typesafe/jev-1.13.0"}},
+		{"model excludes only", nil, []string{"-openai/*"}, []string{"typesafe/jev-1.13.0", "typesafe/jev-latest"}},
+		// An exclude also refuses the name behind a provider prefix.
+		{"bare exclude hides the qualified ID", nil, []string{"-jev-latest"}, []string{"openai/gpt-6-luna", "typesafe/jev-1.13.0"}},
+		{"provider glob", []string{"type*"}, nil, []string{"typesafe/jev-1.13.0", "typesafe/jev-latest"}},
+		{"provider exclude", []string{"-typesafe"}, nil, []string{"openai/gpt-6-luna"}},
+		{"provider exclude wins over glob", []string{"*", "-openai"}, nil, []string{"typesafe/jev-1.13.0", "typesafe/jev-latest"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newDecisionGateway(t, decisionGatewayOptions{

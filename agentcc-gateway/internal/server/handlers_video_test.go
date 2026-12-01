@@ -310,6 +310,26 @@ func TestVideoAllowedProvidersAndRBAC(t *testing.T) {
 	if w.Code != 403 || !strings.Contains(w.Body.String(), "provider_not_allowed") {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	// Provider rules may hold globs and excludes; an exclude wins over an include.
+	for _, tc := range []struct {
+		providers []string
+		allowed   bool
+	}{
+		{[]string{"byteplus"}, true},
+		{[]string{"byte*"}, true},
+		{[]string{"-openai"}, true},
+		{[]string{"*", "-byteplus"}, false},
+		{[]string{"byte*", "-byte*"}, false},
+	} {
+		_, key := f.s.keyStore.Create(strings.Join(tc.providers, ","), "owner", nil, tc.providers, map[string]string{"org_id": "a"})
+		w := f.request("POST", "/v1/videos", key, video.NewID(), videoTestBody)
+		if tc.allowed && w.Code != 202 {
+			t.Fatal(tc.providers, w.Code, w.Body.String())
+		}
+		if !tc.allowed && (w.Code != 403 || !strings.Contains(w.Body.String(), "provider_not_allowed")) {
+			t.Fatal(tc.providers, w.Code, w.Body.String())
+		}
+	}
 	// The actual RBAC plugin must run even though no chat provider is resolved.
 	store := rbacpkg.NewStore(config.RBACConfig{Enabled: true, DefaultRole: "restricted", Roles: map[string]config.RBACRoleConfig{"restricted": {Permissions: []string{"models:other"}}}})
 	f.s.handlers.engine = pipeline.NewEngine(authplugin.New(f.s.keyStore, true), rbacplugin.New(store, true))

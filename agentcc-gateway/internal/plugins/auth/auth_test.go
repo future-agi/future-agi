@@ -398,6 +398,54 @@ func TestPlugin_ProviderACLStoredInMetadata(t *testing.T) {
 	}
 }
 
+// Model rules may hold globs and excludes; an exclude wins over an include.
+// Provider rules travel unchanged to the post-routing check.
+func TestPlugin_ModelPatterns(t *testing.T) {
+	ks := authpkg.NewKeyStore(config.AuthConfig{
+		Enabled: true,
+		Keys: []config.AuthKeyConfig{{
+			Name:      "claude-no-opus",
+			Key:       "sk-agentcc-pattern-key",
+			Owner:     "tester",
+			Models:    []string{"claude-*", "-*opus*", "gpt-4o"},
+			Providers: []string{"anthropic", "-openai"},
+		}},
+	})
+	p := New(ks, true)
+
+	for _, tc := range []struct {
+		model   string
+		allowed bool
+	}{
+		{"claude-sonnet-4", true},
+		{"claude-opus-4", false},
+		{"gpt-4o", true},
+		{"gpt-4o-mini", false},
+		{"anthropic/claude-sonnet-4", false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Model = tc.model
+			rc.Metadata["authorization"] = "Bearer sk-agentcc-pattern-key"
+
+			result := p.ProcessRequest(context.Background(), rc)
+			if !tc.allowed {
+				if result.Error == nil || result.Error.Status != http.StatusForbidden {
+					t.Fatalf("model %q: expected 403, got %+v", tc.model, result.Error)
+				}
+				return
+			}
+			if result.Error != nil {
+				t.Fatalf("model %q: unexpected error: %v", tc.model, result.Error)
+			}
+			if got := rc.Metadata["auth_allowed_providers"]; got != "anthropic,-openai" {
+				t.Errorf("auth_allowed_providers = %q, want %q", got, "anthropic,-openai")
+			}
+		})
+	}
+}
+
 func TestPlugin_UnrestrictedProviderAccess(t *testing.T) {
 	ks := newTestKeyStore()
 	p := New(ks, true)

@@ -1,17 +1,24 @@
 import structlog
 from django.http import Http404
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.serializers.api_key import (
+    AgentccAPIKeyAccessPreviewRequestSerializer,
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
+from agentcc.serializers.contracts import (
+    AgentccErrorResponseSerializer,
+    APIKeyAccessPreviewResponseSerializer,
+)
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.key_access import preview_key_access
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -139,6 +146,38 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    @swagger_auto_schema(
+        request_body=AgentccAPIKeyAccessPreviewRequestSerializer,
+        responses={
+            200: APIKeyAccessPreviewResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+            404: AgentccErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="access-preview")
+    def access_preview(self, request, pk=None):
+        """Count this key's recent requests that candidate rules would refuse.
+
+        Read-only: nothing is saved and the gateway is not called.
+        """
+        try:
+            api_key = self.get_object()
+            serializer = AgentccAPIKeyAccessPreviewRequestSerializer(data=request.data)
+            if not serializer.is_valid():
+                return self._gm.bad_request(self._format_errors(serializer.errors))
+
+            data = serializer.validated_data
+            result = preview_key_access(
+                api_key, data["allowed_models"], data["allowed_providers"]
+            )
+            return self._gm.success_response(result)
+
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except Exception as e:
+            logger.exception("api_key_access_preview_error", error=str(e))
+            return self._gm.bad_request("Could not preview the access rules")
 
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):

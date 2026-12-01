@@ -100,29 +100,15 @@ func (k *APIKey) IsManaged() bool {
 }
 
 // CanAccessModel checks if this key is allowed to use the given model.
+// AllowedModels holds patterns; see MatchModelPatterns.
 func (k *APIKey) CanAccessModel(model string) bool {
-	if len(k.AllowedModels) == 0 {
-		return true
-	}
-	for _, m := range k.AllowedModels {
-		if m == model {
-			return true
-		}
-	}
-	return false
+	return MatchModelPatterns(k.AllowedModels, model)
 }
 
 // CanAccessProvider checks if this key is allowed to use the given provider.
+// AllowedProviders holds patterns; see MatchPatterns.
 func (k *APIKey) CanAccessProvider(provider string) bool {
-	if len(k.AllowedProviders) == 0 {
-		return true
-	}
-	for _, p := range k.AllowedProviders {
-		if p == provider {
-			return true
-		}
-	}
-	return false
+	return MatchPatterns(k.AllowedProviders, provider)
 }
 
 // IsExpired checks if the key has expired.

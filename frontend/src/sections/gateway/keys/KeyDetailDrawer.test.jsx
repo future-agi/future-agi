@@ -21,6 +21,11 @@ vi.mock("./hooks/useApiKeys", () => ({
     isError: false,
     error: null,
   }),
+  useKeyAccessPreview: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 
 vi.mock("../analytics/hooks/useAnalyticsOverview", () => ({
