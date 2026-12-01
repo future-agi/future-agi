@@ -138,6 +138,10 @@ export default function CompareRowDrawer({
     run,
     task: calls[run.id]?.[0] ?? null,
   }));
+  const title =
+    columns.find(({ task }) => task)?.task.sourceScenario ||
+    row?.scenario ||
+    row?.scenarioKey;
 
   useEffect(() => {
     if (!row) return undefined;
@@ -173,10 +177,8 @@ export default function CompareRowDrawer({
             }}
           >
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography noWrap sx={{ typography: "m3" }}>
-                {columns.find(({ task }) => task)?.task.sourceScenario ||
-                  row.scenario ||
-                  row.scenarioKey}
+              <Typography noWrap title={title} sx={{ typography: "m3" }}>
+                {title}
               </Typography>
               <Typography
                 noWrap

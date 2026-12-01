@@ -379,7 +379,18 @@ function CompareTable({
             rowSpan={lines.length}
             sx={trialLeadCellSx(!!groups)}
           >
-            {nameText}
+            {onOpenRow ? (
+              <ButtonBase
+                disableRipple
+                aria-label={COMPARE_COPY.openRow(`${scenarioName}, ${name}`)}
+                onClick={ownClick(() => onOpenRow(row, trialOf))}
+                sx={leadButtonSx}
+              >
+                {nameText}
+              </ButtonBase>
+            ) : (
+              nameText
+            )}
           </TableCell>
         )}
         {index === 0 && trialOf == null && (

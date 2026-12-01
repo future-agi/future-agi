@@ -163,8 +163,13 @@ export default function TraceTable({
   }, [groupView, groups, setGroupView]);
   // The open call's row must be visible: expand its group once per call, then
   // bring the row into view.
+  // A scenario row stays the open row while any of its trials is open.
+  const isActive = (row) =>
+    !!activeCallId &&
+    (row.id === activeCallId ||
+      !!row.trials?.some((trial) => trial.callId === activeCallId));
   const activeGroupLabel = activeCallId
-    ? groups.find((g) => g.rows.some((row) => row.id === activeCallId))?.label
+    ? groups.find((g) => g.rows.some(isActive))?.label
     : undefined;
   useEffect(() => {
     if (!activeGroupLabel || expandedForRef.current === activeCallId) return;
@@ -183,7 +188,7 @@ export default function TraceTable({
   }, [activeCallId, activeGroupLabel, activeGroupCollapsed]);
 
   const renderRow = (t) => {
-    const active = t.id === activeCallId;
+    const active = isActive(t);
     return (
       <TableRow
         key={t.id}
