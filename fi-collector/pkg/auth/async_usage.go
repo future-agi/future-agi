@@ -14,7 +14,15 @@ import (
 const (
 	usageBatchSize     = 128
 	usageSubmitTimeout = 5 * time.Second
+	// usageLossInterval is how often the loss reporter compares the dropped
+	// and failed totals with its previous reading.
+	usageLossInterval = 60 * time.Second
 )
+
+// ProcessStart is when the collector process started. The admin /metrics
+// endpoint and the usage loss line both report it, so a log line and a metric
+// sample from the same process carry the same value.
+var ProcessStart = time.Now()
 
 type usageFields func() map[string]any
 
@@ -32,6 +40,8 @@ type usageWorker struct {
 	written     atomic.Uint64
 	failed      atomic.Uint64
 	closeLog    sync.Once
+	stopLoss    context.CancelFunc
+	lossDone    chan struct{}
 }
 
 // UsageSnapshot reports the current queue depth (excluding the in-flight batch)
@@ -51,21 +61,37 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 	return UsageSnapshot{Queued: len(w.queue), Written: w.written.Load(), Failed: w.failed.Load(), Dropped: w.dropped.Load()}
 }
 
-// NewBufferedUsageEmitter starts the collector's best-effort billing worker.
-// Close it before releasing the Postgres and Redis clients.
+// NewBufferedUsageEmitter starts the collector's best-effort billing worker
+// and its loss reporter. Close it before releasing the Postgres and Redis
+// clients.
 func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxLen int64) *UsageEmitter {
+	return newBufferedUsageEmitter(rdb, pg, log, maxLen, usageLossInterval)
+}
+
+// newBufferedUsageEmitter is NewBufferedUsageEmitter with the loss reporter's
+// interval; tests shorten it.
+func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logger, maxLen int64, lossInterval time.Duration) *UsageEmitter {
 	u := NewUsageEmitter(rdb, pg, log, maxLen)
 	if u == nil {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	lossCtx, stopLoss := context.WithCancel(context.Background())
 	w := &usageWorker{
-		queue:   make(chan usageFields, usageQueueSize),
-		done:    make(chan struct{}),
-		closing: make(chan struct{}),
-		cancel:  cancel,
+		queue:    make(chan usageFields, usageQueueSize),
+		done:     make(chan struct{}),
+		closing:  make(chan struct{}),
+		cancel:   cancel,
+		stopLoss: stopLoss,
+		lossDone: make(chan struct{}),
 	}
 	u.worker = w
+	go func() {
+		defer close(w.lossDone)
+		// A new worker's totals are zero, so a loss before this goroutine
+		// first runs is still reported.
+		reportUsageLoss(lossCtx, UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval, ProcessStart)
+	}()
 	go func() {
 		defer close(w.done)
 		for first := range w.queue {
@@ -204,6 +230,47 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 	u.dropUsage()
 }
 
+// reportUsageLoss logs one "usage loss" warning per interval in which the
+// dropped or failed totals grew past last, and nothing while they are
+// unchanged, until ctx ends. It only reads the snapshot, so it never holds up
+// ingestion. The line carries totals and deltas only, for log-based alerting,
+// plus the process start time: totals reset when the process restarts, so a
+// reader compares start_time_seconds before subtracting totals across lines.
+func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration, start time.Time) {
+	if interval <= 0 {
+		interval = usageLossInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		s := snapshot()
+		var droppedDelta, failedDelta uint64
+		if s.Dropped > last.Dropped {
+			droppedDelta = s.Dropped - last.Dropped
+		}
+		if s.Failed > last.Failed {
+			failedDelta = s.Failed - last.Failed
+		}
+		last = s
+		if droppedDelta == 0 && failedDelta == 0 {
+			continue
+		}
+		log.Warn("usage loss",
+			"dropped_total", s.Dropped,
+			"failed_total", s.Failed,
+			"dropped_delta", droppedDelta,
+			"failed_delta", failedDelta,
+			"interval_seconds", interval.Seconds(),
+			"start_time_seconds", start.Unix(),
+		)
+	}
+}
+
 func (u *UsageEmitter) dropUsage() {
 	if u == nil || u.worker == nil {
 		return
@@ -214,14 +281,17 @@ func (u *UsageEmitter) dropUsage() {
 	}
 }
 
-// Close rejects new waiters, closes the bounded queue, and allows the worker's
-// current pipeline (up to two seconds) plus a further two-second drain budget
-// to finish. Late emissions are counted instead of racing a closed channel.
+// Close stops the loss reporter, rejects new waiters, closes the bounded queue,
+// and allows the worker's current pipeline (up to two seconds) plus a further
+// two-second drain budget to finish. Late emissions are counted instead of
+// racing a closed channel; the final totals are in the close log.
 func (u *UsageEmitter) Close() {
 	if u == nil || u.worker == nil {
 		return
 	}
 	w := u.worker
+	w.stopLoss()
+	<-w.lossDone
 	w.closingOnce.Do(func() { close(w.closing) })
 	w.mu.Lock()
 	if w.deadline.IsZero() {

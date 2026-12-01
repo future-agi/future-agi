@@ -18,11 +18,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
-from simulate.selectors.agent_environments import (
-    listed_environment_jobs,
-    owned_by,
-    owned_by_any,
-)
+from simulate.selectors.agent_environments import owned_by, owned_by_any
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -197,6 +193,7 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     get_harness_provider,
+    listed_environments,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -383,12 +380,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def _scoped_jobs(self, request):
         # An adaptation in review is listed until it's done, awaiting approval of its design
         # first; see LISTED.
-        return scope_jobs(
-            listed_environment_jobs().filter(
-                organization=request_organization(request)
-            ),
-            request,
-        )
+        return listed_environments(request)
 
     def _queryset(self, request):
         return annotate_for_list(self._scoped_jobs(request))
