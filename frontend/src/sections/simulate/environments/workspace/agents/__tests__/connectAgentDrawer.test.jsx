@@ -5,9 +5,15 @@ import { render } from "src/utils/test-utils";
 import ConnectAgentDrawer from "../ConnectAgentDrawer";
 
 const agents = vi.hoisted(() => ({ list: [] }));
-vi.mock("../../../buildDrawer/starts/AgentPicker", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useWorldAgents: () => ({ agents: agents.list, isLoading: false }),
+// The server filters by type and searches; here it answers with the list.
+const listAgents = vi.hoisted(() =>
+  vi.fn(() => ({
+    data: { items: agents.list, total: agents.list.length },
+    isLoading: false,
+  })),
+);
+vi.mock("src/api/agents/connectedAgents", () => ({
+  useConnectedAgents: listAgents,
 }));
 // The agent's production version is v1; its paged select has its own tests.
 vi.mock("src/api/agents/agentDetail", () => ({
@@ -29,7 +35,7 @@ const agent = (n) => ({
 });
 
 describe("ConnectAgentDrawer", () => {
-  it("searches only a long list, and uses the picked agent's production version", async () => {
+  it("searches long lists on the server, and uses the picked agent's production version", async () => {
     agents.list = [1, 2, 3].map(agent);
     const onPick = vi.fn();
     const { unmount } = render(
@@ -56,10 +62,20 @@ describe("ConnectAgentDrawer", () => {
     render(
       <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={vi.fn()} />,
     );
+    expect(listAgents).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        search: "",
+        filters: { agent_type: ["text"] },
+      }),
+    );
     await userEvent.type(
       screen.getByPlaceholderText("Search chat agents"),
       "Agent 7",
     );
-    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    await waitFor(() =>
+      expect(listAgents).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: "Agent 7" }),
+      ),
+    );
   });
 });
