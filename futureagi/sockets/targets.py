@@ -23,6 +23,11 @@ def normalize_socket_target(value: str | UUID) -> str:
 
 def relay_group(organization_id, subscription=None) -> str:
     """Isolate the relay protocol from groups joined by pre-v2 workers."""
+    # Accepted unbound targets: client-chosen opaque IDs cannot be published to;
+    # unresolved bare UUIDs remain valid; generate_/improve_ IDs are returned
+    # only to the requesting caller. Keep the job object-message guard in
+    # tfc/utils/api_serializers.py (pinned by test_websocket_message_contract.py)
+    # until TH-11020 provides a binding store.
     room = f"ws2.{organization_id}"
     if subscription is None:
         return room
