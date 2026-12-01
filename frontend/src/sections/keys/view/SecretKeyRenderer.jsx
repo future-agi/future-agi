@@ -14,7 +14,9 @@ const maskString = (str) => {
   return start + "**********" + end;
 };
 
-const SecretKeyRenderer = ({ value }) => {
+// focusable: whether a masked value is a tab stop for its tooltip. A row shows two
+// masked keys with the same tooltip, so only one of them needs to take focus.
+const SecretKeyRenderer = ({ value, focusable = true }) => {
   const rawValue = String(value || "");
   const isMasked = rawValue.includes("*");
 
@@ -32,7 +34,7 @@ const SecretKeyRenderer = ({ value }) => {
           describeChild
           title="Keys can only be copied when created. Create a new key if you lost this one."
         >
-          <span tabIndex={0}>{rawValue}</span>
+          <span tabIndex={focusable ? 0 : undefined}>{rawValue}</span>
         </Tooltip>
       ) : (
         maskString(value)
@@ -62,6 +64,7 @@ const SecretKeyRenderer = ({ value }) => {
 
 SecretKeyRenderer.propTypes = {
   value: PropTypes.string,
+  focusable: PropTypes.bool,
 };
 
 export default SecretKeyRenderer;

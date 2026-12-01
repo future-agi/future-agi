@@ -705,9 +705,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -760,6 +764,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
@@ -1059,7 +1067,12 @@ jobs:
       packages: read # The same read-only build cache as the ordinary legs.
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Merge groups run all eight cohorts at once: the cohorts use the mock
+      # model, Slack and sandbox services, so the cap only spaces out runner
+      # use. With four, the last wave started about 30 minutes in and set the
+      # queue's E2E wall time. Pull-request runs keep four, which keeps their
+      # share of the account's concurrent-job limit unchanged.
+      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
       matrix:
         include:
           - {cohort: host, stack: distributed}
@@ -1244,9 +1257,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -1296,6 +1313,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
@@ -1305,11 +1326,23 @@ jobs:
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
         run: bin/e2e up
+      - name: Verify failure screenshot masking and selection
+        if: matrix.cohort == 'host'
+        run: node --test e2e/stack/skills-failure-screenshot.test.mjs
       # The native matrix entry requires 021 (runtime enabled), 022 and 108 in its receipt.
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
+      - name: Upload redacted Skills failure screenshots
+        if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-failure-screenshots-${{ matrix.cohort }}-${{ github.run_attempt }}
+          path: ${{ steps.suite.outputs.screenshots }}/*.png
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload Skills execution receipt
         if: ${{ !cancelled() && steps.suite.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -1504,9 +1537,13 @@ jobs:
       - name: Drop the buildkit copy of the built images
         # buildx holds a second copy of every loaded image; the cross-run
         # cache lives in the registry, so the local one is free to drop.
+        # The drop (1 to 3 minutes) runs while the harness installs; the
+        # prefetch await below waits for it before anything uses Docker again.
         run: |
-          docker buildx prune -af || true
-          df -h / /mnt
+          rm -f /tmp/buildkit-drop.status
+          # shellcheck disable=SC2016 # expanded by the background shell
+          nohup bash -c 'status=0; docker buildx prune -af || true; df -h / /mnt || status=$?
+            echo "$status" > /tmp/buildkit-drop.status' > /tmp/buildkit-drop.log 2>&1 &
 
       - uses: actions/setup-node@v4
         with:
@@ -1556,6 +1593,10 @@ jobs:
         # above their measured 35 to 45 s; a pull that never ends fails here.
         shell: bash
         run: |
+          for _ in $(seq 450); do [ -s /tmp/buildkit-drop.status ] && break; sleep 2; done
+          cat /tmp/buildkit-drop.log
+          [ -s /tmp/buildkit-drop.status ] || { echo "::error::The buildkit copy drop did not finish."; exit 1; }
+          [ "$(cat /tmp/buildkit-drop.status)" = 0 ] || exit "$(cat /tmp/buildkit-drop.status)"
           for _ in $(seq 450); do [ -s /tmp/e2e-pull.status ] && break; sleep 2; done
           cat /tmp/e2e-pull.log
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
@@ -1565,11 +1606,23 @@ jobs:
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
         run: bin/e2e up
+      - name: Verify failure screenshot masking and selection
+        if: matrix.cohort == 'host'
+        run: node --test e2e/stack/skills-failure-screenshot.test.mjs
       # The native matrix entry requires 021 (runtime enabled), 022 and 108 in its receipt.
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
+      - name: Upload redacted Skills failure screenshots
+        if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-failure-screenshots-${{ matrix.cohort }}-${{ github.run_attempt }}
+          path: ${{ steps.suite.outputs.screenshots }}/*.png
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload Skills execution receipt
         if: ${{ !cancelled() && steps.suite.outcome == 'success' }}
         uses: actions/upload-artifact@v4

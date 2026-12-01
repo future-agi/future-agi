@@ -44,6 +44,24 @@ function getHealthColor(lastActive, theme) {
   return theme.palette.text.disabled;
 }
 
+function isCurrentUtcHour(value, now = new Date()) {
+  const parsed = toValidDate(value);
+  return (
+    parsed !== null &&
+    parsed.getUTCFullYear() === now.getUTCFullYear() &&
+    parsed.getUTCMonth() === now.getUTCMonth() &&
+    parsed.getUTCDate() === now.getUTCDate() &&
+    parsed.getUTCHours() === now.getUTCHours()
+  );
+}
+
+function formatLastActive(value, { hourly = false } = {}) {
+  const parsed = toValidDate(value);
+  if (!parsed) return null;
+  if (hourly && isCurrentUtcHour(parsed)) return "Within the last hour";
+  return formatDistanceToNow(parsed, { addSuffix: true });
+}
+
 // ── API ──
 
 // ── Component ──
@@ -231,8 +249,9 @@ const ObserveListView = forwardRef(
               );
             }
             // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            const activityDate = toValidDate(getValue());
             const parsed =
-              toValidDate(getValue()) ?? toValidDate(row.original?.updated_at);
+              activityDate ?? toValidDate(row.original?.updated_at);
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (
@@ -247,7 +266,11 @@ const ObserveListView = forwardRef(
                   }}
                 />
                 <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
-                  {formatDistanceToNow(parsed, { addSuffix: true })}
+                  {formatLastActive(parsed, {
+                    hourly:
+                      activityDate !== null &&
+                      row.original.activity_query_exact === false,
+                  })}
                 </Typography>
               </Box>
             );

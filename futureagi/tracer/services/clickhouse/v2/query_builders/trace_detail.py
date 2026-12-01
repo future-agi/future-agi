@@ -186,7 +186,12 @@ def retrieve_trace_detail_ch(
             eval_config_ids_resolver=_resolve_eval_config_ids,
         )
     except TraceDetailNotFound:
-        raise Trace.DoesNotExist from None
+        # A fixed hint for the caller's outcome log: no readable project, or
+        # readable projects without this trace. A missing trace and one in an
+        # unreadable project stay indistinguishable here by design.
+        raise Trace.DoesNotExist(
+            "scope_searched" if any(authorized_project_ids) else "scope_empty"
+        ) from None
     project_id = detail_read.project_id
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
