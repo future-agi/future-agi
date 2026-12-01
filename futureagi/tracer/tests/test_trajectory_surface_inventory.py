@@ -45,6 +45,12 @@ READY_HANDLING: dict[str, str] = {
         "without hydration (gap: on an items_v1 span these are previews and "
         "sentinels; it must hydrate or refuse before the read state is READY)"
     ),
+    "tracer/benchmarks/skills_cohort_summary_benchmark.py": (
+        "test-VM benchmark seed: its INSERT ... SELECT FROM numbers() writes "
+        "synthetic attributes_extra into an owned test database that is "
+        "dropped on exit; it never reads attributes_extra from a live store "
+        "(the cohort SQL it times is trace_skills, registered below)"
+    ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
         "still lists stored keys (gap: sentinels shown, promoted key absent)"

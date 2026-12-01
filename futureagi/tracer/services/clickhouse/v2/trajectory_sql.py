@@ -47,10 +47,9 @@ Scope gate
     ``scope_has_compacted_content(project_ids)`` asks ``trajectory_items``
     (ordered by ``project_id``, so one ``LIMIT 1`` lookup) whether any
     project in scope has items. The collector commits items before the span
-    rows that point at them and never compacts a side without an item, GC
-    keeps every copy newer than the project's oldest span, and erasure
-    deletes items only after the spans: a project without items has no
-    compacted span. In such a scope the dev SQL is exact, so filters, sorts
+    rows that point at them and never compacts a side without an item, and
+    items are never deleted (soft delete only, see ``trajectory_lifecycle``):
+    a project without items has no compacted span. In such a scope the dev SQL is exact, so filters, sorts
     and attribute reads keep it (also under the kill switch) instead of
     rebuilding or refusing. A content filter there still carries a row-local
     guard (``inline_scope_guard_sql``): a compacted row the gate could not
