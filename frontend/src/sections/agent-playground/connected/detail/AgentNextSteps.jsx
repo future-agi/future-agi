@@ -286,6 +286,7 @@ function PathCell({
   action,
   secondary,
   actionNode,
+  primary,
   testId,
 }) {
   return (
@@ -325,6 +326,9 @@ function PathCell({
           {unlocks}
         </Typography>
       )}
+      {/* Pushes the action to the bottom, so both ways' buttons line up
+          however many lines of text sit above them. */}
+      {(actionNode || action) && <Box sx={{ flexGrow: 1 }} />}
       {actionNode && (
         <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
           {actionNode}
@@ -332,7 +336,8 @@ function PathCell({
       )}
       {!actionNode && action && (
         <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          {[action, secondary].filter(Boolean).map((one) => (
+          {/* Only the view's main next step is primary; the rest stay outlined. */}
+          {[action, secondary].filter(Boolean).map((one, i) => (
             <CustomTooltip
               key={one.label}
               show={!!one.tooltip}
@@ -343,8 +348,8 @@ function PathCell({
               <span>
                 <Button
                   size="small"
-                  variant="outlined"
-                  color="inherit"
+                  variant={primary && i === 0 ? "contained" : "outlined"}
+                  color={primary && i === 0 ? "primary" : "inherit"}
                   disabled={!!one.disabled}
                   onClick={one.onClick}
                 >
@@ -368,6 +373,7 @@ PathCell.propTypes = {
   action: PropTypes.object,
   secondary: PropTypes.object,
   actionNode: PropTypes.node,
+  primary: PropTypes.bool,
   testId: PropTypes.string,
 };
 
@@ -504,9 +510,7 @@ export default function AgentNextSteps({ agent }) {
   } else if (isCode) {
     traces = {
       title: "Get its traces",
-      body: "Choose the Observe project its production calls land in.",
-      unlocks:
-        "Error Feed finds issues in real calls, and Fix can repair them.",
+      body: "Link its Observe project so Error Feed finds issues in real calls and Fix can repair them.",
       action: {
         label: "Connect traces",
         disabled: !canEdit,
@@ -517,16 +521,12 @@ export default function AgentNextSteps({ agent }) {
   } else if (!provider) {
     traces = {
       title: "Enable observability",
-      body: "Add a provider to this agent first, so there are calls to pull in.",
-      unlocks:
-        "Error Feed finds issues in real calls, and Fix can repair them.",
+      body: "Add a provider first, so there are real calls for Error Feed to check.",
     };
   } else {
     traces = {
       title: "Enable observability",
-      body: `Its ${sourceLabel(provider)} calls are pulled into an Observe project made for it.`,
-      unlocks:
-        "Error Feed finds issues in real calls, and Fix can repair them.",
+      body: `Pull its ${sourceLabel(provider)} calls into Observe, so Error Feed finds issues and Fix can repair them.`,
       action: {
         label: "Turn on observability",
         disabled: !canEdit || busy,
@@ -535,6 +535,11 @@ export default function AgentNextSteps({ agent }) {
       },
     };
   }
+
+  // One primary button for the whole card: the first step not done yet that
+  // has something to press. Done steps' actions stay outlined.
+  const primaryStep =
+    !tracesDone && traces.action ? "traces" : !envDone ? "environment" : null;
 
   const environment = envDone
     ? {
@@ -550,10 +555,14 @@ export default function AgentNextSteps({ agent }) {
       }
     : {
         title: "Build an environment",
-        body: "Simulated tools, data and callers to run scenarios against.",
-        unlocks:
-          "Test changes, and let improvements try fixes before they ship.",
-        actionNode: <BuildEnvironmentButton agent={agent} canEdit={canEdit} />,
+        body: "Run scenarios against simulated tools, data and callers, and let improvements try fixes.",
+        actionNode: (
+          <BuildEnvironmentButton
+            agent={agent}
+            canEdit={canEdit}
+            primary={primaryStep === "environment"}
+          />
+        ),
       };
 
   const copy = confirming && CONFIRM[confirming];
@@ -608,6 +617,7 @@ export default function AgentNextSteps({ agent }) {
         <PathCell
           eyebrow="From real calls"
           done={tracesDone}
+          primary={primaryStep === "traces"}
           testId="next-step-traces"
           {...traces}
         />

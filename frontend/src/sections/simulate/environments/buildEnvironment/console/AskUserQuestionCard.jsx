@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Box,
   Stack,
@@ -85,6 +85,7 @@ export default function AskUserQuestionCard({
   const groupName = useId();
   const [answer, setAnswer] = useState({ pick: null, picks: [], other: "" });
   const [resolved, setResolved] = useState(null);
+  const otherInput = useRef(null);
 
   const otherIndex = question.options.length;
   const otherActive = answer.other.trim().length > 0;
@@ -110,7 +111,8 @@ export default function AskUserQuestionCard({
         };
       });
     } else {
-      setAnswer((a) => ({ ...a, pick: i }));
+      // One choice: picking an option clears a typed answer.
+      setAnswer((a) => ({ ...a, pick: i, other: "" }));
     }
   };
 
@@ -160,7 +162,7 @@ export default function AskUserQuestionCard({
       {/* header */}
       <Stack
         direction="row"
-        alignItems="center"
+        alignItems="flex-start"
         spacing={1}
         sx={{ px: 2, py: 1.5 }}
       >
@@ -183,7 +185,12 @@ export default function AskUserQuestionCard({
       </Stack>
 
       {/* options */}
-      <Stack spacing={0.5} sx={{ px: 1.5, pb: 1 }}>
+      <Stack
+        spacing={0.75}
+        role={question.multiSelect ? "group" : "radiogroup"}
+        aria-label={question.prompt}
+        sx={{ px: 1.5, pb: 1 }}
+      >
         {question.options.map((opt, i) => (
           <AskOptionRow
             key={opt.label}
@@ -202,19 +209,26 @@ export default function AskUserQuestionCard({
             selected={otherActive}
             multi={question.multiSelect}
             index={otherIndex + 1}
-            onSelect={() => {
-              /* focused when the user types */
-            }}
+            // Picked by typing: the row hands focus to its text box.
+            onSelect={() => otherInput.current?.focus()}
             bottomChildren={
               <TextField
                 size="small"
                 fullWidth
                 variant="outlined"
                 value={answer.other}
-                onChange={(e) =>
-                  setAnswer((a) => ({ ...a, other: e.target.value }))
-                }
+                onChange={(e) => {
+                  const other = e.target.value;
+                  // One choice: typing an answer clears the picked option.
+                  setAnswer((a) => ({
+                    ...a,
+                    other,
+                    pick: question.multiSelect || !other.trim() ? a.pick : null,
+                  }));
+                }}
                 placeholder="Type your own answer here"
+                inputRef={otherInput}
+                inputProps={{ "aria-label": "Other answer" }}
                 InputProps={{
                   sx: {
                     typography: "m3",
@@ -277,21 +291,45 @@ function AskOptionRow({
   bottomChildren,
   groupName,
 }) {
+  const Control = multi ? Checkbox : Radio;
   return (
+    // The row is the control: it takes the click, the keys and the checked state.
     <Box
-      component={bottomChildren ? "div" : "label"}
+      component="div"
+      role={bottomChildren ? undefined : multi ? "checkbox" : "radio"}
+      aria-checked={bottomChildren ? undefined : Boolean(selected)}
+      tabIndex={bottomChildren ? undefined : 0}
+      onClick={bottomChildren ? undefined : onSelect}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === " " || event.key === "Enter") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       sx={{
         p: 1.5,
         borderRadius: "8px",
         cursor: "pointer",
-        bgcolor: "background.neutral",
-        "&:hover": { bgcolor: "action.hover" },
+        border: "1px solid",
+        borderColor: selected ? "text.primary" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
+        "&:hover": { bgcolor: selected ? "action.selected" : "action.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "text.primary",
+          outlineOffset: 2,
+        },
       }}
     >
-      <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+      <Stack direction="row" alignItems="flex-start" spacing={1.25}>
         <Box flex={1} minWidth={0}>
           <Typography
-            sx={{ typography: "s1", fontWeight: 500, color: "text.primary" }}
+            sx={{
+              typography: "s1",
+              fontWeight: selected ? 500 : 400,
+              color: "text.primary",
+            }}
           >
             {label}
           </Typography>
