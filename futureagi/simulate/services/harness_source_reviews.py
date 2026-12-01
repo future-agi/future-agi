@@ -6,6 +6,7 @@ import json
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
@@ -627,8 +628,8 @@ def dispatch_preparation(review_id, digest: str, previous: dict) -> bool:
     return True
 
 
-def _captured(retained_inputs) -> list[CapturedKnowledgeBaseSource]:
-    return [
+def _captured(retained_inputs) -> tuple[CapturedKnowledgeBaseSource, ...]:
+    return tuple(
         CapturedKnowledgeBaseSource(
             source_id=item["source_id"],
             filename=item["filename"],
@@ -639,7 +640,7 @@ def _captured(retained_inputs) -> list[CapturedKnowledgeBaseSource]:
             original_content=base64.b64decode(item.get("original", item["content"])),
         )
         for item in retained_inputs
-    ]
+    )
 
 
 def process_preparation(review_id, *, retry_available=False) -> None:
@@ -1364,6 +1365,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
         pending = row.acceptance or {}
         user = get_user_model().objects.get(pk=pending["reviewer_id"])
         staged = _read_staging(row)
+        applied: Any
         if row.owner_kind == Owner.ENVIRONMENT:
             applied = sources.apply_environment_review(
                 user, row.owner, staged, pending["decisions"]
@@ -1398,8 +1400,9 @@ def _record_acceptance(review_id, digest, user, staged, applied) -> None:
         return
     owner = row.owner
     _required_basis(row, owner)
-    decisions = row.acceptance["decisions"]
-    base_url = row.acceptance["base_url"]
+    pending = row.acceptance or {}
+    decisions = pending["decisions"]
+    base_url = pending["base_url"]
     if row.owner_kind == Owner.ENVIRONMENT:
         result, artifact_digest = sources.record_environment_review(
             user, owner, row.basis, applied
