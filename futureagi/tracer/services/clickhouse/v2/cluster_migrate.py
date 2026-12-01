@@ -485,9 +485,9 @@ def _filters(spec, plan, window=None):
             clauses.append(
                 f"{_window_expr(spec, plan.window_hours)} = %(window_start)s"
             )
-            parameters["window_start"] = (
-                int(window.start) if window.start is not None else 0
-            )
+            if window.start is None:
+                raise MigrationError(f"{spec.name}: timed table window has no start")
+            parameters["window_start"] = int(window.start)
     return clauses, parameters
 
 
