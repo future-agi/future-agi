@@ -9443,10 +9443,14 @@ export const ApiDeploymentInfoListResponse = zod.object({
  * Returns JSON with:
 - status: healthy | degraded | unhealthy | disabled
 - clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty
-- cdc_lag_verified: optional per-table boolean; true only for complete coverage
-  with an observed sync timestamp on every relevant destination. Incomplete
-  coverage alone does not degrade health; metadata-denial failures still do.
+- cdc_lag: per-table replication lag in seconds; -1 means unverified
+- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
+  outbox, every ready mirror reports lag 0 and verified true, even if the
+  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
+  In PeerDB mode or with a non-empty outbox, verification requires complete
+  coverage and an observed sync timestamp on every relevant destination.
+  Incomplete coverage alone does not degrade health; metadata denial during
+  sampling does.
 - routing: per-query-type routing configuration
 
 No authentication required (intended for infrastructure monitoring).
@@ -9459,13 +9463,13 @@ export const ApiHealthClickhouseListResponse = zod.object({
   cdc_lag: zod
     .record(zod.string(), zod.number())
     .describe(
-      "Per-table lag in seconds; -1 means unverified, including empty tables.",
+      "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
     ),
   cdc_lag_verified: zod
     .record(zod.string(), zod.boolean())
     .optional()
     .describe(
-      "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+      "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
     ),
   routing: zod.record(zod.string(), zod.object({}).passthrough()),
   error: zod.string().min(1).optional(),
@@ -59710,14 +59714,29 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
 });
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
+export const simulateApiAgentFixRunsListQuerySearchMax = 255;
 
 export const simulateApiAgentFixRunsListQueryLimitMax = 100;
 
 export const SimulateApiAgentFixRunsListQueryParams = zod.object({
-  environment_id: zod.string().uuid(),
+  environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+    ),
+  search: zod
+    .string()
+    .min(1)
+    .max(simulateApiAgentFixRunsListQuerySearchMax)
+    .optional()
+    .describe(
+      "Only the epochs whose environment's name or agent's name holds it.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod
     .number()
@@ -60168,6 +60187,26 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
       created_at: zod.string().datetime({ offset: true }).optional(),
     }),
   ),
+  environment_counts: zod
+    .record(zod.string(), zod.number())
+    .describe(
+      "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+    ),
+  environments: zod
+    .array(
+      zod
+        .object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          agent_type: zod.string().min(1).describe("``voice`` or ``chat``."),
+        })
+        .describe(
+          "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+        ),
+    )
+    .describe(
+      "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+    ),
 });
 
 /**
@@ -67342,6 +67381,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68263,6 +68307,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68862,6 +68911,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -78376,6 +78430,21 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   limited_validation: zod
     .boolean()
     .describe("Too few cases were held back to call a version verified."),
+  held_back_by: zod
+    .enum(["sample", "lock"])
+    .describe(
+      "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+    ),
+  locked_version: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      label: zod.string().min(1).optional(),
+      locked: zod.boolean().optional(),
+    })
+    .nullable()
+    .describe(
+      "The locked version the run of a split ran under; null without a split.",
+    ),
 });
 
 /**

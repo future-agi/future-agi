@@ -18,7 +18,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
-from simulate.selectors.agent_environments import listed_environment_jobs, owned_by
+from simulate.selectors.agent_environments import owned_by
 from simulate.selectors.agent_fix_issue import issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -61,6 +61,7 @@ from simulate.serializers.harness_actors import (
     HarnessActorViewQuerySerializer,
     HarnessActorViewSerializer,
     HarnessActorWriteSerializer,
+    HarnessActorWrittenSerializer,
     HarnessEnvironmentFileRoleSerializer,
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
@@ -172,6 +173,7 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     get_harness_provider,
+    listed_environments,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -352,12 +354,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def _scoped_jobs(self, request):
         # An adaptation in review is listed until it's done, awaiting approval of its design
         # first; see LISTED.
-        return scope_jobs(
-            listed_environment_jobs().filter(
-                organization=request_organization(request)
-            ),
-            request,
-        )
+        return listed_environments(request)
 
     def _queryset(self, request):
         return annotate_for_list(self._scoped_jobs(request))
@@ -784,7 +781,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["POST"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -818,7 +815,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["PUT"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -831,7 +828,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["DELETE"],
         operation_id="simulate_api_harness-environments_delete_actor",
     )

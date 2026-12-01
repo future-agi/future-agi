@@ -3991,12 +3991,12 @@ export const ClickHouseHealthResponseApiStatus = {
 } as const;
 
 /**
- * Per-table lag in seconds; -1 means unverified, including empty tables.
+ * Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.
  */
 export type ClickHouseHealthResponseApiCdcLag = { [key: string]: number };
 
 /**
- * True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.
+ * In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.
  */
 export type ClickHouseHealthResponseApiCdcLagVerified = {
   [key: string]: boolean;
@@ -4009,9 +4009,9 @@ export type ClickHouseHealthResponseApiRouting = {
 export interface ClickHouseHealthResponseApi {
   status: ClickHouseHealthResponseApiStatus;
   clickhouse_connected: boolean;
-  /** Per-table lag in seconds; -1 means unverified, including empty tables. */
+  /** Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors. */
   cdc_lag: ClickHouseHealthResponseApiCdcLag;
-  /** True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health. */
+  /** In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health. */
   cdc_lag_verified?: ClickHouseHealthResponseApiCdcLagVerified;
   routing: ClickHouseHealthResponseApiRouting;
   /** @minLength 1 */
@@ -27338,6 +27338,11 @@ export interface AgentFixIssueRunApi {
   case_ids: string[];
 }
 
+/**
+ * For each environment on this page, by id, how many of the listed epochs it has across every page.
+ */
+export type AgentFixRunListApiEnvironmentCounts = { [key: string]: number };
+
 export interface AgentFixEnvironmentApi {
   /** @minLength 1 */
   name: string;
@@ -27506,6 +27511,20 @@ export interface AgentFixRunApi {
   readonly created_at?: string;
 }
 
+/**
+ * Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.
+ */
+export interface AgentFixListEnvironmentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /**
+   * ``voice`` or ``chat``.
+   * @minLength 1
+   */
+  agent_type: string;
+}
+
 export interface AgentFixRunListApi {
   count: number;
   /** @minLength 1 */
@@ -27515,6 +27534,10 @@ export interface AgentFixRunListApi {
   total_pages: number;
   current_page: number;
   results: AgentFixRunApi[];
+  /** For each environment on this page, by id, how many of the listed epochs it has across every page. */
+  environment_counts: AgentFixRunListApiEnvironmentCounts;
+  /** Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers. */
+  environments: AgentFixListEnvironmentApi[];
 }
 
 export type AgentFixLaunchApiSurfacesItem =
@@ -30783,6 +30806,47 @@ export interface HarnessActorWriteApi {
    * @maxItems 100
    */
   share_actions?: string[];
+}
+
+export type HarnessActorWrittenApiSource =
+  (typeof HarnessActorWrittenApiSource)[keyof typeof HarnessActorWrittenApiSource];
+
+export const HarnessActorWrittenApiSource = {
+  draft: "draft",
+  saved: "saved",
+} as const;
+
+export type HarnessActorWrittenApiRecordSchemas = { [key: string]: unknown };
+
+export type HarnessActorWrittenApiChannels = { [key: string]: string };
+
+export type HarnessActorWrittenApiTriggerFields = { [key: string]: string[] };
+
+export interface HarnessActorWrittenApi {
+  actors: HarnessActorApi[];
+  source: HarnessActorWrittenApiSource;
+  revision: number;
+  record_schemas: HarnessActorWrittenApiRecordSchemas;
+  actions: HarnessWorldActionApi[];
+  channels: HarnessActorWrittenApiChannels;
+  loudness: HarnessActorLoudnessApi;
+  reserved_ids: string[];
+  knowledge_sources: HarnessActorKnowledgeSourcesApi;
+  limits?: HarnessActorLimitsApi;
+  actor_models?: string[];
+  unresolved?: HarnessActorUnresolvedApi[];
+  has_caller: boolean;
+  record_max_chars: number;
+  channel_options: HarnessActorChannelOptionApi[];
+  id_hint: string;
+  limit_fields: HarnessActorLimitFieldApi[];
+  side_defaults: HarnessActorSideDefaultsApi;
+  field_options: HarnessActorFieldOptionsApi;
+  upload: HarnessActorUploadApi;
+  trigger_fields: HarnessActorWrittenApiTriggerFields;
+  new_actor: HarnessActorApi;
+  /** Set when the typed role took another actor's spelling of it; empty otherwise. */
+  role_note: string;
 }
 
 export type HarnessActorSeenApiSource =
@@ -34518,6 +34582,17 @@ export const HarnessVerifyResultApiState = {
   canceled: "canceled",
 } as const;
 
+/**
+ * How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.
+ */
+export type HarnessVerifyResultApiHeldBackBy =
+  (typeof HarnessVerifyResultApiHeldBackBy)[keyof typeof HarnessVerifyResultApiHeldBackBy];
+
+export const HarnessVerifyResultApiHeldBackBy = {
+  sample: "sample",
+  lock: "lock",
+} as const;
+
 export interface HarnessVerifyResultApi {
   state: HarnessVerifyResultApiState;
   /** @minimum 0 */
@@ -34539,6 +34614,9 @@ export interface HarnessVerifyResultApi {
   held_back_pass_rate: number[];
   /** Too few cases were held back to call a version verified. */
   limited_validation: boolean;
+  /** How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample. */
+  held_back_by: HarnessVerifyResultApiHeldBackBy;
+  locked_version: RunLockedVersionLabelApi | null;
 }
 
 export interface HarnessAgentPayloadChangeApi {
@@ -59141,7 +59219,16 @@ export type SimulateApiAgentFixIssuesPlanParams = {
 };
 
 export type SimulateApiAgentFixRunsListParams = {
-  environment_id: string;
+  /**
+   * The environment whose epochs to list; left out, the epochs of every environment in the workspace.
+   */
+  environment_id?: string;
+  /**
+   * Only the epochs whose environment's name or agent's name holds it.
+   * @minLength 1
+   * @maxLength 255
+   */
+  search?: string;
   /**
    * @minimum 1
    */

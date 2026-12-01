@@ -632,6 +632,97 @@ def test_a_create_from_changes_gets_an_id_from_its_name_unique_and_not_reserved(
     assert second.status_code == 200 and given.status_code == 200
 
 
+def test_a_role_typed_with_other_case_or_spacing_is_written_as_the_others_in_that_part(
+    user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, "actor-edits-role")
+    url = f"{BASE}/{environment.id}/actors/"
+    assert (
+        _add(auth_client, environment, {**MANAGER, "role": "sales manager"}).status_code
+        == 200
+    )
+    # Its own role is no other actor's: the only one in a part can change its case.
+    own = auth_client.put(
+        f"{url}manager/", {"changes": {"role": "Sales Manager"}}, format="json"
+    )
+
+    omar = auth_client.post(
+        url,
+        {"changes": {"name": "Omar Haddad", "role": "  sales   MANAGER "}},
+        format="json",
+    )
+    whole = _add(
+        auth_client,
+        environment,
+        {
+            "id": "lena",
+            "name": "Lena Park",
+            "role": "SALES manager",
+            "goal": "Hold the price",
+        },
+    )
+    other = auth_client.post(
+        url,
+        {"changes": {"name": "Tom Reed", "role": " Account   lead "}},
+        format="json",
+    )
+
+    assert (
+        own.status_code
+        == omar.status_code
+        == whole.status_code
+        == other.status_code
+        == 200
+    )
+    roles = {key: one["role"] for key, one in _stored(environment).items()}
+    assert roles == {
+        "manager": "Sales Manager",
+        "omar_haddad": "Sales Manager",
+        "lena": "Sales Manager",
+        "tom_reed": "Account lead",
+    }
+    # The write says when a typed role took another actor's spelling, as the builder does; spacing alone is no note.
+    written_as = "Role written as 'Sales Manager', as for the others in that part."
+    assert [one.json()["role_note"] for one in (own, omar, whole, other)] == [
+        "",
+        written_as,
+        written_as,
+        "",
+    ]
+
+
+def test_a_whole_record_sent_back_with_its_stored_role_keeps_that_role_as_stored(
+    user, workspace, storage, auth_client
+):
+    # Two roles as the builder wrote them: one part, spelt two ways.
+    lead = {
+        **MANAGER,
+        "id": "lead",
+        "name": "Lena Park",
+        "role": " sales  MANAGER who approves discounts above 10% ",
+    }
+    environment = _with_manager_in_a_scenario(
+        user, workspace, "actor-edits-role-kept", actors=[MANAGER, lead]
+    )
+    entry = next(
+        one
+        for one in auth_client.get(f"{BASE}/{environment.id}/actors/").json()["actors"]
+        if one["id"] == "lead"
+    )
+    entry["goal"] = "Hold the price"
+
+    resent = auth_client.put(
+        f"{BASE}/{environment.id}/actors/lead/", {"actor": entry}, format="json"
+    )
+
+    assert resent.status_code == 200, resent.content
+    assert resent.json()["role_note"] == ""
+    after = _stored(environment)["lead"]
+    assert after["role"] == lead["role"]
+    assert after["goal"] == "Hold the price"
+    assert "role" not in after["provenance"]["fields"]
+
+
 def test_a_patch_through_the_api_keeps_a_field_a_later_release_declared(
     user, workspace, storage, auth_client
 ):
