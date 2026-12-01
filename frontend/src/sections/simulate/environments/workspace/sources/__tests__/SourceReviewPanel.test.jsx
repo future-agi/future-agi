@@ -328,6 +328,23 @@ describe("Prebuild source review", () => {
     });
   });
 
+  it("lets the reviewer cancel while the server is still accepting", async () => {
+    serverReview = { ...repair, state: "accepting", preview: policyPreview };
+    api.post.mockImplementation(async () => {
+      serverReview = { ...serverReview, state: "cancelled" };
+      return { data: serverReview };
+    });
+    mount();
+    expect(
+      await screen.findByRole("button", { name: "Approving…" }),
+    ).toBeDisabled();
+    const cancel = screen.getByRole("button", { name: "Cancel review" });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][0]).toMatch(/cancel/);
+  });
+
   it("shows why a background accept failed and lets the reviewer retry", async () => {
     serverReview = {
       ...repair,

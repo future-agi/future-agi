@@ -136,7 +136,9 @@ function SourceReviewEditor({
   const reprepare = useReprepareEnvironmentSourceReview();
   const timeout = usePrefersReducedMotion() ? 0 : "auto";
   const accepting = accept.isPending || state === "accepting";
-  const pending = accepting || cancel.isPending || reprepare.isPending;
+  // A request in flight; a review the server is still accepting can be cancelled.
+  const requesting = accept.isPending || cancel.isPending || reprepare.isPending;
+  const pending = accepting || requesting;
   const editable = canEdit && !pending && !stale && unfinished.includes(state);
   const error = accept.error || cancel.error || reprepare.error;
   const action = useRef();
@@ -756,7 +758,7 @@ function SourceReviewEditor({
             <Button
               variant="outlined"
               size="small"
-              disabled={!canEdit || pending}
+              disabled={!canEdit || requesting}
               onClick={() =>
                 cancel.mutate({
                   ...pins,
