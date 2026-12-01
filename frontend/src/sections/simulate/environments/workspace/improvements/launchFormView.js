@@ -177,6 +177,12 @@ export function launchError({
     return "A case can't be both fixed and protected.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
+  return guardsError({ models, seenModels, costLimit });
+}
+
+// What's wrong with the model lock or the cost limit: the rows under More
+// settings, which open while one is wrong.
+export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
   const keyOf = (name) => name.toLowerCase().split("/").pop();

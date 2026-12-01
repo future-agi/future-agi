@@ -24,6 +24,7 @@ import {
 import EpochMoreMenu from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
 import {
+  epochsBackHref,
   fixName,
   formatCredits,
   identityLine,
@@ -128,10 +129,12 @@ export default function FixHeader({ fix, runTestId, actions }) {
   const issueHref = issue
     ? paths.dashboard.errorFeed.detail(issue.cluster_id)
     : null;
-  const epochsHref = paths.dashboard.simulate.environments.workspaceTab(
-    envId,
-    "improvements",
-  );
+  // Back to where the epoch was opened from: the workspace Epochs page, as it was
+  // left; else the environment's Epochs tab.
+  const openedFrom = epochsBackHref(location.state);
+  const epochsHref =
+    openedFrom ||
+    paths.dashboard.simulate.environments.workspaceTab(envId, "improvements");
   const origin = originOf(fix);
   const originLink = originHref(fix, origin.kind, envId, runTestId);
   const quiet = { typography: "s3", color: "text.subtitle" };
@@ -151,8 +154,10 @@ export default function FixHeader({ fix, runTestId, actions }) {
       <IconButton
         size="small"
         component={RouterLink}
-        href={issueHref || epochsHref}
-        aria-label={issue ? "Back to the issue" : "Back to epochs"}
+        href={openedFrom || issueHref || epochsHref}
+        aria-label={
+          issue && !openedFrom ? "Back to the issue" : "Back to epochs"
+        }
       >
         <Iconify
           icon="solar:alt-arrow-left-linear"

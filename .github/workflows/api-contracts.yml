@@ -102,6 +102,7 @@ jobs:
         if: github.event_name == 'merge_group'
         uses: actions/github-script@v7
         with:
+          retries: 3
           result-encoding: string
           script: |
             const { head_sha, base_ref } = context.payload.merge_group;
@@ -117,6 +118,8 @@ jobs:
             });
             const landedBase = comparison.merge_base_commit?.sha;
             if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            // A head already on the target has no diff; do not report a passing path-filter skip.
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
             return landedBase;
       - name: Select contract checks
         id: filter
@@ -196,6 +199,7 @@ jobs:
         if: github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'
         uses: actions/github-script@v7
         with:
+          retries: 3
           script: |
             // The MERGE queue adds a two-parent commit per member. Walk this
             // event's tree, not today's queue (which may have been reordered).
@@ -270,12 +274,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@c644cbfac8cf4732e8ae06a5c126778094d4d8cd
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -367,12 +382,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@c644cbfac8cf4732e8ae06a5c126778094d4d8cd
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Start ClickHouse test service
         run: |
