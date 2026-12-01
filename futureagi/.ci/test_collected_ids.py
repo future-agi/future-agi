@@ -1514,6 +1514,19 @@ class GhApiRetryTest(unittest.TestCase):
         self.assertEqual(calls, [["gh", "api", "--paginate", "--slurp", "x"]] * 2)
         self.assertEqual(pauses, [2])
 
+    def test_an_http2_stream_reset_is_read_again(self):
+        reset = (
+            b"gh api --paginate --slurp repos/o/r/actions/runs/1/jobs failed: "
+            b"stream error: stream ID 1; CANCEL; received from peer"
+        )
+        run, calls = self.runner((1, b"", reset), (0, b'[{"jobs": [1]}]', b""))
+        pauses = []
+        self.assertEqual(
+            checker.gh_api(["x"], run=run, pause=pauses.append), [{"jobs": [1]}]
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pauses, [2])
+
     def test_a_cut_short_body_is_never_used(self):
         run, _ = self.runner((0, b'[{"jobs": [1,', b""), (0, b'[{"jobs": [1]}]', b""))
         self.assertEqual(
@@ -1532,6 +1545,7 @@ class GhApiRetryTest(unittest.TestCase):
         for bad in (
             (1, b"", self.CUT),
             (1, b"", b"HTTP 502: Bad Gateway"),
+            (1, b"", b"stream error: stream ID 3; REFUSED_STREAM; received from peer"),
             (0, b"[{", b""),
         ):
             with self.subTest(bad=bad):

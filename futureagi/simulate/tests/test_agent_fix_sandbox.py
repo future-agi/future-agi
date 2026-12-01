@@ -37,6 +37,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderError,
 )
 from simulate.temporal.types.agent_fix import Observation
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 from simulate.tests.test_hosted_harness_gateway import _payload
 
@@ -293,6 +294,40 @@ def test_launch_writes_the_capability_file_0600_and_never_the_environment(
     assert spec.runtime_name == TEMPLATE
     assert spec.ttl_seconds == LEASE_SECONDS
     assert spec.labels == {"futureagi.fix_run": str(fix_run.id)}
+
+
+class _E2BAdapter(_E2B):
+    """Sandboxes whose process is the real E2B adapter. The engine's environment admits no
+    setting of the platform's, so a weaker ALK_HANDLER_ISOLATION is handed to the adapter with
+    each command directly, as a caller asking for it would."""
+
+    def create(self, spec, *, timeout):
+        sandbox = E2BBackedSandbox(
+            super().create(spec, timeout=timeout),
+            inject={"ALK_HANDLER_ISOLATION": "process"},
+        )
+        self.live[sandbox.id] = sandbox
+        return sandbox
+
+
+def test_the_engine_on_e2b_starts_with_handler_isolation(fix_run, monkeypatch):
+    fake = _E2BAdapter()
+    monkeypatch.setattr(agent_fix_sandbox, "get_sandbox_provider", lambda: fake)
+
+    launched = launch(str(fix_run.id))
+
+    assert launched.observation == Observation.RUNNING
+    sandbox = fake.live["sandbox-1"]
+    [handed] = sandbox.handed("node /opt/agent-improvement/platform-entry.mjs")
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, engine)] = sandbox.background()
+    assert "node /opt/agent-improvement/platform-entry.mjs" in command
+    # The template's PATH and the platform's handler isolation; still no credential.
+    assert set(engine) == {"PATH", "ALK_HANDLER_ISOLATION"}
+    assert "/opt/node22/bin" in engine["PATH"]
+    assert engine["ALK_HANDLER_ISOLATION"] == "namespace"
+    sent = sandbox.all_envs()
+    assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
 
 
 def test_launch_lets_the_engine_reach_only_the_platform(fix_run, provider):
