@@ -230,6 +230,7 @@ export default function CallWorkersPanel({
           pair={compare}
           routes={comparison}
           isError={compared.isError}
+          isFetching={compared.isFetching}
           onRetry={() => compared.refetch()}
           callerName={callerName}
           onStop={() => setCompare(null)}

@@ -13,6 +13,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
 
 const { default: TrialRoutes } = await import("../TrialRoutes");
 const { resetTrialRoutesView } = await import("../store");
+const { TRIAL_ROUTES_COPY: R } = await import("../../callTraces.constants");
 
 const column = (to) => ({
   key: `handoff:coordinator:>worker:${to}`,
@@ -260,16 +261,30 @@ describe("TrialRoutes", () => {
       screen.queryByRole("button", { name: "Compare 1 with 2" }),
     ).toBeNull();
     // Any other trial can still be picked, each named with how it went at the split.
-    fireEvent.click(
-      screen.getByRole("button", { name: "Compare with another trial" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: R.compareAnother }));
     const picks = screen.getAllByRole("menuitem");
     expect(picks.map((one) => one.textContent)).toEqual([
-      "Trial 2Asked",
-      "Trial 3Refused",
+      R.trialN(2) + R.cell("step", "handoff", 1),
+      R.trialN(3) + R.cell("refused", "handoff", 1),
     ]);
     fireEvent.click(picks[0]);
     expect(onCompare).toHaveBeenLastCalledWith("c2", 1, 2);
+  });
+
+  it("lists a trial the server didn't compare in the picker, but never compares it", () => {
+    routes = {
+      ...SPLIT,
+      trials: [...SPLIT.trials, trial(3, "failed", null, "partial")],
+    };
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: R.compareAnother }));
+    const uncompared = screen
+      .getAllByRole("menuitem")
+      .find((one) => one.textContent === R.trialN(3) + R.notComparedShort);
+    expect(uncompared).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(uncompared);
+    expect(onCompare).not.toHaveBeenCalled();
   });
 
   it("never offers to compare a trial the server didn't compare", () => {

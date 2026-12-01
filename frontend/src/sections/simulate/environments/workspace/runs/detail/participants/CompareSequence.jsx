@@ -6,6 +6,7 @@ import { TRIAL_COMPARE_COPY as C } from "../callTraces.constants";
 import { compareRowsOf } from "./compareUtils";
 import { SVG_TYPE, coloursOf, useWidth } from "./sequenceLayout";
 import CompareLanes from "./CompareLanes";
+import CompareError from "./CompareError";
 import CompareLoading from "./CompareLoading";
 import CompareRow from "./CompareRow";
 import { Action, Toggle } from "./SequenceParts";
@@ -44,6 +45,7 @@ export default function CompareSequence({
   pair,
   routes = null,
   isError = false,
+  isFetching = false,
   onRetry,
   callerName = null,
   onStop,
@@ -54,6 +56,8 @@ export default function CompareSequence({
   const width = useWidth(ref);
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [a, b] = pair;
+  // A read that failed shows its error until Try again starts the next read, which draws the skeleton again.
+  const failed = !routes && isError && !isFetching;
   const dark = theme.palette.mode === "dark";
   const c = {
     ...coloursOf(theme),
@@ -144,37 +148,8 @@ export default function CompareSequence({
         </Toggle>
         <Action onClick={onStop}>{C.stop}</Action>
       </Stack>
-      {!routes && isError ? (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          sx={{ px: 1.5, py: 1.5 }}
-        >
-          <Typography sx={{ typography: "s3", color: "error.main" }}>
-            {C.unreadable}
-          </Typography>
-          <Typography
-            component="button"
-            type="button"
-            onClick={onRetry}
-            sx={{
-              typography: "s3",
-              fontWeight: 500,
-              color: "text.primary",
-              p: 0,
-              border: 0,
-              bgcolor: "transparent",
-              cursor: "pointer",
-              textDecoration: "underline",
-              textUnderlineOffset: "2px",
-            }}
-          >
-            {C.retry}
-          </Typography>
-        </Stack>
-      ) : null}
-      {!routes && !isError ? <CompareLoading a={a} b={b} /> : null}
+      {failed ? <CompareError onRetry={onRetry} /> : null}
+      {!routes && !failed ? <CompareLoading a={a} b={b} /> : null}
       {routes ? (
         <Box
           sx={{
@@ -298,6 +273,8 @@ CompareSequence.propTypes = {
     }).isRequired,
   }),
   isError: PropTypes.bool,
+  // True while the comparison is being read, Try again's read included.
+  isFetching: PropTypes.bool,
   onRetry: PropTypes.func,
   // The scenario persona's name, for the caller's lane.
   callerName: PropTypes.string,

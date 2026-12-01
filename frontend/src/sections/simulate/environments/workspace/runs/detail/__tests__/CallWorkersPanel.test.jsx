@@ -27,7 +27,9 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
 }));
 
 const { default: CallWorkersPanel } = await import("../CallWorkersPanel");
-const { CALL_WORKERS_COPY: C } = await import("../callTraces.constants");
+const { CALL_WORKERS_COPY: C, TRIAL_COMPARE_COPY: CC } = await import(
+  "../callTraces.constants"
+);
 
 import {
   REPLY_CALL,
@@ -655,7 +657,14 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     // From the keyboard as from a click; the row is named by who asked whom and how each trial ended.
     fireEvent.keyDown(
       screen.getByRole("button", {
-        name: "Returns coordinator to Order-lookup worker: trial 1 done, trial 2 no answer. Open this step in trial 1.",
+        name: CC.row(
+          CC.asked("Returns coordinator", "Order-lookup worker"),
+          1,
+          CC.cell.step,
+          2,
+          CC.cell.no_answer,
+          true,
+        ),
       }),
       { key: "Enter" },
     );
@@ -750,11 +759,12 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     routes = undefined;
   });
 
-  it("says when the two trials can't be compared", () => {
+  it("says when the two trials can't be compared, and reads them again on Try again", () => {
     result = { data: timeline(), isLoading: false, isError: false };
     routes = splitAtFirst;
-    compared = { data: undefined, isError: true };
-    render(
+    const refetch = vi.fn();
+    compared = { data: undefined, isError: true, isFetching: false, refetch };
+    const view = render(
       <CallWorkersPanel
         callExecutionId="c1"
         testExecutionId="ex1"
@@ -762,9 +772,20 @@ describe("CallWorkersPanel, the scenario's trials", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
-    expect(
-      screen.getByText("The two trials couldn't be compared."),
-    ).toBeInTheDocument();
+    expect(screen.getByText(CC.unreadable)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: CC.retry }));
+    expect(refetch).toHaveBeenCalled();
+    // The error stays set while the new read runs; the skeleton shows instead of it.
+    compared = { ...compared, isFetching: true };
+    view.rerender(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    expect(screen.queryByText(CC.unreadable)).toBeNull();
+    expect(screen.getByLabelText(CC.loading)).toBeInTheDocument();
     routes = undefined;
   });
 });

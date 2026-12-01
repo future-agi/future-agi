@@ -186,3 +186,19 @@ export const layoutOf = (lanes, width, ordered) => {
     },
   };
 };
+
+// A text button in the panel's small type, underlined like a link (Show trials, Compare 1 with 2, Try again).
+export const linkSx = {
+  typography: "s3",
+  fontWeight: 500,
+  color: "text.secondary",
+  p: 0,
+  border: 0,
+  bgcolor: "transparent",
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+  textDecoration: "underline",
+  textUnderlineOffset: "2px",
+  textDecorationColor: (t) => t.palette.divider,
+  "&:hover": { textDecorationColor: "currentColor" },
+};
