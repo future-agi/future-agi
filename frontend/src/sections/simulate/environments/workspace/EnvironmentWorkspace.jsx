@@ -747,6 +747,15 @@ export default function EnvironmentWorkspace() {
             requirements={metadata.design?.requirements}
             modality={metadata.design?.modality}
             sourceReviewId={reviewId}
+            designBuild={Boolean(metadata.design)}
+            agent={
+              metadata.agent_definition_id && metadata.agent_version_id
+                ? {
+                    definitionId: metadata.agent_definition_id,
+                    versionId: metadata.agent_version_id,
+                  }
+                : null
+            }
             review={
               reviewId && reviewStage ? (
                 <SourceReviewPanel

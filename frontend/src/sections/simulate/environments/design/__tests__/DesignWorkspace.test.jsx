@@ -1,6 +1,6 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignWorkspace from "../DesignWorkspace";
 import { designApproved, designQuestion } from "../designQuestion";
 
@@ -24,6 +24,11 @@ vi.mock("src/api/simulate-environments/designEdits", () => ({
 const sourceReview = vi.hoisted(() => vi.fn(() => ({ data: null })));
 vi.mock("src/api/simulate-environments/sourceImports", () => ({
   useEnvironmentSourceReview: sourceReview,
+}));
+
+const agentVersion = vi.hoisted(() => vi.fn(() => ({ data: null })));
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentVersion: agentVersion,
 }));
 
 const question = {
@@ -224,5 +229,34 @@ describe("Design approval", () => {
       design_proposal: { dependencies: ["External identity check"] },
     };
     expect(designApproved(asked(blocked, "Build this"))).toBe(false);
+  });
+});
+
+const ReviewStub = () => null;
+
+describe("Source review", () => {
+  beforeEach(() => agentVersion.mockReturnValue({ data: null }));
+
+  it("names the agent an agent build pins and drops the design parts", () => {
+    agentVersion.mockReturnValue({
+      data: {
+        label: "v3",
+        config: { agent_name: "Refunds", agent_type: "voice" },
+      },
+    });
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send: vi.fn() }}
+        designBuild={false}
+        agent={{ definitionId: "def-1", versionId: "ver-3" }}
+        review={<ReviewStub />}
+      />,
+    );
+    expect(agentVersion).toHaveBeenCalledWith("def-1", "ver-3");
+    expect(screen.getByText("Refunds · v3")).toBeInTheDocument();
+    expect(screen.getByText("Voice")).toBeInTheDocument();
+    expect(screen.queryByText("Description")).not.toBeInTheDocument();
+    expect(screen.queryByText("Design")).not.toBeInTheDocument();
   });
 });
