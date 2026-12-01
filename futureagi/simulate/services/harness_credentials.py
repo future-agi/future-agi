@@ -70,8 +70,13 @@ def agent_version_secret_ref(name: str) -> dict[str, str]:
     }
 
 
-def mint_secret_refs(organization, secret_values) -> dict[str, dict[str, str]]:
-    """Store each value as an organization secret and return its opaque ref."""
+def mint_secret_refs(
+    organization, secret_values, created: list | None = None
+) -> dict[str, dict[str, str]]:
+    """Store each value as an organization secret and return its opaque ref.
+
+    ``created`` receives each stored key as soon as its row exists, so a caller can
+    remove what was stored even if a later value fails."""
     refs = {}
     for alias, secret_value in secret_values.items():
         key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
@@ -81,6 +86,8 @@ def mint_secret_refs(organization, secret_values) -> dict[str, dict[str, str]]:
             version="1",
             encrypted_value=secret_value,
         )
+        if created is not None:
+            created.append(key)
         refs[alias] = {
             "manager": "platform-vault",
             "key": key,
