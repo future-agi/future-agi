@@ -27,6 +27,20 @@ type DedupUsageEmitter interface {
 	)
 }
 
+// ContextDedupUsageEmitter lets the drain bound backpressure while admitting
+// deferred dedup events to the bounded usage queue.
+type ContextDedupUsageEmitter interface {
+	EmitIngestionDedupContext(
+		ctx context.Context,
+		orgID string,
+		numTraces, numSpans int,
+		rawBytes, storedBytes, newItemBytes, savedBytes int64,
+		newItems, reusedItems int,
+		billDeduped bool,
+		dedupKey string,
+	)
+}
+
 // Metering is the quota enforcement contract the server depends on.
 type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult

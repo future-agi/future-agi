@@ -369,8 +369,10 @@ refusals; real publisher verification is a separate read-only check described in
 
 ### Observed catalog integration (isolated dependencies)
 
-After confirming ports 18143, 19094 and 15543 are free and choosing a unique
-project name, start only the three-service fixture from the repository root:
+After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
+unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
+from the repository root. Render the v2 schema so the live trajectory proofs
+exercise the readiness gate rather than skipping:
 
 ```bash
 OBS_TEST_PROJECT="observed-catalog-local-$$"
@@ -378,14 +380,22 @@ docker compose --env-file /dev/null \
   -f fi-collector/test/observed-catalog/compose.yml \
   -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
 
-(cd fi-collector && \
+(
+  set -e
+  schema=$(mktemp)
+  trap 'rm -f -- "$schema"' EXIT
+  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
+  cd fi-collector
   OBS_TEST_CH_URL=http://127.0.0.1:18143 \
   OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
   OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
   OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
+  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
+  FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
-    ./cmd/fi-observed-catalog-backfill ./pkg/server)
+    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
+    ./cmd/fi-observed-catalog-backfill ./pkg/server
+)
 
 # Only when finished with this disposable project you created:
 docker compose --env-file /dev/null \
@@ -393,10 +403,10 @@ docker compose --env-file /dev/null \
   -p "$OBS_TEST_PROJECT" down --volumes --remove-orphans --timeout 10
 ```
 
-For an already-running fixture owned by another task, run only the Go command
+For an already-running fixture owned by another task, run only the test subshell
 with its confirmed ports; do not start or tear down that project. Override
-`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT` and the matching
-Go endpoints together if the defaults are occupied.
+`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT`, `OBS_TEST_REDIS_PORT`
+and the matching Go endpoints together if the defaults are occupied.
 
 CI uses the same fixture, repeats OSS bootstrap, requires every listed
 integration proof to pass (missing/skipped tests fail), captures logs, and always cleans up
