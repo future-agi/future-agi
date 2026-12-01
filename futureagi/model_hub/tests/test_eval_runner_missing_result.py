@@ -14,7 +14,6 @@ from types import SimpleNamespace
 import pytest
 
 from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
-from ee.usage.models.usage import APICallLog
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -146,6 +145,8 @@ def metering(run_row, monkeypatch):
     Replaces only the metering entry points the runner imports, so the
     runner's own status and refund handling runs unchanged.
     """
+    from ee.usage.models.usage import APICallLog
+
     recorded = SimpleNamespace(logs=[], refunds=[], usage=[])
 
     def log_api_call(
@@ -209,20 +210,37 @@ def test_evaluator_result_is_stored_as_before(run_row):
     assert json.loads(cell.value_infos)["reason"] == "Synthetic reason."
 
 
+NO_RESULT_BATCHES = [
+    pytest.param(BatchRunResult(eval_results=[None]), id="none-in-batch"),
+    pytest.param(BatchRunResult(eval_results=[]), id="empty-batch"),
+    pytest.param(BatchRunResult(eval_results=None), id="batch-without-results"),
+]
+
+
+@pytest.mark.parametrize("result", NO_RESULT_BATCHES)
+def test_batch_without_a_result_stores_an_errored_cell(run_row, result):
+    # Evaluators wrap their result; one that could not run (for example
+    # CustomPromptEvaluator without a judge client) leaves None in the batch.
+    evaluator = StubEvaluator(result)
+
+    cell = run_row(evaluator)
+
+    assert evaluator.calls == 1
+    assert cell.status == CellStatus.ERROR.value
+    assert json.loads(cell.value_infos)["reason"] == NO_RESULT_REASON
+
+
 @pytest.mark.parametrize(
     "result",
     [
-        pytest.param(BatchRunResult(eval_results=[None]), id="none-in-batch"),
-        pytest.param(BatchRunResult(eval_results=[]), id="empty-batch"),
-        pytest.param(BatchRunResult(eval_results=None), id="batch-without-results"),
+        *NO_RESULT_BATCHES,
         pytest.param(None, id="none"),
     ],
 )
+@pytest.mark.requires_ee
 def test_no_result_errors_the_cell_and_refunds_the_api_call(
     run_row, metering, result
 ):
-    # Evaluators wrap their result; one that could not run (for example
-    # CustomPromptEvaluator without a judge client) leaves None in the batch.
     evaluator = StubEvaluator(result)
 
     cell = run_row(evaluator)
@@ -237,6 +255,7 @@ def test_no_result_errors_the_cell_and_refunds_the_api_call(
     assert metering.usage == []
 
 
+@pytest.mark.requires_ee
 def test_scored_result_marks_the_api_call_successful(run_row, metering):
     result = {"data": "Passed", "failure": False, "reason": "Synthetic reason."}
     evaluator = StubEvaluator(BatchRunResult(eval_results=[result]))
