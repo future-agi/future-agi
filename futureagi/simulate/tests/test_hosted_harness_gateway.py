@@ -75,6 +75,7 @@ from simulate.services.hosted_harness_gateway import (
     _provider_import_authoring_material,
     _read_harness_spend,
     _resolved_egress_domains,
+    _safe_source_member,
     _seed_contract_for,
     _source_object_key,
     _validate_resolved_egress_domains,
@@ -7499,6 +7500,21 @@ def named_uploads(monkeypatch):
     fake = _NamedUploads()
     monkeypatch.setattr(storage_client, "_client", fake)
     return fake
+
+
+@pytest.mark.parametrize("path", ["/sample", "foo.py\x00bar", r"a\b", "."])
+def test_source_member_requires_relative_posix_filename(path):
+    with pytest.raises(HostedHarnessError) as exc:
+        _safe_source_member(path)
+    assert exc.value.code == "source_path_invalid"
+
+
+def test_equivalent_source_names_share_a_duplicate_check_key():
+    assert (
+        _safe_source_member("folder/./file.txt")
+        == _safe_source_member("folder//file.txt")
+        == "folder/file.txt"
+    )
 
 
 @pytest.mark.parametrize("name", ["harbor-agent", "Harbor Hotels/agent é"])

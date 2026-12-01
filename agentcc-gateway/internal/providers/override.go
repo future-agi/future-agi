@@ -203,6 +203,7 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSAccessKeyID = ""
 	orgCfg.AWSSecretAccessKey = ""
 	orgCfg.AWSSessionToken = ""
+	orgCfg.AllowAmbientGoogleAuth = false
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
 	if tenantCfg == nil {
