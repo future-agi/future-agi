@@ -214,7 +214,7 @@ def values_to_warn_of(
     if runtime is None:
         return []
     names = set(missing_required_names(runtime))
-    if production is not None:
+    if production is not None and own_credential_set(production):
         names |= set(version_credential_names(production))
     missing = sorted(names - set(version_credential_names(runtime)))
     return missing if missing and own_credential_set(runtime) else []
@@ -1110,7 +1110,8 @@ def _match(
         .defer("credential_blob")
         .order_by("-agent_version__version_number")
     )
-    found, after = None, runtime.hash
+    found = None
+    after = runtime.hash
     met: set[Any] = set()
     while match := (
         live.filter(hash=after).first() or every.filter(hash=after).first()

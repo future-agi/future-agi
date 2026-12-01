@@ -1677,27 +1677,29 @@ def _reconcile_suite(environment: HostedHarnessJob) -> None:
     )
 
 
-def _newer_asked_for(environment: HostedHarnessJob) -> bool:
+def _newer_asked_for(environment: HostedHarnessJob | None) -> bool:
     """Whether the default's own card would take the place of production's open one, or
     undo a rebuild that landed and left this default where it was for changed values."""
     from simulate.services.harness_agent_versions import production_of
 
-    default, landed = environment.agent_version, environment.environment_version.nudge
+    default = environment.agent_version if environment is not None else None
     production = production_of(default.agent_definition_id) if default else None
-    if production is None or production == default:
+    if environment is None or default is None or production in (None, default):
         return False
-    answered = (getattr(landed, "draft_snapshot", None) or {}).get(
-        "answered_default_agent_id"
-    )
-    not_moved = (getattr(landed, "summary", None) or {}).get("agent_not_moved")
-    return (not_moved == VALUES_CHANGED and answered == str(default.id)) or (
-        HarnessNudge.no_workspace_objects.filter(
-            job=environment,
-            target=Target.ENVIRONMENT,
-            state__in=(State.PENDING, State.FAILED),
-            trigger_agent_version=production,
-        ).exists()
-    )
+    landed = getattr(environment.environment_version, "nudge", None)
+    if (
+        landed is not None
+        and (landed.summary or {}).get("agent_not_moved") == VALUES_CHANGED
+        and (landed.draft_snapshot or {}).get("answered_default_agent_id")
+        == str(default.id)
+    ):
+        return True
+    return HarnessNudge.no_workspace_objects.filter(
+        job=environment,
+        target=Target.ENVIRONMENT,
+        state__in=(State.PENDING, State.FAILED),
+        trigger_agent_version=production,
+    ).exists()
 
 
 def reconcile_environment_nudges(environment_id: Any) -> str:

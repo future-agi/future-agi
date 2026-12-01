@@ -315,6 +315,9 @@ def test_a_values_move_dropped_by_a_check_that_does_not_pass_is_offered(
         assert world.open_cards == [(code, State.PENDING)]
         lands(_open_card(world))
         assert _moves(world) == [("land", code)]
+        # While that check runs production is not offered beside it.
+        world.reconcile()
+        assert _cards_of(world, newer) == []
     else:
         with world.committed(execute=True):
             made = versions.change_credentials(world.env, secret_values={"PANEL": "p"})
@@ -529,3 +532,19 @@ def test_the_panels_card_names_the_value_only_production_has(world):
     card = _open_card(world)
     assert str(card.trigger_agent_version_id) == str(made.id)
     assert _listed(world, card) == ["MORE"]
+
+
+def test_a_card_names_nothing_of_a_legacy_production(world):
+    newer = _adds_a_name(world)
+    with world.committed(execute=True):
+        made = versions.change_credentials(world.env, secret_values={"PANEL": "p"})
+    _store_reading(world.version(made.id))
+    with world.committed(execute=True):
+        _preflight(world.version(made.id))
+    _ends(world, "pass")
+    # Its names are an environment's refs, not names of its own.
+    HarnessAgentVersionRuntime.objects.filter(agent_version_id=newer).update(
+        preflight_status="legacy"
+    )
+
+    assert _listed(world, _open_card(world)) == []
