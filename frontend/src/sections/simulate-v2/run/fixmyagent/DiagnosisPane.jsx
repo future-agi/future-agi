@@ -1658,41 +1658,9 @@ export default function DiagnosisPane({
                 earlier full-width outlined button read as an equal
                 alternative, which it isn't.
               */}
-                  {/* One hand-off for the ticked fixes (Kartik, Chintan): your own
-                    coding agent writes the fix in your repo. The drawer shows
-                    the brief and opens it in Claude Code, or copies it. */}
-                  {!voiceFix && (
-                    <Tooltip
-                      arrow
-                      placement="top"
-                      title={
-                        running
-                          ? "Available once every call is read."
-                          : !included.length
-                            ? "Tick at least one fix."
-                            : ""
-                      }
-                    >
-                      <span>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          disabled={running || !included.length}
-                          onClick={() => setBriefOpen(true)}
-                          startIcon={
-                            <Iconify
-                              icon="solar:programming-linear"
-                              width={16}
-                            />
-                          }
-                          sx={{ borderColor: "divider", flexShrink: 0 }}
-                        >
-                          Fix with your coding agent
-                        </Button>
-                      </span>
-                    </Tooltip>
-                  )}
+                  {/* Fix with your coding agent lives on the run header, not
+                    here: inside Debug failures it would be a paid step for
+                    no reason (Kartik, 1 Dec). */}
                   <Button
                     size="small"
                     disabled={running || !included.length}
@@ -1702,13 +1670,6 @@ export default function DiagnosisPane({
                     {handoff ? "Hide hand-off" : "Hand over instead"}
                   </Button>
                 </Stack>
-                {!voiceFix && (
-                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                    Your coding agent (Claude Code, Codex) gets a brief, writes
-                    the fix in your repo, and sends each attempt back. We check
-                    every attempt and give a verdict.
-                  </Typography>
-                )}
               </>
             )}
           </Stack>

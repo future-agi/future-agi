@@ -120,6 +120,7 @@ import { startImproverSession, useIntegrations } from "../_mock/integrations";
 import { useSimStore, useConnectedAgents } from "../store";
 import { versionNameOf } from "../_mock/codeRefs";
 import { envAgentKey } from "../_mock/agentRegistry";
+import { voiceFixOf } from "../_mock/voiceFix";
 import { membersOf, rereadFor } from "../_mock/improvementPolicy";
 import { recordOutsideChange } from "../_mock/nudgeEffects";
 import { runReportOf } from "../_mock/runReport";
@@ -818,8 +819,17 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
      Debug failures → Improve reaches. Nothing is read first, so nothing
      is charged here. */
   const [fixSetup, setFixSetup] = useState(false);
+  /* Fix with your coding agent, from the header: the brief only, no Debug
+     failures first — so it never costs the analysis credits (Kartik, 1 Dec). */
+  const [fixBrief, setFixBrief] = useState(false);
   /* For the version line: a code agent's version reads as its commit. */
   const { agents: connectedAgents } = useConnectedAgents();
+  /* A voice agent built outside Future AGI has no code to hand over. */
+  const headerVoiceFix = voiceFixOf(
+    connectedAgents.find(
+      (a) => a.key === envAgentKey(envState?.agent, env?.id),
+    ) || null,
+  );
   const openImprove = (ids) => {
     setDebugIds(ids);
     setFixOptId(null);
@@ -2248,9 +2258,9 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               Repeat
             </Button>
           ))}
-        {/* Run Epoch and Copy for coding agent live in Debug failures, not
-            here: one way in from a run, and the header stays uncrowded
-            (Chintan, Kartik, 25 Nov). */}
+        {/* Run Epoch lives in Debug failures. Fix with your coding agent
+            stays here, outside it: inside, it would become a paid step for
+            no reason (Kartik, 1 Dec). */}
         {/*
           The primary action after a failed run is not to run it again —
           the same agent against the same graders returns the same
@@ -2333,33 +2343,53 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
             </span>
           </Tooltip>
         ) : (
-          <Tooltip
-            arrow
-            describeChild
-            title={
-              analysisCharge
-                ? `Already analysed (${analysisCharge.credits.toLocaleString()} credits) — opening it again isn't charged.`
-                : failingScenarioIds.length
-                  ? `About ${analysisCredits.toLocaleString()} credits for ${failingScenarioIds.length} failing scenario${failingScenarioIds.length === 1 ? "" : "s"}. You confirm first.`
-                  : "Nothing failed — nothing to analyse or charge."
-            }
-          >
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              startIcon={<Iconify icon="solar:magnifer-linear" width={16} />}
-              onClick={(e) =>
-                /* The first open spends credits, so it asks first; opening
-                   it again is free and goes straight in. */
-                !analysisCharge && failingScenarioIds.length
-                  ? setDebugConfirm(e.currentTarget)
-                  : openDebug()
+          <>
+            {failingScenarioIds.length > 0 && !headerVoiceFix && (
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={
+                  <Iconify icon="solar:programming-linear" width={16} />
+                }
+                onClick={() => {
+                  setDebugIds(null);
+                  setFixOptId(null);
+                  setFixBrief(true);
+                  setFixOpen(true);
+                }}
+                sx={{ color: "text.primary", borderColor: "divider" }}
+              >
+                Fix with your coding agent
+              </Button>
+            )}
+            <Tooltip
+              arrow
+              describeChild
+              title={
+                analysisCharge
+                  ? `Already analysed (${analysisCharge.credits.toLocaleString()} credits) — opening it again isn't charged.`
+                  : failingScenarioIds.length
+                    ? `About ${analysisCredits.toLocaleString()} credits for ${failingScenarioIds.length} failing scenario${failingScenarioIds.length === 1 ? "" : "s"}. You confirm first.`
+                    : "Nothing failed — nothing to analyse or charge."
               }
             >
-              Debug failures
-            </Button>
-          </Tooltip>
+              <Button
+                variant="contained"
+                color="primary"
+                size="small"
+                startIcon={<Iconify icon="solar:magnifer-linear" width={16} />}
+                onClick={(e) =>
+                  /* The first open spends credits, so it asks first; opening
+                   it again is free and goes straight in. */
+                  !analysisCharge && failingScenarioIds.length
+                    ? setDebugConfirm(e.currentTarget)
+                    : openDebug()
+                }
+              >
+                Debug failures
+              </Button>
+            </Tooltip>
+          </>
         )}
       </Stack>
 
@@ -3734,11 +3764,13 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
       <FixMyAgentDrawer
         open={fixOpen}
         openSetup={fixSetup}
+        briefOnly={fixBrief}
         onClose={() => {
           setFixOpen(false);
           setFixOptId(null);
           setDebugIds(null);
           setFixSetup(false);
+          setFixBrief(false);
           /* Drop ?improve so "From Improvement run N" opens it again, and Back
              doesn't stop on the same run with the drawer shut. */
           if (params.get("improve")) {

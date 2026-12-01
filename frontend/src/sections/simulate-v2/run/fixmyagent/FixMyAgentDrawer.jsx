@@ -21,6 +21,11 @@ import {
 import { useSnackbar } from "notistack";
 import { protoRunId } from "../../_mock/executionAdapter";
 import DiagnosisPane from "./DiagnosisPane";
+import CodingAgentBriefDrawer from "../../components/CodingAgentBriefDrawer";
+import CopyBriefButton from "../../components/CopyBriefButton";
+import { codingAgentBrief } from "../../_mock/codingAgentBrief";
+import { decidingMoment } from "../../_mock/comparison";
+import { scenarioTitle } from "../../_mock/scenarios";
 import ImprovementSetup from "./ImprovementSetup";
 import {
   buildImprovement,
@@ -75,6 +80,10 @@ export default function FixMyAgentDrawer({
   openSetup = false,
   /* Opened by the run header's Run Epoch: no Debug failures first. */
   direct = false,
+  /* The run header's Fix with your coding agent: only the brief, no
+     Debug failures first — so the hand-off never needs the paid analysis
+     (Kartik, 1 Dec). */
+  briefOnly = false,
 }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
@@ -568,6 +577,49 @@ export default function FixMyAgentDrawer({
     onClose();
   };
 
+  if (briefOnly) {
+    /* No diagnosis: the failing calls are the evidence and the coding agent
+       finds the cause. Held-back scenarios are never shown to it. */
+    const visible = failing.filter((t) => !t.held && !t.heldBack && !t.heldOut);
+    const outsideBrief = () =>
+      codingAgentBrief({
+        agent: envState?.agent
+          ? { name: envState.agent.name, key: envKey }
+          : null,
+        env,
+        issue: {
+          title: `${failing.length} of ${measured.length} measured scenarios failing in ${env?.name || "this environment"}`,
+        },
+        runId,
+        suggestedFix:
+          "Not analysed in Future AGI — read the failing calls below and find the cause in the code.",
+        evidence: visible.map((t) => ({
+          source: scenarioTitle(t.title) || t.id,
+          text: decidingMoment(t).text,
+        })),
+        failingScenarios: visible.map((t) => scenarioTitle(t.title) || t.id),
+        limits: limitsOf(simState, runAgentKey),
+      });
+    return (
+      <CodingAgentBriefDrawer
+        open={open}
+        onClose={onClose}
+        getText={outsideBrief}
+        title="Fix with your coding agent"
+        subtitle={`The brief for this run's ${failing.length} failing ${failing.length === 1 ? "scenario" : "scenarios"}. Your coding agent finds the cause, writes the fix and sends each attempt back. We check every attempt.`}
+        actions={
+          <CopyBriefButton
+            size="small"
+            getBrief={outsideBrief}
+            target={{ kind: "run", envId: env?.id, runId }}
+            onOpened={handToAgent}
+            label="Copy brief"
+          />
+        }
+      />
+    );
+  }
+
   return (
     <SideDrawer
       open={open}
@@ -714,6 +766,7 @@ FixMyAgentDrawer.propTypes = {
   /* Start on the improvement's setup, not the diagnosis. */
   openSetup: PropTypes.bool,
   direct: PropTypes.bool,
+  briefOnly: PropTypes.bool,
   open: PropTypes.bool,
   onClose: PropTypes.func,
   env: PropTypes.object,
