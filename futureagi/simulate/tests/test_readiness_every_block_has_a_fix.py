@@ -129,9 +129,27 @@ class TestAFailedCheckThatNamesNoRow:
         assert after["validation"]["error"] is None
         assert after["answer"]["kind"] == "validating"
 
-    @pytest.mark.parametrize("why", ["switched_off", "the_agent_cannot_start"])
+    @pytest.mark.parametrize(
+        ("preflight", "steps"),
+        [
+            (
+                "passed",
+                "Rebuild this environment from this agent version, or pick the"
+                " versions that last passed.",
+            ),
+            *[
+                (
+                    status,
+                    "Get the agent's start-up check to pass first, or pick the"
+                    " versions that last passed.",
+                )
+                for status in ("failed", "pending")
+            ],
+        ],
+        ids=["switched_off", "start_failed", "start_not_finished"],
+    )
     def test_where_no_check_can_start_it_asks_for_none(
-        self, user, workspace, storage, settings, auth_client, why
+        self, user, workspace, storage, settings, auth_client, preflight, steps
     ):
         environment, a2 = _with_a2(user, workspace, storage, "fx-no-recheck")
         _built(environment)
@@ -141,12 +159,12 @@ class TestAFailedCheckThatNamesNoRow:
         ).update(state="failed", object_key=None, error=FAILED)
         before = _report(environment, a2)["validation"]["error"]["fix"]
         assert before["recheck"] is not None
-        if why == "switched_off":
+        if preflight == "passed":
             settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
         else:
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
                 agent_version=a2
-            ).update(preflight_status="failed")
+            ).update(preflight_status=preflight)
         cache.clear()
 
         checked = _report(environment, a2)["validation"]
@@ -160,8 +178,7 @@ class TestAFailedCheckThatNamesNoRow:
         assert checked["state"] == "failed"
         assert checked["error"]["fix"]["recheck"] is None
         assert checked["error"]["fix"]["action"] == (
-            "The check did not name what to change. Rebuild this environment from this"
-            " agent version, or pick the versions that last passed."
+            f"The check did not name what to change. {steps}"
         )
 
     def test_a_check_that_named_an_action_leaves_it_to_that_row(

@@ -767,19 +767,28 @@ def _pair_recheck(pairing: Pairing) -> FixRecheck:
 
 def pair_failed_fix(pairing: Pairing, *, recheckable: bool) -> Fix:
     """What to do about a failed check that names no row: it holds every case, and no
-    row can say so. It asks for a re-check only where one can start."""
+    row can say so. It asks for a re-check only where one can start, and for a rebuild
+    only from an agent version that starts."""
+    if recheckable:
+        steps = (
+            "Re-check these versions. If it fails again, rebuild this environment from"
+            " this agent version, or pick the versions that last passed."
+        )
+    elif preflight_findings(pairing.runtime) is not None:
+        steps = (
+            "Get the agent's start-up check to pass first, or pick the versions that"
+            " last passed."
+        )
+    else:
+        steps = (
+            "Rebuild this environment from this agent version, or pick the versions"
+            " that last passed."
+        )
     return {
         "type": "pair_failed",
         "category": None,
         "target": None,
-        "action": (
-            "The check did not name what to change. Re-check these versions. If it"
-            " fails again, rebuild this environment from this agent version, or pick"
-            " the versions that last passed."
-            if recheckable
-            else "The check did not name what to change. Rebuild this environment from"
-            " this agent version, or pick the versions that last passed."
-        ),
+        "action": f"The check did not name what to change. {steps}",
         "would": "These versions pass their check together and runs go ahead",
         "recheck": _pair_recheck(pairing) if recheckable else None,
     }

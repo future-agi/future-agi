@@ -221,7 +221,8 @@ def _validation(
 
 
 def _recheckable(pairing: Pairing) -> bool:
-    """Whether ``recheck`` can start a check of the pairing."""
+    """Whether ``recheck`` can start a check of the pairing. The organization's usage
+    limit, which ``recheck`` refuses on first, is not asked."""
     environment, agent = pairing.environment, pairing.agent_version
     return (
         agent is not None
