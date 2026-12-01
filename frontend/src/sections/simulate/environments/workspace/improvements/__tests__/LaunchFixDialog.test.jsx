@@ -728,6 +728,33 @@ describe("LaunchFixDialog", () => {
     expect(screen.getByLabelText("Add a locked file")).toBeVisible();
   });
 
+  it("folds Ships as under More settings unless it needs action", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.ship = { path: "make_default", blocked: null };
+    pinOptions(options);
+    const user = userEvent.setup();
+    renderDialog();
+    expect(await screen.findByText("Ships as")).not.toBeVisible();
+    await openMore(user);
+    expect(screen.getByText("Ships as")).toBeVisible();
+  });
+
+  it("keeps More settings open while the cost limit is wrong", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+      "abc",
+    );
+    const more = screen.getByRole("button", { name: "More settings" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+    ).toBeVisible();
+  });
+
   it("reads the options again when another epoch started there first, and says so", async () => {
     const user = userEvent.setup();
     renderDialog();

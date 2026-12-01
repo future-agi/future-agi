@@ -238,7 +238,9 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     await page.getByRole('option').filter({ hasText: ENV_A.agent }).click();
     await expect(runEpoch).toBeEnabled({ timeout: UI_READY });
     // The Run Epoch setup, under the agent field: its Runs in row and its cases.
-    await expect(drawer.getByText(ENV_A.name, { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(
+      drawer.getByText(`${ENV_A.name} · from Run ${SOURCE_RUN_NUMBER}`, { exact: true }),
+    ).toBeVisible({ timeout: UI_READY });
     await expect(drawer.getByRole('button', { name: 'Choose cases' })).toBeVisible({ timeout: UI_READY });
     expect(new Set(seen.optionsFor)).toEqual(new Set([SOURCE_RUN_ID]));
   }, { timeout: UI_READY });

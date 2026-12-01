@@ -100,6 +100,7 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
         id: true,
         name: true,
         agent_type: true,
+        status: true,
         epoch_pickable: true,
         created_at: true,
       })

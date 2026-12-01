@@ -74,6 +74,7 @@ const run = (id: string, number: number) => ({
 interface Environment {
   id: string;
   name: string;
+  status: string;
   epoch_pickable: boolean;
   created_at: string;
   last_run: ReturnType<typeof run> | null;
@@ -119,7 +120,7 @@ const axios = (await import("src/utils/axios")).default as unknown as {
 };
 const realGet = axios.get.getMockImplementation()!;
 // The next launch-options answers, in order; then the fixture's own.
-let optionsQueue: object[];
+let optionsQueue: (object | Promise<object>)[];
 // Environments no epoch runs in: their epoch list answers empty.
 let quiet: Set<string>;
 const blocked = (code: string, message: string) => ({
@@ -141,9 +142,11 @@ const env = (
   createdAt: string,
   lastRun: ReturnType<typeof run> | null,
   pickable = true,
+  status = "completed",
 ): Environment => ({
   id,
   name,
+  status,
   epoch_pickable: pickable,
   created_at: createdAt,
   last_run: lastRun,
@@ -201,8 +204,11 @@ describe("NewEpochDrawer", () => {
     quiet = new Set();
     axios.get.mockImplementation(
       (url: string, config: { params?: Record<string, string> } = {}) => {
+        // An answer may be a promise the test settles when it chooses.
         if (url.endsWith("/launch-options/") && optionsQueue.length) {
-          return Promise.resolve({ data: optionsQueue.shift() });
+          return Promise.resolve(optionsQueue.shift()).then((data) => ({
+            data,
+          }));
         }
         if (
           url.endsWith("/agent-fix-runs/") &&
@@ -253,10 +259,13 @@ describe("NewEpochDrawer", () => {
       "Fresh agentVoice · Upload · No environment yet",
     ]);
     await user.type(agentField(), "fre");
+    // The list the server answered for "fre", after the search settles: only it.
     await waitFor(() =>
-      expect(asked.agents.at(-1)).toMatchObject({ search: "fre", filters: {} }),
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Fresh agentVoice · Upload · No environment yet",
+      ]),
     );
-    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(asked.agents.at(-1)).toMatchObject({ search: "fre", filters: {} });
   });
 
   it("keeps an agent found by search picked once the search clears", async () => {
@@ -286,6 +295,7 @@ describe("NewEpochDrawer", () => {
     // The Run Epoch setup a run's Debug failures opens, under the agent field.
     expect(await screen.findByText("Choose cases")).toBeInTheDocument();
     expect(agentField()).toBe(field);
+    expect(agentField()).toHaveFocus();
     expect(agentField()).toHaveValue(BOOKING.name);
     expect(screen.getByText("New epoch")).toBeInTheDocument();
     expect(
@@ -517,14 +527,56 @@ describe("NewEpochDrawer", () => {
       ),
     ];
     quiet.add("env-quiet");
-    // Refused twice: the first read, and any second before the drawer reads again.
-    optionsQueue = [RUNNING(), RUNNING()];
+    // The second read is held until the test lets it go.
+    let release: (value: object) => void = () => {};
+    const reread = new Promise<object>((resolve) => {
+      release = resolve;
+    });
+    optionsQueue = [RUNNING(), reread];
     const user = userEvent.setup();
     show();
     await pick(user, BOOKING.name);
 
+    // While it is out, the drawer waits: the blocked setup never shows.
+    await waitFor(() => expect(optionsQueue).toHaveLength(0));
+    expect(
+      screen.getByText("Finding the epoch running in Quiet line…"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Choose cases")).toBeNull();
+
+    release(fixtureLaunchOptions("te-run-6"));
     expect(await screen.findByText("Choose cases")).toBeInTheDocument();
     await waitFor(() => expect(runEpoch()).toBeEnabled());
+  });
+
+  it("starts in the first built environment, not a first one whose build failed", async () => {
+    environments[BOOKING.id] = [
+      env(
+        "env-broken",
+        "Broken line",
+        "2026-11-01T00:00:00Z",
+        null,
+        true,
+        "failed",
+      ),
+      env(
+        "env-fixture",
+        "Booking line",
+        "2026-11-05T00:00:00Z",
+        run("te-run-6", 6),
+      ),
+    ];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Environment" }),
+      ).toHaveTextContent("Booking line"),
+    );
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+    expect(screen.queryByTestId("new-epoch-no-run")).toBeNull();
   });
 
   it("keeps the way back to the Epochs page on a blocked setup's next step", async () => {

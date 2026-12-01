@@ -182,6 +182,7 @@ export const environmentRow = (env: Env, lastRun: { id: string; number: number }
   id: env.id,
   name: env.name,
   agent_type: env.agentType,
+  status: 'completed',
   epoch_pickable: true,
   created_at: '2026-11-01T09:00:00Z',
   last_run: lastRun ? { test_execution_id: lastRun.id, run_number: lastRun.number } : null,

@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useIsFetching,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   Autocomplete,
@@ -65,6 +69,8 @@ export interface AgentChoice {
 interface AgentEnvironment {
   id: string;
   name: string;
+  // The list's lifecycle: building, running, completed (built), failed, awaiting approval.
+  status: string;
   epoch_pickable: boolean;
   created_at: string;
   last_run: { test_execution_id: string; run_number: number | null } | null;
@@ -82,6 +88,8 @@ interface RunningEpoch {
 
 // Epoch starts from a run, so an environment can start one once it has run.
 const hasRun = (env: AgentEnvironment) => !!env.last_run;
+// Built: its build finished. One that failed or is still building can't run yet.
+const isBuilt = (env: AgentEnvironment) => env.status === "completed";
 
 // Every environment of the agent, the first built first: that one is its main
 // environment. The list answers newest first, so it is read to the last page.
@@ -274,8 +282,11 @@ function Note({
   children: React.ReactNode;
   testId: string;
 }) {
+  // A status a screen reader announces as it changes, from loading to the reason.
   return (
     <Typography
+      role="status"
+      aria-live="polite"
       sx={{ typography: "s1", color: "text.secondary" }}
       data-testid={testId}
     >
@@ -309,8 +320,12 @@ export default function NewEpochDrawer({
     failed,
   } = useAgentEnvironments(withEnvironments ? agent.id : null);
   const pickable = all.filter((env) => env.epoch_pickable);
-  // The main environment, the first one built, unless the person picks another.
-  const environment = pickable.find((env) => env.id === picked) ?? pickable[0];
+  // The main environment: the first one built (else the first made), unless the
+  // person picks another.
+  const environment =
+    pickable.find((env) => env.id === picked) ??
+    pickable.find(isBuilt) ??
+    pickable[0];
   const sourceRunId = environment?.last_run?.test_execution_id;
   // Read once every page is in, so it is the main environment's run, not a newer one's.
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
@@ -337,10 +352,15 @@ export default function NewEpochDrawer({
       });
     }
   }, [ended, sourceRunId, reread, queryClient]);
+  // Waiting holds through that read too, so the blocked setup never flashes.
+  const rereading =
+    useIsFetching({
+      queryKey: sourceRunId ? fixLaunchOptionsKey(sourceRunId) : ["none"],
+    }) > 0;
   const findingRunning =
     runningThere &&
     !running &&
-    (live.isLoading || (ended && reread !== sourceRunId));
+    (live.isLoading || (ended && (reread !== sourceRunId || rereading)));
 
   const go = (to: string) => {
     onClose();
@@ -525,7 +545,7 @@ export default function NewEpochDrawer({
   // One setup throughout, so the agent field keeps its place and focus as the
   // form appears under it.
   return (
-    <SideDrawer open={open} onClose={onClose} width={640}>
+    <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 640 }}>
       <LaunchFixSetup
         open={open}
         onClose={onClose}

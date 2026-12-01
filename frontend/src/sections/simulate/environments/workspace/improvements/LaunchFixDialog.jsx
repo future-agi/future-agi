@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,7 @@ import {
   seesModels,
   seenModelsOf,
   tracesUnreadable,
+  guardsError,
   launchError,
   reviewSentence,
   testSplitKeys,
@@ -207,6 +208,8 @@ export function LaunchFixSetup({
   const [costLimit, setCostLimit] = useState("");
   const [picking, setPicking] = useState(false);
   const [more, setMore] = useState(false);
+  const casesId = useId();
+  const moreId = useId();
 
   const seededRun = useRef(null);
   useEffect(() => {
@@ -296,6 +299,13 @@ export function LaunchFixSetup({
     costLimit,
     testKeys: testSplitKeys(options),
   });
+  // A wrong model lock or cost limit keeps More settings open, where it's fixed.
+  const guardError = guardsError({
+    models,
+    seenModels: seenModelsOf(options),
+    costLimit,
+  });
+  const moreOpen = more || !!guardError;
   const blocker = blockerOf(options, targets.length);
   const blockedReason = blocker
     ? [blocker.message, blockerHint(blocker.code)].filter(Boolean).join(" ")
@@ -465,6 +475,7 @@ export function LaunchFixSetup({
               underline="hover"
               onClick={() => setPicking((v) => !v)}
               aria-expanded={picking}
+              aria-controls={casesId}
               sx={{ typography: "s2" }}
             >
               {picking ? "Hide cases" : "Choose cases"}
@@ -502,7 +513,7 @@ export function LaunchFixSetup({
             </Typography>
           )}
           {picking && (
-            <>
+            <Box id={casesId}>
               {/* The held-back cases by name, where the cases are chosen. */}
               {heldBack.keys?.length ? (
                 <Typography
@@ -519,7 +530,7 @@ export function LaunchFixSetup({
                 onTargets={setTargets}
                 onProtected={setProtectedKeys}
               />
-            </>
+            </Box>
           )}
         </Row>
         <SurfacesRow
@@ -540,12 +551,15 @@ export function LaunchFixSetup({
       <Button
         size="small"
         color="inherit"
-        onClick={() => setMore((v) => !v)}
-        aria-expanded={more}
+        onClick={() => setMore(!moreOpen)}
+        aria-expanded={moreOpen}
+        aria-controls={moreId}
         endIcon={
           <Iconify
             icon={
-              more ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+              moreOpen
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
             }
             width={16}
           />
@@ -554,8 +568,8 @@ export function LaunchFixSetup({
       >
         More settings
       </Button>
-      <Collapse in={more}>
-        <Box sx={{ pt: 1 }} data-testid="epoch-more-settings">
+      <Collapse in={moreOpen}>
+        <Box id={moreId} sx={{ pt: 1 }} data-testid="epoch-more-settings">
           {identity ? (
             <Row k="Agent">
               <Typography sx={{ typography: "s2" }}>{identity}</Typography>
