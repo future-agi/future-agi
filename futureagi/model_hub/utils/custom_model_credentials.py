@@ -215,7 +215,7 @@ def disallowed_credential_fields(config):
     """Names of settings a saved credential config must not carry."""
     if not isinstance(config, Mapping):
         return []
-    found = set()
+    found: set[str] = set()
     for layer in _credential_layers(config):
         found.update(field for field in _SAVED_CONFIG_DENIED if field in layer)
         if layer.get("aws_role_name") and not _has_aws_access_keys(layer):
