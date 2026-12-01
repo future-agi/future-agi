@@ -186,7 +186,7 @@ export const TRIAL_COMPARE_COPY = {
   with: "with",
   other: (b) => ` trial ${b}`,
   legend: (a, b, hidden) =>
-    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · grey rows can't be told apart, as a tool input wasn't kept${hidden ? ` · ${hidden} matching rows hidden` : ""}`,
+    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · grey rows: not enough was recorded to compare them${hidden ? ` · ${hidden} matching rows hidden` : ""}`,
   onlyDifferences: "Only differences",
   stop: "Stop comparing",
   trialLabel: (n) => `TRIAL ${n}`,
