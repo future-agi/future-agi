@@ -62,6 +62,15 @@ services:
   clickhouse-cdc-bootstrap:
     environment:
       <<: *error-feed-env
+  # This one-shot's entrypoint expects the checkout fixture, not product code.
+  sql-workbench-bootstrap:
+    volumes:
+      - type: bind
+        source: ./e2e/stack/backend/bootstrap_sql.py
+        target: /app/backend/bootstrap_sql.py
+        read_only: true
+        bind:
+          create_host_path: false
   backend:
     env_file: !reset []
     environment:
@@ -73,12 +82,16 @@ services:
       - ./e2e/drivers/error_feed_driver.py:/opt/e2e/error_feed_driver.py:ro
       - ./e2e/drivers/error_feed_mail.py:/app/backend/error_feed_mail.py:ro
       - ./e2e/drivers/reset_fixture_auth.py:/opt/e2e/reset_fixture_auth.py:ro
-  worker:
+  worker: &error-feed-worker
     env_file: !reset []
     environment:
       <<: *error-feed-env
     volumes:
       - ./e2e/drivers/error_feed_mail.py:/app/backend/error_feed_mail.py:ro
+  # Both services keep their inherited queue selections. The standard image
+  # ships tfc.settings.settings, not the generic test image's tfc.settings.e2e.
+  worker-reading: *error-feed-worker
+  worker-sql-workbench: *error-feed-worker
   worker-exact-aggregation:
     env_file: !reset []
     environment:
