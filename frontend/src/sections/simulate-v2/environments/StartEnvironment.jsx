@@ -131,7 +131,12 @@ import {
 } from "./worldSource";
 import { gatewayServerForHost, gatewayServersOf } from "../_mock/gatewayMcp";
 import { mcpServerHost } from "../_mock/mcpServers";
-import { scratchDesignOf, specificScenarioSeeds } from "../_mock/scratchDesign";
+import {
+  agentTypeOf,
+  scratchDesignOf,
+  specificScenarioSeeds,
+  typeQuestionOf,
+} from "../_mock/scratchDesign";
 
 /**
  * Variation B entry point.
@@ -3047,14 +3052,14 @@ function PanelScratch() {
       ? deriveScratchScenarios(readText, finalName, design.tools)
       : [];
     const derivedEvals = deriveScratchEvals(flowText);
+    const typeGuess = agentTypeOf(flowText, attachments);
     const env = {
       id: envId,
       agentType: null,
       name: finalName,
-      /* A description of calls builds a voice world; anything else, chat. */
-      surface: /\b(calls?|calling|phone|voice|dial)\b/i.test(flowText)
-        ? "voice"
-        : "chat",
+      /* One clear cue proposes the type and says why; otherwise the
+         builder asks first (the q-type question below). Chat until then. */
+      surface: typeGuess.surface || "chat",
       domain: "custom",
       tagline: attachments.length
         ? `Scratch-built · ${attachments.length} reference file${attachments.length === 1 ? "" : "s"}`
@@ -3071,6 +3076,7 @@ function PanelScratch() {
         releaseStep: true,
         intake: {
           flow: flowText.trim(),
+          typeBecause: typeGuess.because || null,
           personalData: attachments.length ? personalData : null,
           attachments: attachments.map((f) => ({
             name: f.name,
@@ -3098,7 +3104,10 @@ function PanelScratch() {
       type: "patchEnvState",
       envId,
       patch: {
-        designQuestions: design.questions.map((q) => ({ ...q, answer: null })),
+        designQuestions: [
+          ...(typeGuess.surface ? [] : [typeQuestionOf(typeGuess)]),
+          ...design.questions,
+        ].map((q) => ({ ...q, answer: null })),
         /* Files attached here are read into the design like ones added on
            it: a CSV proposes records, a policy proposes rules, each citing
            its file — and they join v1 on approval (builder.md §1). */

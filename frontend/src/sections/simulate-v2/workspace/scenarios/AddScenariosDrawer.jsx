@@ -11,9 +11,8 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
-import DatasetImport from "./DatasetImport";
-import ScriptUpload from "./ScriptUpload";
-import ManualScenarioForm from "./ManualScenarioForm";
+import DatasetPanel from "./DatasetPanel";
+import UploadTranscriptPanel from "./UploadTranscriptPanel";
 import { enqueueSnackbar } from "notistack";
 import { useEnvState } from "../../store";
 import { useRoleGates } from "../../_mock/previewRole";
@@ -22,11 +21,8 @@ import { sourceOf } from "../../_mock/scenarioProvenance";
 import { validateRows, validatePatch } from "../../_mock/scenarioOrg";
 import ErrorFeedImport from "./ErrorFeedImport";
 import FailingCasesImport from "./FailingCasesImport";
-import ChatSource from "./ChatSource";
-import GenerateScenarios from "./GenerateScenarios";
 import ProductionReplayImport from "./ProductionReplayImport";
 import { injectComposerScaffold } from "../../_mock/composerScaffoldBus";
-import { openBuilderChat } from "../../_mock/builderPromptBus";
 import {
   productionScenariosOn,
   PRODUCTION_OFF_REASON,
@@ -58,43 +54,19 @@ const ADD_IN_CHAT = {
  * not how you get scenarios, they are how you add ones the derivation could
  * not know to write.
  *
- * Every source is shown the same way, in two rows: ways to write new
- * scenarios, and ways to turn what already happened into scenarios. Each
- * source of evidence (production, an issue, a dataset, an uploaded file)
- * ends in the same review of imported evidence — there is no separate
- * import button or pop-up.
+ * Every source is shown the same way, in two rows — Write new and Import
+ * evidence (the plan's names) — and ends one of two ways, with the same
+ * last button, "Create N drafts": evidence (Observe, an Error Feed issue, a
+ * dataset, a transcript) opens the review of imported evidence; written
+ * scenarios (failing-case variations, and the builder chat — one line above
+ * the tiles, since it hands off to the chat rather than opening a panel; it
+ * also takes a script, SOP or runbook attached there)
+ * wait in the table as a proposed batch with "Add N to scenarios".
  */
 const GROUPS = [
   {
-    label: "Write new",
-    routes: [
-      {
-        id: "generate",
-        label: "Generate",
-        icon: "solar:magic-stick-3-linear",
-        blurb: "More across callers and moods",
-      },
-      {
-        id: "chat",
-        label: "From chat",
-        icon: "solar:chat-round-line-linear",
-        blurb: "Describe it; the builder writes it",
-      },
-      {
-        id: "manual",
-        label: "Write one",
-        icon: "solar:pen-new-square-linear",
-        blurb: "Write it yourself",
-      },
-      {
-        id: "script",
-        label: "From a script",
-        icon: "solar:document-text-linear",
-        blurb: "Call script, SOP or runbook",
-      },
-    ],
-  },
-  {
+    /* The real build's names (feat/TH-10711-imports-in-drawer) — each ends
+       in the review of imported evidence (failing cases end as proposals). */
     label: "From what already happened",
     routes: [
       /* The exact traces or sessions picked become reviewed drafts. */
@@ -141,7 +113,6 @@ export default function AddScenariosDrawer({
   envState,
   selected,
   onAdd,
-  onBuilderPrompt,
   initialRoute,
 }) {
   const [searchParams] = useSearchParams();
@@ -185,7 +156,14 @@ export default function AddScenariosDrawer({
         }
       : null;
 
-  const toggle = (id) => setRoute((r) => (r === id ? null : id));
+  const toggle = (id) => {
+    setDatasetOpen(null);
+    setRoute((r) => (r === id ? null : id));
+  };
+  /* A CSV/JSON just uploaded opens From a dataset on it, every row ticked. */
+  const [datasetOpen, setDatasetOpen] = useState(null);
+  /* The pinned footer's slot, where the open panel puts its primary action. */
+  const [footer, setFooter] = useState(null);
 
   /* Close, then hand over once the drawer is gone — a closing drawer hands
      focus back to the button that opened it, which would pull the cursor
@@ -193,17 +171,6 @@ export default function AddScenariosDrawer({
   const openChat = () => {
     close();
     setTimeout(() => injectComposerScaffold(ADD_IN_CHAT), 260);
-  };
-  const sendToChat = (ask) => {
-    if (!onBuilderPrompt) {
-      openChat();
-      return;
-    }
-    close();
-    setTimeout(() => {
-      openBuilderChat();
-      onBuilderPrompt(`Add scenarios. ${ask}`);
-    }, 260);
   };
 
   return (
@@ -232,8 +199,7 @@ export default function AddScenariosDrawer({
               Add scenarios
             </Typography>
             <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-              This environment already has its scenarios. Add the ones it
-              couldn&apos;t work out from your agent on its own.
+              Add the cases your scenarios don&apos;t cover yet.
             </Typography>
           </Box>
           <IconButton size="small" onClick={close}>
@@ -268,6 +234,9 @@ export default function AddScenariosDrawer({
             different route is one click, not click-back-click.
           */}
           <Stack spacing={1.5} sx={{ flexShrink: 0, mb: route ? 2.5 : 0 }}>
+            {/* The builder chat isn't an import — it hands off to the chat,
+                so it's one line, not a tile on a row of its own. */}
+            <ChatLine onOpen={openChat} />
             {GROUPS.map((g) => (
               <Box key={g.label}>
                 <Typography
@@ -350,14 +319,6 @@ export default function AddScenariosDrawer({
                 </Typography>
               </Stack>
             )}
-            {route === "generate" && (
-              <GenerateScenarios
-                env={env}
-                envState={envState}
-                onAdd={add}
-                selected={selected}
-              />
-            )}
             {route === "error-feed" && !offRoute && (
               <ErrorFeedImport
                 env={env}
@@ -365,9 +326,29 @@ export default function AddScenariosDrawer({
                 onAdd={add}
                 selected={selected}
                 onClose={close}
+                onSwitch={(id) => {
+                  setDatasetOpen(null);
+                  setRoute(id);
+                }}
               />
             )}
-            {(route === "observe" || route === "files") && !offRoute && (
+            {route === "files" && (
+              <PanelFrame>
+                <UploadTranscriptPanel
+                  key={datasetOpen?.uploadMode || "transcript"}
+                  env={env}
+                  envState={envState}
+                  onAdd={add}
+                  footer={footer}
+                  initialMode={datasetOpen?.uploadMode || "transcript"}
+                  onDataset={(ds) => {
+                    setDatasetOpen({ id: ds.id, pickAll: true });
+                    setRoute("dataset");
+                  }}
+                />
+              </PanelFrame>
+            )}
+            {route === "observe" && !offRoute && (
               <ProductionReplayImport
                 key={route}
                 mode={route}
@@ -375,6 +356,7 @@ export default function AddScenariosDrawer({
                 envState={envState}
                 onAdd={add}
                 selected={selected}
+                footer={footer}
               />
             )}
             {route === "failing" && (
@@ -385,20 +367,29 @@ export default function AddScenariosDrawer({
                 selected={selected}
               />
             )}
-            {route === "chat" && (
-              <ChatSource onSend={sendToChat} onOpenChat={openChat} />
-            )}
             {route === "dataset" && (
-              <DatasetImport
-                env={env}
-                onAdd={(rows, dataset) => add(datasetImportOf(rows, dataset))}
-                selected={selected}
-              />
+              <PanelFrame>
+                <DatasetPanel
+                  key={datasetOpen?.id || "datasets"}
+                  env={env}
+                  envState={envState}
+                  preselected={
+                    datasetOpen?.id
+                      ? {
+                          datasetId: datasetOpen.id,
+                          selectedAllRows: !!datasetOpen.pickAll,
+                        }
+                      : null
+                  }
+                  onAdd={(rows, dataset) => add(datasetImportOf(rows, dataset))}
+                  onUpload={() => {
+                    setDatasetOpen({ uploadMode: "file" });
+                    setRoute("files");
+                  }}
+                  footer={footer}
+                />
+              </PanelFrame>
             )}
-            {route === "script" && (
-              <ScriptUpload env={env} onAdd={add} selected={selected} />
-            )}
-            {route === "manual" && <ManualScenarioForm env={env} onAdd={add} />}
           </Box>
           {/* Every import's counts stay — created, blocked, duplicate — and
               Retry re-checks only the blocked ones. */}
@@ -487,10 +478,13 @@ export default function AddScenariosDrawer({
           )}
         </Box>
 
-        {!route && (
+        {/* Pinned footer (the real build): Cancel, and beside it the open
+            panel's one primary action. */}
+        {
           <Stack
             direction="row"
             justifyContent="flex-end"
+            gap={1}
             sx={{
               px: 2.5,
               py: 1.75,
@@ -506,8 +500,9 @@ export default function AddScenariosDrawer({
             >
               Cancel
             </Button>
+            <Box ref={setFooter} sx={{ display: "contents" }} />
           </Stack>
-        )}
+        }
       </Stack>
     </SideDrawer>
   );
@@ -521,16 +516,69 @@ AddScenariosDrawer.propTypes = {
   envState: PropTypes.object,
   selected: PropTypes.array,
   onAdd: PropTypes.func,
-  onBuilderPrompt: PropTypes.func,
 };
 
-/* The coverage-depth picks' selected tint, laid over a surface as an image so
-   it tints the thumb strip and the text area alike without flattening them
-   into one colour — the card keeps the same two-part shape selected or not. */
-const selectedTint = (t) => {
-  const c = t.palette.status.discovery.bg;
-  return `linear-gradient(${c}, ${c})`;
-};
+/* From chat, as one line: describe it (or attach a script or SOP) and the
+   builder writes them, as a proposed batch. */
+function ChatLine({ onOpen }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.25}
+      sx={{
+        px: 1.5,
+        py: 1.25,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+      }}
+    >
+      <Iconify
+        icon="solar:chat-round-line-linear"
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      <Box flex={1} minWidth={0}>
+        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+          Rather describe it, or attach a script or SOP?
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          The builder writes them in chat, as a batch you add when they look
+          right.
+        </Typography>
+      </Box>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onOpen}
+        startIcon={<Iconify icon="solar:chat-round-line-linear" width={14} />}
+        sx={{ flexShrink: 0 }}
+      >
+        Open chat
+      </Button>
+    </Stack>
+  );
+}
+ChatLine.propTypes = { onOpen: PropTypes.func.isRequired };
+
+/* The bordered frame an imported source's panel sits in (the real build). */
+function PanelFrame({ children }) {
+  return (
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+PanelFrame.propTypes = { children: PropTypes.node };
 
 /* One source: icon, name and one line — every source the same shape. */
 function SourceTile({ route, active, off = false, onClick }) {
@@ -556,8 +604,9 @@ function SourceTile({ route, active, off = false, onClick }) {
         borderRadius: "8px",
         border: "1px solid",
         borderColor: active ? "text.primary" : "divider",
-        bgcolor: "background.paper",
-        backgroundImage: active ? selectedTint : "none",
+        /* The real build's tile (PR #5137): the open one is outlined and
+           filled grey. */
+        bgcolor: active ? "action.selected" : "background.paper",
         transition: "border-color .16s ease",
         "&:hover": { borderColor: active ? "text.primary" : "text.tertiary" },
       }}

@@ -29,7 +29,10 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import { paths } from "src/routes/paths";
 import { protoRunId } from "../_mock/executionAdapter";
 import { runListCount } from "../_mock/runList";
-import { scenariosFromDescription } from "../_mock/scenarios";
+import {
+  scenariosFromDescription,
+  scenariosFromScript,
+} from "../_mock/scenarios";
 import { scenarioPoolFor } from "../_mock/scenarioPool";
 import {
   detectAddScenariosIntent,
@@ -216,6 +219,7 @@ import {
 import { EmptyState } from "../components/primitives";
 import { ProvisioningPanel } from "../components/loading";
 import AssistantConsole from "../assistant/AssistantConsole";
+import ChatAddProposals from "./scenarios/ChatAddProposals";
 import BuilderFixResult from "../compat/BuilderFixResult";
 import { builderPromptFor, builderStepsFor } from "../compat/BuilderFixChat";
 import BuilderRail from "./BuilderRail";
@@ -837,7 +841,11 @@ export default function EnvironmentWorkspace() {
     dispatch({
       type: "patchEnvironment",
       envId: env.id,
-      patch: { rules: res.rules, actors: res.actors },
+      patch: {
+        rules: res.rules,
+        actors: res.actors,
+        ...(res.surface && { surface: res.surface }),
+      },
     });
     const latest = latestEnvState.current;
     patch({
@@ -867,6 +875,35 @@ export default function EnvironmentWorkspace() {
       },
     ]);
   };
+
+  /* A design question answered on the design itself (the agent type
+     picker) closes its card in the chat too: the card becomes its answer. */
+  const answeredDesignKey = (envState?.designQuestions || [])
+    .filter((q) => q.answer)
+    .map((q) => `${q.id}:${q.answer}`)
+    .join("|");
+  useEffect(() => {
+    const answered = (latestEnvState.current.designQuestions || []).filter(
+      (q) => q.answer,
+    );
+    if (!answered.length) return;
+    setTurns((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        if (!t.steps?.some((st) => st.kind === "ask")) return t;
+        const steps = t.steps.map((st) => {
+          const q =
+            st.kind === "ask" &&
+            answered.find((x) => x.prompt === st.question?.prompt);
+          if (!q) return st;
+          changed = true;
+          return { kind: "note", text: `${q.prompt} ${q.answer}.` };
+        });
+        return { ...t, steps };
+      });
+      return changed ? next : prev;
+    });
+  }, [answeredDesignKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* The conversation belongs to one environment: opening another (the same
      screen, a new id) starts its own, instead of greeting with the last one's name. */
@@ -2281,6 +2318,60 @@ export default function EnvironmentWorkspace() {
     sources (not its world yet) and the builder proposes what to do with
     them — rules, seed tables, cases — each citing its passage or row.
   */
+  /* Scenarios from attached files: one per step and branch each describes. */
+  const proposeFromFiles = (files, ask) => {
+    const latest = latestEnvState.current;
+    const existing = new Set((latest.scenarios || []).map((sc) => sc.id));
+    const fresh = files
+      .flatMap((f) =>
+        scenariosFromScript(env, f.name).map((r) => ({
+          ...r,
+          chatAsk: ask,
+          fromFile: f.name,
+        })),
+      )
+      .filter((r) => !existing.has(r.id));
+    const names = files.map((f) => f.name).join(", ");
+    const say = (steps) =>
+      setTurns((prev) => [
+        ...prev,
+        { id: `a-sop-${Date.now()}`, role: "assistant", steps },
+      ]);
+    if (!fresh.length) {
+      say([
+        {
+          kind: "note",
+          text: `Every step in ${names} already has a scenario. Tell me what's missing and I'll write it.`,
+        },
+      ]);
+      return;
+    }
+    const batch = stampNewBatch(fresh, {
+      env,
+      envState: latest,
+      source: "chat",
+      actor: currentUser(),
+    });
+    const stamped = batch.rows.map((r) => asProposal(r, "chat"));
+    patch({ scenarios: [...(latest.scenarios || []), ...stamped] });
+    const n = stamped.length;
+    const warn = [unanswerableNote(batch), rejectedNote(batch)]
+      .filter(Boolean)
+      .join(" ");
+    say([
+      {
+        kind: "note",
+        text: `Wrote ${n} scenario${n === 1 ? "" : "s"} from ${names} — one per step and branch it describes: ${stamped.map((sc) => String(sc.title || "").toLowerCase()).join("; ")}. ${n} proposed — add ${n === 1 ? "it" : "them"} below or on the Scenarios tab.${warn ? ` ${warn}` : ""}`,
+      },
+      {
+        kind: "node",
+        node: (
+          <ChatAddProposals envId={env.id} ids={stamped.map((sc) => sc.id)} />
+        ),
+      },
+    ]);
+  };
+
   const sendFiles = (text, files) => {
     const names = files.map((f) => f.name).join(", ");
     setTurns((prev) => [
@@ -2311,6 +2402,13 @@ export default function EnvironmentWorkspace() {
                       ...read,
                     ],
                   });
+                  /* A call script, SOP or runbook attached with an ask for
+                     scenarios ("add scenarios from this") becomes the
+                     scenarios its steps describe — proposed, with Add. */
+                  if (usable.length && text && detectAddScenariosIntent(text)) {
+                    proposeFromFiles(usable, text);
+                    return;
+                  }
                   setTurns((prev) => [
                     ...prev,
                     {
@@ -2651,6 +2749,17 @@ export default function EnvironmentWorkspace() {
       return;
     }
 
+    const sayWith =
+      (...extra) =>
+      (text) =>
+        setTurns((cur) => [
+          ...cur,
+          {
+            id: `a-${Date.now()}-${cur.length}`,
+            role: "assistant",
+            steps: [{ kind: "note", text }, ...extra],
+          },
+        ]);
     const say = (text) =>
       setTurns((cur) => [
         ...cur,
@@ -2701,8 +2810,18 @@ export default function EnvironmentWorkspace() {
       /* A described ask only asked for a number if it named one. */
       const requested = described && !intent.asked ? added : intent.count;
       const shortfall = added < requested;
-      const review = `${added} proposed — review and add them on the Scenarios tab.`;
-      say(
+      const review = `${added} proposed — add ${added === 1 ? "it" : "them"} below or on the Scenarios tab.`;
+      /* The add happens where it was asked — same add as the Scenarios tab. */
+      const addStep = {
+        kind: "node",
+        node: (
+          <ChatAddProposals
+            envId={env.id}
+            ids={stamped.map((sc) => sc.id)}
+          />
+        ),
+      };
+      sayWith(addStep)(
         (described
           ? `Wrote ${added} scenario${added === 1 ? "" : "s"} for “${described}” — ${stamped.map((sc) => sc.summary.toLowerCase()).join("; ")}. ${review}${shortfall ? ` That's every angle I can see; describe another for more.` : ""}`
           : shortfall

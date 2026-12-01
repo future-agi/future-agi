@@ -4,12 +4,16 @@ import { useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
+  FormControlLabel,
   IconButton,
   MenuItem,
+  Radio,
+  RadioGroup,
   Select,
   Stack,
   Typography,
 } from "@mui/material";
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import SideDrawer from "../../components/SideDrawer";
@@ -19,11 +23,16 @@ import AgentStateTags from "../../agents/AgentStateTags";
 import { channelLabel } from "../../_mock/nudgeEffects";
 import { fitsEnvChannel } from "../../_mock/agentSwitch";
 import { buildableAgentsOf } from "../../environments/worldSource";
-import { getSurface } from "../../_mock/surfaces";
 import { clickable, focusRing } from "../../components/clickable";
 
 /* The agent record an environment stores — the list row minus what the
    list derives (usage, latest, page id). */
+/* A repository as owner/name, not its full address. */
+const shortWhere = (where) =>
+  String(where || "")
+    .replace(/^https?:\/\/(www\.)?(github|gitlab|bitbucket)\.(com|org)\//i, "")
+    .trim() || null;
+
 const recordOf = (a) => {
   const {
     usedIn,
@@ -73,16 +82,26 @@ export default function ChangeAgentDrawer({
   );
   const otherType = candidates.length - others.length;
   const channel = channelLabel(env?.surface).toLowerCase();
-  /* Every row is the same type, so every row wears the channel's icon — the
-     platform is in the line under the name. */
-  const channelIcon = getSurface(env?.surface)?.icon || "solar:cpu-bolt-linear";
   const [pickedId, setPickedId] = useState(null);
+  const [query, setQuery] = useState("");
+  /* Search by name, platform or repository — same-named agents differ there. */
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return others;
+    return others.filter((a) => {
+      const src = agentSourceOf(a);
+      return [a.name, src.label, src.where]
+        .filter(Boolean)
+        .some((x) => String(x).toLowerCase().includes(q));
+    });
+  }, [others, query]);
   const [version, setVersion] = useState(null);
   /* A deliberate pick — nothing is chosen for you. */
   useEffect(() => {
     if (open) {
       setPickedId(null);
       setVersion(null);
+      setQuery("");
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const picked = others.find((a) => a.id === pickedId);
@@ -118,7 +137,31 @@ export default function ChangeAgentDrawer({
             <Typography
               sx={{ typography: "s2", color: "text.tertiary", mt: 0.25 }}
             >
-              {`Pick the ${channel} agent and version this environment tests.`}
+              {`This is a ${channel} environment, so it tests a ${channel} agent.`}
+              {otherType > 0 && (
+                <>
+                  {` ${otherType} agent${otherType === 1 ? "" : "s"} of other types ${otherType === 1 ? "isn't" : "aren't"} shown. `}
+                  <Box
+                    component="span"
+                    {...clickable(
+                      () => {
+                        onClose?.();
+                        navigate(paths.dashboard.simulate.environmentBuild);
+                      },
+                      { role: "link" },
+                    )}
+                    sx={{
+                      ...focusRing,
+                      color: "text.primary",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      "&:hover": { textDecoration: "underline" },
+                    }}
+                  >
+                    Build an environment for one
+                  </Box>
+                </>
+              )}
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose}>
@@ -131,119 +174,152 @@ export default function ChangeAgentDrawer({
         </Stack>
 
         <Stack spacing={2.5} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
+          {/* A new agent, from wherever it runs, comes first: most people
+             arriving here haven't connected theirs yet. */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            {...clickable(onConnectNew, { role: "button" })}
+            sx={{
+              ...focusRing,
+              px: 1.5,
+              py: 1.25,
+              borderRadius: 1,
+              cursor: "pointer",
+              border: "1px solid",
+              borderColor: "divider",
+              "&:hover": { bgcolor: "action.hover" },
+            }}
+          >
+            <Iconify
+              icon="solar:link-circle-linear"
+              width={20}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Box flex={1} minWidth={0}>
+              <Typography sx={{ typography: "s2_1", fontWeight: 600 }}>
+                {`Connect a new ${channel} agent`}
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                From a repository, an endpoint, a framework or a hosted
+                platform, wherever it runs.
+              </Typography>
+            </Box>
+            <Iconify
+              icon="solar:alt-arrow-right-linear"
+              width={16}
+              sx={{ color: "text.disabled", flexShrink: 0 }}
+            />
+          </Stack>
+
           <Box>
-            <Typography
-              sx={{
-                typography: "s3",
-                fontWeight: 600,
-                textTransform: "none",
-                letterSpacing: 0.6,
-                mb: 0.75,
-              }}
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
+              sx={{ mb: 1 }}
             >
-              {`Connected ${channel} agents`}
-            </Typography>
+              <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                {`Or pick one you've connected · ${others.length}`}
+              </Typography>
+              {others.length > 6 && (
+                <FormSearchField
+                  searchQuery={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  size="small"
+                  placeholder="Search"
+                  sx={{ width: 180 }}
+                />
+              )}
+            </Stack>
             {others.length ? (
-              <Stack spacing={0.75}>
-                {others.map((a) => {
+              <RadioGroup
+                value={pickedId || ""}
+                onChange={(e) => {
+                  setPickedId(e.target.value);
+                  setVersion(null);
+                }}
+                sx={{ gap: 0.75 }}
+              >
+                {shown.map((a) => {
                   const src = agentSourceOf(a);
                   const on = a.id === pickedId;
+                  const where = shortWhere(src.where);
                   return (
-                    <Stack
+                    <FormControlLabel
                       key={a.id}
-                      direction="row"
-                      alignItems="center"
-                      spacing={1.25}
-                      {...clickable(
-                        () => {
-                          setPickedId(a.id);
-                          setVersion(null);
-                        },
-                        { role: "radio", checked: on },
-                      )}
+                      value={a.id}
+                      control={<Radio size="small" />}
+                      disableTypography
+                      label={
+                        <Box minWidth={0} sx={{ py: 0.75 }}>
+                          <Stack
+                            direction="row"
+                            alignItems="center"
+                            spacing={0.75}
+                            sx={{ minWidth: 0 }}
+                          >
+                            <Typography
+                              noWrap
+                              sx={{
+                                typography: "s2_1",
+                                fontWeight: 500,
+                                minWidth: 0,
+                              }}
+                            >
+                              {a.name}
+                            </Typography>
+                            <AgentStateTags agent={a} />
+                          </Stack>
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            {[
+                              src.label,
+                              where,
+                              `${a.versions.length} version${a.versions.length === 1 ? "" : "s"}`,
+                              a.usedIn.length
+                                ? `used in ${a.usedIn.map((u) => u.envName).join(", ")}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </Typography>
+                        </Box>
+                      }
                       sx={{
-                        ...focusRing,
-                        px: 1.5,
-                        py: 1,
+                        m: 0,
+                        pl: 0.5,
+                        pr: 1.5,
                         borderRadius: 1,
-                        cursor: "pointer",
                         border: "1px solid",
                         borderColor: on ? "text.primary" : "divider",
                         bgcolor: on ? "action.hover" : "transparent",
+                        alignItems: "center",
+                        display: "flex",
+                        width: 1,
+                        "& .MuiFormControlLabel-label": {
+                          overflow: "hidden",
+                          minWidth: 0,
+                          flex: 1,
+                        },
                       }}
-                    >
-                      <Iconify
-                        icon={channelIcon}
-                        width={16}
-                        sx={{ color: "text.secondary", flexShrink: 0 }}
-                      />
-                      <Box flex={1} minWidth={0}>
-                        <Stack
-                          direction="row"
-                          alignItems="center"
-                          spacing={0.75}
-                          sx={{ minWidth: 0 }}
-                        >
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s2_1",
-                              fontWeight: 500,
-                              minWidth: 0,
-                            }}
-                          >
-                            {a.name}
-                          </Typography>
-                          <AgentStateTags agent={a} />
-                        </Stack>
-                        <Typography
-                          noWrap
-                          sx={{ typography: "s3", color: "text.tertiary" }}
-                        >
-                          {`${src.label} · ${a.versions.length} version${a.versions.length === 1 ? "" : "s"}${a.usedIn.length ? ` · used in ${a.usedIn.map((u) => u.envName).join(", ")}` : ""}`}
-                        </Typography>
-                      </Box>
-                      {on && (
-                        <Iconify
-                          icon="solar:check-circle-bold"
-                          width={16}
-                          sx={{ color: "text.primary" }}
-                        />
-                      )}
-                    </Stack>
+                    />
                   );
                 })}
-              </Stack>
+                {!shown.length && (
+                  <Typography
+                    sx={{ typography: "s2", color: "text.tertiary" }}
+                  >{`No ${channel} agent matches "${query.trim()}".`}</Typography>
+                )}
+              </RadioGroup>
             ) : (
               <Typography
                 sx={{ typography: "s2", color: "text.tertiary" }}
               >{`No ${channel} agents are connected yet.`}</Typography>
-            )}
-            {otherType > 0 && (
-              <Typography
-                sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}
-              >
-                {`${otherType} agent${otherType === 1 ? "" : "s"} on other channels ${otherType === 1 ? "isn't" : "aren't"} listed — this is a ${channel} environment. `}
-                <Box
-                  component="span"
-                  {...clickable(
-                    () => {
-                      onClose?.();
-                      navigate(paths.dashboard.simulate.environmentBuild);
-                    },
-                    { role: "link" },
-                  )}
-                  sx={{
-                    ...focusRing,
-                    color: "text.primary",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    "&:hover": { textDecoration: "underline" },
-                  }}
-                >
-                  Build an environment for one
-                </Box>
-              </Typography>
             )}
           </Box>
 
@@ -280,26 +356,6 @@ export default function ChangeAgentDrawer({
           )}
 
           {plan && <SwitchPreview plan={plan} name={picked.name} />}
-
-          <Box sx={{ pt: 2, borderTop: "1px solid", borderColor: "divider" }}>
-            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-              Not connected yet?
-            </Typography>
-            <Typography
-              sx={{ typography: "s3", color: "text.tertiary", mt: 0.25, mb: 1 }}
-            >
-              {`Connect it here — only the ways that bring a ${channel} agent are shown.`}
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={onConnectNew}
-              startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
-              sx={{ color: "text.primary", borderColor: "divider" }}
-            >
-              {`Connect a ${channel} agent`}
-            </Button>
-          </Box>
         </Stack>
 
         <Stack

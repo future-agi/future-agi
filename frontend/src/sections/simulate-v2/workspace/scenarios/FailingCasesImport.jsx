@@ -275,8 +275,8 @@ export default function FailingCasesImport({ env, envState, onAdd, selected }) {
           sx={{ whiteSpace: "nowrap", flexShrink: 0, minWidth: 148 }}
         >
           {toAdd.length > 0
-            ? `Add ${toAdd.length} variation${toAdd.length === 1 ? "" : "s"}`
-            : "Add variations"}
+            ? `Create ${toAdd.length} draft${toAdd.length === 1 ? "" : "s"}`
+            : "Pick cases"}
         </Button>
       </Stack>
 
@@ -418,7 +418,7 @@ function CasesTable({ rows, env, picked, isAdded, onToggle, variationsOf }) {
                 <Stack direction="row" alignItems="center" spacing={0.5}>
                   <Typography
                     sx={{
-                      fontSize: 13,
+                      typography: "s2",
                       fontWeight: 500,
                       color: "text.secondary",
                     }}

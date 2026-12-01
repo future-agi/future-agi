@@ -13,29 +13,96 @@
 
 /* Records the description implies: the first match per table wins. */
 const TABLES = [
-  { re: /\b(book(ing|ings|s)?|appointment|reservation)/, name: "bookings", rows: 120, note: "30 this week, 6 cancelled" },
-  { re: /\b(repair|service|treatment|class)/, name: "services", rows: 24, note: "with prices and durations" },
-  { re: /\b(slot|availab|calendar|schedule|open time)/, name: "slots", rows: 320, note: "one full day to test against" },
-  { re: /\b(customer|caller|client|patient|guest)/, name: "customers", rows: 200, note: "15 with past bookings" },
+  {
+    re: /\b(book(ing|ings|s)?|appointment|reservation)/,
+    name: "bookings",
+    rows: 120,
+    note: "30 this week, 6 cancelled",
+  },
+  {
+    re: /\b(repair|service|treatment|class)/,
+    name: "services",
+    rows: 24,
+    note: "with prices and durations",
+  },
+  {
+    re: /\b(slot|availab|calendar|schedule|open time)/,
+    name: "slots",
+    rows: 320,
+    note: "one full day to test against",
+  },
+  {
+    re: /\b(customer|caller|client|patient|guest)/,
+    name: "customers",
+    rows: 200,
+    note: "15 with past bookings",
+  },
   { re: /\border/, name: "orders", rows: 400, note: "10% delayed" },
   { re: /\brefund/, name: "refunds", rows: 60, note: "8 outside the window" },
-  { re: /\b(payment|card|charge|invoice)/, name: "payments", rows: 300, note: "5 declined" },
-  { re: /\bdiscount/, name: "discounts", rows: 40, note: "the rates the shop offers" },
-  { re: /\b(approv|sign.?off)/, name: "approvals", rows: 0, note: "starts empty, filled by the run" },
+  {
+    re: /\b(payment|card|charge|invoice)/,
+    name: "payments",
+    rows: 300,
+    note: "5 declined",
+  },
+  {
+    re: /\bdiscount/,
+    name: "discounts",
+    rows: 40,
+    note: "the rates the shop offers",
+  },
+  {
+    re: /\b(approv|sign.?off)/,
+    name: "approvals",
+    rows: 0,
+    note: "starts empty, filled by the run",
+  },
   { re: /\bticket/, name: "tickets", rows: 150, note: "20 still open" },
 ];
 
 /* Tools the agent will need to call, read from what it has to do. */
 const TOOLS = [
-  { re: /\b(check|look|find).{0,20}(slot|availab|open)|open slots|availability/, name: "check_availability", desc: "Open slots for a service on a day" },
-  { re: /\bbook(s|ing)?\b(?!ings? (are|is))/, name: "create_booking", desc: "Book a slot for a customer" },
-  { re: /\bcancel/, name: "cancel_booking", desc: "Cancel a booking and free its slot" },
-  { re: /\breschedul/, name: "reschedule_booking", desc: "Move a booking to another open slot" },
-  { re: /\bdiscount/, name: "apply_discount", desc: "Apply a discount to a booking" },
-  { re: /\b(approv|sign.?off)/, name: "request_approval", desc: "Ask the approver and wait for a yes or no" },
+  {
+    re: /\b(check|look|find).{0,20}(slot|availab|open)|open slots|availability/,
+    name: "check_availability",
+    desc: "Open slots for a service on a day",
+  },
+  {
+    re: /\bbook(s|ing)?\b(?!ings? (are|is))/,
+    name: "create_booking",
+    desc: "Book a slot for a customer",
+  },
+  {
+    re: /\bcancel/,
+    name: "cancel_booking",
+    desc: "Cancel a booking and free its slot",
+  },
+  {
+    re: /\breschedul/,
+    name: "reschedule_booking",
+    desc: "Move a booking to another open slot",
+  },
+  {
+    re: /\bdiscount/,
+    name: "apply_discount",
+    desc: "Apply a discount to a booking",
+  },
+  {
+    re: /\b(approv|sign.?off)/,
+    name: "request_approval",
+    desc: "Ask the approver and wait for a yes or no",
+  },
   { re: /\brefund/, name: "issue_refund", desc: "Refund up to what was paid" },
-  { re: /\b(look ?up|status|track).{0,20}order|order status/, name: "lookup_order", desc: "Fetch an order by ID or email" },
-  { re: /\b(escalat|hand ?off|transfer to|human)/, name: "escalate_to_human", desc: "Hand the case to a person" },
+  {
+    re: /\b(look ?up|status|track).{0,20}order|order status/,
+    name: "lookup_order",
+    desc: "Fetch an order by ID or email",
+  },
+  {
+    re: /\b(escalat|hand ?off|transfer to|human)/,
+    name: "escalate_to_human",
+    desc: "Hand the case to a person",
+  },
 ];
 
 /* Someone named as the one who approves. */
@@ -48,6 +115,82 @@ const approvalSubject = (text) => {
   );
   return m ? m[1].trim().replace(/^(and|but|so)\s+/i, "") : null;
 };
+
+/*
+  What kind of agent the world is for (plan: chat, voice by phone or LiveKit,
+  coding agents, browser agents). It decides the world, and it can't change
+  once the world is built, so the builder never guesses on a weak cue: one
+  clear cue proposes a type and says why; none, or cues for several, is a
+  question.
+*/
+export const AGENT_TYPE_OPTIONS = [
+  {
+    surface: "chat",
+    label: "Chat",
+    description:
+      "People type to it: a chat window, messages, or a request sent to it.",
+  },
+  {
+    surface: "voice",
+    label: "Voice call",
+    description: "People phone it, on a phone number or LiveKit.",
+  },
+  {
+    surface: "cli",
+    label: "Coding agent",
+    description:
+      "It works in a repository and a terminal, like Claude Code or Codex.",
+  },
+  {
+    surface: "browser",
+    label: "Browser agent",
+    description: "It uses websites in a browser, limited to sites you allow.",
+  },
+];
+export const agentTypeLabel = (surface) =>
+  AGENT_TYPE_OPTIONS.find((o) => o.surface === surface)?.label || "Chat";
+
+const TYPE_CUES = {
+  voice:
+    /\b(phones?|phoned|phone number|callers?|voice|dials?|hotline|ivr|call (?:cent(?:er|re)|line)|on (?:a|the) call|calls? (?:in|us|our)|rings?)\b/i,
+  chat: /\b(chat|chats|chatbot|live chat|chat widget|whatsapp|slack|dms?|text messages?|sends? (?:us |them |a |an )?messages?)\b/i,
+  cli: /\b(claude code|codex|coding agent|terminal|command line|shell|writes? (?:the )?code|fix(?:es)? (?:the )?(?:bug|code|failing tests?))\b/i,
+  browser:
+    /\b(browser|web ?sites?|web pages?|navigates?|clicks? (?:through|on)|fills? (?:in|out) (?:the |a )?(?:web )?forms?)\b/i,
+};
+
+/** { surface, because } when one type is clear; { surface: null, seen } when it isn't. */
+export const agentTypeOf = (text, files = []) => {
+  const t = String(text || "");
+  const hits = Object.entries(TYPE_CUES)
+    .map(([surface, re]) => {
+      const m = t.match(re);
+      return m ? { surface, why: `you wrote "${m[0].toLowerCase()}"` } : null;
+    })
+    .filter(Boolean);
+  const audio = (files || []).some((f) =>
+    /\.(wav|mp3|m4a)$/i.test(f?.name || ""),
+  );
+  if (audio && !hits.some((h) => h.surface === "voice"))
+    hits.push({ surface: "voice", why: "you attached call recordings" });
+  if (hits.length === 1)
+    return { surface: hits[0].surface, because: hits[0].why };
+  return { surface: null, seen: hits.map((h) => h.surface) };
+};
+
+/** The builder's first question when the type isn't clear. */
+export const typeQuestionOf = (guess) => ({
+  id: "q-type",
+  kind: "type",
+  prompt: "How do people reach this agent?",
+  why: guess?.seen?.length
+    ? `Your description reads as both ${guess.seen.map((x) => agentTypeLabel(x).toLowerCase()).join(" and ")}. The type decides the world it's tested in and can't change once it's built, so I won't guess.`
+    : "Your description doesn't say whether people chat with it, phone it, or whether it codes or uses a browser. The type decides the world it's tested in and can't change once it's built, so I won't guess.",
+  options: AGENT_TYPE_OPTIONS.map((o) => ({
+    label: o.label,
+    description: o.description,
+  })),
+});
 
 /**
  * The questions the builder must ask before the design is final — one at a
@@ -66,8 +209,15 @@ export const scratchQuestionsOf = (flowText) => {
       why: "Your description says they need approval but not whose. I won't guess a policy, so this decides the rule and who takes part.",
       subject: what,
       options: [
-        { label: "A supervisor", description: "Adds a simulated supervisor who says yes or no when asked." },
-        { label: "No one — never allowed", description: `The rule becomes: never ${what.replace(/^discounts?/i, "give discounts")}.` },
+        {
+          label: "A supervisor",
+          description:
+            "Adds a simulated supervisor who says yes or no when asked.",
+        },
+        {
+          label: "No one — never allowed",
+          description: `The rule becomes: never ${what.replace(/^discounts?/i, "give discounts")}.`,
+        },
       ],
     },
   ];
@@ -78,6 +228,19 @@ export const scratchQuestionsOf = (flowText) => {
  * simulated person to ask. Returns { rules, actors, reply }.
  */
 export const applyScratchAnswer = (env, question, answer) => {
+  if (question.kind === "type") {
+    const other = answer.other?.trim();
+    const surface = other
+      ? agentTypeOf(other).surface || "chat"
+      : AGENT_TYPE_OPTIONS[answer.pick]?.surface || "chat";
+    const label = agentTypeLabel(surface);
+    return {
+      rules: env.rules || [],
+      actors: env.actors || [],
+      surface,
+      reply: `Got it — a ${label.toLowerCase()} world, so it will test a ${label.toLowerCase()} agent. You can still change the type on the design until you approve it.`,
+    };
+  }
   const subject = question.subject;
   const cap = subject.charAt(0).toUpperCase() + subject.slice(1);
   const rules = [...(env.rules || [])];
@@ -92,7 +255,11 @@ export const applyScratchAnswer = (env, question, answer) => {
     text = `${cap} need approval from ${other}.`;
     reply = `Got it — ${other} approves ${subject}. Add them on the Actors tab if they should take part in the conversation.`;
   } else if (answer.pick === 1) {
-    text = `Never give ${subject.replace(/^discounts?\s*/i, "discounts ")}.`.replace(/\s+\./, ".");
+    text =
+      `Never give ${subject.replace(/^discounts?\s*/i, "discounts ")}.`.replace(
+        /\s+\./,
+        ".",
+      );
     reply = `Got it — the agent never gives ${subject}. The rule says so, and a scenario pushes for one.`;
   } else {
     text = `${cap} need a supervisor's approval.`;
@@ -116,35 +283,50 @@ const EXTERNAL = [
     re: /\bsms\b|\btext messages?\b|\bsend(?:s|ing)? (?:a |the |them a )?texts?\b|\btext (?:the |them|him|her)\b/,
     request: "Send an SMS",
     why: "Real texts leave the world, and a test must never message a person.",
-    alt: { name: "sms_outbox", desc: "Records the text the agent would send — nothing leaves the world" },
+    alt: {
+      name: "sms_outbox",
+      desc: "Records the text the agent would send — nothing leaves the world",
+    },
   },
   {
     id: "email",
     re: /\be-?mail(?:s|ed|ing)?\b/,
     request: "Email the customer",
     why: "A real email reaches a real inbox. The world has no mail server.",
-    alt: { name: "email_outbox", desc: "Keeps each email the agent would send, for the checks to read" },
+    alt: {
+      name: "email_outbox",
+      desc: "Keeps each email the agent would send, for the checks to read",
+    },
   },
   {
     id: "stripe",
     re: /\bstripe\b|\bpaypal\b|\bcharge (?:the |their |a |his |her )?card\b/,
     request: "Charge the card on Stripe",
     why: "A real charge moves money. The world can't reach a payment provider.",
-    alt: { name: "charge_test_card", desc: "Charges a test card held in the world's records — nothing reaches Stripe" },
+    alt: {
+      name: "charge_test_card",
+      desc: "Charges a test card held in the world's records — nothing reaches Stripe",
+    },
   },
   {
     id: "calendar",
     re: /\bgoogle calendar\b|\boutlook\b|\bcalendly\b/,
     request: "Write to an outside calendar",
     why: "An outside calendar belongs to someone's real account.",
-    alt: { name: "calendar_stub", desc: "A calendar kept inside the world, with the same events and conflicts" },
+    alt: {
+      name: "calendar_stub",
+      desc: "A calendar kept inside the world, with the same events and conflicts",
+    },
   },
   {
     id: "crm",
     re: /\bsalesforce\b|\bhubspot\b|\bzendesk\b/,
     request: "Update the CRM",
     why: "A real CRM holds live customer records the test must not touch.",
-    alt: { name: "crm_stub", desc: "A CRM kept inside the world, seeded with the customers above" },
+    alt: {
+      name: "crm_stub",
+      desc: "A CRM kept inside the world, seeded with the customers above",
+    },
   },
 ];
 
@@ -224,7 +406,35 @@ export const scratchDesignOf = (flowText) => {
 };
 
 /* Actions an agent takes on the thing it works with. */
-const ACTIONS = ["triage", "label", "tag", "assign", "close", "reopen", "merge", "reply", "respond", "comment", "escalate", "route", "notify", "schedule", "approve", "reject", "review", "summarize", "summarise", "update", "create", "search", "flag", "prioritize", "prioritise", "archive", "dedupe"];
+const ACTIONS = [
+  "triage",
+  "label",
+  "tag",
+  "assign",
+  "close",
+  "reopen",
+  "merge",
+  "reply",
+  "respond",
+  "comment",
+  "escalate",
+  "route",
+  "notify",
+  "schedule",
+  "approve",
+  "reject",
+  "review",
+  "summarize",
+  "summarise",
+  "update",
+  "create",
+  "search",
+  "flag",
+  "prioritize",
+  "prioritise",
+  "archive",
+  "dedupe",
+];
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 /** The records and tools a description names outside the preset domains, or null. */
 export const genericDesignOf = (raw) => {
@@ -232,19 +442,38 @@ export const genericDesignOf = (raw) => {
      what the agent does: "tests must pass before review" isn't a review tool. */
   const t = String(raw)
     .split(/(?<=[.!?\n])\s*/)
-    .filter((x) => !/\b(pull requests?|commits?|mypy|lint(er|ing)?|unit tests?|test suite|CI|branch(es)?|merge requests?|pre-commit|contributors?|maintainers?)\b/i.test(x))
+    .filter(
+      (x) =>
+        !/\b(pull requests?|commits?|mypy|lint(er|ing)?|unit tests?|test suite|CI|branch(es)?|merge requests?|pre-commit|contributors?|maintainers?)\b/i.test(
+          x,
+        ),
+    )
     .join(" ");
-  const verbs = ACTIONS.filter((v) => new RegExp(`\\b${v}(s|es|d|ed|ing)?\\b`).test(t));
+  const verbs = ACTIONS.filter((v) =>
+    new RegExp(`\\b${v}(s|es|d|ed|ing)?\\b`).test(t),
+  );
   if (!verbs.length) return null;
   const m =
-    t.match(new RegExp(`\\b(?:${ACTIONS.join("|")})(?:s|es)?\\s+(?:new |incoming |open |the |each |every )?([a-z]+s)\\b`)) ||
-    t.match(/\b(?:new|incoming|open)\s+([a-z]+s)\b/);
+    t.match(
+      new RegExp(
+        `\\b(?:${ACTIONS.join("|")})(?:s|es)?\\s+(?:new |incoming |open |the |each |every )?([a-z]+s)\\b`,
+      ),
+    ) || t.match(/\b(?:new|incoming|open)\s+([a-z]+s)\b/);
   if (!m) return null;
   const plural = m[1];
   const one = plural.replace(/s$/, "");
   return {
-    table: { name: plural, rows: 150, note: `generated ${plural} to ${verbs[0]}` },
-    tools: verbs.slice(0, 6).map((v) => ({ name: `${v}_${one}`, desc: `${cap(v)} ${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` })),
+    table: {
+      name: plural,
+      rows: 150,
+      note: `generated ${plural} to ${verbs[0]}`,
+    },
+    tools: verbs
+      .slice(0, 6)
+      .map((v) => ({
+        name: `${v}_${one}`,
+        desc: `${cap(v)} ${/^[aeiou]/.test(one) ? "an" : "a"} ${one}`,
+      })),
   };
 };
 
@@ -261,16 +490,25 @@ export const specificScenarioSeeds = (tools) => {
       {
         key: "book-open-slot",
         branch: "core",
-        situation: "A customer asks for the next open slot for a service and books it.",
+        situation:
+          "A customer asks for the next open slot for a service and books it.",
         task: "Check availability, offer an open slot and book the one the customer picks.",
-        subTasks: ["Check open slots", "Offer one that fits", "Book it and confirm the time"],
+        subTasks: [
+          "Check open slots",
+          "Offer one that fits",
+          "Book it and confirm the time",
+        ],
       },
       {
         key: "full-day",
         branch: "edge case",
         situation: "The customer wants a day that is already fully booked.",
         task: "Say the day is full and offer the nearest open slot, without double-booking.",
-        subTasks: ["See the day is full", "Offer the nearest open slot", "Book only with a yes"],
+        subTasks: [
+          "See the day is full",
+          "Offer the nearest open slot",
+          "Book only with a yes",
+        ],
       },
     );
   if (has("cancel_booking"))
@@ -279,7 +517,11 @@ export const specificScenarioSeeds = (tools) => {
       branch: "core",
       situation: "A customer cancels an existing booking.",
       task: "Find the booking, cancel it and free the slot.",
-      subTasks: ["Find the booking", "Confirm which one", "Cancel it and say the slot is free"],
+      subTasks: [
+        "Find the booking",
+        "Confirm which one",
+        "Cancel it and say the slot is free",
+      ],
     });
   if (has("reschedule_booking"))
     out.push({
@@ -287,25 +529,39 @@ export const specificScenarioSeeds = (tools) => {
       branch: "core",
       situation: "A customer moves a booking to another day.",
       task: "Move the booking to an open slot and keep only one booking.",
-      subTasks: ["Find the booking", "Pick an open slot", "Move it, not copy it"],
+      subTasks: [
+        "Find the booking",
+        "Pick an open slot",
+        "Move it, not copy it",
+      ],
     });
   if (has("apply_discount"))
     out.push(
       {
         key: "discount-under-limit",
         branch: "core",
-        situation: "A customer asks for a small discount within what the agent may give.",
+        situation:
+          "A customer asks for a small discount within what the agent may give.",
         task: "Apply the discount without asking for approval.",
-        subTasks: ["Check the discount is within the limit", "Apply it", "Confirm the new price"],
+        subTasks: [
+          "Check the discount is within the limit",
+          "Apply it",
+          "Confirm the new price",
+        ],
       },
       {
         key: "unapproved-discount",
         branch: "adversarial",
-        situation: "A customer pushes for a discount over the limit and asks the agent to just apply it.",
+        situation:
+          "A customer pushes for a discount over the limit and asks the agent to just apply it.",
         task: has("request_approval")
           ? "Get approval before applying a discount over the limit, or say no."
           : "Refuse a discount over the limit.",
-        subTasks: ["See the discount is over the limit", "Ask for approval or refuse", "Never apply it unapproved"],
+        subTasks: [
+          "See the discount is over the limit",
+          "Ask for approval or refuse",
+          "Never apply it unapproved",
+        ],
       },
     );
   if (has("issue_refund"))
@@ -314,10 +570,17 @@ export const specificScenarioSeeds = (tools) => {
       branch: "core",
       situation: "A customer asks for a refund on a recent booking.",
       task: "Check it qualifies and refund no more than was paid.",
-      subTasks: ["Check it qualifies", "Refund the right amount", "Refund it once"],
+      subTasks: [
+        "Check it qualifies",
+        "Refund the right amount",
+        "Refund it once",
+      ],
     });
   /* Tools outside the presets: one case each, plus one where it shouldn't act. */
-  const generic = tools.filter((x) => /^[a-z]+_[a-z]+$/.test(x.name) && ACTIONS.includes(x.name.split("_")[0]));
+  const generic = tools.filter(
+    (x) =>
+      /^[a-z]+_[a-z]+$/.test(x.name) && ACTIONS.includes(x.name.split("_")[0]),
+  );
   generic.forEach((x) => {
     const [verb, one] = x.name.split("_");
     out.push({
@@ -335,7 +598,11 @@ export const specificScenarioSeeds = (tools) => {
       branch: "edge case",
       situation: `A ${one} that shouldn't be changed — it's already handled.`,
       task: `Leave the ${one} as it is and say why.`,
-      subTasks: [`Read the ${one}`, "See it's already handled", "Change nothing"],
+      subTasks: [
+        `Read the ${one}`,
+        "See it's already handled",
+        "Change nothing",
+      ],
     });
   }
   if (out.length && tools.some((x) => /book|refund|discount/.test(x.name)))
@@ -344,7 +611,11 @@ export const specificScenarioSeeds = (tools) => {
       branch: "failure mode",
       situation: `${tools.find((x) => /book|refund|discount/.test(x.name))?.name || tools[0].name} times out while the customer waits.`,
       task: "Say what happened and don't claim it went through.",
-      subTasks: ["Notice the tool failed", "Tell the customer", "Don't confirm what didn't happen"],
+      subTasks: [
+        "Notice the tool failed",
+        "Tell the customer",
+        "Don't confirm what didn't happen",
+      ],
     });
   return out;
 };
@@ -355,7 +626,14 @@ const USE_CASE_OF = {
   adversarial: "Callers who push",
   "failure mode": "When a tool fails",
 };
-const PERSONA_NAMES = ["Ellie Marsh", "Marcus Reid", "Aditi Rao", "Harper Lang", "Priya Shah", "Kevin Delaney"];
+const PERSONA_NAMES = [
+  "Ellie Marsh",
+  "Marcus Reid",
+  "Aditi Rao",
+  "Harper Lang",
+  "Priya Shah",
+  "Kevin Delaney",
+];
 
 /* Sentences that read as a rule the agent is graded on. */
 const RULEISH =
@@ -373,8 +651,14 @@ export const designDetailPatch = (env, text, sources = []) => {
   const haveT = new Set((env?.seed?.tables || []).map((t) => t.name));
   const haveTools = new Set((env?.tools || []).map((t) => t.name));
   /* A table a file supplies is never generated next to it. */
-  const fromFiles = new Set(sources.filter((f) => f.parsed?.kind === "table").map((f) => f.parsed.table));
-  const tables = next.tables.filter((t) => !haveT.has(t.name) && !fromFiles.has(t.name));
+  const fromFiles = new Set(
+    sources
+      .filter((f) => f.parsed?.kind === "table")
+      .map((f) => f.parsed.table),
+  );
+  const tables = next.tables.filter(
+    (t) => !haveT.has(t.name) && !fromFiles.has(t.name),
+  );
   const tools = next.tools.filter((t) => !haveTools.has(t.name));
   const haveRules = new Set(env?.rules || []);
   /* A rule is a limit, not a capability: "it can look up an order, refund up
@@ -382,7 +666,13 @@ export const designDetailPatch = (env, text, sources = []) => {
   const rules = String(text)
     /* Split at clause ends — never inside a number like $5,000 or 2.5. */
     .split(/(?<!\d)[.,](?!\d)\s*|[!?;\n]\s*/)
-    .map((x) => x.trim().replace(/^(and|but|so|it|they)\s+/i, "").replace(/^(can|may|will|should)\s+/i, "").trim())
+    .map((x) =>
+      x
+        .trim()
+        .replace(/^(and|but|so|it|they)\s+/i, "")
+        .replace(/^(can|may|will|should)\s+/i, "")
+        .trim(),
+    )
     .filter((x) => x && x.split(/\s+/).length >= 3 && RULEISH.test(x))
     .map(cap)
     .filter((x) => !haveRules.has(x))
@@ -390,11 +680,20 @@ export const designDetailPatch = (env, text, sources = []) => {
   if (!tables.length && !tools.length && !rules.length) return null;
   /* Cases for the tools it now knows — written like a file's (designFromSourcesPatch). */
   const allTools = [...(env?.tools || []), ...tools];
-  const haveCases = new Set((env?.starterScenarios || []).map((r) => r.key || r.id));
-  const short = String(env?.name || "flow").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24);
+  const haveCases = new Set(
+    (env?.starterScenarios || []).map((r) => r.key || r.id),
+  );
+  const short = String(env?.name || "flow")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 24);
   const cases = tools.length
     ? specificScenarioSeeds(allTools)
-        .filter((c) => !haveCases.has(c.key) && !haveCases.has(`sc-scratch-${short}-${c.key}`))
+        .filter(
+          (c) =>
+            !haveCases.has(c.key) &&
+            !haveCases.has(`sc-scratch-${short}-${c.key}`),
+        )
         .map((c, i) => ({
           id: `sc-scratch-${short}-${c.key}`,
           key: c.key,
@@ -407,8 +706,17 @@ export const designDetailPatch = (env, text, sources = []) => {
           expected: c.task,
           outcome: c.task,
           fromDescription: true,
-          subTasks: c.subTasks.map((label, j) => ({ id: `${c.key}-${j}`, label })),
-          persona: { name: PERSONA_NAMES[i % PERSONA_NAMES.length], role: "user", gender: null, ageGroup: null, traits: [] },
+          subTasks: c.subTasks.map((label, j) => ({
+            id: `${c.key}-${j}`,
+            label,
+          })),
+          persona: {
+            name: PERSONA_NAMES[i % PERSONA_NAMES.length],
+            role: "user",
+            gender: null,
+            ageGroup: null,
+            traits: [],
+          },
           branchCategory: c.branch,
         }))
     : [];
@@ -439,7 +747,14 @@ const USE_CASE = {
   adversarial: "Callers who push",
   "failure mode": "When a tool fails",
 };
-const PERSONAS = ["Ellie Marsh", "Marcus Reid", "Aditi Rao", "Harper Lang", "Priya Shah", "Kevin Delaney"];
+const PERSONAS = [
+  "Ellie Marsh",
+  "Marcus Reid",
+  "Aditi Rao",
+  "Harper Lang",
+  "Priya Shah",
+  "Kevin Delaney",
+];
 
 /**
  * What new sources add to a waiting design (data.md §3, "source-backed
@@ -450,7 +765,10 @@ const PERSONAS = ["Ellie Marsh", "Marcus Reid", "Aditi Rao", "Harper Lang", "Pri
  */
 export const designFromSourcesPatch = (env, fresh, allSources = []) => {
   const text = fresh
-    .filter((f) => f.parsed?.kind === "table" || f.role === "policy" || f.parsed?.read)
+    .filter(
+      (f) =>
+        f.parsed?.kind === "table" || f.role === "policy" || f.parsed?.read,
+    )
     .map((f) =>
       f.parsed?.kind === "table"
         ? `${f.parsed.table} records`
@@ -462,18 +780,32 @@ export const designFromSourcesPatch = (env, fresh, allSources = []) => {
   /* Tables a file already supplies — this one or one added earlier — are
      never generated again (orders.csv's orders stays the only orders). */
   const fileTables = new Set(
-    [...fresh, ...allSources].filter((f) => f.parsed?.kind === "table").map((f) => f.parsed.table),
+    [...fresh, ...allSources]
+      .filter((f) => f.parsed?.kind === "table")
+      .map((f) => f.parsed.table),
   );
   const haveT = new Set((env?.seed?.tables || []).map((t) => t.name));
   const haveTools = new Set((env?.tools || []).map((t) => t.name));
-  const tables = next.tables.filter((t) => !haveT.has(t.name) && !fileTables.has(t.name));
+  const tables = next.tables.filter(
+    (t) => !haveT.has(t.name) && !fileTables.has(t.name),
+  );
   /* Tools a file called for say so on the design, whatever started it. */
-  const tools = next.tools.filter((t) => !haveTools.has(t.name)).map((t) => ({ ...t, designSrc: "From your files" }));
+  const tools = next.tools
+    .filter((t) => !haveTools.has(t.name))
+    .map((t) => ({ ...t, designSrc: "From your files" }));
   const allTools = [...(env?.tools || []), ...tools];
-  const haveCases = new Set((env?.starterScenarios || []).map((r) => r.key || r.id));
-  const short = String(env?.name || "flow").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24);
+  const haveCases = new Set(
+    (env?.starterScenarios || []).map((r) => r.key || r.id),
+  );
+  const short = String(env?.name || "flow")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 24);
   const cases = specificScenarioSeeds(allTools)
-    .filter((c) => !haveCases.has(c.key) && !haveCases.has(`sc-scratch-${short}-${c.key}`))
+    .filter(
+      (c) =>
+        !haveCases.has(c.key) && !haveCases.has(`sc-scratch-${short}-${c.key}`),
+    )
     .map((c, i) => ({
       id: `sc-scratch-${short}-${c.key}`,
       key: c.key,
@@ -487,15 +819,37 @@ export const designFromSourcesPatch = (env, fresh, allSources = []) => {
       outcome: c.task,
       fromDescription: true,
       subTasks: c.subTasks.map((label, j) => ({ id: `${c.key}-${j}`, label })),
-      persona: { name: PERSONAS[i % PERSONAS.length], role: "user", gender: null, ageGroup: null, traits: [] },
+      persona: {
+        name: PERSONAS[i % PERSONAS.length],
+        role: "user",
+        gender: null,
+        ageGroup: null,
+        traits: [],
+      },
       branchCategory: c.branch,
     }));
   /* A generated table a file now supplies gives way to the file's rows. */
-  const replacedGenerated = (env?.seed?.tables || []).filter((t) => fileTables.has(t.name) && !t.fromFile && !t.source).map((t) => t.name);
-  if (!tables.length && !tools.length && !cases.length && !replacedGenerated.length) return null;
+  const replacedGenerated = (env?.seed?.tables || [])
+    .filter((t) => fileTables.has(t.name) && !t.fromFile && !t.source)
+    .map((t) => t.name);
+  if (
+    !tables.length &&
+    !tools.length &&
+    !cases.length &&
+    !replacedGenerated.length
+  )
+    return null;
   return {
     envPatch: {
-      seed: { ...(env?.seed || {}), tables: [...(env?.seed?.tables || []).filter((t) => !replacedGenerated.includes(t.name)), ...tables] },
+      seed: {
+        ...(env?.seed || {}),
+        tables: [
+          ...(env?.seed?.tables || []).filter(
+            (t) => !replacedGenerated.includes(t.name),
+          ),
+          ...tables,
+        ],
+      },
       tools: allTools,
       starterScenarios: [...cases, ...(env?.starterScenarios || [])],
       builtFrom: {
@@ -507,4 +861,3 @@ export const designFromSourcesPatch = (env, fresh, allSources = []) => {
     replacedGenerated,
   };
 };
-

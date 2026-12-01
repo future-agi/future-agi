@@ -88,7 +88,8 @@ export const reviewOf = (row, sources) => {
         ? r.stateMode
         : hasState
           ? "observed"
-          : "synthetic",
+          : /* Draft settings' "When the record has no starting state". */
+            r.stateModeIfMissing || "synthetic",
     fixture: r.fixture || null,
     redaction: r.redaction || {},
     happened: r.happened ?? null,

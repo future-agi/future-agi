@@ -746,8 +746,10 @@ const SCRIPT_BEATS = [
 
 export const scenariosFromScript = (env, fileName) => {
   const stem = (fileName || "script").replace(/\.[^.]+$/, "");
+  /* Each file's steps are its own scenarios — a second SOP isn't a duplicate. */
+  const key = stem.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return SCRIPT_BEATS.slice(0, depthFor(env) + 1).map((beat, i) => ({
-    id: `${env.id}-script-${i}`,
+    id: `${env.id}-script-${key}-${i}`,
     title: beat.t,
     task: beat.k,
     persona: personaFor(env, i + 2),

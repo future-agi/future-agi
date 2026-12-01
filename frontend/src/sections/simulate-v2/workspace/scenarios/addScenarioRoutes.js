@@ -6,8 +6,10 @@
 */
 import { asProposal } from "../../_mock/scenarioSources";
 
-/* Sources that follow the workspace's "scenarios from production" switch. */
-export const PRODUCTION_ROUTES = new Set(["error-feed", "observe", "files"]);
+/* Sources that follow the workspace's "scenarios from production" switch —
+   the agent's live traffic only (Observe, and an Error Feed issue's traces).
+   Uploaded transcripts and datasets are the user's own files. */
+export const PRODUCTION_ROUTES = new Set(["error-feed", "observe"]);
 
 /**
  * The drawer route a link opens on. `?add=production` predates the Error
@@ -17,6 +19,14 @@ export const PRODUCTION_ROUTES = new Set(["error-feed", "observe", "files"]);
 export const routeOfLink = (add, searchParams) => {
   if (!add) return null;
   if (add === "production") return "error-feed";
+  /* Generate was removed (1 Dec) — an old link opens the drawer on no route. */
+  if (add === "generate") return null;
+  /* From chat is the line above the tiles now (1 Dec), not a tile. */
+  if (add === "chat") return null;
+  /* Write one was folded into From chat (1 Dec); its form now edits proposals. */
+  if (add === "manual") return null;
+  /* From a script was folded into chat too (1 Dec): attach the SOP there. */
+  if (add === "script") return null;
   if (add === "replay")
     return searchParams?.get?.("from") === "observe" ? "observe" : "files";
   return add;

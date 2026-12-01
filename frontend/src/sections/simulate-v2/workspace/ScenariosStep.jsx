@@ -47,6 +47,7 @@ import ScenarioDetail from "../components/ScenarioDetail";
 import CoverageMatrix from "./scenarios/CoverageMatrix";
 import { missingRecordsOf } from "../_mock/orgData";
 import AddScenariosDrawer from "./scenarios/AddScenariosDrawer";
+import ProposedScenarioEdit from "./scenarios/ProposedScenarioEdit";
 import ScenarioEditor from "./scenarios/ScenarioEditor";
 import {
   BatchContainers,
@@ -153,6 +154,7 @@ import { subGoalUsageOf } from "../_mock/scenarioSubGoals";
 import { ArchiveControl } from "./scenarios/ScenarioStateBits";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { suiteLogPatch } from "../_mock/suiteLog";
+import { approveProposalsPatch } from "../_mock/approveProposals";
 import { applyEditBump } from "../_mock/scenarioEdits";
 import { setBlocker } from "../_mock/releaseBlocker";
 import ScenarioDrawer from "./scenarios/ScenarioDrawer";
@@ -337,6 +339,8 @@ export default function ScenariosStep({
     }
   }, [scenarioParam]);
   const [adding, setAdding] = useState(() => !!addRoute);
+  /* The proposed scenario open in its edit form (ProposedScenarioEdit). */
+  const [draftEditId, setDraftEditId] = useState(null);
   /* Environments the baseline also runs in — every environment testing this
      agent gets its baseline from one press. */
   const [baselineAlso, setBaselineAlso] = useState([]);
@@ -705,7 +709,12 @@ export default function ScenariosStep({
     latestOf,
     usageOf: (id) => usage.get(id),
     onStateAction: (kind, row, arg) => onStateAction(kind, row, arg),
-    onOpen: (row) => setOpenId(row.id),
+    /* A proposal the builder wrote (chat, a script) opens in its edit form,
+       so its fields can be fixed before it's added; the rest open details. */
+    onOpen: (row) =>
+      row.proposed && !row.traceImport && !row.blocked && !ro
+        ? setDraftEditId(row.id)
+        : setOpenId(row.id),
     /* The rows a Validate in progress is proving — their state reads Validating. */
     validatingIds: validating ? new Set(validating.ids) : null,
   };
@@ -995,21 +1004,31 @@ export default function ScenariosStep({
     (all duplicates against what's already selected) we say so
     instead of claiming a nonexistent add.
   */
-  const addScenarios = (rows, source) => {
-    const existing = new Set(selected.map((s) => s.id));
+  /* `replacing`: the waiting drafts of one import, rewritten in its review
+     (Drafted as) — they make way for the new drafts, quietly, with no new
+     Recent imports line. */
+  const addScenarios = (rows, source, { replacing = null } = {}) => {
+    const selected0 = replacing
+      ? selected.filter((s) => !replacing.has(s.id))
+      : selected;
+    const existing = new Set(selected0.map((s) => s.id));
     const fresh = (rows || []).filter((r) => !existing.has(r.id));
     const attempted = rows?.length || 0;
     const dupeCount = attempted - fresh.length;
 
     /* Toast up front, so the user knows the click landed even though
        the drawer is already sliding closed. */
-    const pendingKey = enqueueSnackbar(
-      attempted === 1 ? "Adding 1 scenario…" : `Adding ${attempted} scenarios…`,
-      { variant: "info", persist: true },
-    );
+    const pendingKey = replacing
+      ? null
+      : enqueueSnackbar(
+          attempted === 1
+            ? "Adding 1 scenario…"
+            : `Adding ${attempted} scenarios…`,
+          { variant: "info", persist: true },
+        );
 
     setTimeout(() => {
-      closeSnackbar(pendingKey);
+      if (pendingKey) closeSnackbar(pendingKey);
       if (fresh.length === 0) {
         enqueueSnackbar(
           attempted === 1
@@ -1100,18 +1119,20 @@ export default function ScenariosStep({
         ];
         const drafted = all.filter((r) => !r.blocked).length;
         patch({
-          scenarios: dropReplacedProposals([...selected, ...all]),
-          importHistory: [
-            ...history.slice(0, -1),
-            {
-              ...history[history.length - 1],
-              created: drafted,
-              blocked: 0,
-              needsEnvironment: all.length - drafted,
-            },
-          ],
+          scenarios: dropReplacedProposals([...selected0, ...all]),
+          ...(!replacing && {
+            importHistory: [
+              ...history.slice(0, -1),
+              {
+                ...history[history.length - 1],
+                created: drafted,
+                blocked: 0,
+                needsEnvironment: all.length - drafted,
+              },
+            ],
+          }),
         });
-        if (drafted)
+        if (drafted && !replacing)
           enqueueSnackbar(
             `${drafted} drafted scenario${drafted === 1 ? "" : "s"} waiting for your review — ${drafted === 1 ? "it joins" : "they join"} the suite once you add ${drafted === 1 ? "it" : "them"}.`,
             { variant: "info" },
@@ -1121,7 +1142,7 @@ export default function ScenariosStep({
       }
       if (!kept) {
         patch({
-          scenarios: dropReplacedProposals([...selected, ...blockedRows]),
+          scenarios: dropReplacedProposals([...selected0, ...blockedRows]),
           importHistory: history,
         });
         enqueueSnackbar(
@@ -1148,7 +1169,7 @@ export default function ScenariosStep({
       const groupSources = new Set(
         fresh2.map((r) => r.groupId).filter(Boolean),
       );
-      const grouped = selected.map((s) =>
+      const grouped = selected0.map((s) =>
         groupSources.has(s.id) && !s.groupId ? { ...s, groupId: s.id } : s,
       );
       /* The environment's own source (how it was first populated) is not
@@ -1192,6 +1213,29 @@ export default function ScenariosStep({
         dupeCount > 0 ? ` · ${dupeCount} already on this environment` : "";
       enqueueSnackbar(`${base}${suffix}`, { variant: "success" });
     }, 800);
+  };
+
+  /* A proposal's fields, fixed before it's added: it stays proposed and is
+     checked against the environment again — a failing check blocks it, with
+     the reason, like on add. */
+  const saveDraftEdit = (row) => {
+    const bad = validateScenario(row, env, envState).checks.find(
+      (c) => !c.pass,
+    );
+    const next = {
+      ...row,
+      blocked: bad ? { gate: bad.id, reason: bad.reason } : null,
+    };
+    patch({
+      scenarios: selected.map((s) => (s.id === row.id ? next : s)),
+    });
+    setDraftEditId(null);
+    enqueueSnackbar(
+      bad
+        ? `Saved — blocked: ${bad.reason}`
+        : "Saved — still proposed until you add it",
+      { variant: bad ? "warning" : "success" },
+    );
   };
 
   const removeScenario = (id) =>
@@ -1632,23 +1676,13 @@ export default function ScenariosStep({
         { variant: "warning" },
       );
     if (!rows.length) return;
-    const ids = new Set(rows.map((r) => r.id));
-    patch(
-      suiteLogPatch(
-        envState,
-        {
-          scenarios: selected.map((s) => {
-            if (!ids.has(s.id)) return s;
-            const { proposed: _p, ...rest } = s;
-            return rest;
-          }),
-        },
-        {
-          summary: `Added ${rows.length} proposed scenario${rows.length === 1 ? "" : "s"}`,
-          by: currentUser().name,
-        },
-      ),
+    /* The same add as the builder chat's Add button. */
+    const { patch: p } = approveProposalsPatch(
+      envState,
+      rows.map((r) => r.id),
+      currentUser().name,
     );
+    if (p) patch(p);
     enqueueSnackbar(
       rows.length === 1
         ? "Added — it joins the environment and runs from now on"
@@ -3131,6 +3165,17 @@ export default function ScenariosStep({
         onAdd={addScenarios}
         onBuilderPrompt={onBuilderPrompt}
         initialRoute={addRoute}
+      />
+      <ProposedScenarioEdit
+        row={selected.find((r) => r.id === draftEditId) || null}
+        env={env}
+        onClose={() => setDraftEditId(null)}
+        onSave={saveDraftEdit}
+        onDetails={() => {
+          const id = draftEditId;
+          setDraftEditId(null);
+          setOpenId(id);
+        }}
       />
       <ScenarioEditor
         open={!!editing}

@@ -41,6 +41,7 @@ function ProjectAgentLinkInner({ project, projectName }) {
             `${paths.dashboard.agents}/connected/${agentIdOf(agent.key)}`,
           )
         }
+        title={agent.name}
         sx={{
           gap: 0.75,
           px: 1,
@@ -48,12 +49,32 @@ function ProjectAgentLinkInner({ project, projectName }) {
           borderRadius: 1,
           typography: "s2",
           color: "text.secondary",
+          /* One line in a crowded header: it never shrinks into a wrap; a
+             long name ends in an ellipsis (full name on hover). */
+          flexShrink: 0,
+          whiteSpace: "nowrap",
+          maxWidth: 280,
           "&:hover": { bgcolor: "action.hover" },
         }}
       >
-        <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
-        <Box component="span">Agent:</Box>
-        <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
+        <Iconify
+          icon="solar:link-minimalistic-2-linear"
+          width={14}
+          sx={{ flexShrink: 0 }}
+        />
+        <Box component="span" sx={{ flexShrink: 0 }}>
+          Agent:
+        </Box>
+        <Box
+          component="span"
+          sx={{
+            color: "text.primary",
+            fontWeight: 500,
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
           {agent.name}
         </Box>
       </ButtonBase>

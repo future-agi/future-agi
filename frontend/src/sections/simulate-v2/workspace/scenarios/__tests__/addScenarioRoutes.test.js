@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PRODUCTION_ROUTES,
   addSourceOf,
   datasetImportOf,
   routeOfLink,
@@ -75,5 +76,13 @@ describe("datasetImportOf", () => {
     expect(src).toHaveLength(1);
     expect(src[0].traceId).toBe("r_2");
     expect(src[0].turns[0].text).toBe("Cancel an order");
+  });
+});
+
+describe("PRODUCTION_ROUTES", () => {
+  it("covers live traffic only, not the user's own files", () => {
+    expect([...PRODUCTION_ROUTES].sort()).toEqual(["error-feed", "observe"]);
+    expect(PRODUCTION_ROUTES.has("files")).toBe(false);
+    expect(PRODUCTION_ROUTES.has("dataset")).toBe(false);
   });
 });

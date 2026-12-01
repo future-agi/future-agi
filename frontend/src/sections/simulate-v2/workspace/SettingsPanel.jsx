@@ -1742,14 +1742,7 @@ function SimulationDefaultsSection({ env, envState, patch, locked = false }) {
             <Typography
               sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
             >
-              {atOnce > PARALLEL_MAX
-                ? `Up to 200 conversations run ${PARALLEL_MAX} at once; bigger runs take all ${atOnce}.`
-                : atOnce === 1
-                  ? "Every run takes one conversation at a time."
-                  : `Every run takes up to ${atOnce} at once.`}
-              {voice
-                ? " Your provider's concurrency limit still applies."
-                : " Results are the same; a run finishes sooner."}
+              How many conversations run side by side. Higher finishes sooner.
             </Typography>
           </Box>
         </Stack>

@@ -32,8 +32,12 @@ const nodeEnv = () => {
 
 const appMode = () => envValue("MODE") || nodeEnv() || "development";
 
+/* Demo mode answers every request in the browser with sample IDs (slugs, not
+   UUIDs), so its requests can't meet the API contract. */
 export const shouldEnforceApiRequestContracts = () =>
-  envValue("VITE_API_CONTRACTS") !== "off" && appMode() !== "production";
+  envValue("VITE_API_CONTRACTS") !== "off" &&
+  envValue("VITE_DEMO_MODE") !== "true" &&
+  appMode() !== "production";
 
 export const shouldEnforceApiResponseContracts = () => {
   const value = envValue("VITE_API_CONTRACT_STRICT_RESPONSES");

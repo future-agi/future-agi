@@ -72,10 +72,13 @@ export default function WorldRlAccess({ world }) {
       </Typography>
     );
 
+  /* Code names the world by its readable environment id (env-voice-support),
+     not its catalogue number (V15). */
+  const codeId = entry.templateId || entry.id;
   const sp = splitsOf(entry, n);
   const { train, test, validation } = sp;
   const code = rlCodeOf(
-    { id: entry.id, tools: world.template?.tools || [] },
+    { id: codeId, tools: world.template?.tools || [] },
     {
       lockedRelease: { version: entry.release.version, rewardVersion: reward },
       rlReward: reward,
@@ -208,7 +211,7 @@ export default function WorldRlAccess({ world }) {
 
       <RlClientCode
         sdk={code}
-        ors={orsCodeOf(entry.id, entry.release.version, split)}
+        ors={orsCodeOf(codeId, entry.release.version, split)}
       />
     </Stack>
   );

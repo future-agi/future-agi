@@ -22,12 +22,14 @@ import {
   TableRow,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import EmptyState from "src/components/empty-state";
 import { paths } from "src/routes/paths";
 import ErrorSeverityBadge from "src/pages/dashboard/error-feed/components/ErrorSeverityBadge";
 import { useErrorFeedList } from "src/api/errorFeed/mockAdapter";
 import { SectionCard } from "../../components/primitives";
 import { useConnectedAgents } from "../../store";
 import { errorFeedProjectsOf, reproduceOf } from "../../errorFeed/issueFix";
+import { observeProjectById } from "../../_mock/connectAgent";
 import { issueAsSource, issueImportOf } from "../../_mock/errorFeedSource";
 import {
   errorFeedScenarios,
@@ -57,10 +59,11 @@ const SELECT_SX = {
  * failure first, then the variations seen around it — so a real-world
  * failure becomes a permanent test the environment runs.
  *
- * Issues are scoped to the agent this environment tests: the Observe
- * projects its traces come from, and any project someone linked to it.
- * Every other project is one switch away, for an issue the feed couldn't
- * place.
+ * Issues come only from the agent this environment tests: the Observe
+ * projects its traces come from, and any project someone linked to it. An
+ * issue belongs to an agent through its project, and another agent's
+ * failures don't fit this world (its tools and records) — so there's no
+ * "every project": a project that should count is linked to the agent.
  *
  * Each scenario keeps the issue and the traces it came from, so its badge
  * links back to the issue.
@@ -71,6 +74,7 @@ export default function ErrorFeedImport({
   onAdd,
   selected,
   onClose,
+  onSwitch = null,
 }) {
   const navigate = useNavigate();
   const { agents, state } = useConnectedAgents();
@@ -95,13 +99,26 @@ export default function ErrorFeedImport({
     [allIssues, projects],
   );
 
-  const [scope, setScope] = useState("agent");
   const [severity, setSeverity] = useState("all");
   const [query, setQuery] = useState("");
   /* { [issueId]: { [draftId]: true } } */
   const [picked, setPicked] = useState({});
 
-  const scoped = scope === "agent" ? ownIssues : allIssues;
+  const scoped = ownIssues;
+  /* The linked projects by name — never a raw id. */
+  const projectNames = useMemo(
+    () =>
+      projects
+        .map(
+          (id) =>
+            observeProjectById(id)?.name ||
+            allIssues.find((i) => i.project_id === id && i.project_name)
+              ?.project_name ||
+            null,
+        )
+        .filter(Boolean),
+    [projects, allIssues],
+  );
   /* Each issue's conversations as scenarios (RSI PRD): an inferred persona,
      the failing step as a sub-goal, personal data replaced, and what
      reproducing found on today's agent. Only reproduced ones become targets. */
@@ -214,70 +231,82 @@ export default function ErrorFeedImport({
   }
 
   /* Nothing from this agent's projects: say why, and offer the rest. */
-  if (scope === "agent" && ownIssues.length === 0) {
+  /* Nothing to pick: the design system's empty state, in the panel frame,
+     with the one next step that makes sense from here. */
+  if (ownIssues.length === 0) {
     const envAgent =
       envState?.agent && !envState.agent.seeded ? envState.agent : null;
+    const noAgent = !(agent || envAgent);
+    const noProject = !noAgent && !projects.length;
+    const where = projectNames.length ? projectNames.join(", ") : "its project";
     return (
-      <Stack
-        alignItems="center"
-        spacing={1}
+      <Box
         sx={{
-          py: 6,
-          px: 3,
-          textAlign: "center",
           border: "1px solid",
           borderColor: "divider",
           borderRadius: "8px",
+          bgcolor: "background.paper",
         }}
       >
-        <Iconify
+        <EmptyState
+          variant="no-results"
           icon="solar:bug-linear"
-          width={26}
-          sx={{ color: "text.disabled" }}
+          title={
+            noAgent
+              ? "No agent connected"
+              : noProject
+                ? "No Observe project linked"
+                : "No open issues"
+          }
+          description={
+            noAgent
+              ? "Error Feed issues come from your agent's real calls. Connect an agent to this environment first."
+              : noProject
+                ? "Link this agent's Observe project and its open issues show up here."
+                : `Nothing open in ${where} right now. New issues show up here as they're found.`
+          }
+          action={
+            noProject && envAgent ? (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={() => {
+                  onClose?.();
+                  navigate(
+                    `${paths.dashboard.agents}/connected/${agentIdOf(envAgentKey(envAgent, env.id))}?tab=connections`,
+                  );
+                }}
+              >
+                Link a project
+              </Button>
+            ) : !noAgent && !noProject && onSwitch ? (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={() => onSwitch("observe")}
+              >
+                Add from production
+              </Button>
+            ) : null
+          }
+          secondaryAction={
+            !noAgent && !noProject ? (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  onClose?.();
+                  navigate(paths.dashboard.errorFeed.root);
+                }}
+              >
+                Open Error Feed
+              </Button>
+            ) : null
+          }
         />
-        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-          {!(agent || envAgent)
-            ? "Connect your own agent first"
-            : projects.length
-              ? "No open issues from this agent"
-              : "Not linked to an Observe project yet"}
-        </Typography>
-        <Typography
-          sx={{ typography: "s2", color: "text.tertiary", maxWidth: 520 }}
-        >
-          {!(agent || envAgent)
-            ? "Error Feed issues come from your agent's real calls, once it's connected."
-            : projects.length
-              ? `Nothing open in ${projects.join(", ")} right now. New issues from it show up here.`
-              : "Link the agent's Observe project and its Error Feed issues show up here."}
-        </Typography>
-        <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-          {envAgent && !projects.length && (
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              onClick={() => {
-                onClose?.();
-                navigate(
-                  `${paths.dashboard.agents}/connected/${agentIdOf(envAgentKey(envAgent, env.id))}?tab=connections`,
-                );
-              }}
-            >
-              Link a project
-            </Button>
-          )}
-          {allIssues.length > 0 && (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => setScope("all")}
-            >
-              {`Browse every project (${allIssues.length})`}
-            </Button>
-          )}
-        </Stack>
-      </Stack>
+      </Box>
     );
   }
 
@@ -326,30 +355,6 @@ export default function ErrorFeedImport({
         />
         <Select
           size="small"
-          value={scope}
-          onChange={(e) => {
-            setScope(e.target.value);
-            setPicked({});
-          }}
-          IconComponent={(p) => (
-            <Iconify {...p} icon="solar:alt-arrow-down-linear" width={12} />
-          )}
-          renderValue={(v) => (
-            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-              {v === "agent" ? "This agent's projects" : "Every project"}
-            </Typography>
-          )}
-          sx={SELECT_SX}
-        >
-          <MenuItem value="agent" sx={{ typography: "s2" }}>
-            {`This agent's projects${projects.length ? ` · ${projects.join(", ")}` : ""}`}
-          </MenuItem>
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            Every project
-          </MenuItem>
-        </Select>
-        <Select
-          size="small"
           value={severity}
           onChange={(e) => setSeverity(e.target.value)}
           IconComponent={(p) => (
@@ -394,8 +399,8 @@ export default function ErrorFeedImport({
           }}
         >
           {scenarioCount > 0
-            ? `Review ${scenarioCount} scenario${scenarioCount === 1 ? "" : "s"}`
-            : "Review scenarios"}
+            ? `Create ${scenarioCount} draft${scenarioCount === 1 ? "" : "s"}`
+            : "Pick issues"}
         </Button>
       </Stack>
 
@@ -415,6 +420,7 @@ export default function ErrorFeedImport({
           {query || severity !== "all"
             ? `${shown.length} of ${issues.length} issues`
             : `${issues.length} issue${issues.length === 1 ? "" : "s"}`}
+          {projectNames.length ? ` · from ${projectNames.join(", ")}` : ""}
           {chosen.length > 0 && (
             <Box
               component="span"
@@ -493,6 +499,8 @@ export default function ErrorFeedImport({
 }
 
 ErrorFeedImport.propTypes = {
+  /* Opens another source tile in the drawer: (routeId). */
+  onSwitch: PropTypes.func,
   env: PropTypes.object,
   envState: PropTypes.object,
   onAdd: PropTypes.func,
@@ -568,7 +576,7 @@ function IssuesTable({ rows, picked, isAdded, onToggleIssue, onToggleCase }) {
                 >
                   <Typography
                     sx={{
-                      fontSize: 13,
+                      typography: "s2",
                       fontWeight: 500,
                       color: "text.secondary",
                     }}

@@ -15,6 +15,8 @@ import {
   CircularProgress,
   Collapse,
   IconButton,
+  MenuItem,
+  Select,
   Stack,
   TextField,
   Tooltip,
@@ -28,6 +30,7 @@ import AddSourceMenu from "../workspace/data/AddSourceMenu";
 import SourceDrawer from "../workspace/data/SourceDrawer";
 import { getActor } from "../_mock/actors";
 import {
+  AGENT_TYPE_OPTIONS,
   leaveOutDepPatch,
   scenarioGroupsOf,
   simulateDepPatch,
@@ -837,7 +840,40 @@ export default function DesignReview({
             ],
           ]
         : []),
-      ["Channel", env?.surface === "voice" ? "Voice" : "Chat"],
+      [
+        "Agent type",
+        bf.kind === "scratch" && onChange ? (
+          <AgentTypePick
+            env={env}
+            because={bf.intake?.typeBecause}
+            asked={(envState?.designQuestions || []).some(
+              (q) => q.kind === "type" && !q.answer,
+            )}
+            onPick={(surface) => {
+              onChange({ surface });
+              /* Picking it here answers the builder's question too. */
+              if (patch && envState?.designQuestions)
+                patch({
+                  designQuestions: envState.designQuestions.map((q) =>
+                    q.kind === "type" && !q.answer
+                      ? {
+                          ...q,
+                          answer:
+                            AGENT_TYPE_OPTIONS.find(
+                              (o) => o.surface === surface,
+                            )?.label || surface,
+                        }
+                      : q,
+                  ),
+                });
+            }}
+          />
+        ) : env?.surface === "voice" ? (
+          "Voice"
+        ) : (
+          "Chat"
+        ),
+      ],
       [
         "Agent",
         agentName
@@ -1592,6 +1628,57 @@ PlanLine.propTypes = {
   onRemove: PropTypes.func,
   src: PropTypes.string,
 };
+/*
+  The agent type on the design: free to change until approval, fixed once
+  the world is built (another type builds its own environment). Says why it
+  was proposed, or that the builder is asking.
+*/
+function AgentTypePick({ env, because, asked, onPick }) {
+  return (
+    <Stack spacing={0.5}>
+      <Select
+        size="small"
+        value={asked ? "" : env?.surface || "chat"}
+        displayEmpty
+        onChange={(e) => onPick(e.target.value)}
+        renderValue={(v) =>
+          v
+            ? AGENT_TYPE_OPTIONS.find((o) => o.surface === v)?.label || v
+            : "Pick one"
+        }
+        inputProps={{ "aria-label": "Agent type" }}
+        sx={{ minWidth: 180, alignSelf: "flex-start", typography: "s2" }}
+      >
+        {AGENT_TYPE_OPTIONS.map((o) => (
+          <MenuItem key={o.surface} value={o.surface} sx={{ py: 0.75 }}>
+            <Box>
+              <Typography sx={{ typography: "s2", fontWeight: 500 }}>
+                {o.label}
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                {o.description}
+              </Typography>
+            </Box>
+          </MenuItem>
+        ))}
+      </Select>
+      <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+        {asked
+          ? "The builder is asking. It decides the world, and it can't change once the world is built."
+          : because
+            ? `Proposed because ${because}. It can't change once the world is built.`
+            : "It can't change once the world is built."}
+      </Typography>
+    </Stack>
+  );
+}
+AgentTypePick.propTypes = {
+  env: PropTypes.object,
+  because: PropTypes.string,
+  asked: PropTypes.bool,
+  onPick: PropTypes.func.isRequired,
+};
+
 DesignReview.propTypes = {
   envState: PropTypes.object,
   patch: PropTypes.func,

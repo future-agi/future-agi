@@ -9,18 +9,15 @@ import {
   Checkbox,
   Collapse,
   IconButton,
-  TextField,
   Tooltip,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
 import { SectionCard } from "../../components/primitives";
 import { replayScenarioOf, asProposal } from "../../_mock/scenarioSources";
 import {
   QUEUE_FROM,
   TRACE_GOALS,
   draftingCostOf,
-  fromTracesCli,
   isVoiceEnv,
   productionSessionsOf,
   productionTracesOf,
@@ -30,7 +27,6 @@ import {
 } from "../../_mock/traceImport";
 import {
   observeSelectionOf,
-  selectionNoun,
   selectionTracesOf,
 } from "../../_mock/observeSelection";
 import { ensureTag, groupPatch } from "../../_mock/scenarioOrg";
@@ -42,11 +38,13 @@ import {
 import { useConnectedAgents, useEnvState, useSimStore } from "../../store";
 import { envAgentKey } from "../../_mock/agentRegistry";
 import { observeProjectOf } from "../../agents/observeProject";
-import { observeEnvsOf } from "../../_mock/runningNow";
-import CopyCommandButton from "../../components/CopyCommandButton";
 import { TextLink } from "../../agents/connect/connectBits";
 import { relativeTime } from "../../_mock/scenarioProvenance";
 import { PersonalDataTag } from "./ScenarioStateBits";
+import ObserveTraceTable from "./ObserveTraceTable";
+import DraftSettings from "./DraftSettings";
+import { PanelFooter } from "./ImportPanelBits";
+import { applyDraftSettings } from "../../_mock/draftSettingsApply";
 import { FAKE_CLOSE, FAKE_OPEN } from "../../_mock/rsiModel";
 import { clickable, focusRing } from "../../components/clickable";
 
@@ -69,18 +67,27 @@ const fmtDuration = (s) =>
  */
 export default function ProductionReplayImport({
   mode = "observe",
+  footer = null,
+  fileKind = null,
   env,
   envState,
   onAdd,
   selected,
 }) {
-  /* Two of Add scenarios' sources. "observe": From production — the agent's
+  /* Two of Add scenarios' sources. "observe": From Observe — the agent's
      Observe traces, or exactly what Observe's "Create environment test"
-     handed over (?from=observe). "files": an uploaded transcript or a
-     CSV/JSON file. An issue's traces come through From an Error Feed issue,
-     and failed simulations through From failing cases. */
+     handed over (?from=observe). "files": an uploaded transcript (From a
+     transcript) or a CSV/JSON file (From a dataset → Upload CSV or JSON),
+     one per tile via `fileKind`. What the drafts are (Drafted as) and their
+     tags are set in the review. An issue's traces come through From an
+     Error Feed issue, and failed simulations through From failing cases. */
   const [searchParams] = useSearchParams();
-  const kinds = mode === "files" ? ["transcript", "dataset"] : ["observe"];
+  const kinds =
+    mode === "files"
+      ? fileKind
+        ? [fileKind]
+        : ["transcript", "dataset"]
+      : ["observe"];
   const [src, setSrc] = useState(kinds[0]);
   /* Observe lists traces and sessions; either can be picked here too. */
   const [listUnit, setListUnit] = useState("traces");
@@ -132,15 +139,7 @@ export default function ProductionReplayImport({
       : rowKind === "call" && !sel
         ? "call"
         : EVIDENCE_KINDS[src].noun;
-  /* The Observe project this environment takes traces from — the same
-     link Observe's Create environment test reads. */
   const { state: simState } = useSimStore();
-  const observeProjectId = useMemo(
-    () =>
-      observeEnvsOf(simState).find((x) => x.envId === env?.id)?.projectId ||
-      null,
-    [simState, env?.id],
-  );
   /* The tested agent's tracing project, as linked now — a project linked
      after the environment was built counts too. */
   const { agents: connected } = useConnectedAgents();
@@ -163,22 +162,41 @@ export default function ProductionReplayImport({
     () => new Set((selected || []).map((s) => s.id)),
     [selected],
   );
+  /* Whether a trace already became a scenario — under any of the ids an
+     import gives its drafts (replay, reproduce::, preserve::, its
+     variations, a pattern it's part of): "drafted" while it waits in
+     review, "added" once it's in the suite. */
+  const traceStateOf = useMemo(() => {
+    const byId = new Map(
+      (selected || []).map((s) => [s.id, s.proposed ? "drafted" : "added"]),
+    );
+    const rank = { added: 2, drafted: 1 };
+    const best = (a, b) => ((rank[b] || 0) > (rank[a] || 0) ? b : a);
+    return (c) => {
+      const replayId = drafts.get(c.id)?.id;
+      let state = null;
+      [replayId, `reproduce::${c.id}`, `preserve::${c.id}`].forEach((id) => {
+        if (id && byId.has(id)) state = best(state, byId.get(id));
+      });
+      byId.forEach((st, id) => {
+        if (
+          (replayId && id.startsWith(`${replayId}::variant-`)) ||
+          (id.startsWith("pattern::") &&
+            id.slice("pattern::".length).split("+").includes(c.id))
+        )
+          state = best(state, st);
+      });
+      return state;
+    };
+  }, [selected, drafts]);
   const [picked, setPicked] = useState({});
-  const [step, setStep] = useState(sel ? "freeze" : "pick");
+  /* Picked here or handed over from Observe, an import ends in the shared
+     Draft settings step (the real build, PR #5137). */
+  const [step, setStep] = useState(sel ? "settings" : "pick");
   const [frozen, setFrozen] = useState(() => selTraces.map((t) => t.id));
   /* What the new scenarios are — one or more kinds at once (Chintan,
      25 Nov); the first is the lead for the command line and old drafts. */
   const [goals, setGoals] = useState(["reproduce"]);
-  const goal = goals[0] || "reproduce";
-  const setGoal = (g) => setGoals([g]);
-  const toggleGoal = (g) =>
-    setGoals((list) =>
-      list.includes(g)
-        ? list.length > 1
-          ? list.filter((x) => x !== g)
-          : list
-        : [...list, g],
-    );
   const [group, setGroup] = useState("");
   const [tags, setTags] = useState("");
   const { patch } = useEnvState(env?.id);
@@ -223,28 +241,6 @@ export default function ProductionReplayImport({
   /* Each source lists only its own saved drafts (older ones are Observe's). */
   const drafts0 = allDrafts.filter((d) => kinds.includes(d.src || "observe"));
   const [draftId, setDraftId] = useState(null);
-  const saveDraft = () => {
-    const id = draftId || `dimp_${Date.now().toString(36)}`;
-    patch({
-      traceImportDrafts: [
-        ...allDrafts.filter((d) => d.id !== id),
-        {
-          id,
-          src,
-          at: new Date().toISOString(),
-          frozen,
-          traceIds: frozenTraces.map((t) => t.traceId),
-          goal,
-          goals,
-          group,
-          tags,
-        },
-      ],
-    });
-    setDraftId(null);
-    setPicked({});
-    setStep("pick");
-  };
   const resumeDraft = (d) => {
     setDraftId(d.id);
     if (d.src && kinds.includes(d.src)) setSrc(d.src);
@@ -252,7 +248,7 @@ export default function ProductionReplayImport({
     setGoals(d.goals || [d.goal]);
     setGroup(d.group || "");
     setTags(d.tags || "");
-    setStep("freeze");
+    setStep("settings");
   };
   const dropDraft = (id = draftId) => {
     if (!id) return;
@@ -261,20 +257,20 @@ export default function ProductionReplayImport({
   };
   const chosen = traces.filter((c) => picked[c.id]);
   const frozenTraces = traces.filter((t) => frozen.includes(t.id));
-  const goalMeta = TRACE_GOALS.find((g) => g.id === goal);
-  const noState = frozenTraces.filter((t) => !t.evidence.startingState);
-  const passedTraces = frozenTraces.filter((t) => t.outcome === "passed");
-  const noTools = frozenTraces.filter((t) => !t.evidence.tools);
   /* Every chosen kind's drafts, one copy each (a passed trace under
      Reproduce and under Keep a success is the same regression). */
-  const draftsFor = (importInfo) => {
+  const draftsFor = (importInfo, list = frozenTraces, gs = goals) => {
     const seen = new Set();
-    return goals
-      .flatMap((g) => traceDraftsOf(frozenTraces, g, env, importInfo))
+    return gs
+      .flatMap((g) => traceDraftsOf(list, g, env, importInfo))
       .filter((r) => (seen.has(r.id) ? false : seen.add(r.id)));
   };
 
-  const create = () => {
+  /* Picked here, the drafts are made straight away as "Reproduce the
+     failure" (a passed one is kept as a regression); the review changes
+     what they are. */
+  const create = (list = frozenTraces, gs = goals, settings = null) => {
+    const frozenTraces = list;
     const importInfo = {
       sourceKind: src === "observe" && unit === "calls" ? "simCall" : src,
       unit: src === "observe" ? unit : undefined,
@@ -283,6 +279,7 @@ export default function ProductionReplayImport({
       project,
       range: rangeOf(frozenTraces),
       ids: frozenTraces.map((t) => t.traceId),
+      goals: gs,
       /* What Observe handed over travels with the drafts, so each one's
          review reads the evidence of exactly what was picked. */
       ...(sel && {
@@ -315,12 +312,28 @@ export default function ProductionReplayImport({
         .filter((t) => t.expected)
         .map((t) => [t.traceId, t.expected]),
     );
-    const rows = draftsFor(importInfo)
+    /* The picked traces stay with the import, so its review can redraft
+       them as something else (Drafted as). The newest 12 imports are kept. */
+    patch({
+      importTraces: {
+        ...Object.fromEntries(
+          Object.entries(envState?.importTraces || {}).slice(-11),
+        ),
+        [importInfo.id]: frozenTraces,
+      },
+    });
+    let rows = draftsFor(importInfo, frozenTraces, gs)
       .filter((r) => !alreadyIn.has(r.id))
       .map((r) => {
         const e = expectedOf.get(r.traceImport?.sourceIds?.[0]);
         return e ? { ...r, expected: e } : r;
       });
+    /* Starting data, suite and tags from Draft settings. */
+    if (settings) {
+      const applied = applyDraftSettings(rows, settings, envState);
+      if (applied.patch) patch(applied.patch);
+      rows = applied.rows;
+    }
     /* A large selection drafts as a queue — progress, cost, cancel. */
     if (frozenTraces.length >= QUEUE_FROM)
       return setQueue({
@@ -485,251 +498,44 @@ export default function ProductionReplayImport({
     );
   }
 
-  if (step === "freeze")
+  if (step === "settings") {
+    const allPassed =
+      frozenTraces.length > 0 &&
+      frozenTraces.every((t) => t.outcome === "passed");
     return (
       <SectionCard
         sx={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}
       >
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-          <Stack spacing={2} sx={{ px: 2.5, py: 2 }}>
-            {/* The exact selection, frozen. */}
-            <Box
-              sx={{
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                px: 1.5,
-                py: 1,
-              }}
-            >
-              <Stack direction="row" alignItems="baseline" spacing={1}>
-                <Typography sx={{ typography: "s2", fontWeight: 600, flex: 1 }}>
-                  {sel
-                    ? `${frozenTraces.length} ${selectionNoun(unit, frozenTraces.length)} from Observe`
-                    : `${frozenTraces.length} ${src === "observe" ? selectionNoun(unit, frozenTraces.length) : `${noun}${frozenTraces.length === 1 ? "" : "s"}`} frozen`}
-                </Typography>
-                {/* Picked in Observe: the selection is changed there. */}
-                <TextLink
-                  onClick={() => (sel ? navigate(-1) : setStep("pick"))}
-                >
-                  {sel ? "Change in Observe" : "Change selection"}
-                </TextLink>
-              </Stack>
-              <Typography sx={{ typography: "s2", fontFamily: MONO, mt: 0.25 }}>
-                {frozenTraces.map((t) => t.traceId).join(", ")}
-              </Typography>
-              {/* 25 Nov: the frozen-selection note is one short line. */}
-              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                {[
-                  project && `Project ${project}`,
-                  unit === "calls" && "simulated calls",
-                  "only these",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Typography>
-            </Box>
-
-            {/* What the new scenarios represent. */}
-            <Box>
-              <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.75 }}>
-                What should the new scenarios be?{" "}
-                <Box
-                  component="span"
-                  sx={{ fontWeight: 400, color: "text.tertiary" }}
-                >
-                  Pick one or more.
-                </Box>
-              </Typography>
-              <Stack spacing={0.75}>
-                {TRACE_GOALS.map((g) => {
-                  const off = (g.min || 1) > frozenTraces.length;
-                  const on = goals.includes(g.id);
-                  return (
-                    <Box
-                      key={g.id}
-                      {...clickable(() => !off && toggleGoal(g.id), {
-                        role: "checkbox",
-                        checked: on,
-                      })}
-                      sx={{
-                        ...focusRing,
-                        border: "1px solid",
-                        borderColor: on ? "text.primary" : "divider",
-                        borderRadius: 1,
-                        px: 1.5,
-                        py: 0.75,
-                        cursor: off ? "not-allowed" : "pointer",
-                        opacity: off ? 0.5 : 1,
-                      }}
-                    >
-                      {/* One line each (25 Nov); what it keeps, makes and
-                          needs is on hover. */}
-                      <Tooltip
-                        arrow
-                        placement="top-start"
-                        enterDelay={400}
-                        title={`Keeps: ${g.keeps}. Makes: ${g.makes}. Needs: ${g.needs}.`}
-                      >
-                        <Stack
-                          direction="row"
-                          alignItems="center"
-                          spacing={1}
-                          sx={{ minWidth: 0 }}
-                        >
-                          <Iconify
-                            icon={
-                              on
-                                ? "solar:check-square-bold"
-                                : "solar:stop-linear"
-                            }
-                            width={16}
-                            sx={{
-                              flexShrink: 0,
-                              color: on ? "text.primary" : "text.disabled",
-                            }}
-                          />
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s2",
-                              fontWeight: 600,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {g.label}
-                          </Typography>
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s3",
-                              color: "text.tertiary",
-                              minWidth: 0,
-                            }}
-                          >
-                            {off
-                              ? `Needs ${g.min} or more ${src === "observe" ? selectionNoun(unit, 2) : `${noun}s`}`
-                              : g.short}
-                          </Typography>
-                        </Stack>
-                      </Tooltip>
-                    </Box>
-                  );
-                })}
-              </Stack>
-              {/* A trace that passed has no failure to reproduce — said
-                  before anything is created, and drafted as a regression. */}
-              {goals.includes("reproduce") && passedTraces.length > 0 && (
-                <Typography
-                  sx={{ typography: "s3", color: "text.secondary", mt: 0.75 }}
-                >
-                  {`${passedTraces.length} passed — kept as ${passedTraces.length === 1 ? "a regression" : "regressions"}.`}
-                </Typography>
-              )}
-              {/* Missing evidence, said before anything is created. */}
-              {goals.includes("reproduce") && noState.length > 0 && (
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    color: "status.warning.fg",
-                    mt: 0.75,
-                  }}
-                >
-                  {`${noState.length} ${noState.length === 1 ? "has" : "have"} no starting state — drafted as synthetic; add real data at review.`}
-                </Typography>
-              )}
-              {goals.includes("replay") && noTools.length > 0 && (
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    color: "status.warning.fg",
-                    mt: 0.75,
-                  }}
-                >
-                  {`${noTools.length} recorded no tool responses — only the caller's words replay.`}
-                </Typography>
-              )}
-            </Box>
-
-            {/* Where they go. */}
-            <Box>
-              <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.75 }}>
-                Where they go
-              </Typography>
-              <Stack spacing={1}>
-                <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                  {`Into ${env?.name} — as drafts to review before they join its scenarios.`}
-                </Typography>
-                <Stack direction="row" spacing={1.5}>
-                  {/* No Suite field for now (Chintan, 25 Nov: suites aren't
-                      in scope); tags still organise the drafts. */}
-                  <TextField
-                    size="small"
-                    label="Tags"
-                    value={tags}
-                    onChange={(e) => setTags(e.target.value)}
-                    placeholder="from-production, refunds"
-                    helperText="Comma-separated"
-                    sx={{ flex: 1 }}
-                  />
-                </Stack>
-              </Stack>
-            </Box>
-            <Box>
-              <CopyCommandButton
-                command={fromTracesCli({
-                  env,
-                  ids: frozenTraces.map((t) => t.traceId),
-                  goal,
-                  group: group.trim(),
-                })}
-                label="Copy as command"
-              />
-            </Box>
-          </Stack>
+          <DraftSettings
+            env={env}
+            kind={
+              src !== "observe"
+                ? src
+                : unit === "sessions"
+                  ? "session"
+                  : unit === "calls" || voice
+                    ? "call"
+                    : "trace"
+            }
+            picks={{
+              count: frozenTraces.length,
+              ids: frozenTraces.map((t) => t.traceId),
+              projectName: project,
+              simulated: unit === "calls",
+              everyMatching: !!sel?.all,
+              defaultGoal: allPassed ? "preserve" : "reproduce",
+            }}
+            onBack={() => (sel ? navigate(-1) : setStep("pick"))}
+            onCreate={({ goal: g, ...settings }) =>
+              create(frozenTraces, [g], settings)
+            }
+            footer={footer}
+          />
         </Box>
-        <Stack
-          direction="row"
-          justifyContent="flex-end"
-          spacing={1}
-          sx={{
-            px: 2.5,
-            py: 1.25,
-            borderTop: "1px solid",
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Button
-            size="small"
-            onClick={() => (sel ? navigate(-1) : setStep("pick"))}
-            sx={{ color: "text.secondary" }}
-          >
-            {sel ? "Back to Observe" : "Back"}
-          </Button>
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={saveDraft}
-            sx={{ mr: "auto" }}
-          >
-            Save as draft import
-          </Button>
-          <Button
-            variant="contained"
-            color="primary"
-            size="small"
-            onClick={create}
-            startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
-          >
-            {(() => {
-              const n = draftsFor({}).length;
-              return `Create ${n} draft${n === 1 ? "" : "s"}${goals.length === 1 ? ` · ${goalMeta?.label.toLowerCase()}` : ""}`;
-            })()}
-          </Button>
-        </Stack>
       </SectionCard>
     );
+  }
 
   return (
     <SectionCard
@@ -749,7 +555,11 @@ export default function ProductionReplayImport({
       >
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            {mode === "files" ? "Upload transcript or file" : "From production"}
+            {src === "observe"
+              ? "From production"
+              : src === "transcript"
+                ? "From a transcript"
+                : "Upload CSV or JSON"}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {src === "observe"
@@ -857,37 +667,22 @@ export default function ProductionReplayImport({
             )}
           </Stack>
         </Box>
-        {/* Picking in Observe itself: its table, filters and sessions —
-            Create environment test there brings the pick back here. */}
-        {mode === "observe" && observeProjectId && (
-          <TextLink
-            onClick={() =>
-              navigate(`${paths.dashboard.observe}/${observeProjectId}`)
-            }
+        <PanelFooter slot={footer}>
+          <Button
+            variant="contained"
+            color="primary"
+            size="small"
+            disabled={chosen.length === 0}
+            onClick={() => {
+              setFrozen(chosen.map((c) => c.id));
+              setStep("settings");
+            }}
           >
-            Pick in Observe
-          </TextLink>
-        )}
-        <Button
-          variant="contained"
-          color="primary"
-          size="small"
-          disabled={chosen.length === 0}
-          onClick={() => {
-            setFrozen(chosen.map((c) => c.id));
-            setGoal(
-              chosen.every((c) => c.outcome === "passed")
-                ? "preserve"
-                : "reproduce",
-            );
-            setStep("freeze");
-          }}
-          sx={{ whiteSpace: "nowrap", flexShrink: 0, minWidth: 148 }}
-        >
-          {chosen.length
-            ? `Continue with ${chosen.length} ${noun}${chosen.length === 1 ? "" : "s"}`
-            : `Pick ${noun}s`}
-        </Button>
+            {chosen.length
+              ? `Continue with ${chosen.length} ${noun}${chosen.length === 1 ? "" : "s"}`
+              : `Pick ${noun}s`}
+          </Button>
+        </PanelFooter>
       </Stack>
       <Stack
         direction="row"
@@ -920,7 +715,7 @@ export default function ProductionReplayImport({
             </TextLink>
           ))}
       </Stack>
-      {traces.length > 0 && <RowHeader kind={rowKind} />}
+      {traces.length > 0 && src !== "observe" && <RowHeader kind={rowKind} />}
       {/* Saved draft imports — finish them later. */}
       {drafts0.length > 0 && (
         <Box
@@ -983,23 +778,48 @@ export default function ProductionReplayImport({
                 : "No files yet — upload a .csv or .json file."}
           </Typography>
         )}
-        {traces.map((c) => (
-          <ConversationRow
-            key={c.id}
-            kind={rowKind}
-            conv={c}
-            draft={drafts.get(c.id)}
-            added={alreadyIn.has(drafts.get(c.id).id)}
-            picked={!!picked[c.id]}
-            onToggle={() => setPicked((p) => ({ ...p, [c.id]: !p[c.id] }))}
+        {src === "observe" && traces.length > 0 && (
+          <ObserveTraceTable
+            kind={
+              rowKind === "session"
+                ? "session"
+                : rowKind === "call"
+                  ? "call"
+                  : "turn"
+            }
+            convs={traces}
+            stateOf={traceStateOf}
+            picked={picked}
+            onPick={setPicked}
+            renderDetail={(c) => (
+              <ConversationDetail
+                kind={rowKind}
+                conv={c}
+                draft={drafts.get(c.id)}
+              />
+            )}
           />
-        ))}
+        )}
+        {src !== "observe" &&
+          traces.map((c) => (
+            <ConversationRow
+              key={c.id}
+              kind={rowKind}
+              conv={c}
+              draft={drafts.get(c.id)}
+              added={traceStateOf(c)}
+              picked={!!picked[c.id]}
+              onToggle={() => setPicked((p) => ({ ...p, [c.id]: !p[c.id] }))}
+            />
+          ))}
       </Box>
     </SectionCard>
   );
 }
 ProductionReplayImport.propTypes = {
   mode: PropTypes.oneOf(["observe", "files"]),
+  fileKind: PropTypes.oneOf(["transcript", "dataset"]),
+  footer: PropTypes.any,
   env: PropTypes.object,
   envState: PropTypes.object,
   onAdd: PropTypes.func,
@@ -1086,7 +906,9 @@ function ConversationRow({
   const [open, setOpen] = useState(false);
   const failed = conv.outcome === "failed";
   const result = added
-    ? "Added"
+    ? added === "drafted"
+      ? "Drafted"
+      : "Added"
     : conv.sourceKind
       ? failed
         ? "Failed"
@@ -1128,8 +950,8 @@ function ConversationRow({
         <Box onClick={(e) => e.stopPropagation()}>
           <Checkbox
             size="small"
-            checked={picked || added}
-            disabled={added}
+            checked={picked || !!added}
+            disabled={!!added}
             onChange={onToggle}
             inputProps={{ "aria-label": `Pick ${conv.traceId}` }}
             sx={CHECKBOX_SX}
@@ -1224,69 +1046,116 @@ function ConversationRow({
         </Tooltip>
       </Box>
       <Collapse in={open} unmountOnExit>
-        <Stack
-          spacing={0.5}
-          sx={{ px: 6, py: 1.5, bgcolor: "background.neutral" }}
-        >
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.75}
-            sx={{ pb: 0.5, flexWrap: "wrap" }}
-          >
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {[
-                kind === "turn" && conv.sessionId
-                  ? `Session ${conv.sessionId} · turn ${conv.turn} of ${conv.turnsInSession}`
-                  : null,
-                conv.traceIds
-                  ? `Traces ${conv.traceIds[0]} to ${conv.traceIds[conv.traceIds.length - 1]}`
-                  : null,
-                kind !== "turn" ? conv.channel : null,
-                conv.spans ? `${conv.spans} spans` : null,
-                kind === "turn"
-                  ? conv.toolCalls
-                    ? `${conv.toolCalls} tool call${conv.toolCalls === 1 ? "" : "s"}${conv.evidence.tools ? "" : ", not recorded"}`
-                    : "no tool calls"
-                  : null,
-                conv.sourceKind && !failed && conv.expected
-                  ? `expected: ${conv.expected}`
-                  : null,
-                [
-                  "transcript",
-                  kind !== "turn" && conv.evidence.tools ? "tool calls" : null,
-                  conv.evidence.startingState ? "starting state" : null,
-                ]
-                  .filter(Boolean)
-                  .join(", "),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </Typography>
-            <PersonalDataTag row={draft} />
-          </Stack>
-          {kind === "turn" && conv.priorTurns > 0 && (
+        <ConversationDetail kind={kind} conv={conv} draft={draft} />
+      </Collapse>
+    </Box>
+  );
+}
+
+/* What was said, and what the draft is — under an expanded row. */
+export function ConversationDetail({ kind = "turn", conv, draft }) {
+  const failed = conv.outcome === "failed";
+  /* A chat trace is one turn: its own Input and Output show; the session's
+     earlier turns ride in its input (and the draft replays them), so they're
+     one line that opens on click. */
+  const [showEarlier, setShowEarlier] = useState(false);
+  const prior = kind === "turn" ? conv.priorTurns || 0 : 0;
+  const earlierTurns = kind === "turn" ? (conv.turn || 1) - 1 : 0;
+  const shown =
+    conv.shown ||
+    (draft.productionReplay?.turns || []).map((t) => ({
+      role: "caller",
+      text: t.marked || t.text,
+    }));
+  return (
+    <Stack spacing={0.5} sx={{ px: 6, py: 1.5, bgcolor: "background.neutral" }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.75}
+        sx={{ pb: 0.5, flexWrap: "wrap" }}
+      >
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {[
+            kind === "turn" && conv.sessionId && !prior
+              ? `Session ${conv.sessionId} · turn ${conv.turn} of ${conv.turnsInSession}`
+              : null,
+            conv.traceIds
+              ? `Traces ${conv.traceIds[0]} to ${conv.traceIds[conv.traceIds.length - 1]}`
+              : null,
+            kind !== "turn" ? conv.channel : null,
+            conv.spans ? `${conv.spans} spans` : null,
+            kind === "turn"
+              ? conv.toolCalls
+                ? `${conv.toolCalls} tool call${conv.toolCalls === 1 ? "" : "s"}${conv.evidence.tools ? "" : ", not recorded"}`
+                : "no tool calls"
+              : null,
+            conv.sourceKind && !failed && conv.expected
+              ? `expected: ${conv.expected}`
+              : null,
+            [
+              "transcript",
+              kind !== "turn" && conv.evidence.tools ? "tool calls" : null,
+              conv.evidence.startingState ? "starting state" : null,
+            ]
+              .filter(Boolean)
+              .join(", "),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Typography>
+        <PersonalDataTag row={draft} />
+      </Stack>
+      {shown.map((t, i) => {
+        const thisTrace = kind === "turn" && i >= prior;
+        const earlier = kind === "turn" && !thisTrace;
+        if (earlier) return null;
+        return (
+          <Stack key={i} direction="row" spacing={1.25} alignItems="baseline">
             <Typography
-              sx={{ typography: "s3", color: "text.disabled", pt: 0.25 }}
+              sx={{
+                typography: "s3",
+                color: "text.disabled",
+                width: 76,
+                flexShrink: 0,
+              }}
             >
-              Earlier in the session — carried in this trace&apos;s input
+              {kind === "turn" && thisTrace
+                ? t.role === "caller"
+                  ? "Input"
+                  : "Output"
+                : kind === "session" && conv.shownTraceAt?.[i]
+                  ? `${ROLE[t.role]} · ${conv.shownTraceAt[i]}`
+                  : ROLE[t.role] || "Caller"}
             </Typography>
-          )}
-          {shown.map((t, i) => {
-            const thisTrace = kind === "turn" && i >= (conv.priorTurns || 0);
-            const earlier = kind === "turn" && !thisTrace;
-            return (
+            <Typography
+              sx={{
+                typography: "s2",
+                color: earlier ? "text.disabled" : "text.secondary",
+              }}
+            >
+              <MarkedFakes text={t.text} />
+            </Typography>
+          </Stack>
+        );
+      })}
+      {prior > 0 && (
+        <Stack spacing={0.5} sx={{ pt: 0.5 }}>
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+            {earlierTurns === 1
+              ? `Turn 1 of session ${conv.sessionId} comes with it · `
+              : `Turns 1–${earlierTurns} of session ${conv.sessionId} come with it · `}
+            <TextLink onClick={() => setShowEarlier((v) => !v)}>
+              {showEarlier ? "Hide" : "Show"}
+            </TextLink>
+          </Typography>
+          {showEarlier &&
+            shown.slice(0, prior).map((t, i) => (
               <Stack
-                key={i}
+                key={`e${i}`}
                 direction="row"
                 spacing={1.25}
                 alignItems="baseline"
-                sx={{
-                  ...(kind === "turn" &&
-                    i === (conv.priorTurns || 0) && {
-                      pt: conv.priorTurns ? 0.75 : 0,
-                    }),
-                }}
               >
                 <Typography
                   sx={{
@@ -1296,35 +1165,26 @@ function ConversationRow({
                     flexShrink: 0,
                   }}
                 >
-                  {kind === "turn" && thisTrace
-                    ? t.role === "caller"
-                      ? "Input"
-                      : "Output"
-                    : kind === "session" && conv.shownTraceAt?.[i]
-                      ? `${ROLE[t.role]} · ${conv.shownTraceAt[i]}`
-                      : ROLE[t.role] || "Caller"}
+                  {ROLE[t.role] || "Caller"}
                 </Typography>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    color: earlier ? "text.disabled" : "text.secondary",
-                  }}
-                >
+                <Typography sx={{ typography: "s2", color: "text.disabled" }}>
                   <MarkedFakes text={t.text} />
                 </Typography>
               </Stack>
-            );
-          })}
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", pt: 0.5 }}
-          >
-            {`Persona inferred: ${draft.persona?.name} · ${draft.persona?.archetype}. The agent's side isn't replayed.`}
-          </Typography>
+            ))}
         </Stack>
-      </Collapse>
-    </Box>
+      )}
+      <Typography sx={{ typography: "s3", color: "text.tertiary", pt: 0.5 }}>
+        {`Persona inferred: ${draft.persona?.name} · ${draft.persona?.archetype}. The agent's side isn't replayed.`}
+      </Typography>
+    </Stack>
   );
 }
+ConversationDetail.propTypes = {
+  kind: PropTypes.string,
+  conv: PropTypes.object.isRequired,
+  draft: PropTypes.object.isRequired,
+};
 
 /* A replayed turn with each fake value (put in place of personal data)
    underlined, so it doesn't read as the real caller's details. */
@@ -1360,7 +1220,8 @@ ConversationRow.propTypes = {
   kind: PropTypes.string,
   conv: PropTypes.object,
   draft: PropTypes.object,
-  added: PropTypes.bool,
+  /* "added" | "drafted" | null */
+  added: PropTypes.string,
   picked: PropTypes.bool,
   onToggle: PropTypes.func,
 };

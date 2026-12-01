@@ -408,6 +408,9 @@ export const exportScenarios = (rows) =>
 export const scenarioCli = {
   create: (env) =>
     `fi sim scenarios create --environment ${env?.id || "<env>"} --file ./scenario.yaml`,
+  /* A proposal's fields, edited before it's added. */
+  update: (id, env) =>
+    `fi sim scenarios update ${id || "<scenario>"} --environment ${env?.id || "<env>"} --file ./scenario.yaml`,
   tag: (ids, tag) =>
     `fi sim scenarios tag ${ids.slice(0, 2).join(" ")}${ids.length > 2 ? " …" : ""} --add ${tag || "risk=duplicate"}`,
   group: (ids, group) =>
