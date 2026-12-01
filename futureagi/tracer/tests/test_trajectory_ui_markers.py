@@ -463,3 +463,28 @@ def test_annotation_export_marks_unavailable_sides(name, items_v1, present):
         assert _content_unavailable_sides(content) == []
         assert exported is content
         _expect(name, exported["input"])
+
+
+@pytest.mark.unit
+def test_filter_add_never_persists_a_preview_of_unavailable_content(monkeypatch):
+    from model_hub.utils import annotation_queue_helpers as helpers
+
+    roots = {
+        f"trace-{name}": _chspan(items_v1, present, trace_id=f"trace-{name}")
+        for name, items_v1, present in CASES
+    }
+    monkeypatch.setattr(
+        helpers, "_batch_ch_trace_roots", lambda trace_ids, **_kwargs: roots
+    )
+    _available, _count, _message, previews = (
+        helpers.filter_available_source_ids_for_annotation(
+            helpers.QueueItemSourceType.TRACE.value,
+            list(roots),
+            project_id=PROJECT_ID,
+        )
+    )
+    # The missing root's item keeps a NULL preview: the live read marks it.
+    assert set(previews) == {"trace-hydrated", "trace-inline"}
+    for trace_id in previews:
+        assert CONTENT_UNAVAILABLE_KEY not in previews[trace_id]
+        assert previews[trace_id]["input_preview"] == FULL_INPUT

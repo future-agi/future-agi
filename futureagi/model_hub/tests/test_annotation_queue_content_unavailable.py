@@ -161,3 +161,40 @@ class TestExportToDatasetRefusesUnavailableContent:
         assert len(refused) == 1
         assert refused[0]["count"] == 1
         assert refused[0]["item_ids"] == [str(items[0].id)]
+
+
+@pytest.mark.django_db
+class TestPreviewBackfillSkipsUnavailableContent:
+    def test_backfill_never_stamps_a_preview_of_unavailable_content(
+        self, organization, workspace, user
+    ):
+        from model_hub.management.commands.backfill_queue_item_source_preview import (
+            backfill_queue_item_source_previews,
+        )
+        from model_hub.models.annotation_queues import QueueItem
+
+        project = _project(organization, workspace)
+        queue = _queue(organization, workspace, user, project)
+        spans = _spans(project.id)
+        items = [
+            _span_item(organization, workspace, queue, span, project) for span in spans
+        ]
+        QueueItem.all_objects.filter(id__in=[i.id for i in items]).update(
+            source_preview=None
+        )
+
+        with mock.patch(CH_READER_PATH, return_value=_MultiSpanReaderCM(list(spans))):
+            stamped, skipped, failed = backfill_queue_item_source_previews(
+                queue_id=queue.id
+            )
+
+        assert (stamped, skipped, failed) == (2, 1, 0)
+        for item in items:
+            item.refresh_from_db()
+        missing, hydrated, inline = items
+        # Left NULL so the live read keeps marking it.
+        assert missing.source_preview is None
+        for item in (hydrated, inline):
+            assert item.source_preview["type"] == "observation_span"
+            assert CONTENT_UNAVAILABLE_KEY not in item.source_preview
+            assert "the full question" in item.source_preview["input_preview"]
