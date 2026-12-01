@@ -141,6 +141,13 @@ def role_as_written(role: str, cast: list[ActorRecord], actor_id: str) -> str:
     )
 
 
+def role_note(sent: str, written: str) -> str:
+    """What the write says when a typed role took another actor's spelling, as the harness's builder says it."""
+    if written == " ".join(sent.split()):
+        return ""
+    return f"Role written as {written!r}, as for the others in that part."
+
+
 def _lines(values: list[str]) -> list[str]:
     """Each line typed, trimmed, without the empty ones."""
     return [

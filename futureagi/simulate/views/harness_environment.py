@@ -61,6 +61,7 @@ from simulate.serializers.harness_actors import (
     HarnessActorViewQuerySerializer,
     HarnessActorViewSerializer,
     HarnessActorWriteSerializer,
+    HarnessActorWrittenSerializer,
     HarnessEnvironmentFileRoleSerializer,
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
@@ -784,7 +785,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["POST"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -818,7 +819,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["PUT"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -831,7 +832,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["DELETE"],
         operation_id="simulate_api_harness-environments_delete_actor",
     )

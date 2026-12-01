@@ -67346,6 +67346,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68267,6 +68272,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
@@ -68866,6 +68876,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
     when_label: zod.string().min(1),
     timeout_label: zod.string().min(1),
   }),
+  role_note: zod
+    .string()
+    .describe(
+      "Set when the typed role took another actor's spelling of it; empty otherwise.",
+    ),
 });
 
 /**
