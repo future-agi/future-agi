@@ -173,7 +173,7 @@ class Command(BaseCommand):
                 if size > packed_max():
                     raise NoFingerprint("too large")
                 packed.write(chunk)
-            headers = {name.lower(): one for name, one in response.headers.items()}
+            headers = {str(k).lower(): str(v) for k, v in response.headers.items()}
         except (MinioException, HTTPError) as exc:
             gone = isinstance(exc, S3Error) and exc.code == "NoSuchKey"
             raise NoFingerprint("gone" if gone else "storage errors") from exc

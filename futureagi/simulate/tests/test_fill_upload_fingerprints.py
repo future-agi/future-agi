@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -21,6 +22,7 @@ from accounts.models.organization import Organization
 from simulate.management.commands import fill_upload_fingerprints as command
 from simulate.models import (
     AgentDefinition,
+    AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessNudge,
 )
@@ -73,6 +75,10 @@ BEFORE = base64.b64decode(
 )
 
 
+class _Found(_Body):
+    headers: dict[str, str] = {}
+
+
 class _Stored(_Uploads):
     """Storage that answers a read with the object's own metadata, and counts reads."""
 
@@ -81,7 +87,7 @@ class _Stored(_Uploads):
         self.reads = []
         self.on_read = None
         self.declared = {}
-        self.body = _Body
+        self.body = _Found
 
     def get_object(self, bucket, object_name):
         self.reads.append(object_name)
@@ -182,6 +188,10 @@ def _old(agent, uploads, body=None, **changes):
 
 def _on(version):
     return _runtime(version).source_fingerprint
+
+
+def _by_id(rows) -> dict[uuid.UUID, dict[str, Any]]:
+    return {row["id"]: dict(row) for row in rows.values()}
 
 
 def _run(*args):
@@ -531,14 +541,14 @@ class TestStorageOutOfReach:
     def test_a_download_that_breaks_off_is_one_and_the_next_upload_is_read(
         self, agent, uploads
     ):
-        class _Breaks(_Body):
+        class _Breaks(_Found):
             def read(self, *_):
                 raise ProtocolError("reset")
 
         _old(agent, uploads)
         _old(agent, uploads, _packed(OTHER.items()))
         uploads.body = lambda body: (
-            _Breaks(body) if len(uploads.reads) == 1 else _Body(body)
+            _Breaks(body) if len(uploads.reads) == 1 else _Found(body)
         )
         out = io.StringIO()
 
@@ -599,19 +609,42 @@ class TestWhatItWrites:
         assert _count(text, "versions changed meanwhile") == 1
         assert _count(text, "versions filled") == 0
 
+    def test_a_version_made_during_the_download_is_left_for_the_next_run(
+        self, agent, uploads
+    ):
+        first = _old(agent, uploads)
+        made: list[AgentVersion] = []
+
+        def another(_key):
+            if not made:
+                made.append(
+                    credentials_version(
+                        agent, secret_values={"OPENAI_API_KEY": "not-a-key"}
+                    )
+                )
+
+        uploads.on_read = another
+
+        text = _run("--apply")
+
+        assert _on(first) == _fingerprint_of(AGENT)
+        assert _on(made[0]) is None
+        assert _count(text, "versions filled") == 1
+        assert _count(text, "versions changed meanwhile") == 0
+
     def test_nothing_but_the_one_column_changes(self, agent, uploads):
         first = _old(agent, uploads)
         credentials_version(agent, secret_values={"OPENAI_API_KEY": "not-a-key"})
         rows = HarnessAgentVersionRuntime.all_objects.filter(agent_definition=agent)
         rows.filter(agent_version=first).update(preflight_status=Status.FAILED)
-        before = {row.pop("id"): row for row in rows.values()}
+        before = _by_id(rows)
         version_before = list(agent.versions.order_by("id").values())
         assert len(before) == 2
         assert any(row["credential_blob"] for row in before.values())
 
         _run("--apply")
 
-        after = {row.pop("id"): row for row in rows.values()}
+        after = _by_id(rows)
         for row in (*before.values(), *after.values()):
             row.pop("source_fingerprint")
         assert after == before
@@ -786,7 +819,7 @@ class TestWhatAPersonSees:
         credentials_version(agent, secret_values={"OPENAI_API_KEY": "not-a-key"})
         _old(agent, uploads, _packed(OTHER.items()))
         out = io.StringIO()
-        seen = []
+        seen: list[str] = []
         uploads.on_read = lambda _key: seen.append(out.getvalue())
 
         call_command("fill_upload_fingerprints", stdout=out)
@@ -798,14 +831,20 @@ class TestWhatAPersonSees:
     def test_it_prints_no_id_name_key_or_value(self, agent, uploads):
         version = _old(agent, uploads)
         row = _runtime(version)
+        gone = _put(uploads, agent.organization_id, b"")
+        _version(agent, gone)
+        del uploads.objects[_source_object_key(agent.organization_id, gone)]
 
         text = _run() + _run("--apply")
+
+        assert _count(text, "gone") == 1
 
         for hidden in (
             str(version.id),
             str(row.id),
             str(agent.organization_id),
             row.source["archive_artifact_id"],
+            gone,
             "harness-sources",
             "agent.py",
             _fingerprint_of(AGENT),
@@ -863,6 +902,16 @@ class TestTheTemporaryFolder:
 
         assert _on(version) is None
 
+    def test_another_disk_error_is_not_called_a_full_folder(
+        self, agent, uploads, monkeypatch
+    ):
+        _old(agent, uploads)
+        broken = OSError(errno.EIO, "bad disk")
+        monkeypatch.setattr(command, "unpack", Mock(side_effect=broken))
+
+        with pytest.raises(OSError, match="bad disk"):
+            _run("--apply")
+
     @pytest.mark.parametrize(
         "ending",
         [None, RuntimeError, KeyboardInterrupt],
@@ -872,7 +921,7 @@ class TestTheTemporaryFolder:
         self, agent, uploads, monkeypatch, temporary, ending
     ):
         _old(agent, uploads, _packed(KIT_FILES.items()))
-        seen = []
+        seen: list[str] = []
         real = command.archive_fingerprint
 
         def looking(room):
