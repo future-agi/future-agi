@@ -13,7 +13,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
+import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -36,12 +36,19 @@ import useClampOverflow from "./useClampOverflow";
 
 const TRACED = new Set(["traceai", "opentelemetry"]);
 
+const PLATFORM_SDK = "platform";
+
 const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
   const on = format(new Date(storedAt), "dd-MM-yyyy");
+  if (
+    isPlatformSource(source) &&
+    (origin === "reading" || sdkVersion === PLATFORM_SDK)
+  )
+    return source === "phone"
+      ? `Entered by you on ${on}`
+      : `Read from ${sourceLabel(source)} on ${on}`;
   if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
-  return isProviderSource(source)
-    ? `Read from ${sourceLabel(source)} on ${on}`
-    : `Read from the code on ${on} · SDK ${sdkVersion}`;
+  return `Read from the code on ${on} · SDK ${sdkVersion}`;
 };
 
 function DefinitionRow({ row }) {

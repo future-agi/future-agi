@@ -2,6 +2,7 @@
 profile, the document it maps to, and how a Sync decides there is a new version."""
 
 import copy
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,6 +27,9 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.provider_profile import (
+    _MAX_BODY_BYTES,
+    CONNECT_SDK_VERSION,
+    PLATFORM_SDK_VERSION,
     _safe,
     _secret_key,
     connect_document,
@@ -33,6 +37,7 @@ from simulate.services.provider_profile import (
     profile_digest,
     profile_document,
     profile_for_version,
+    read_profile,
 )
 from simulate.tasks.harness_agent_versions import (
     read_harness_agent_version_contract,
@@ -113,9 +118,13 @@ def _parent_row(definition):
     )
 
 
-def provider_answer(status, body=None):
-    response = MagicMock(status_code=status)
-    response.json.return_value = body if body is not None else {}
+def provider_answer(status, body=None, *, chunks=None, headers=None):
+    response = MagicMock(status_code=status, headers=headers or {})
+    response.iter_content.return_value = (
+        chunks
+        if chunks is not None
+        else [json.dumps(body if body is not None else {}).encode()]
+    )
     return response
 
 
@@ -514,6 +523,93 @@ class TestProfileForVersion:
 
         assert profile == _safe(VAPI)
 
+    def _connected(self, classic_agent):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            version,
+            profile_document("vapi", "asst-1", _safe(VAPI), modality="voice"),
+            at_connect=True,
+        )
+        return version
+
+    def _changed(self):
+        changed = copy.deepcopy(VAPI)
+        changed["model"]["messages"][0]["content"] = "Book rooms and upsell."
+        return _safe(changed)
+
+    def _sdk(self, version):
+        return AgentVersionSetup.no_workspace_objects.get(
+            agent_version=version
+        ).sdk_version
+
+    def test_a_document_only_connect_stored_is_read_again(self, classic_agent):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=self._changed()) as read:
+            profile = profile_for_version(version)
+
+        assert read.call_count == 1
+        assert profile == self._changed()
+        assert stored_agent(version.id, with_raw_setup=True)["extension"][
+            "profile"
+        ] == _safe(VAPI)
+        assert self._sdk(version) == CONNECT_SDK_VERSION
+
+    def test_a_build_replaces_a_document_only_connect_stored(self, classic_agent):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=self._changed()):
+            profile_for_version(version, at_build=True)
+        with patch(READ, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+
+        assert profile == self._changed()
+        assert (
+            stored_agent(version.id, with_raw_setup=True)["extension"]["profile"]
+            == self._changed()
+        )
+        assert self._sdk(version) == PLATFORM_SDK_VERSION
+
+    def test_a_build_that_finds_no_change_keeps_the_connect_document(
+        self, classic_agent
+    ):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=_safe(VAPI)):
+            profile_for_version(version, at_build=True)
+        with patch(READ, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+
+        assert profile == _safe(VAPI)
+        assert self._sdk(version) == PLATFORM_SDK_VERSION
+
+    def test_a_connect_document_stands_when_the_provider_cant_be_read(
+        self, classic_agent
+    ):
+        version = self._connected(classic_agent)
+        down = HostedHarnessError("provider_unreachable", "down", status_code=503)
+
+        with patch(READ, side_effect=down):
+            profile = profile_for_version(version, at_build=True)
+
+        assert profile == _safe(VAPI)
+        assert self._sdk(version) == CONNECT_SDK_VERSION
+
+    def test_a_document_of_another_assistant_is_not_used(self, classic_agent):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            version, profile_document("vapi", "asst-1", _safe(VAPI), modality="voice")
+        )
+        AgentDefinition.objects.filter(id=classic_agent.id).update(
+            assistant_id="asst-2"
+        )
+
+        with patch(READ, return_value=self._changed()) as read:
+            profile = profile_for_version(version)
+
+        assert profile == self._changed()
+        assert read.call_args.kwargs["assistant_id"] == "asst-2"
+
 
 class TestConnectDocument:
     def _connect(self, connector="vapi", agent_type="voice", **ids):
@@ -616,3 +712,147 @@ class TestConnectDocument:
             assert self._connect(connector=connector, **ids) is None
 
         get.assert_not_called()
+
+    @pytest.mark.parametrize("status", [400, 401, 404, 422])
+    def test_a_refused_tool_read_connects_without_the_document(self, status):
+        assistant = copy.deepcopy(VAPI)
+        assistant["model"]["toolIds"] = ["tool-gone"]
+        answers = [provider_answer(200, assistant), provider_answer(status)]
+
+        with patch(GET, side_effect=answers) as get:
+            assert self._connect() is None
+
+        assert get.call_args.args[0] == "https://api.vapi.ai/tool/tool-gone"
+
+    @pytest.mark.parametrize(
+        "engine, path",
+        [
+            ({"type": "retell-llm", "llm_id": "llm-1"}, "get-retell-llm/llm-1"),
+            (
+                {"type": "conversation-flow", "conversation_flow_id": "flow-1"},
+                "get-conversation-flow/flow-1",
+            ),
+        ],
+    )
+    def test_a_refused_retell_engine_read_connects_without_the_document(
+        self, engine, path
+    ):
+        agent = {"agent_name": "front desk", "response_engine": engine}
+        answers = [provider_answer(200, agent), provider_answer(404)]
+
+        with patch(GET, side_effect=answers) as get:
+            assert self._connect(connector="retell") is None
+
+        assert get.call_args.args[0] == f"https://api.retellai.com/{path}"
+
+    def test_a_tool_read_the_provider_cant_answer_can_be_tried_again(self):
+        assistant = copy.deepcopy(VAPI)
+        assistant["model"]["toolIds"] = ["tool-1"]
+        answers = [provider_answer(200, assistant), provider_answer(502)]
+
+        with patch(GET, side_effect=answers):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect()
+
+        assert refused.value.code == "provider_unreachable"
+        assert refused.value.retryable
+
+    def test_a_key_that_cant_be_sent_is_refused_as_a_key(self):
+        unsendable = UnicodeEncodeError("latin-1", "sk-é", 3, 4, "not latin-1")
+
+        with patch(GET, side_effect=unsendable):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect(api_key="sk-é")
+
+        assert refused.value.code == "provider_key_rejected"
+        assert refused.value.status_code == 422
+        assert refused.value.message == (
+            "Vapi refused this API key; check the key and try again"
+        )
+
+    def test_a_key_with_a_line_break_is_refused_as_a_key(self):
+        with pytest.raises(HostedHarnessError) as refused:
+            self._connect(api_key="sk-vapi\nX-Other: 1")
+
+        assert refused.value.code == "provider_key_rejected"
+
+    @pytest.mark.parametrize(
+        "tool_ids, read",
+        [
+            ("tool-1", []),
+            ({"id": "tool-1"}, []),
+            ([7, None, "", " tool-1 ", ["tool-2"]], ["tool-1"]),
+        ],
+    )
+    def test_only_tool_ids_that_are_text_are_read(self, tool_ids, read):
+        assistant = copy.deepcopy(VAPI)
+        assistant["model"]["toolIds"] = tool_ids
+        tool = {"type": "function", "function": {"name": "book_room"}}
+        answers = [provider_answer(200, assistant)] + [
+            provider_answer(200, tool) for _ in read
+        ]
+
+        with patch(GET, side_effect=answers) as get:
+            document = self._connect()
+
+        assert [call.args[0] for call in get.call_args_list[1:]] == [
+            f"https://api.vapi.ai/tool/{tool_id}" for tool_id in read
+        ]
+        assert document is not None
+
+    def test_a_rate_limited_read_can_be_tried_again(self):
+        with patch(GET, return_value=provider_answer(429)):
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect()
+
+        assert refused.value.code == "provider_rate_limited"
+        assert refused.value.status_code == 503
+        assert refused.value.retryable
+        assert "try again" in refused.value.message
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"headers": {"Content-Length": str(_MAX_BODY_BYTES + 1)}},
+            {"chunks": [b"{" + b" " * _MAX_BODY_BYTES, b"}"]},
+        ],
+    )
+    def test_an_answer_past_the_size_limit_is_refused(self, answer):
+        with patch(GET, return_value=provider_answer(200, VAPI, **answer)) as get:
+            with pytest.raises(HostedHarnessError) as refused:
+                self._connect()
+
+        assert refused.value.code == "provider_response_invalid"
+        assert get.call_args.kwargs["stream"] is True
+        get.return_value.close.assert_called_once()
+
+
+class TestReadDeadline:
+    def test_every_read_shares_one_deadline(self):
+        assistant = copy.deepcopy(VAPI)
+        assistant["model"]["toolIds"] = ["tool-1", "tool-2"]
+        clock = MagicMock()
+        clock.monotonic.side_effect = [100.0, 100.0, 100.0, 120.0, 120.0, 131.0]
+        answers = [
+            provider_answer(200, assistant),
+            provider_answer(200, {"type": "function"}),
+        ]
+
+        with (
+            patch("simulate.services.provider_profile.time", clock),
+            patch(GET, side_effect=answers) as get,
+        ):
+            with pytest.raises(HostedHarnessError) as refused:
+                read_profile(
+                    "vapi",
+                    assistant_id="asst-1",
+                    api_key="sk-vapi-key-123456",
+                    modality="voice",
+                    deadline_seconds=30,
+                )
+
+        assert refused.value.code == "provider_unreachable"
+        assert refused.value.retryable
+        assert get.call_count == 2
+        assert get.call_args_list[0].kwargs["timeout"] == (5, 30)
+        assert get.call_args_list[1].kwargs["timeout"] == (5, 10.0)

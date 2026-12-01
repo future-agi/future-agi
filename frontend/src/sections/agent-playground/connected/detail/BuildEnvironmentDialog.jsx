@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
@@ -92,6 +92,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
   const [building, setBuilding] = useState(false);
+  const inFlight = useRef(false);
+  const buildKey = useRef(null);
+  useEffect(() => {
+    if (open) buildKey.current = harnessIdempotencyKey();
+  }, [open]);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -126,6 +131,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               : "";
 
   const build = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
     setBuilding(true);
     try {
       const dto = await createHarnessJob(
@@ -136,13 +144,17 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           scenarioCount,
           parallelism,
         }),
-        harnessIdempotencyKey(),
+        buildKey.current,
       );
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
+      if (e?.error === "idempotency_conflict")
+        buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
       enqueueSnackbar(errorMessage(e), { variant: "error" });
+    } finally {
+      inFlight.current = false;
     }
   };
 
