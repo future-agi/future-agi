@@ -27,12 +27,14 @@ const selectSx = {
   "& .MuiSelect-select": { typography: "s2", py: 0.75 },
 };
 
-export function Row({ k, center = false, children }) {
+// `firstLine` keeps the label beside the first line of a value that wraps under a
+// 34px control, instead of centred on the whole value.
+export function Row({ k, center = false, firstLine = false, children }) {
   return (
     <Stack
       direction="row"
       spacing={1.5}
-      alignItems={center ? "center" : "flex-start"}
+      alignItems={center && !firstLine ? "center" : "flex-start"}
       sx={{
         py: 1,
         minHeight: 38,
@@ -47,6 +49,7 @@ export function Row({ k, center = false, children }) {
           color: "text.subtitle",
           width: 110,
           flexShrink: 0,
+          ...(firstLine && { pt: 1 }),
         }}
       >
         {k}
@@ -58,6 +61,7 @@ export function Row({ k, center = false, children }) {
 Row.propTypes = {
   k: PropTypes.string.isRequired,
   center: PropTypes.bool,
+  firstLine: PropTypes.bool,
   children: PropTypes.node,
 };
 
@@ -213,7 +217,7 @@ export function LaunchGuards({
           ))}
         </Select>
       </Row>
-      <Row k="Agent's cost" center>
+      <Row k="Agent's cost" center firstLine>
         {/* One line where it fits; in a narrower form the limit moves under the
             margin as one phrase, never word by word. Both boxes share one height. */}
         <Stack
