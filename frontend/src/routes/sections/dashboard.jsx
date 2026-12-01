@@ -1546,7 +1546,11 @@ export const dashboardRoutes = (
         },
         {
           path: "improvements",
-          element: <SimulateEpochs />,
+          element: (
+            <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
+              <SimulateEpochs />
+            </CapabilityGate>
+          ),
         },
         {
           // Build is no longer a page of its own — the source panels create the
