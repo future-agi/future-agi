@@ -494,6 +494,56 @@ class TestContract:
         row["movement"] = "unchanged"
         assert not HarnessCompareRunsSerializer(data=body).is_valid()
 
+    def test_a_run_of_another_split_than_the_baseline_is_not_comparable(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        _split(environment, runs, ["test", "test", "train"])
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        assert [run["execution"]["split"] for run in body["runs"]] == [
+            "test",
+            "test",
+            "train",
+        ]
+        assert [run["comparability"] for run in body["runs"]] == [
+            {"comparable": True, "reasons": []},
+            {"comparable": True, "reasons": []},
+            {"comparable": False, "reasons": ["different_split"]},
+        ]
+        _assert_declared(body)
+
+    def test_a_run_not_comparable_with_the_baseline_gets_no_verdict_but_keeps_its_calls(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        _split(environment, runs, ["test", "test", "train"])
+        key = _shared_key(runs)
+        for run in runs:
+            _grade(_key_calls(run, key), "passed")
+        # Only the train-split run fails the scenario: no verdict holds against a test-split baseline.
+        _grade(_key_calls(runs[2], key), "failed")
+
+        body = _ok(_compare(auth_client, environment, runs, page_size=100))
+
+        row = _row(body, key)
+        assert row["movement"] == "same"
+        assert row["calls"][str(runs[2].id)]
+        # The same flip in a run of the baseline's split is still a regression.
+        _grade(_key_calls(runs[1], key), "failed")
+        assert (
+            _row(_ok(_compare(auth_client, environment, runs, page_size=100)), key)[
+                "movement"
+            ]
+            == "regressed"
+        )
+
+    def test_runs_without_a_split_compare_as_before(self, auth_client, environment):
+        body = _ok(_compare(auth_client, environment, _runs(environment)))
+
+        assert all(run["comparability"]["comparable"] for run in body["runs"])
+
     @pytest.mark.parametrize(
         "params,field",
         [
@@ -1364,6 +1414,21 @@ def _scenario_content(scenario: HostedHarnessScenario, **changes: Any) -> dict:
         "sub_goals": scenario.sub_goals,
         **changes,
     }
+
+
+def _split(
+    environment: HostedHarnessJob, runs: list[TestExecution], splits: list[str]
+) -> None:
+    """Each run ran a split of one pinned environment version, as a run of a split is."""
+    from simulate.models.harness_versioning import HarnessEnvironmentVersion
+
+    version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        **_version_fields(environment, 1)
+    )
+    for run, split in zip(runs, splits, strict=True):
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
+            split=split, environment_version=version
+        )
 
 
 def _version_fields(environment: HostedHarnessJob, number: int) -> dict[str, Any]:

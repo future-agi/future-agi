@@ -1,5 +1,17 @@
 import { test, expect } from '../lib/error-feed-fixtures';
 import { ErrorFeedHarness } from '../lib/error-feed-harness';
+import { readSettings } from '../lib/error-feed-settings';
+
+test('escalation profile preflight checks the source, schema and effective entitlement', async ({ scopeActors, scopeProbe }, info) => {
+  // Construction verifies the managed backend, read-only driver mount and source digests.
+  expect(() => new ErrorFeedHarness(scopeActors, scopeProbe, info)).not.toThrow();
+  const [schema] = await scopeProbe.pg<{ has_pk: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_constraint
+       WHERE conrelid = to_regclass('public.usage_apicalllog') AND contype = 'p') AS has_pk`);
+  expect(schema?.has_pk).toBe(true);
+  const settings = await readSettings(scopeActors, scopeActors.ownerA);
+  expect(settings.can_edit).toBe(true);
+});
 
 test('private source harness qualifies collector publication and production Temporal evaluation', async ({ scopeActors, scopeProbe }, info) => {
   test.setTimeout(360_000);

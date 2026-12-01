@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
@@ -35,7 +35,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
-from simulate.selectors.agent_environments import in_scope
+from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -263,6 +263,29 @@ def get_harness_provider():
     return HostedHarnessProvider()
 
 
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse to continue a parked copy while its paused gateway workflow is still exiting:
+    starting that workflow id again would attach to it instead of launching the copy."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "customization_still_stopping",
+            "This copy is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+
+
 def _usage_limit_response(exc: Exception) -> Response | None:
     """Translate EE metering refusals into the standard structured 402 response."""
     try:
@@ -314,10 +337,24 @@ def scope_jobs(queryset, request):
     return queryset.filter(in_scope(request_workspace(request)))
 
 
+def listed_environments(request):
+    """The environments the caller's Environments list shows: what any list of them, or of
+    what belongs to them, reads."""
+    return scope_jobs(
+        listed_environment_jobs().filter(organization=request_organization(request)),
+        request,
+    )
+
+
 def _scoped_job(request, pk):
-    """One job, or None, resolved under the caller's organization and workspace."""
+    """One job, or None, resolved under the caller's organization and workspace. An id that is not a UUID names no
+    job, so it answers as a missing one rather than an error."""
     organization = request_organization(request)
     if organization is None:
+        return None
+    try:
+        uuid.UUID(str(pk))
+    except ValueError:
         return None
     return (
         scope_jobs(
@@ -1741,6 +1778,129 @@ class HostedHarnessProvider:
             request_digest=request_digest,
         )
 
+    def create_customization(self, request) -> Response:
+        """Build a private copy of a ready environment with the person's change: a hosted job
+        whose builder starts from the ready world (`metadata.design.template`). It needs no
+        customer agent, so none of a build's agent, credential, source or egress checks apply."""
+        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_releases import (
+            customization_payload,
+            visible_suite,
+        )
+        from simulate.services.harness_usage import require_harness_authoring
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            create_hosted_job,
+            find_replayed_job,
+            idempotency_lock_name,
+        )
+
+        organization = request_organization(request)
+        if organization is None:
+            return Response(
+                build_error_envelope(
+                    "Organization not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        data = request.validated_data
+        workspace = request_workspace(request)
+        idempotency_key = data["idempotency_key"]
+        request_digest = canonical_digest(json.loads(json.dumps(data, default=str)))
+        try:
+            replayed = find_replayed_job(
+                organization,
+                {},
+                idempotency_key=idempotency_key,
+                workspace=workspace,
+                request_digest=request_digest,
+            )
+            if replayed is not None:
+                return self._dispatch(request, replayed)
+            payload = customization_payload(
+                organization,
+                suite=visible_suite(organization, data["suite_id"]),
+                name=data["name"],
+                change=data["change"],
+                idempotency_key=idempotency_key,
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        try:
+            require_harness_authoring(str(organization.id))
+        except Exception as exc:
+            response = _usage_limit_response(exc)
+            if response is not None:
+                return response
+            raise
+        try:
+            with transaction.atomic():
+                # A same-key create waits here and then replays the first's job.
+                advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+                job, _ = create_hosted_job(
+                    organization,
+                    payload,
+                    idempotency_key=idempotency_key,
+                    workspace=workspace,
+                    on_create=None,
+                    request_digest=request_digest,
+                )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        except DatabaseError as exc:
+            logger.warning(
+                "harness_customize_failed org=%s error=%s",
+                organization.id,
+                type(exc).__name__,
+            )
+            return Response(
+                build_error_envelope(
+                    "Hosted harness scheduler is unavailable",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ),
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return self._dispatch(request, job)
+
+    def continue_customization(self, request, job_id) -> Response:
+        """Start a parked copy again from its stored workspace; one already continuing is
+        answered as it is."""
+        from simulate.services.harness_releases import (
+            continue_customization,
+            customization_of,
+            resuming_customization,
+        )
+        from simulate.services.harness_usage import require_harness_authoring
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        job = self._job(request, job_id)
+        if job is None or job.deleted or customization_of(job) is None:
+            return Response(
+                build_error_envelope(
+                    "copy not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if job.state == HostedHarnessJob.State.PARKED:
+            try:
+                require_harness_authoring(str(job.organization_id))
+            except Exception as exc:
+                response = _usage_limit_response(exc)
+                if response is not None:
+                    return response
+                raise
+        try:
+            if job.state == HostedHarnessJob.State.PARKED:
+                _refuse_while_workflow_exits(job)
+            job, queued = continue_customization(job)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        if not queued and not resuming_customization(job):
+            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        # Starting again is idempotent, so pressing Continue on a copy already queued to resume
+        # starts it if an earlier start found nothing to run it.
+        return self._dispatch(request, job)
+
     def _submit(
         self,
         request,
@@ -2413,7 +2573,10 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         reason = request.validated_data["reason"]
-        request_cancellation(job, reason)
+        if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
+            # Ended at once (a parked copy): no workflow or sandbox is left to stop.
+            job.refresh_from_db()
+            return Response(serialize_job(job))
         try:
             cancel_hosted_harness_gateway_workflow(str(job.id))
         except Exception:

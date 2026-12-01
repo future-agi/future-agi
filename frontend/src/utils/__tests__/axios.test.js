@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../Mixpanel", () => ({
-  resetUser: vi.fn(),
+const mocks = vi.hoisted(() => ({ resetPostHogUser: vi.fn() }));
+
+vi.mock("../PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: mocks.resetPostHogUser,
 }));
 
 import axiosInstance, { endpoints } from "../axios";
@@ -32,6 +35,40 @@ describe("axios response shape", () => {
       }
     },
   );
+
+  it("resets the analytics identity when a session without a refresh token is signed out", async () => {
+    mocks.resetPostHogUser.mockClear();
+    vi.spyOn(axiosInstance, "post").mockRejectedValue(new Error("no refresh"));
+    const config = { url: "/accounts/user-info/", method: "get" };
+    const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+    try {
+      await rejected({ config, response: { status: 401, config } }).catch(
+        () => {},
+      );
+      expect(mocks.resetPostHogUser).toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("keeps the analytics identity when a token refresh cannot complete", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    vi.spyOn(axiosInstance, "post").mockRejectedValue(
+      new Error("network unavailable"),
+    );
+    const config = { url: "/accounts/user-info/", method: "get" };
+    const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+    try {
+      await rejected({ config, response: { status: 401, config } }).catch(
+        () => {},
+      );
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
 
   it("propagates a refused refresh instead of trying to refresh itself", async () => {
     localStorage.setItem("rememberMe", "true");
