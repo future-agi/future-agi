@@ -22,7 +22,6 @@ from simulate.services.harness_agent_versions import (
     create_agent_version,
     make_default,
     preflight_agent_version,
-    uploaded_fingerprint,
 )
 from simulate.services.harness_versioning.assembly import certify_enabled
 from simulate.services.harness_versioning.versions import versioning_enabled
@@ -141,10 +140,9 @@ class VersionedSourceAgent:
             list(files),
             f"fix-{fix_run.id}-{attempt}",
         )
-        source = {"kind": "archive", "archive_artifact_id": stored["source_id"]}
         return {
-            "source": source,
-            "source_fingerprint": uploaded_fingerprint(fix_run.organization_id, source),
+            "source": {"kind": "archive", "archive_artifact_id": stored["source_id"]},
+            "source_fingerprint": stored["source_fingerprint"],
         }
 
     def candidate_version(

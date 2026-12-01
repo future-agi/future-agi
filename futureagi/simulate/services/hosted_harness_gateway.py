@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote, urlparse
+from xml.etree.ElementTree import ParseError
 
 import structlog
 from django.conf import settings
@@ -8091,7 +8092,8 @@ _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
-    Returns the descriptor the caller echoes to the client. The resulting
+    Returns the descriptor the caller echoes to the client, all but its
+    `source_fingerprint`, which a new version is given. The resulting
     `source_id` is used later as `source.archive_artifact_id` and resolved by
     `HostedSourceAcquirer` for `source.kind == "archive"`.
     """
@@ -8130,7 +8132,8 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
     while len(quote(folder)) > _FOLDER_NAME_BYTES:
         folder = folder[:-1]
     metadata: dict[str, str | list[str] | tuple[str]] = {"folder-name": quote(folder)}
-    if digest := fingerprint.hexdigest():
+    digest = fingerprint.hexdigest()
+    if digest:
         metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
@@ -8147,6 +8150,7 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
         "name": (name or "uploaded-agent")[:255],
         "file_count": len(files),
         "total_bytes": total,
+        "source_fingerprint": digest,
     }
 
 
@@ -8155,8 +8159,8 @@ def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | N
         stat = get_storage_client().stat_object(
             UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
         )
-    except (MinioException, HTTPError, ValueError) as exc:
-        # minio raises ValueError for some answers without a body.
+    except (MinioException, HTTPError, ValueError, ParseError) as exc:
+        # minio raises the last two for some answers without a body it can read.
         logger.warning(
             "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
             source_id,

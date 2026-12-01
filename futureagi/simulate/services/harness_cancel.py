@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import time
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, TypedDict
 
 import requests
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from simulate.models import (
     HostedHarnessAttempt,
-    HostedHarnessExecution,
+    HostedHarnessEvent,
     HostedHarnessJob,
+    HostedHarnessReceipt,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, LIVEKIT_ALIASES
 
@@ -23,6 +27,7 @@ Confirmation = HostedHarnessJob.CancelConfirmation
 
 CLEANUP_GRACE = timedelta(minutes=10)
 PROVIDER_CHECK_WINDOW = timedelta(minutes=5)
+_CHECK_MEMORY_TTL = PROVIDER_CHECK_WINDOW + timedelta(minutes=5)
 
 _CONFIRMED = frozenset({Confirmation.SANDBOX_ABSENT, Confirmation.PROVIDER_CALL_ENDED})
 _UNCHECKED = {
@@ -63,7 +68,8 @@ _RETELL_CALLS_URL = "https://api.retellai.com/v3/list-calls"
 _RETELL_ENDED = frozenset({"ended", "not_connected", "error"})
 _RETELL_PAGE_LIMIT = 1000
 _REQUEST_TIMEOUT_SECONDS = 10
-_CALL_ID_LOOKUP_LIMIT = 25
+_CALL_READ_BUDGET_SECONDS = 40
+_CALL_EVENTS = ("scenario_started", "call_connected")
 
 
 class ProviderCalls(StrEnum):
@@ -75,6 +81,8 @@ class ProviderCalls(StrEnum):
     NO_TARGET = "no_target"
     NO_CALLS = "no_calls"
     TOO_MANY_CALLS = "too_many_calls"
+    UNREACHABLE = "unreachable"
+    CALL_NOT_FOUND = "call_not_found"
 
 
 def unchecked_confirmation(outcome: ProviderCalls) -> str:
@@ -258,6 +266,28 @@ def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
     return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
 
 
+def _check_memory_key(job: HostedHarnessJob) -> str:
+    requested = job.cancel_requested_at.isoformat() if job.cancel_requested_at else ""
+    return f"hosted-harness-cancel-check:{job.id}:{requested}"
+
+
+def check_memory(job: HostedHarnessJob) -> dict[str, Any]:
+    stored = cache.get(_check_memory_key(job))
+    return stored if isinstance(stored, dict) else {}
+
+
+def remember_check(job: HostedHarnessJob, **values: Any) -> None:
+    cache.set(
+        _check_memory_key(job),
+        {**check_memory(job), **values},
+        timeout=int(_CHECK_MEMORY_TTL.total_seconds()),
+    )
+
+
+def forget_check(job: HostedHarnessJob) -> None:
+    cache.delete(_check_memory_key(job))
+
+
 def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
     payload = job.payload or {}
     connector = provider_connector(payload)
@@ -278,47 +308,94 @@ def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
     if not api_key:
         return ProviderCalls.NO_KEY
     call_ids = run_call_ids(job)
+    ended = set(check_memory(job).get("ended") or ())
     try:
         if call_ids is not None:
-            by_id = _vapi_call_ended if connector == "vapi" else _retell_call_ended
-            return (
-                ProviderCalls.ENDED
-                if all(by_id(api_key, call_id) for call_id in call_ids)
-                else ProviderCalls.ACTIVE
+            return _known_calls(
+                connector, api_key, target, attempt.created_at, call_ids, ended
             )
         reader = _vapi_calls if connector == "vapi" else _retell_calls
         return reader(api_key, target, attempt.created_at)
     except requests.HTTPError as error:
         if _key_rejected(error):
             return ProviderCalls.KEY_REJECTED
-        logger.warning(
-            "hosted_harness_cancel_provider_unreachable",
-            job_id=str(job.id),
-            connector=connector,
-            error=type(error).__name__,
-        )
-        return ProviderCalls.ACTIVE
+        _log_unreachable(job, connector, error)
+        return ProviderCalls.UNREACHABLE
     except (requests.RequestException, ValueError) as error:
-        logger.warning(
-            "hosted_harness_cancel_provider_unreachable",
-            job_id=str(job.id),
-            connector=connector,
-            error=type(error).__name__,
-        )
-        return ProviderCalls.ACTIVE
+        _log_unreachable(job, connector, error)
+        return ProviderCalls.UNREACHABLE
+    finally:
+        if ended:
+            remember_check(job, ended=sorted(ended))
+
+
+def _log_unreachable(job: HostedHarnessJob, connector: str, error: Exception) -> None:
+    logger.warning(
+        "hosted_harness_cancel_provider_unreachable",
+        job_id=str(job.id),
+        connector=connector,
+        error=type(error).__name__,
+    )
 
 
 def run_call_ids(job: HostedHarnessJob) -> list[str] | None:
-    rows = list(
-        HostedHarnessExecution.no_workspace_objects.filter(job=job).values_list(
-            "call_execution__customer_call_id", "receipt__id"
-        )
-    )
-    if not rows or len(rows) > _CALL_ID_LOOKUP_LIMIT:
+    attempt = HostedHarnessAttempt.no_workspace_objects.filter(
+        job=job, attempt_number=job.current_attempt_number
+    ).first()
+    if attempt is None or not _events_complete(attempt):
         return None
-    if any(not call_id or receipt is None for call_id, receipt in rows):
-        return None
-    return [str(call_id) for call_id, _ in rows]
+    starts: Counter[str] = Counter()
+    connected: dict[str, set[str]] = defaultdict(set)
+    for event_type, payload in HostedHarnessEvent.no_workspace_objects.filter(
+        attempt=attempt,
+        accepted=True,
+        event_type__in=_CALL_EVENTS,
+    ).values_list("event_type", "payload"):
+        body = payload or {}
+        key = str(body.get("scenario_key") or "")
+        if event_type == "scenario_started":
+            starts[key] += 1
+        elif body.get("provider_call_id"):
+            connected[key].add(str(body["provider_call_id"]))
+    received = _received_call_ids(job)
+    ids: set[str] = set()
+    for key in starts.keys() | connected.keys() | received.keys():
+        known = connected[key] | ({received[key]} if received.get(key) else set())
+        if len(known) < starts[key]:
+            return None
+        ids |= known
+    return sorted(ids) if ids else None
+
+
+def _events_complete(attempt: HostedHarnessAttempt) -> bool:
+    if not attempt.terminal_event_received or attempt.released_event_gaps:
+        return False
+    events = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt)
+    if events.filter(accepted=False, event_type__in=_CALL_EVENTS).exists():
+        return False
+    return not events.filter(sequence__gt=attempt.event_watermark).exists()
+
+
+def _received_call_ids(job: HostedHarnessJob) -> dict[str, str]:
+    received: dict[str, str] = {}
+    for (
+        execution_key,
+        execution_call,
+        scenario_key,
+        scenario_call,
+    ) in HostedHarnessReceipt.no_workspace_objects.filter(
+        job=job, attempt_number=job.current_attempt_number
+    ).values_list(
+        "execution__execution_key",
+        "execution__call_execution__customer_call_id",
+        "scenario__scenario_key",
+        "scenario__call_execution__customer_call_id",
+    ):
+        if execution_key:
+            received[execution_key] = execution_call or ""
+        else:
+            received[scenario_key] = scenario_call or ""
+    return received
 
 
 def _key_rejected(error: requests.HTTPError) -> bool:
@@ -364,23 +441,18 @@ def _livekit_rooms(job: HostedHarnessJob, config: Mapping[str, Any]) -> Provider
     except requests.HTTPError as error:
         if _key_rejected(error):
             return ProviderCalls.KEY_REJECTED
+        _log_unreachable(job, _LIVEKIT, error)
+        return ProviderCalls.UNREACHABLE
+    except HostedPhoneRoomCleanupError as error:
         logger.warning(
             "hosted_harness_cancel_livekit_rooms_remain",
             job_id=str(job.id),
             error=type(error).__name__,
         )
         return ProviderCalls.ACTIVE
-    except (
-        HostedPhoneRoomCleanupError,
-        requests.RequestException,
-        ValueError,
-    ) as error:
-        logger.warning(
-            "hosted_harness_cancel_livekit_rooms_remain",
-            job_id=str(job.id),
-            error=type(error).__name__,
-        )
-        return ProviderCalls.ACTIVE
+    except (requests.RequestException, ValueError) as error:
+        _log_unreachable(job, _LIVEKIT, error)
+        return ProviderCalls.UNREACHABLE
     return ProviderCalls.ENDED
 
 
@@ -448,23 +520,127 @@ def _retell_calls(api_key: str, agent_id: str, since: datetime) -> ProviderCalls
     return ProviderCalls.ENDED
 
 
-def _vapi_call_ended(api_key: str, call_id: str) -> bool:
+def _known_calls(
+    connector: str,
+    api_key: str,
+    target: str,
+    since: datetime,
+    call_ids: list[str],
+    ended_ids: set[str],
+) -> ProviderCalls:
+    remaining = [call_id for call_id in call_ids if call_id not in ended_ids]
+    if not remaining:
+        return ProviderCalls.ENDED
+    deadline = time.monotonic() + _CALL_READ_BUDGET_SECONDS
+    listed = (
+        _vapi_statuses(api_key, target, since)
+        if connector == "vapi"
+        else _retell_statuses(api_key, target, since)
+    )
+    ended = _VAPI_ENDED if connector == "vapi" else _RETELL_ENDED
+    read_one = _vapi_status if connector == "vapi" else _retell_status
+    not_found = False
+    for call_id in remaining:
+        status = listed.get(call_id)
+        if status is None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return ProviderCalls.UNREACHABLE
+            try:
+                status = read_one(api_key, call_id, min(left, _REQUEST_TIMEOUT_SECONDS))
+            except requests.HTTPError as error:
+                if error.response is None or error.response.status_code != 404:
+                    raise
+                not_found = True
+                continue
+        elif status not in ended:
+            status = _status_read_again(read_one, api_key, call_id, deadline, status)
+        if status not in ended:
+            return ProviderCalls.ACTIVE
+        ended_ids.add(call_id)
+    return ProviderCalls.CALL_NOT_FOUND if not_found else ProviderCalls.ENDED
+
+
+def _status_read_again(
+    read_one: Callable[[str, str, float], str],
+    api_key: str,
+    call_id: str,
+    deadline: float,
+    listed: str,
+) -> str:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return listed
+    try:
+        return read_one(api_key, call_id, min(left, _REQUEST_TIMEOUT_SECONDS))
+    except (requests.RequestException, ValueError):
+        return listed
+
+
+def _vapi_statuses(api_key: str, assistant_id: str, since: datetime) -> dict[str, str]:
+    response = requests.get(
+        _VAPI_CALLS_URL,
+        params={
+            "assistantId": assistant_id,
+            "createdAtGe": since.isoformat(),
+            "limit": str(_VAPI_PAGE_LIMIT),
+        },
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=_REQUEST_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    calls = response.json()
+    return {
+        str(call["id"]): str(call.get("status") or "")
+        for call in (calls if isinstance(calls, list) else [])
+        if isinstance(call, Mapping) and call.get("id")
+    }
+
+
+def _retell_statuses(api_key: str, agent_id: str, since: datetime) -> dict[str, str]:
+    response = requests.post(
+        _RETELL_CALLS_URL,
+        json={
+            "filter_criteria": {
+                "agent": [{"agent_id": agent_id}],
+                "start_timestamp": {
+                    "type": "number",
+                    "op": "ge",
+                    "value": int(since.timestamp() * 1000),
+                },
+            },
+            "limit": _RETELL_PAGE_LIMIT,
+        },
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=_REQUEST_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    body = response.json()
+    items = body.get("items") if isinstance(body, Mapping) else None
+    return {
+        str(item["call_id"]): str(item.get("call_status") or "")
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, Mapping) and item.get("call_id")
+    }
+
+
+def _vapi_status(api_key: str, call_id: str, timeout: float) -> str:
     response = requests.get(
         f"{_VAPI_CALLS_URL}/{call_id}",
         headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     response.raise_for_status()
     call = response.json()
-    return isinstance(call, Mapping) and call.get("status") in _VAPI_ENDED
+    return str(call.get("status") or "") if isinstance(call, Mapping) else ""
 
 
-def _retell_call_ended(api_key: str, call_id: str) -> bool:
+def _retell_status(api_key: str, call_id: str, timeout: float) -> str:
     response = requests.get(
         f"{_RETELL_CALL_URL}/{call_id}",
         headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     response.raise_for_status()
     call = response.json()
-    return isinstance(call, Mapping) and call.get("call_status") in _RETELL_ENDED
+    return str(call.get("call_status") or "") if isinstance(call, Mapping) else ""
