@@ -1266,6 +1266,14 @@ export type ${jsonAlias} = JsonValueApi;`,
         `HarnessRunPinnedVersionsApi.${field} nullable`,
       );
     }
+    // A verify that held back a sample names no locked version.
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface HarnessVerifyResultApi {",
+      "locked_version: RunLockedVersionLabelApi;",
+      "locked_version: RunLockedVersionLabelApi | null;",
+      "HarnessVerifyResultApi.locked_version nullable",
+    );
     schemas = assertReplaceInNamedBlock(
       schemas,
       "export interface HarnessRunWarningApi {",
@@ -1865,6 +1873,13 @@ export type ${jsonAlias} = JsonValueApi;`,
       /("(?:agent|environment|suite|locked_version)": zod\.object\(\{[^{}]*\}\))/g,
       "$1.nullable()",
       "SimulateApiHarnessEnvironmentsRunPlanResponse.versions nullable",
+    );
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsVerifyDetailResponse =",
+      /("locked_version": zod\.object\(\{[^{}]*\}\))/g,
+      "$1.nullable()",
+      "SimulateApiHarnessEnvironmentsVerifyDetailResponse.locked_version nullable",
     );
     for (const [anchor, label] of [
       ['"label": zod.string().min(1).optional()', "label"],

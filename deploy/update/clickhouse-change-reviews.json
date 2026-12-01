@@ -616,8 +616,8 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/snapshots.py",
-      "before_sha256": "d8e5061f065c66b0bb1f384700c4d6f620071d659f124a554e4ab31f5ca03d49",
-      "after_sha256": "15998bdfc1278ae698bb6aea1240d8429246aaf5cfb846211d84dc3c1ba050f2",
+      "before_sha256": "15998bdfc1278ae698bb6aea1240d8429246aaf5cfb846211d84dc3c1ba050f2",
+      "after_sha256": "54304aacd99cdc85f499a80092c52b5543ea10a808d855335ff358bad72908cf",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -639,8 +639,8 @@
           "clickhouse:processes",
           "clickhouse:query_log"
         ],
-        "mitigation": "Synchronous ALTER DELETE plus zero-row verification handles five snapshot stores. Retry cleanup is bound to its run and attempt snapshot/result; whole-run, project or org cleanup is distinct. Shared result/sketch namespaces require durable dispatch CAS and drain evidence before reuse. Repeated scoped deletes converge, but can rewrite shared parts. There is no inverse for purge; re-run only a permitted, retained capture, never an erased one.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "lease keepalive between rollup pages only; no SQL or table change",
+        "review": "https://github.com/future-agi/future-agi/pull/5106#discussion_r4747909185",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
