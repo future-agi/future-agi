@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   Alert,
   Box,
-  Button,
   ButtonBase,
   Link,
   MenuItem,
@@ -11,10 +10,8 @@ import {
   Typography,
 } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
-import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import type { ManagementAPIErrorResponseApi } from "src/generated/api-contracts/api.schemas";
 import {
@@ -27,10 +24,11 @@ import {
   useCreateEvidenceImport,
   useDraftAllPending,
 } from "src/api/simulate-environments/evidenceImports";
-import { EVIDENCE_DATASETS_KEY } from "src/api/simulate-environments/evidenceDatasets";
+import { useTagDatasetProduction } from "src/api/simulate-environments/evidenceDatasets";
 import { MONO_FONT } from "../workspace/contract/contract.constants";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import { errorText } from "./evidence.constants";
+import PanelFooter from "./PanelFooter";
 import {
   GOALS,
   MAX_IMPORT_CASES,
@@ -55,6 +53,8 @@ type DraftSettingsProps = {
   onCreated: (importId: string) => void;
   // To the pick step, in the drawer, with the picks kept.
   onBack: () => void;
+  // The drawer's pinned footer, for Create.
+  footer: HTMLElement | null;
 } & (
   | { kind: ObserveKind; picks: ObservePicks }
   | { kind: "dataset"; picks: DatasetPicks }
@@ -76,7 +76,7 @@ const splitTags = (text: string) =>
 // picked, what to draft and where the drafts go, and what drafting costs,
 // before anything is created. Its environment is the drawer's: never asked.
 export default function DraftSettings(props: DraftSettingsProps) {
-  const { env, kind, picks, onCreated, onBack } = props;
+  const { env, kind, picks, onCreated, footer } = props;
   const isDataset = props.kind === "dataset";
   const [goal, setGoal] = useState<DraftGoal>("reproduce");
   const [startingData, setStartingData] = useState<StartingData>("synthetic");
@@ -149,16 +149,21 @@ export default function DraftSettings(props: DraftSettingsProps) {
   };
 
   const busy = create.isPending || draft.isPending;
+  // A failed start keeps the import; the server's reason goes under that line.
   const failure = draft.isError
-    ? SETTINGS_COPY.draftFailed
+    ? [
+        SETTINGS_COPY.draftFailed,
+        errorText(draft.error as ManagementAPIErrorResponseApi),
+      ]
     : create.isError
-      ? errorText(create.error as ManagementAPIErrorResponseApi)
+      ? [errorText(create.error as ManagementAPIErrorResponseApi)]
       : null;
 
   return (
     <Stack sx={{ minHeight: 0 }}>
       <Stack spacing={2} sx={{ px: 2, py: 2 }}>
-        <Selection {...props} />
+        {/* Once created, a new selection would be a second import: Retry only. */}
+        <Selection {...props} locked={busy || Boolean(createdId)} />
         {goalOption ? (
           <GoalCards value={goal} onChange={setGoal} disabled={busy} />
         ) : null}
@@ -235,33 +240,27 @@ export default function DraftSettings(props: DraftSettingsProps) {
         )}
         {failure ? (
           <Alert severity="error" role="alert">
-            {failure}
+            {failure.map((line) => (
+              <Box key={line}>{line}</Box>
+            ))}
           </Alert>
         ) : null}
-        <Stack direction="row" justifyContent="flex-end" spacing={1}>
-          <Button
-            size="small"
-            onClick={onBack}
-            disabled={busy || Boolean(createdId)}
-            sx={{ color: "text.secondary", mr: "auto" }}
-          >
-            {SETTINGS_COPY.back}
-          </Button>
-          <LoadingButton
-            size="small"
-            variant="contained"
-            color="primary"
-            loading={busy}
-            disabled={overCap || tagsInvalid || picks.count === 0}
-            onClick={submit}
-            startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
-          >
-            {createdId
-              ? SETTINGS_COPY.retry
-              : SETTINGS_COPY.create(drafts, goalOption)}
-          </LoadingButton>
-        </Stack>
       </Stack>
+      <PanelFooter slot={footer}>
+        <LoadingButton
+          size="small"
+          variant="contained"
+          color="primary"
+          loading={busy}
+          disabled={overCap || tagsInvalid || picks.count === 0}
+          onClick={submit}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+        >
+          {createdId
+            ? SETTINGS_COPY.retry
+            : SETTINGS_COPY.create(drafts, goalOption)}
+        </LoadingButton>
+      </PanelFooter>
     </Stack>
   );
 }
@@ -277,8 +276,8 @@ function Heading({ children }: { children: string }) {
 }
 
 // What was picked, with a way back to the picks.
-function Selection(props: DraftSettingsProps) {
-  const { kind, picks, onBack } = props;
+function Selection(props: DraftSettingsProps & { locked: boolean }) {
+  const { kind, picks, onBack, locked } = props;
   let ids: string[] = [];
   let scope: string | null = null;
   // A dataset row's id means nothing to a person: its count and dataset say it.
@@ -313,7 +312,13 @@ function Selection(props: DraftSettingsProps) {
             props.kind === "dataset" ? props.picks.datasetName : undefined,
           )}
         </Typography>
-        <Link component="button" type="button" variant="body2" onClick={onBack}>
+        <Link
+          component="button"
+          type="button"
+          variant="body2"
+          disabled={locked}
+          onClick={onBack}
+        >
           {SETTINGS_COPY.changeSelection}
         </Link>
       </Stack>
@@ -406,19 +411,8 @@ function GoalCards({
 // the dataset can set it here.
 function ProductionLine({ picks }: { picks: DatasetPicks }) {
   const { role } = useAuthContext() as unknown as { role: string };
-  const queryClient = useQueryClient();
-  const [tagged, setTagged] = useState(picks.isProduction);
-  const tag = useMutation({
-    meta: { errorHandled: true },
-    mutationFn: () =>
-      axios.put(endpoints.develop.updateDataset(picks.datasetId), {
-        is_production: true,
-      }),
-    onSuccess: () => {
-      setTagged(true);
-      queryClient.invalidateQueries({ queryKey: [EVIDENCE_DATASETS_KEY] });
-    },
-  });
+  const tag = useTagDatasetProduction(picks.datasetId);
+  const tagged = picks.isProduction || tag.isSuccess;
   const canTag = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
   if (tagged)
     return (

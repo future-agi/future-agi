@@ -79,7 +79,7 @@ const refreshReviews = async (queryClient, envId) => {
 // the person says they come from production. A dataset's production tag lives
 // on the dataset. Every import says what to draft and where the drafts go.
 /** @returns {import("src/generated/api-contracts/api.schemas").EvidenceImportCreateApi} */
-const createBody = ({
+export const createBody = ({
   projectId,
   datasetId,
   sourceKind,

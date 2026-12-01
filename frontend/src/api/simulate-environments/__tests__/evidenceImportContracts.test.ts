@@ -15,6 +15,7 @@ import {
   SimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBody,
   SimulateApiHarnessEnvironmentsListEvidenceImportsResponse,
 } from "src/generated/api-contracts/api.zod";
+import { createBody } from "../evidenceImports";
 
 // Every response the Add scenarios imports read, as the backend writes it,
 // parsed by the generated contract. A field the panels read that the backend
@@ -395,17 +396,50 @@ describe("the upload panel's file reads match the contract", () => {
 });
 
 describe("Draft settings' create and draft match the contract", () => {
-  it("the create body a dataset import sends", () => {
-    parse(SimulateApiHarnessEnvironmentsEvidenceImportsBody, {
-      source_kind: "dataset",
-      dataset_id: DATASET,
-      ids: [ROW],
-      selected_all_rows: false,
-      columns: { roles: { [COLUMN]: "request" } },
-      starting_data: "synthetic",
-      suite: "Refund regressions",
-      tags: ["refunds"],
-    });
+  // What Draft settings hands createEvidenceImport, through the real createBody.
+  const settings = {
+    envId: ENV,
+    startingData: "synthetic",
+    suite: "Refund regressions",
+    tags: ["refunds"],
+  };
+
+  it.each([
+    [
+      "a dataset import",
+      {
+        sourceKind: "dataset",
+        datasetId: DATASET,
+        ids: [ROW],
+        selectedAllRows: false,
+        roles: { [COLUMN]: "request" },
+      },
+    ],
+    [
+      "a transcript import",
+      {
+        sourceKind: "transcript",
+        goal: "reproduce",
+        production: true,
+        transcripts: [
+          { name: "call-1.txt", format: "text", text: "Customer: hi" },
+        ],
+      },
+    ],
+    [
+      "an Observe import by ids",
+      {
+        sourceKind: "session",
+        goal: "reproduce",
+        projectId: DATASET,
+        ids: [ROW],
+      },
+    ],
+  ])("the create body %s sends", (_name, picks) => {
+    parse(
+      SimulateApiHarnessEnvironmentsEvidenceImportsBody,
+      createBody({ ...settings, ...picks }),
+    );
   });
 
   it("the create reply: the import's id, which drafting starts on", () => {

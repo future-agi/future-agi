@@ -32,6 +32,7 @@ import {
 } from "src/api/simulate-environments/evidenceDatasets";
 import { EVIDENCE_COPY, errorText, guessFormat } from "./evidence.constants";
 import DraftSettings from "./DraftSettings";
+import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
 import { UPLOAD_COPY } from "./importCopy";
 import type { SourcePanelProps, TranscriptInput } from "./sourcePanel";
@@ -81,6 +82,7 @@ export default function UploadPanel({
   preselected,
   onCreated,
   onSelectSource,
+  footer,
 }: SourcePanelProps<UploadPreselect>) {
   const [mode, setMode] = useState<Mode>(preselected?.mode ?? "transcript");
   return (
@@ -106,7 +108,7 @@ export default function UploadPanel({
         </ToggleButtonGroup>
       </PanelHeader>
       {mode === "transcript" ? (
-        <TranscriptMode env={env} onCreated={onCreated} />
+        <TranscriptMode env={env} onCreated={onCreated} footer={footer} />
       ) : (
         <FileMode
           onDataset={(datasetId) =>
@@ -159,7 +161,8 @@ function FormatSelect({
 function TranscriptMode({
   env,
   onCreated,
-}: Pick<SourcePanelProps, "env" | "onCreated">) {
+  footer,
+}: Pick<SourcePanelProps, "env" | "onCreated" | "footer">) {
   const [step, setStep] = useState<"pick" | "settings">("pick");
   const [pasted, setPasted] = useState("");
   const [name, setName] = useState(EVIDENCE_COPY.pastedName);
@@ -244,6 +247,7 @@ function TranscriptMode({
         }}
         onCreated={onCreated}
         onBack={() => setStep("pick")}
+        footer={footer}
       />
     );
 
@@ -384,11 +388,7 @@ function TranscriptMode({
         </Box>
         {problem ? <Alert severity="error">{problem}</Alert> : null}
       </Stack>
-      <Stack
-        direction="row"
-        justifyContent="flex-end"
-        sx={{ px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
-      >
+      <PanelFooter slot={footer}>
         <Button
           size="small"
           variant="contained"
@@ -398,7 +398,7 @@ function TranscriptMode({
         >
           {UPLOAD_COPY.continue(transcripts.length)}
         </Button>
-      </Stack>
+      </PanelFooter>
     </Stack>
   );
 }

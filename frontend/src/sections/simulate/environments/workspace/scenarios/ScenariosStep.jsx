@@ -201,6 +201,12 @@ export default function ScenariosStep({
     if (next.toString() !== searchParams.toString())
       setSearchParams(next, { replace: !reviewId });
   };
+  // A hand-off this person can't act on would sit in the URL: drop it.
+  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  useEffect(() => {
+    if (staleHandoff) closeAdding();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleHandoff]);
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);

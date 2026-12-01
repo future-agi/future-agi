@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
 import { screen, fireEvent, waitFor, within } from "src/utils/test-utils";
 
+import { paths } from "src/routes/paths";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ScenariosStep from "../ScenariosStep";
 import { WORKSPACE_COPY } from "../../workspace.constants";
@@ -180,6 +181,51 @@ describe("ScenariosStep — Add scenarios panel", () => {
     await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
   });
 
+  it("From production still opens Observe and closes the drawer", async () => {
+    router.navigate.mockReset();
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("From production"));
+
+    expect(router.navigate).toHaveBeenCalledWith(paths.dashboard.observe);
+    await waitFor(() => expect(screen.queryByText(SUBTITLE)).toBeNull());
+  });
+
+  it("puts the open panel's one primary action in the footer, beside Cancel", async () => {
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("Upload transcript or file"));
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(
+      within(cancel.parentElement).getByRole("button", {
+        name: "Add a transcript",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("drops a ?add= hand-off that a Viewer can't act on", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    try {
+      renderAt("?tab=scenarios&add=dataset&dataset=d1");
+
+      await waitFor(() =>
+        expect(window.location.search).toBe("?tab=scenarios"),
+      );
+      expect(screen.queryByText(SUBTITLE)).toBeNull();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
+  });
+
   it("adds a transcript inside the drawer, drafts it and opens its review", async () => {
     const post = mockImportPosts();
     renderAt("?tab=scenarios");
@@ -314,7 +360,7 @@ describe("hard rule: dataset and upload", () => {
     ).toHaveTextContent("Caller's request");
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
     expect(
       await screen.findByText("1 row from Support tickets"),
     ).toBeInTheDocument();
@@ -419,7 +465,7 @@ describe("hard rule: dataset and upload", () => {
     ).toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 2 drafts" }),
     );
@@ -464,7 +510,7 @@ describe("hard rule: dataset and upload", () => {
     ).not.toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 1 draft" }),
     );

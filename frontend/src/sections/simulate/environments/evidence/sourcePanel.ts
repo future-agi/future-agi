@@ -51,6 +51,9 @@ export interface SourcePanelProps<P = unknown> {
   // Shows another tile's panel in place of this one, still in the drawer.
   onSelectSource: (id: SourceId, preselected?: unknown) => void;
   onClose: () => void;
+  // The drawer's pinned footer: the panel's one primary action renders there
+  // through PanelFooter.
+  footer: HTMLElement | null;
 }
 
 // What each column of a dataset becomes in the scenario.

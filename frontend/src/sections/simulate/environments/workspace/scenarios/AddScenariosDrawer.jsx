@@ -1,9 +1,10 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import SideDrawer from "../../components/SideDrawer";
 import DatasetPanel from "../../evidence/DatasetPanel";
 import UploadPanel from "../../evidence/UploadPanel";
@@ -15,13 +16,14 @@ import { SCENARIOS_COPY } from "./scenarios.constants";
 // one, From a script, From an Error Feed issue and From failing cases; each
 // joins this list once it has a working path. A source's `Panel` opens below
 // the tiles: every pick, the draft settings and the drafting stay in this
-// drawer, and nothing here navigates away.
+// drawer. A source with no panel yet (`to`) is picked where it lives.
 const SOURCES = [
   {
     id: "observe",
     label: "From production",
     blurb: "Traces or sessions from Observe",
     icon: "solar:server-linear",
+    to: paths.dashboard.observe,
   },
   {
     id: "dataset",
@@ -54,6 +56,9 @@ export default function AddScenariosDrawer({
 }) {
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  const navigate = useNavigate();
+  // The pinned footer's slot, where the open panel puts its primary action.
+  const [footer, setFooter] = useState(null);
   // The open panel: its source, what it starts with, and a key that remounts
   // it when another panel hands it new picks.
   const [panel, setPanel] = useState(null);
@@ -79,6 +84,13 @@ export default function AddScenariosDrawer({
       preselected,
       key: (prev?.key ?? 0) + 1,
     }));
+
+  // The drawer closes first, so the page it opens is the only thing in view.
+  const pick = (source) => {
+    if (!source.to) return selectSource(source.id);
+    onClose();
+    navigate(source.to);
+  };
 
   // One drawer at a time: onImported closes this one as the review opens.
   const review = (importId) => onImported(importId);
@@ -146,7 +158,7 @@ export default function AddScenariosDrawer({
                   key={source.id}
                   source={source}
                   selected={source.id === panel?.source}
-                  onClick={() => selectSource(source.id)}
+                  onClick={() => pick(source)}
                 />
               ))}
             </Box>
@@ -167,6 +179,7 @@ export default function AddScenariosDrawer({
                   onCreated={setDraftingId}
                   onSelectSource={selectSource}
                   onClose={onClose}
+                  footer={footer}
                 />
               </Box>
             ) : null}
@@ -178,6 +191,7 @@ export default function AddScenariosDrawer({
           <Stack
             direction="row"
             justifyContent="flex-end"
+            gap={1}
             sx={{
               px: 2.5,
               py: 1.75,
@@ -193,6 +207,8 @@ export default function AddScenariosDrawer({
             >
               Cancel
             </Button>
+            {/* No box of its own: the panel's button sits beside Cancel. */}
+            <Box ref={setFooter} sx={{ display: "contents" }} />
           </Stack>
         )}
       </Stack>

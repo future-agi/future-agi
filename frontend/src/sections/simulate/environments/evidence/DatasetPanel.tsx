@@ -5,6 +5,7 @@ import {
   Button,
   ButtonBase,
   Checkbox,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -36,6 +37,7 @@ import type {
 } from "src/api/simulate-environments/evidenceDatasets";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import DraftSettings from "./DraftSettings";
+import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
 import RoleSelect, { guessRoles, hasRequest } from "./ColumnRoles";
 import { DATASET_COPY, MAX_IMPORT_CASES } from "./importCopy";
@@ -81,11 +83,14 @@ export default function DatasetPanel({
   preselected,
   onCreated,
   onSelectSource,
+  footer,
 }: SourcePanelProps<DatasetPreselect>) {
   const [step, setStep] = useState<"pick" | "settings">("pick");
   const [datasetId, setDatasetId] = useState<string | null>(
     preselected?.datasetId ?? null,
   );
+  // Once a dataset is chosen, its list folds away so the rows get the width.
+  const [listOpen, setListOpen] = useState(!preselected?.datasetId);
   const [picks, setPicks] = useState<Picks>(() => ({
     all: Boolean(preselected?.selectedAllRows),
     ids: new Set(preselected?.rowIds ?? []),
@@ -117,6 +122,7 @@ export default function DatasetPanel({
       : null);
 
   const choose = (one: EvidenceDataset) => {
+    setListOpen(false);
     if (one.id === datasetId) return;
     setDatasetId(one.id);
     setPicked(one);
@@ -134,6 +140,8 @@ export default function DatasetPanel({
       roles={roles}
       onRoles={setRoles}
       onNext={() => setStep("settings")}
+      onChangeDataset={listOpen ? undefined : () => setListOpen(true)}
+      footer={footer}
     />
   );
 
@@ -158,6 +166,7 @@ export default function DatasetPanel({
           }}
           onCreated={onCreated}
           onBack={() => setStep("pick")}
+          footer={footer}
         />
       </Box>
     );
@@ -169,38 +178,65 @@ export default function DatasetPanel({
         title={DATASET_COPY.title}
         subtitle={DATASET_COPY.subtitle}
       />
-      <Stack
-        direction="row"
-        spacing={2}
-        sx={{ p: 2, alignItems: "flex-start" }}
-      >
-        <Box sx={{ width: 240, flexShrink: 0 }}>
-          <StepLabel n={1} label={DATASET_COPY.stepDataset} />
-          <FormSearchField
-            fullWidth
-            placeholder={DATASET_COPY.searchDatasets}
-            searchQuery={search}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-              setSearch(event.target.value)
-            }
-            inputProps={{ "aria-label": DATASET_COPY.searchDatasets }}
-            sx={{ mb: 1 }}
-          />
-          <DatasetList
-            query={datasets}
-            searching={Boolean(datasetSearch)}
-            selectedId={datasetId}
-            onChoose={choose}
-            onUpload={() => onSelectSource("files", { mode: "file" })}
-          />
-        </Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <StepLabel n={2} label={DATASET_COPY.stepRows} />
-          {rows}
-        </Box>
-      </Stack>
+      {listOpen ? (
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{ p: 2, alignItems: "flex-start" }}
+        >
+          <Box sx={{ width: 240, flexShrink: 0 }}>
+            <StepLabel n={1} label={DATASET_COPY.stepDataset} />
+            <FormSearchField
+              fullWidth
+              placeholder={DATASET_COPY.searchDatasets}
+              searchQuery={search}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                setSearch(event.target.value)
+              }
+              inputProps={{ "aria-label": DATASET_COPY.searchDatasets }}
+              sx={{ mb: 1 }}
+            />
+            <DatasetList
+              query={datasets}
+              searching={Boolean(datasetSearch)}
+              selectedId={datasetId}
+              onChoose={choose}
+              onUpload={() => onSelectSource("files", { mode: "file" })}
+            />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <StepLabel n={2} label={DATASET_COPY.stepRows} />
+            {rows}
+          </Box>
+        </Stack>
+      ) : (
+        <Box sx={{ p: 2 }}>{rows}</Box>
+      )}
     </Box>
   );
+}
+
+const EDGE_FADE =
+  "linear-gradient(to right, black calc(100% - 48px), transparent)";
+
+// Whether more of the box's content lies to the right: on scroll and resize.
+function useMoreToTheRight(box: HTMLElement | null) {
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    if (!box) return undefined;
+    const check = () =>
+      setMore(box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    check();
+    box.addEventListener("scroll", check, { passive: true });
+    const observer = new ResizeObserver(check);
+    observer.observe(box);
+    if (box.firstElementChild) observer.observe(box.firstElementChild);
+    return () => {
+      box.removeEventListener("scroll", check);
+      observer.disconnect();
+    };
+  }, [box]);
+  return more;
 }
 
 const countOf = (picks: Picks, total: number) =>
@@ -330,6 +366,8 @@ function RowsPicker({
   roles,
   onRoles,
   onNext,
+  onChangeDataset,
+  footer,
 }: {
   datasetId: string | null;
   dataset: ShownDataset | null;
@@ -338,9 +376,14 @@ function RowsPicker({
   roles: Record<string, ColumnRole> | null;
   onRoles: (roles: Record<string, ColumnRole>) => void;
   onNext: () => void;
+  // Opens the dataset list again; absent while it shows.
+  onChangeDataset?: () => void;
+  footer: HTMLElement | null;
 }) {
   const [search, setSearch] = useState("");
   const rowSearch = useDebounce(search, SEARCH_DEBOUNCE_MS) as string;
+  const [tableBox, setTableBox] = useState<HTMLDivElement | null>(null);
+  const moreRight = useMoreToTheRight(tableBox);
   const [pages, setPages] = useState(1);
   const [selecting, setSelecting] = useState(false);
   const [selectError, setSelectError] = useState(false);
@@ -434,12 +477,25 @@ function RowsPicker({
         }}
       >
         <Box flex={1} minWidth={0}>
-          <Typography
-            noWrap
-            sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
-          >
-            {dataset?.name}
-          </Typography>
+          <Stack direction="row" spacing={1} alignItems="baseline">
+            <Typography
+              noWrap
+              sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
+            >
+              {dataset?.name}
+            </Typography>
+            {onChangeDataset ? (
+              <Link
+                component="button"
+                type="button"
+                variant="body2"
+                onClick={onChangeDataset}
+                aria-label={DATASET_COPY.changeDatasetLabel}
+              >
+                {DATASET_COPY.changeDataset}
+              </Link>
+            ) : null}
+          </Stack>
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {DATASET_COPY.header(total, columns.length, updated)}
             {" · "}
@@ -454,17 +510,18 @@ function RowsPicker({
             </Tooltip>
           </Typography>
         </Box>
+      </Stack>
+      <PanelFooter slot={footer}>
         <Button
           size="small"
           variant="contained"
           color="primary"
           disabled={!count || noRequest || overCap}
           onClick={onNext}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
         >
-          {DATASET_COPY.pickRows}
+          {DATASET_COPY.continue(count)}
         </Button>
-      </Stack>
+      </PanelFooter>
       <Stack
         direction="row"
         alignItems="center"
@@ -531,7 +588,18 @@ function RowsPicker({
           </Alert>
         </Box>
       ) : null}
-      <Box sx={{ overflowX: "auto" }}>
+      {/* While columns lie past the right edge, the last ones fade out. */}
+      <Box
+        ref={setTableBox}
+        data-fade-end={String(moreRight)}
+        sx={{
+          overflowX: "auto",
+          ...(moreRight && {
+            WebkitMaskImage: EDGE_FADE,
+            maskImage: EDGE_FADE,
+          }),
+        }}
+      >
         <Table size="small" sx={{ minWidth: 160 * columns.length + 48 }}>
           <TableHead>
             <TableRow>

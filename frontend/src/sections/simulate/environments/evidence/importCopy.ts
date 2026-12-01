@@ -157,7 +157,6 @@ export const SETTINGS_COPY = {
   notProduction: "Not tagged as production — these become tests",
   tagProduction: (name: string) => `Tag ${name} as production`,
   tagFailed: "Couldn't tag the dataset. Try again in a moment.",
-  back: "Back",
   create: (drafts: number, goal: GoalOption | null) =>
     goal
       ? `Create ${count(drafts)} ${plural(drafts, "draft")} · ${goal.label.toLowerCase()}`
@@ -223,7 +222,10 @@ export const DATASET_COPY = {
   copiedIn: "copied in when added",
   copiedInHelp:
     "Copies these rows in; later dataset edits don't change the scenarios.",
-  pickRows: "Pick rows",
+  continue: (n: number) =>
+    n ? `Continue with ${count(n)} ${plural(n, "row")}` : "Pick rows",
+  changeDataset: "Change",
+  changeDatasetLabel: "Change dataset",
   searchRows: "Search rows",
   rowCount: (n: number) => `${count(n)} ${plural(n, "row")}`,
   rowMatch: (m: number, n: number) =>

@@ -63,6 +63,7 @@ const renderPanel = (preselected: unknown = null) => {
         preselected={preselected as never}
         onCreated={onCreated}
         onSelectSource={onSelectSource}
+        footer={document.body}
         onClose={vi.fn()}
       />
     </QueryClientProvider>,
@@ -221,7 +222,7 @@ describe("UploadPanel: transcripts", () => {
 
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
     expect(screen.getByLabelText("Transcript")).toHaveValue(
       "User: hi\nBoss: no",
     );

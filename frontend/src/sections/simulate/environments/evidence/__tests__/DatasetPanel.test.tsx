@@ -120,6 +120,7 @@ const renderPanel = (preselected: unknown = null) => {
         preselected={preselected as never}
         onCreated={onCreated}
         onSelectSource={onSelectSource}
+        footer={document.body}
         onClose={vi.fn()}
       />
     </QueryClientProvider>,
@@ -180,7 +181,9 @@ describe("DatasetPanel", () => {
         "Set one column to Caller's request — it's what each scenario's caller asks for.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pick rows" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Continue with 1 row" }),
+    ).toBeDisabled();
 
     await setRole("resolution", "Caller's request");
     // A role held once is taken: the other column cannot hold it too.
@@ -189,7 +192,9 @@ describe("DatasetPanel", () => {
       await screen.findByRole("option", { name: "Caller's request" }),
     ).toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Pick rows" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Continue with 1 row" }),
+    ).toBeEnabled();
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -200,7 +205,9 @@ describe("DatasetPanel", () => {
       await screen.findByRole("button", { name: "Select all 3" }),
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "Pick row 2" }));
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 2 rows" }),
+    );
 
     expect(
       await screen.findByText("2 rows from Support tickets"),
@@ -226,7 +233,9 @@ describe("DatasetPanel", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "Pick row 1" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 row" }),
+    );
 
     expect(
       await screen.findByText(
@@ -261,12 +270,55 @@ describe("DatasetPanel", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "Pick row 1" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 row" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Change selection" }),
+    );
 
     expect(
       await screen.findByRole("checkbox", { name: "Pick row 1" }),
     ).toBeChecked();
+  });
+
+  it("folds the dataset list into a name and Change once one is chosen", async () => {
+    renderPanel();
+    await chooseDataset();
+
+    await screen.findByRole("checkbox", { name: "Pick row 1" });
+    expect(screen.queryByRole("button", { name: /^Prod calls/ })).toBeNull();
+    expect(screen.queryByLabelText("Search datasets")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change dataset" }));
+
+    expect(
+      await screen.findByRole("button", { name: /^Prod calls/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change dataset" })).toBeNull();
+  });
+
+  it("fades the table's right edge while columns lie past it", async () => {
+    const width = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockReturnValue(900);
+    const shown = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(400);
+    try {
+      renderPanel();
+      await chooseDataset();
+      const table = (
+        await screen.findByRole("checkbox", { name: "Pick row 1" })
+      ).closest("[data-fade-end]") as HTMLElement;
+
+      expect(table).toHaveAttribute("data-fade-end", "true");
+      table.scrollLeft = 500;
+      fireEvent.scroll(table);
+      expect(table).toHaveAttribute("data-fade-end", "false");
+    } finally {
+      width.mockRestore();
+      shown.mockRestore();
+    }
   });
 
   it("refuses more rows than one import takes", async () => {
@@ -284,7 +336,9 @@ describe("DatasetPanel", () => {
         "An import takes up to 2,000 rows. Pick fewer, or search to narrow them.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pick rows" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Continue with 2,001 rows" }),
+    ).toBeDisabled();
   });
 
   it("offers an upload, in the drawer, when the workspace has no dataset", async () => {
