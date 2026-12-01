@@ -133,6 +133,8 @@ export default function DesignWorkspace({
   requirements,
   modality,
   sourceReviewId,
+  designBuild = true,
+  agent = null,
 }) {
   return (
     <Box sx={{ flex: 1, minHeight: 0 }}>
@@ -171,6 +173,8 @@ export default function DesignWorkspace({
               requirements={requirements}
               modality={modality}
               review={review}
+              designBuild={designBuild}
+              agent={agent}
             />
           ) : question || drafting ? (
             // One page from drafting to the proposal, so the parts fade in as they arrive.
@@ -209,4 +213,9 @@ DesignWorkspace.propTypes = {
   requirements: PropTypes.string,
   modality: PropTypes.string,
   sourceReviewId: PropTypes.string,
+  designBuild: PropTypes.bool,
+  agent: PropTypes.shape({
+    definitionId: PropTypes.string,
+    versionId: PropTypes.string,
+  }),
 };
