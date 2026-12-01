@@ -703,6 +703,8 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
     """
 
     pins = {
+        'fi-collector/pkg/auth/billingmode_pg_test.go':
+            ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
             ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':

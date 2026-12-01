@@ -64,6 +64,7 @@ const dialogPicks = { current: { environment: "e1" } };
 const dialogResolved = {
   current: { agent: "a1", environment: "e1", suite: "s1" },
 };
+const dialogSplit = { current: null };
 function RunDialogStub({
   scenarioIds,
   trials,
@@ -87,6 +88,7 @@ function RunDialogStub({
             scenarioIds,
             { ...dialogResolved.current, ...dialogPicks.current },
             initialSeed ?? null,
+            dialogSplit.current,
           )
         }
       >
@@ -196,6 +198,7 @@ describe("EnvironmentWorkspace run start", () => {
     dialog.mockImplementation(RunDialogStub);
     dialogPicks.current = { environment: "e1" };
     dialogResolved.current = { agent: "a1", environment: "e1", suite: "s1" };
+    dialogSplit.current = null;
     enqueueSnackbar.mockReset();
     getHarnessJob.mockReset();
     axios.get.mockReset();
@@ -244,6 +247,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -306,6 +310,7 @@ describe("EnvironmentWorkspace run start", () => {
     const user = userEvent.setup();
     renderWorkspace();
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     const run = await screen.findByRole("button", { name: /^Run$/ });
     await waitFor(() => expect(run).toBeEnabled());
     await user.click(run);
@@ -325,6 +330,7 @@ describe("EnvironmentWorkspace run start", () => {
 
     dialogPicks.current = {};
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.getByTestId("run-dialog")).toHaveTextContent(
       JSON.stringify({ trials: 1 }),
@@ -499,6 +505,32 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
+  it("reads Ready to run again when a run meets a check of its versions", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    axios.post.mockRejectedValueOnce({
+      statusCode: 409,
+      error: "pair_validating",
+      message: "These versions are being checked together.",
+    });
+    const client = newClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    renderWorkspace(undefined, client);
+
+    await user.click(
+      await screen.findByRole("button", { name: "run selection" }),
+    );
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+    expect(
+      await screen.findByText("error:pair_validating"),
+    ).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    // The report then reads the check, holds Run and polls until it ends.
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["harness-env-versions", "job-done", "run-plan"],
+    });
+  });
+
   it("asks with a new key when the same picks resolve to moved defaults", async () => {
     getHarnessJob.mockResolvedValue(VERSIONED_JOB);
     axios.post
@@ -561,6 +593,67 @@ describe("EnvironmentWorkspace run start", () => {
     await user.click(screen.getByRole("button", { name: "submit picks" }));
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
     expect(axios.post.mock.calls[2][2].headers["Idempotency-Key"]).toBe(
+      "key-2",
+    );
+  });
+
+  it("runs a split of the locked version from the header without listing the scenarios", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    dialogSplit.current = "test";
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    axios.get.mockClear();
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        RUN_URL,
+        {
+          trials: 1,
+          agent_version_id: "a1",
+          environment_version_id: "e1",
+          suite_version_id: "s1",
+          split: "test",
+        },
+        { headers: { "Idempotency-Key": "key-1" } },
+      ),
+    );
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty("scenario_ids");
+    expect(axios.get).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/scenarios\/$/),
+      expect.anything(),
+    );
+  });
+
+  it("asks with a new key when only the split changed", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    axios.post
+      .mockRejectedValueOnce({ statusCode: 503, message: "busy" })
+      .mockRejectedValueOnce({ statusCode: 503, message: "busy" });
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    await user.click(
+      await screen.findByRole("button", { name: "run selection" }),
+    );
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+
+    dialogSplit.current = "train";
+    await screen.findByText("submitting:false");
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+    expect(axios.post.mock.calls[1][1]).toEqual({
+      scenario_ids: ["k1", "k2"],
+      trials: 2,
+      agent_version_id: "a1",
+      environment_version_id: "e1",
+      suite_version_id: "s1",
+      split: "train",
+    });
+    expect(axios.post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
       "key-2",
     );
   });

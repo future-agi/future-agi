@@ -56004,6 +56004,14 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
       source: zod.object({
         subfolder: zod.string().optional(),
       }),
+      model_source: zod.union([
+        zod.object({
+          setting: zod.string().min(1),
+          path: zod.union([zod.string().min(1), zod.null()]),
+          line: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
     }),
   }),
   sdk_version: zod.string().min(1),
@@ -69140,7 +69148,7 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
     zod.object({
       id: zod.string().min(1),
       label: zod.string().min(1),
-      area: zod.string().min(1),
+      area: zod.union([zod.string().min(1), zod.null()]),
       status: zod.enum([
         "supported",
         "partial",
@@ -69154,15 +69162,12 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
         .describe(
           "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
         ),
-      finding: zod.enum([
-        "passed",
-        "failed",
-        "limited",
-        "not_applicable",
-        "not_run",
+      finding: zod.union([
+        zod.enum(["passed", "failed", "limited", "not_applicable", "not_run"]),
+        zod.null(),
       ]),
-      reason_code: zod.string().min(1),
-      reason: zod.string().min(1),
+      reason_code: zod.union([zod.string().min(1), zod.null()]),
+      reason: zod.union([zod.string().min(1), zod.null()]),
       targets: zod.array(
         zod.object({
           kind: zod
@@ -69174,15 +69179,18 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
           result: zod.string().min(1),
         }),
       ),
-      blocked_by: zod.string().min(1),
-      stale_because: zod.string().min(1),
-      was: zod.enum([
-        "supported",
-        "partial",
-        "blocked",
-        "unavailable",
-        "untested",
-        "stale",
+      blocked_by: zod.union([zod.string().min(1), zod.null()]),
+      stale_because: zod.union([zod.string().min(1), zod.null()]),
+      was: zod.union([
+        zod.enum([
+          "supported",
+          "partial",
+          "blocked",
+          "unavailable",
+          "untested",
+          "stale",
+        ]),
+        zod.null(),
       ]),
       evidence: zod
         .array(
@@ -69201,39 +69209,132 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
         .describe(
           "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
         ),
-      checked_at: zod.string().min(1),
-      fix: zod.object({
-        type: zod.string().min(1),
-        category: zod
-          .enum([
-            "startup",
-            "message_mapping",
-            "tool_routing",
-            "evidence",
-            "agent_version",
-          ])
-          .describe(
-            "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-          ),
-        target: zod.string().min(1),
-        action: zod.string().min(1),
-        would: zod.string().min(1),
-        recheck: zod
-          .object({
-            scope: zod.enum(["agent", "pair"]),
-            method: zod.enum(["POST"]),
-            path: zod.string().min(1),
-          })
-          .describe(
-            "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-          ),
-      }),
+      checked_at: zod.union([zod.string().min(1), zod.null()]),
+      fix: zod.union([
+        zod.object({
+          type: zod.string().min(1),
+          category: zod.union([
+            zod
+              .enum([
+                "startup",
+                "message_mapping",
+                "tool_routing",
+                "evidence",
+                "agent_version",
+              ])
+              .describe(
+                "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+              ),
+            zod.null(),
+          ]),
+          target: zod.union([zod.string().min(1), zod.null()]),
+          action: zod.string().min(1),
+          would: zod.string().min(1),
+          recheck: zod.union([
+            zod
+              .object({
+                scope: zod.enum(["agent", "pair"]),
+                method: zod.enum(["POST"]),
+                path: zod.string().min(1),
+              })
+              .describe(
+                "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+              ),
+            zod.null(),
+          ]),
+          message: zod
+            .union([
+              zod
+                .string()
+                .min(1)
+                .describe(
+                  "What a builder fix sends to the builder chat; null for the others.",
+                ),
+              zod.null(),
+            ])
+            .optional(),
+        }),
+        zod.null(),
+      ]),
+      fix_group: zod
+        .union([
+          zod
+            .enum(["needs_you", "builder", "recheck"])
+            .describe(
+              "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       consequence: zod
         .string()
         .min(1)
         .describe(
           "What the status means for the cases, their spend and their independence.",
         ),
+      fix_progress: zod
+        .object({
+          state: zod.enum([
+            "queued",
+            "fixing",
+            "waiting_on_you",
+            "waiting_on_other",
+            "fixed",
+            "could_not_fix",
+          ]),
+          reason: zod.object({
+            code: zod.string().min(1),
+            message: zod.string(),
+          }),
+          waiting_on: zod
+            .string()
+            .min(1)
+            .describe("The row this one waits on to be fixed first."),
+          fix_id: zod.string().uuid(),
+        })
+        .optional()
+        .describe("Where a fix run stands on this row; on live reads only."),
+      fix_result: zod
+        .object({
+          state: zod.enum(["fixed", "could_not_fix"]),
+          environment: zod.object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).optional(),
+          }),
+          suite: zod.object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).optional(),
+          }),
+          checked: zod
+            .boolean()
+            .describe(
+              "The saved versions were re-checked; else the state is unconfirmed.",
+            ),
+          fix_id: zod.string().uuid(),
+        })
+        .optional()
+        .describe(
+          "What a saved fix did for this row, on the versions it saved from.",
+        ),
+      fix_action: zod
+        .object({
+          available: zod
+            .boolean()
+            .describe("The builder chat can fix this row and no fix is on it."),
+          held: zod
+            .enum([
+              "fix_needs_defaults",
+              "chat_unavailable",
+              "rebuild_running",
+              "fix_running",
+              "unsaved_changes",
+            ])
+            .describe(
+              "Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.",
+            ),
+        })
+        .optional()
+        .describe("Whether Fix can run on this row now; on live reads only."),
       needed_by: zod
         .number()
         .min(
@@ -69324,33 +69425,53 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
               simulateApiHarnessEnvironmentsCapabilitiesResponseWorkersItemBypassedCountMin,
             )
             .describe("All such recent calls."),
-          fix: zod.object({
-            type: zod.string().min(1),
-            category: zod
-              .enum([
-                "startup",
-                "message_mapping",
-                "tool_routing",
-                "evidence",
-                "agent_version",
-              ])
-              .describe(
-                "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-              ),
-            target: zod.string().min(1),
-            action: zod.string().min(1),
-            would: zod.string().min(1),
-            recheck: zod
-              .object({
-                scope: zod.enum(["agent", "pair"]),
-                method: zod.enum(["POST"]),
-                path: zod.string().min(1),
-              })
-              .describe(
-                "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-              ),
-          }),
-          checked_at: zod.string().min(1),
+          fix: zod.union([
+            zod.object({
+              type: zod.string().min(1),
+              category: zod.union([
+                zod
+                  .enum([
+                    "startup",
+                    "message_mapping",
+                    "tool_routing",
+                    "evidence",
+                    "agent_version",
+                  ])
+                  .describe(
+                    "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                  ),
+                zod.null(),
+              ]),
+              target: zod.union([zod.string().min(1), zod.null()]),
+              action: zod.string().min(1),
+              would: zod.string().min(1),
+              recheck: zod.union([
+                zod
+                  .object({
+                    scope: zod.enum(["agent", "pair"]),
+                    method: zod.enum(["POST"]),
+                    path: zod.string().min(1),
+                  })
+                  .describe(
+                    "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                  ),
+                zod.null(),
+              ]),
+              message: zod
+                .union([
+                  zod
+                    .string()
+                    .min(1)
+                    .describe(
+                      "What a builder fix sends to the builder chat; null for the others.",
+                    ),
+                  zod.null(),
+                ])
+                .optional(),
+            }),
+            zod.null(),
+          ]),
+          checked_at: zod.union([zod.string().min(1), zod.null()]),
         })
         .describe(
           "One row per declared worker; empty when the contract declares none.",
@@ -69584,6 +69705,22 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
       .record(zod.string(), zod.string().min(1))
       .describe("Each holding row's reason, in plain words."),
   }),
+  fix_groups: zod
+    .object({
+      builder: zod.object({
+        rows: zod.array(zod.string().min(1)),
+      }),
+      needs_you: zod.object({
+        rows: zod.array(zod.string().min(1)),
+      }),
+      recheck: zod.object({
+        rows: zod.array(zod.string().min(1)),
+      }),
+    })
+    .optional()
+    .describe(
+      "The rows of each fix group; present only once fixes are switched on.",
+    ),
 });
 
 /**
@@ -69745,7 +69882,7 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
       zod.object({
         id: zod.string().min(1),
         label: zod.string().min(1),
-        area: zod.string().min(1),
+        area: zod.union([zod.string().min(1), zod.null()]),
         status: zod.enum([
           "supported",
           "partial",
@@ -69759,15 +69896,18 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
           .describe(
             "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
           ),
-        finding: zod.enum([
-          "passed",
-          "failed",
-          "limited",
-          "not_applicable",
-          "not_run",
+        finding: zod.union([
+          zod.enum([
+            "passed",
+            "failed",
+            "limited",
+            "not_applicable",
+            "not_run",
+          ]),
+          zod.null(),
         ]),
-        reason_code: zod.string().min(1),
-        reason: zod.string().min(1),
+        reason_code: zod.union([zod.string().min(1), zod.null()]),
+        reason: zod.union([zod.string().min(1), zod.null()]),
         targets: zod.array(
           zod.object({
             kind: zod
@@ -69779,15 +69919,18 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
             result: zod.string().min(1),
           }),
         ),
-        blocked_by: zod.string().min(1),
-        stale_because: zod.string().min(1),
-        was: zod.enum([
-          "supported",
-          "partial",
-          "blocked",
-          "unavailable",
-          "untested",
-          "stale",
+        blocked_by: zod.union([zod.string().min(1), zod.null()]),
+        stale_because: zod.union([zod.string().min(1), zod.null()]),
+        was: zod.union([
+          zod.enum([
+            "supported",
+            "partial",
+            "blocked",
+            "unavailable",
+            "untested",
+            "stale",
+          ]),
+          zod.null(),
         ]),
         evidence: zod
           .array(
@@ -69806,39 +69949,134 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
           .describe(
             "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
           ),
-        checked_at: zod.string().min(1),
-        fix: zod.object({
-          type: zod.string().min(1),
-          category: zod
-            .enum([
-              "startup",
-              "message_mapping",
-              "tool_routing",
-              "evidence",
-              "agent_version",
-            ])
-            .describe(
-              "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-            ),
-          target: zod.string().min(1),
-          action: zod.string().min(1),
-          would: zod.string().min(1),
-          recheck: zod
-            .object({
-              scope: zod.enum(["agent", "pair"]),
-              method: zod.enum(["POST"]),
-              path: zod.string().min(1),
-            })
-            .describe(
-              "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-            ),
-        }),
+        checked_at: zod.union([zod.string().min(1), zod.null()]),
+        fix: zod.union([
+          zod.object({
+            type: zod.string().min(1),
+            category: zod.union([
+              zod
+                .enum([
+                  "startup",
+                  "message_mapping",
+                  "tool_routing",
+                  "evidence",
+                  "agent_version",
+                ])
+                .describe(
+                  "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                ),
+              zod.null(),
+            ]),
+            target: zod.union([zod.string().min(1), zod.null()]),
+            action: zod.string().min(1),
+            would: zod.string().min(1),
+            recheck: zod.union([
+              zod
+                .object({
+                  scope: zod.enum(["agent", "pair"]),
+                  method: zod.enum(["POST"]),
+                  path: zod.string().min(1),
+                })
+                .describe(
+                  "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                ),
+              zod.null(),
+            ]),
+            message: zod
+              .union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "What a builder fix sends to the builder chat; null for the others.",
+                  ),
+                zod.null(),
+              ])
+              .optional(),
+          }),
+          zod.null(),
+        ]),
+        fix_group: zod
+          .union([
+            zod
+              .enum(["needs_you", "builder", "recheck"])
+              .describe(
+                "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         consequence: zod
           .string()
           .min(1)
           .describe(
             "What the status means for the cases, their spend and their independence.",
           ),
+        fix_progress: zod
+          .object({
+            state: zod.enum([
+              "queued",
+              "fixing",
+              "waiting_on_you",
+              "waiting_on_other",
+              "fixed",
+              "could_not_fix",
+            ]),
+            reason: zod.object({
+              code: zod.string().min(1),
+              message: zod.string(),
+            }),
+            waiting_on: zod
+              .string()
+              .min(1)
+              .describe("The row this one waits on to be fixed first."),
+            fix_id: zod.string().uuid(),
+          })
+          .optional()
+          .describe("Where a fix run stands on this row; on live reads only."),
+        fix_result: zod
+          .object({
+            state: zod.enum(["fixed", "could_not_fix"]),
+            environment: zod.object({
+              id: zod.string().uuid().optional(),
+              label: zod.string().min(1).optional(),
+            }),
+            suite: zod.object({
+              id: zod.string().uuid().optional(),
+              label: zod.string().min(1).optional(),
+            }),
+            checked: zod
+              .boolean()
+              .describe(
+                "The saved versions were re-checked; else the state is unconfirmed.",
+              ),
+            fix_id: zod.string().uuid(),
+          })
+          .optional()
+          .describe(
+            "What a saved fix did for this row, on the versions it saved from.",
+          ),
+        fix_action: zod
+          .object({
+            available: zod
+              .boolean()
+              .describe(
+                "The builder chat can fix this row and no fix is on it.",
+              ),
+            held: zod
+              .enum([
+                "fix_needs_defaults",
+                "chat_unavailable",
+                "rebuild_running",
+                "fix_running",
+                "unsaved_changes",
+              ])
+              .describe(
+                "Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.",
+              ),
+          })
+          .optional()
+          .describe("Whether Fix can run on this row now; on live reads only."),
         needed_by: zod
           .number()
           .min(
@@ -69929,33 +70167,53 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
                 simulateApiHarnessEnvironmentsSelectCapabilitiesResponseWorkersItemBypassedCountMin,
               )
               .describe("All such recent calls."),
-            fix: zod.object({
-              type: zod.string().min(1),
-              category: zod
-                .enum([
-                  "startup",
-                  "message_mapping",
-                  "tool_routing",
-                  "evidence",
-                  "agent_version",
-                ])
-                .describe(
-                  "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-                ),
-              target: zod.string().min(1),
-              action: zod.string().min(1),
-              would: zod.string().min(1),
-              recheck: zod
-                .object({
-                  scope: zod.enum(["agent", "pair"]),
-                  method: zod.enum(["POST"]),
-                  path: zod.string().min(1),
-                })
-                .describe(
-                  "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-                ),
-            }),
-            checked_at: zod.string().min(1),
+            fix: zod.union([
+              zod.object({
+                type: zod.string().min(1),
+                category: zod.union([
+                  zod
+                    .enum([
+                      "startup",
+                      "message_mapping",
+                      "tool_routing",
+                      "evidence",
+                      "agent_version",
+                    ])
+                    .describe(
+                      "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                    ),
+                  zod.null(),
+                ]),
+                target: zod.union([zod.string().min(1), zod.null()]),
+                action: zod.string().min(1),
+                would: zod.string().min(1),
+                recheck: zod.union([
+                  zod
+                    .object({
+                      scope: zod.enum(["agent", "pair"]),
+                      method: zod.enum(["POST"]),
+                      path: zod.string().min(1),
+                    })
+                    .describe(
+                      "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                    ),
+                  zod.null(),
+                ]),
+                message: zod
+                  .union([
+                    zod
+                      .string()
+                      .min(1)
+                      .describe(
+                        "What a builder fix sends to the builder chat; null for the others.",
+                      ),
+                    zod.null(),
+                  ])
+                  .optional(),
+              }),
+              zod.null(),
+            ]),
+            checked_at: zod.union([zod.string().min(1), zod.null()]),
           })
           .describe(
             "One row per declared worker; empty when the contract declares none.",
@@ -70191,6 +70449,22 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
         .record(zod.string(), zod.string().min(1))
         .describe("Each holding row's reason, in plain words."),
     }),
+    fix_groups: zod
+      .object({
+        builder: zod.object({
+          rows: zod.array(zod.string().min(1)),
+        }),
+        needs_you: zod.object({
+          rows: zod.array(zod.string().min(1)),
+        }),
+        recheck: zod.object({
+          rows: zod.array(zod.string().min(1)),
+        }),
+      })
+      .optional()
+      .describe(
+        "The rows of each fix group; present only once fixes are switched on.",
+      ),
   });
 
 /**
@@ -70283,6 +70557,195 @@ export const SimulateApiHarnessEnvironmentsCapabilityCasesResponse = zod.object(
 );
 
 /**
+ * The environment's latest run readiness fix, or null. No writes.
+ */
+export const SimulateApiHarnessEnvironmentsCapabilitiesFixReadParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseFixOneOutcomeFixedMin = 0;
+
+export const simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseFixOneOutcomeTotalMin = 0;
+
+export const SimulateApiHarnessEnvironmentsCapabilitiesFixReadResponse =
+  zod.object({
+    fix: zod.union([
+      zod
+        .object({
+          id: zod.string().uuid(),
+          state: zod.enum([
+            "queued",
+            "fixing",
+            "waiting_on_you",
+            "saving",
+            "checking",
+            "done",
+            "failed",
+            "stopped",
+          ]),
+          group: zod.enum(["needs_you", "builder", "recheck"]),
+          updated_at: zod
+            .string()
+            .min(1)
+            .describe("When something the run shows last changed."),
+          started_at: zod.string().min(1),
+          finished_at: zod.string().min(1),
+          rows: zod
+            .array(zod.string().min(1))
+            .describe("The rows still being fixed."),
+          queue: zod
+            .array(
+              zod
+                .object({
+                  message: zod.string().min(1),
+                })
+                .describe("Messages waiting for the builder chat, in order."),
+            )
+            .describe("Messages waiting for the builder chat, in order."),
+          lines: zod.array(
+            zod.object({
+              row_id: zod.string().min(1),
+              area: zod.string().min(1),
+              state: zod.enum([
+                "queued",
+                "fixing",
+                "waiting_on_you",
+                "waiting_on_other",
+                "fixed",
+                "could_not_fix",
+              ]),
+              reason: zod.object({
+                code: zod.string().min(1),
+                message: zod.string(),
+              }),
+              waiting_on: zod.string().min(1),
+            }),
+          ),
+          saved: zod
+            .object({
+              environment: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+              suite: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+            })
+            .describe("The versions the run saved; only moved pieces."),
+          draft: zod
+            .boolean()
+            .describe(
+              "Ended without saving; its changes wait in unsaved edits.",
+            ),
+          active: zod.boolean().describe("The run is still working."),
+          accepts_rows: zod
+            .boolean()
+            .describe(
+              "The run takes more rows in this state; each row's fix_action says whether a POST would be taken now.",
+            ),
+          outcome: zod
+            .object({
+              kind: zod
+                .enum([
+                  "fixed",
+                  "partly_fixed",
+                  "could_not_fix",
+                  "saved_unchecked",
+                  "unsaved",
+                  "draft_gone",
+                ])
+                .describe(
+                  "fixed / partly_fixed / could_not_fix by the rows' lines; saved_unchecked: saved but the re-check didn't finish; unsaved: the fix's changes wait in unsaved changes nobody edited since; draft_gone: they no longer wait there.",
+                ),
+              fixed: zod
+                .number()
+                .min(
+                  simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseFixOneOutcomeFixedMin,
+                ),
+              total: zod
+                .number()
+                .min(
+                  simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseFixOneOutcomeTotalMin,
+                )
+                .describe("The rows the run tried."),
+              message: zod.string(),
+            })
+            .describe("How the run came out; null while it is active."),
+          error: zod.object({
+            code: zod.string().min(1),
+            message: zod.string(),
+            code_detail: zod
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                "The refusal's own code when ``code`` is validation_refused.",
+              ),
+          }),
+          pairing: zod
+            .object({
+              environment_version: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+              suite_version: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+            })
+            .describe(
+              "The environment and suite versions the run started from.",
+            ),
+        })
+        .describe("The environment's latest fix run; null for none."),
+      zod.null(),
+    ]),
+  });
+
+/**
+ * Fix a group's rows in the builder chat on the current versions, or add
+them to the running fix; a repeated idempotency key returns its run.
+ */
+export const SimulateApiHarnessEnvironmentsCapabilitiesFixCreateParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyRowsItemMax = 64;
+
+export const simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyRowsMax = 16;
+
+export const simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyIdempotencyKeyMax = 128;
+
+export const SimulateApiHarnessEnvironmentsCapabilitiesFixCreateBody =
+  zod.object({
+    agent_version_id: zod.string().uuid().optional(),
+    environment_version_id: zod.string().uuid().optional(),
+    suite_version_id: zod.string().uuid().optional(),
+    group: zod.enum(["needs_you", "builder", "recheck"]),
+    rows: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyRowsItemMax,
+          ),
+      )
+      .max(simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyRowsMax)
+      .optional()
+      .describe("The rows to fix; absent fixes every row of the group."),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsCapabilitiesFixCreateBodyIdempotencyKeyMax,
+      ),
+  });
+
+/**
  * The pairings certified on this environment, newest first, with the exact
 agent, environment and suite versions of each. No writes.
  */
@@ -70343,157 +70806,1412 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesRecheckCapabilitiesBody =
   });
 
 /**
- * Two runs of this environment, scenario by scenario; against defaults to
-the previous completed run. Not gated on versioning: a run from before
-versioning compares too, with null versions.
+ * 2-8 finished runs of this environment, scenario version by scenario
+version, with the run detail's search, filters and grouping. The first
+run is the baseline. Not gated on versioning.
  */
-export const SimulateApiHarnessEnvironmentsCompareParams = zod.object({
+export const SimulateApiHarnessEnvironmentsCompareRunsParams = zod.object({
   id: zod.string(),
 });
 
-export const SimulateApiHarnessEnvironmentsCompareQueryParams = zod.object({
-  execution_id: zod.string().uuid(),
-  against_execution_id: zod
+export const simulateApiHarnessEnvironmentsCompareRunsQuerySearchDefault = ``;
+export const simulateApiHarnessEnvironmentsCompareRunsQueryFiltersDefault = `{}`;
+export const simulateApiHarnessEnvironmentsCompareRunsQueryOrderingDefault = `movement`;
+export const simulateApiHarnessEnvironmentsCompareRunsQueryGroupByDefault = ``;
+export const simulateApiHarnessEnvironmentsCompareRunsQueryPageDefault = 1;
+
+export const simulateApiHarnessEnvironmentsCompareRunsQueryPageSizeDefault = 25;
+export const simulateApiHarnessEnvironmentsCompareRunsQueryPageSizeMax = 100;
+
+export const SimulateApiHarnessEnvironmentsCompareRunsQueryParams = zod.object({
+  search: zod
     .string()
-    .uuid()
-    .optional()
-    .describe(
-      "The run to compare against; the previous completed run if absent.",
-    ),
+    .default(simulateApiHarnessEnvironmentsCompareRunsQuerySearchDefault),
+  filters: zod
+    .string()
+    .default(simulateApiHarnessEnvironmentsCompareRunsQueryFiltersDefault),
+  ordering: zod
+    .enum(["movement", "scenario"])
+    .default(simulateApiHarnessEnvironmentsCompareRunsQueryOrderingDefault),
+  runs: zod
+    .string()
+    .min(1)
+    .describe("2-8 comma-separated run ids; the first is the baseline."),
+  group_by: zod
+    .enum(["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"])
+    .default(simulateApiHarnessEnvironmentsCompareRunsQueryGroupByDefault),
+  page: zod
+    .number()
+    .min(1)
+    .default(simulateApiHarnessEnvironmentsCompareRunsQueryPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsCompareRunsQueryPageSizeMax)
+    .default(simulateApiHarnessEnvironmentsCompareRunsQueryPageSizeDefault),
 });
 
-export const SimulateApiHarnessEnvironmentsCompareResponse = zod.object({
-  execution_id: zod.string().uuid(),
-  against_execution_id: zod.string().uuid().nullable(),
-  pairs: zod.array(
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionAgentDiffersDefault =
+  false;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCapabilitySnapshotWorkersItemBypassedCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCapabilitySnapshotBlockersMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionSuiteTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionExcludedCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionChangedCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionRunningMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionHeldBackCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionHeldBackByMinOne = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionSelectedScenarioKeysDefault =
+  [];
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionTrialsDefault = 1;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringPendingMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringSucceededMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringFailedMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringTimedOutMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemSubGoalResultsItemSubjectKindDefault = `task`;
+
+export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
+  baseline_execution_id: zod.string().uuid(),
+  runs: zod.array(
     zod.object({
-      scenario_key: zod.string().min(1),
-      scenario: zod.string().min(1),
-      band: zod.enum(["paired", "criteria_changed", "new", "not_applicable"]),
-      verdict: zod
-        .enum(["improved", "regressed", "no_meaningful_change", "inconclusive"])
-        .nullable(),
-      difference: zod
+      execution: zod.object({
+        id: zod.string().uuid(),
+        run_test_id: zod.string().uuid(),
+        name: zod.string().min(1),
+        status: zod.string().min(1),
+        started_at: zod.string().datetime({ offset: true }),
+        completed_at: zod.string().datetime({ offset: true }),
+        ordinal: zod.number(),
+        agent_version: zod.string().min(1),
+        environment_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).nullish(),
+          })
+          .nullish(),
+        suite_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).nullish(),
+          })
+          .nullish(),
+        pinned_agent_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).nullish(),
+          })
+          .nullish(),
+        agent_differs: zod
+          .boolean()
+          .default(
+            simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionAgentDiffersDefault,
+          ),
+        capability_snapshot: zod
+          .object({
+            pairing: zod.object({
+              agent_version: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+              environment_version: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+              suite_version: zod.object({
+                id: zod.string().uuid().optional(),
+                label: zod.string().min(1).optional(),
+              }),
+              evidence: zod
+                .enum(["pair_certificate", "build_certificate", "none"])
+                .describe(
+                  "pair_certificate: this pairing was certified together; build_certificate: the environment version's build, measured with the agent it was built with.",
+                ),
+              agent_tools: zod
+                .object({
+                  read: zod
+                    .boolean()
+                    .describe(
+                      "Whether this agent version's tools have been read.",
+                    ),
+                  count: zod
+                    .number()
+                    .describe("How many tools it has; 0 when unread."),
+                })
+                .optional(),
+              evidence_unreadable: zod
+                .boolean()
+                .optional()
+                .describe(
+                  "The certification archive could not be read just now, so its rows read as unmeasured; a run of this pairing is refused until it can be read.",
+                ),
+            }),
+            validation: zod.object({
+              state: zod
+                .enum([
+                  "not_run",
+                  "validating",
+                  "ready",
+                  "failed",
+                  "check_unavailable",
+                  "retry",
+                  "unavailable",
+                ])
+                .describe(
+                  "ready: certified together; failed: the agent failed a validation's check, so runs are refused; check_unavailable: the check failed on our side, so runs are not held for it; retry: the last validation ended before its check did, or a run failed the pairing.",
+                ),
+              job_id: zod.string().uuid(),
+              purpose: zod.enum(["agent_move", "recheck", "save"]),
+              finished_at: zod.string().datetime({ offset: true }),
+              error: zod.record(zod.string(), zod.string()),
+            }),
+            answer: zod.object({
+              kind: zod.enum([
+                "ready",
+                "blocked",
+                "stale",
+                "unchecked",
+                "validating",
+              ]),
+              worst: zod
+                .enum([
+                  "supported",
+                  "partial",
+                  "blocked",
+                  "unavailable",
+                  "untested",
+                  "stale",
+                ])
+                .describe("The worst measured row."),
+              reason_code: zod
+                .string()
+                .min(1)
+                .describe(
+                  "pair_failed: a check failed without naming an action.",
+                ),
+            }),
+            areas: zod.array(
+              zod.object({
+                id: zod.string().min(1),
+                status: zod.enum([
+                  "supported",
+                  "partial",
+                  "blocked",
+                  "unavailable",
+                  "untested",
+                  "stale",
+                ]),
+                rows: zod.array(zod.string().min(1)),
+              }),
+            ),
+            rows: zod.array(
+              zod.object({
+                id: zod.string().min(1),
+                label: zod.string().min(1),
+                area: zod.union([zod.string().min(1), zod.null()]),
+                status: zod.enum([
+                  "supported",
+                  "partial",
+                  "blocked",
+                  "unavailable",
+                  "untested",
+                  "stale",
+                ]),
+                measured: zod
+                  .boolean()
+                  .describe(
+                    "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
+                  ),
+                finding: zod.union([
+                  zod.enum([
+                    "passed",
+                    "failed",
+                    "limited",
+                    "not_applicable",
+                    "not_run",
+                  ]),
+                  zod.null(),
+                ]),
+                reason_code: zod.union([zod.string().min(1), zod.null()]),
+                reason: zod.union([zod.string().min(1), zod.null()]),
+                targets: zod.array(
+                  zod.object({
+                    kind: zod
+                      .enum(["tool", "agent_tool", "action", "check"])
+                      .describe(
+                        "agent_tool: a tool of the agent version the environment lacks.",
+                      ),
+                    name: zod.string().min(1),
+                    result: zod.string().min(1),
+                  }),
+                ),
+                blocked_by: zod.union([zod.string().min(1), zod.null()]),
+                stale_because: zod.union([zod.string().min(1), zod.null()]),
+                was: zod.union([
+                  zod.enum([
+                    "supported",
+                    "partial",
+                    "blocked",
+                    "unavailable",
+                    "untested",
+                    "stale",
+                  ]),
+                  zod.null(),
+                ]),
+                evidence: zod
+                  .array(
+                    zod
+                      .object({
+                        check: zod.string().min(1),
+                        result: zod
+                          .string()
+                          .min(1)
+                          .describe("A check status, or a ratio such as 3/4."),
+                      })
+                      .describe(
+                        "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
+                      ),
+                  )
+                  .describe(
+                    "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
+                  ),
+                checked_at: zod.union([zod.string().min(1), zod.null()]),
+                fix: zod.union([
+                  zod.object({
+                    type: zod.string().min(1),
+                    category: zod.union([
+                      zod
+                        .enum([
+                          "startup",
+                          "message_mapping",
+                          "tool_routing",
+                          "evidence",
+                          "agent_version",
+                        ])
+                        .describe(
+                          "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                        ),
+                      zod.null(),
+                    ]),
+                    target: zod.union([zod.string().min(1), zod.null()]),
+                    action: zod.string().min(1),
+                    would: zod.string().min(1),
+                    recheck: zod.union([
+                      zod
+                        .object({
+                          scope: zod.enum(["agent", "pair"]),
+                          method: zod.enum(["POST"]),
+                          path: zod.string().min(1),
+                        })
+                        .describe(
+                          "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                        ),
+                      zod.null(),
+                    ]),
+                    message: zod
+                      .union([
+                        zod
+                          .string()
+                          .min(1)
+                          .describe(
+                            "What a builder fix sends to the builder chat; null for the others.",
+                          ),
+                        zod.null(),
+                      ])
+                      .optional(),
+                  }),
+                  zod.null(),
+                ]),
+                fix_group: zod
+                  .union([
+                    zod
+                      .enum(["needs_you", "builder", "recheck"])
+                      .describe(
+                        "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+                      ),
+                    zod.null(),
+                  ])
+                  .optional(),
+                consequence: zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "What the status means for the cases, their spend and their independence.",
+                  ),
+                fix_progress: zod
+                  .object({
+                    state: zod.enum([
+                      "queued",
+                      "fixing",
+                      "waiting_on_you",
+                      "waiting_on_other",
+                      "fixed",
+                      "could_not_fix",
+                    ]),
+                    reason: zod.object({
+                      code: zod.string().min(1),
+                      message: zod.string(),
+                    }),
+                    waiting_on: zod
+                      .string()
+                      .min(1)
+                      .describe("The row this one waits on to be fixed first."),
+                    fix_id: zod.string().uuid(),
+                  })
+                  .optional()
+                  .describe(
+                    "Where a fix run stands on this row; on live reads only.",
+                  ),
+                fix_result: zod
+                  .object({
+                    state: zod.enum(["fixed", "could_not_fix"]),
+                    environment: zod.object({
+                      id: zod.string().uuid().optional(),
+                      label: zod.string().min(1).optional(),
+                    }),
+                    suite: zod.object({
+                      id: zod.string().uuid().optional(),
+                      label: zod.string().min(1).optional(),
+                    }),
+                    checked: zod
+                      .boolean()
+                      .describe(
+                        "The saved versions were re-checked; else the state is unconfirmed.",
+                      ),
+                    fix_id: zod.string().uuid(),
+                  })
+                  .optional()
+                  .describe(
+                    "What a saved fix did for this row, on the versions it saved from.",
+                  ),
+                fix_action: zod
+                  .object({
+                    available: zod
+                      .boolean()
+                      .describe(
+                        "The builder chat can fix this row and no fix is on it.",
+                      ),
+                    held: zod
+                      .enum([
+                        "fix_needs_defaults",
+                        "chat_unavailable",
+                        "rebuild_running",
+                        "fix_running",
+                        "unsaved_changes",
+                      ])
+                      .describe(
+                        "Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.",
+                      ),
+                  })
+                  .optional()
+                  .describe(
+                    "Whether Fix can run on this row now; on live reads only.",
+                  ),
+              }),
+            ),
+            workers: zod
+              .array(
+                zod
+                  .object({
+                    worker_id: zod.string().min(1),
+                    name: zod.string().min(1),
+                    binding: zod.enum(["separate", "shared"]),
+                    status: zod.enum([
+                      "supported",
+                      "partial",
+                      "blocked",
+                      "unavailable",
+                      "untested",
+                      "stale",
+                    ]),
+                    status_label: zod
+                      .string()
+                      .min(1)
+                      .describe("The status word the row shows."),
+                    reason_code: zod.enum([
+                      "evidence_unreadable",
+                      "worker_channel_bypassed",
+                      "sealed_before_worker_limits",
+                      "tool_service_not_fronted",
+                      "in_process_unbound",
+                      "no_tool_service",
+                      "in_process_door",
+                      "shared_binding",
+                      "held_at_world_cooperative",
+                      "worker_not_sealed",
+                    ]),
+                    reason: zod.string().min(1),
+                    tools: zod.array(
+                      zod.object({
+                        tool: zod.string().min(1),
+                        action: zod
+                          .string()
+                          .min(1)
+                          .describe(
+                            "The sealed world action; null when the tool has no route.",
+                          ),
+                        boundary: zod.enum([
+                          "allowed",
+                          "blocked",
+                          "not_enforced",
+                        ]),
+                      }),
+                    ),
+                    bypassed: zod
+                      .array(
+                        zod
+                          .object({
+                            run_id: zod.string().min(1),
+                            call_execution_id: zod.string().min(1),
+                          })
+                          .describe(
+                            "The newest recent calls, at most five, where the worker reached the world without its own channel.",
+                          ),
+                      )
+                      .describe(
+                        "The newest recent calls, at most five, where the worker reached the world without its own channel.",
+                      ),
+                    bypassed_count: zod
+                      .number()
+                      .min(
+                        simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCapabilitySnapshotWorkersItemBypassedCountMin,
+                      )
+                      .describe("All such recent calls."),
+                    fix: zod.union([
+                      zod.object({
+                        type: zod.string().min(1),
+                        category: zod.union([
+                          zod
+                            .enum([
+                              "startup",
+                              "message_mapping",
+                              "tool_routing",
+                              "evidence",
+                              "agent_version",
+                            ])
+                            .describe(
+                              "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                            ),
+                          zod.null(),
+                        ]),
+                        target: zod.union([zod.string().min(1), zod.null()]),
+                        action: zod.string().min(1),
+                        would: zod.string().min(1),
+                        recheck: zod.union([
+                          zod
+                            .object({
+                              scope: zod.enum(["agent", "pair"]),
+                              method: zod.enum(["POST"]),
+                              path: zod.string().min(1),
+                            })
+                            .describe(
+                              "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                            ),
+                          zod.null(),
+                        ]),
+                        message: zod
+                          .union([
+                            zod
+                              .string()
+                              .min(1)
+                              .describe(
+                                "What a builder fix sends to the builder chat; null for the others.",
+                              ),
+                            zod.null(),
+                          ])
+                          .optional(),
+                      }),
+                      zod.null(),
+                    ]),
+                    checked_at: zod.union([zod.string().min(1), zod.null()]),
+                  })
+                  .describe(
+                    "One row per declared worker; empty when the contract declares none.",
+                  ),
+              )
+              .describe(
+                "One row per declared worker; empty when the contract declares none.",
+              ),
+            counts: zod.object({
+              supported: zod.number(),
+              partial: zod.number(),
+              blocked: zod.number(),
+              unavailable: zod.number(),
+              untested: zod.number(),
+              stale: zod.number(),
+            }),
+            blockers: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCapabilitySnapshotBlockersMin,
+              )
+              .describe(
+                "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+              ),
+            catalog_version: zod.string().min(1),
+            rules_version: zod.string().min(1),
+            computed_at: zod.string().min(1),
+          })
+          .optional()
+          .describe(
+            "The run readiness of the run's versions when it was created; null for a coding agent's key.",
+          ),
+        readiness_selection: zod
+          .object({
+            suite_total: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionSuiteTotalMin,
+              )
+              .describe("Every case of the suite version."),
+            excluded: zod.object({
+              count: zod
+                .number()
+                .min(
+                  simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionExcludedCountMin,
+                ),
+              keys: zod.array(zod.string().min(1)),
+              truncated: zod.boolean(),
+              reason: zod
+                .enum(["not_selected"])
+                .describe("Suite cases not selected for this run."),
+            }),
+            changed: zod
+              .object({
+                count: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionChangedCountMin,
+                  ),
+                keys: zod.array(zod.string().min(1)),
+                truncated: zod.boolean(),
+                since: zod
+                  .object({
+                    run_id: zod.string().uuid(),
+                    suite_version: zod.object({
+                      id: zod.string().uuid().optional(),
+                      label: zod.string().min(1).optional(),
+                    }),
+                  })
+                  .describe(
+                    "The newest run of this agent and environment version the selected cases are compared with; null when there is none.",
+                  ),
+              })
+              .describe(
+                "Selected cases whose contents differ from that run's suite version, or that it did not have.",
+              ),
+            requested: zod.number().min(1),
+            running: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionRunningMin,
+              ),
+            held_back: zod.object({
+              count: zod
+                .number()
+                .min(
+                  simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionHeldBackCountMin,
+                ),
+              keys: zod.array(zod.string().min(1)),
+              truncated: zod.boolean(),
+              names: zod
+                .record(zod.string(), zod.string().min(1))
+                .describe(
+                  "Each listed case's current name, by its key; a case without one is shown by its key.",
+                ),
+              by: zod
+                .record(
+                  zod.string(),
+                  zod
+                    .number()
+                    .min(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionReadinessSelectionHeldBackByMinOne,
+                    ),
+                )
+                .describe(
+                  "Held-back cases per row that held them: a readiness row, worker:<id>, worker_limits, scenario_dropped, no_world_door, or a lifecycle row (not_validated, not_active, proof_failed, tool_not_on_agent, scenario_archived, and unreadable for a case whose cited seed records could not be read just now).",
+                ),
+              by_key: zod
+                .record(zod.string(), zod.string().min(1))
+                .optional()
+                .describe(
+                  "The row each listed case is counted under in `by`, by its key; its words are in `reasons`.",
+                ),
+              reason_by_key: zod
+                .record(zod.string(), zod.string().min(1))
+                .optional()
+                .describe(
+                  "Each listed case's own reason, by its key, where its lifecycle gives one (not validated, not active, proof failed, archived, seed records unread): show it for that case instead of the row's `reasons`.",
+                ),
+            }),
+            reasons: zod
+              .record(zod.string(), zod.string().min(1))
+              .describe("Each holding row's reason, in plain words."),
+            next: zod
+              .enum(["validate_first", "run_unvalidated"])
+              .optional()
+              .describe("As the run preview's selection.next."),
+          })
+          .optional()
+          .describe(
+            "The selected cases readiness held back from this run, and why; null for a coding agent's key.",
+          ),
+        split: zod
+          .enum(["train", "test"])
+          .nullish()
+          .describe("The split the run ran; null for the scenarios selected."),
+        locked_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).optional(),
+            locked: zod.boolean().optional(),
+          })
+          .nullish()
+          .describe(
+            "The locked version the run of a split ran under; null without a split.",
+          ),
+        build_notice: zod
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Said when the run replayed a build without its environment's actors.",
+          ),
+        stop: zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod.string().min(1),
+            requested_at: zod.string().datetime({ offset: true }),
+            confirmed_at: zod.string().datetime({ offset: true }),
+            confirmed_by: zod.enum([
+              "sandbox_absent",
+              "provider_call_ended",
+              "cleanup_failed",
+              "provider_call_open",
+              "provider_unchecked",
+              "unchecked_no_key",
+              "unchecked_key_rejected",
+              "unchecked_no_target",
+              "unchecked_no_calls",
+              "unchecked_too_many_calls",
+            ]),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .optional()
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        selected_scenario_keys: zod
+          .array(zod.string().min(1))
+          .default(
+            simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionSelectedScenarioKeysDefault,
+          ),
+        trials: zod
+          .number()
+          .min(1)
+          .default(
+            simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionTrialsDefault,
+          ),
+        connected_calls: zod
+          .number()
+          .describe(
+            "Calls that connected: a chat that completed, a voice call that ran for any time. Debug failures needs enough of them.",
+          ),
+        seed: zod.string().min(1).optional(),
+        agent_type: zod.string().min(1),
+        resume: zod.object({
+          resumable: zod.boolean(),
+          finished: zod.number(),
+          unfinished: zod.number(),
+          history: zod.array(
+            zod.object({
+              at: zod.string().datetime({ offset: true }),
+              by: zod.string().uuid(),
+              calls: zod.number(),
+            }),
+          ),
+        }),
+        summary: zod.object({
+          total: zod.number(),
+          outcomes: zod.object({
+            queued: zod.number(),
+            in_progress: zod.number(),
+            passed: zod.number(),
+            failed: zod.number(),
+            error: zod.number(),
+            cancelled: zod.number(),
+            inconclusive: zod.number(),
+            no_score: zod.number(),
+          }),
+          measured: zod.number(),
+          pass_rate: zod.number(),
+          duration: zod.object({
+            average: zod.number(),
+            p50: zod.number(),
+            p75: zod.number(),
+            p90: zod.number(),
+            p95: zod.number(),
+            p99: zod.number(),
+            measured: zod.number(),
+            total: zod.number(),
+          }),
+          latency: zod.object({
+            average: zod.number(),
+            p50: zod.number(),
+            p75: zod.number(),
+            p90: zod.number(),
+            p95: zod.number(),
+            p99: zod.number(),
+            measured: zod.number(),
+            total: zod.number(),
+          }),
+          tokens: zod.object({
+            average: zod.number(),
+            p50: zod.number(),
+            p75: zod.number(),
+            p90: zod.number(),
+            p95: zod.number(),
+            p99: zod.number(),
+            measured: zod.number(),
+            total: zod.number(),
+            total_value: zod.number(),
+          }),
+          cost_cents: zod.object({
+            average: zod.number(),
+            p50: zod.number(),
+            p75: zod.number(),
+            p90: zod.number(),
+            p95: zod.number(),
+            p99: zod.number(),
+            measured: zod.number(),
+            total: zod.number(),
+            total_value: zod.number(),
+          }),
+        }),
+        fix_run: zod
+          .object({
+            id: zod.string().uuid(),
+            label: zod.string(),
+          })
+          .optional(),
+        must_pass_failed: zod.array(zod.string().min(1)).optional(),
+      }),
+      is_baseline: zod.boolean(),
+      summary: zod.object({
+        total: zod.number(),
+        outcomes: zod.object({
+          queued: zod.number(),
+          in_progress: zod.number(),
+          passed: zod.number(),
+          failed: zod.number(),
+          error: zod.number(),
+          cancelled: zod.number(),
+          inconclusive: zod.number(),
+          no_score: zod.number(),
+        }),
+        measured: zod.number(),
+        pass_rate: zod.number(),
+        duration: zod.object({
+          average: zod.number(),
+          p50: zod.number(),
+          p75: zod.number(),
+          p90: zod.number(),
+          p95: zod.number(),
+          p99: zod.number(),
+          measured: zod.number(),
+          total: zod.number(),
+        }),
+        latency: zod.object({
+          average: zod.number(),
+          p50: zod.number(),
+          p75: zod.number(),
+          p90: zod.number(),
+          p95: zod.number(),
+          p99: zod.number(),
+          measured: zod.number(),
+          total: zod.number(),
+        }),
+        tokens: zod.object({
+          average: zod.number(),
+          p50: zod.number(),
+          p75: zod.number(),
+          p90: zod.number(),
+          p95: zod.number(),
+          p99: zod.number(),
+          measured: zod.number(),
+          total: zod.number(),
+          total_value: zod.number(),
+        }),
+        cost_cents: zod.object({
+          average: zod.number(),
+          p50: zod.number(),
+          p75: zod.number(),
+          p90: zod.number(),
+          p95: zod.number(),
+          p99: zod.number(),
+          measured: zod.number(),
+          total: zod.number(),
+          total_value: zod.number(),
+        }),
+        scoring: zod.object({
+          not_applicable: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin,
+            ),
+          pending: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringPendingMin,
+            ),
+          succeeded: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringSucceededMin,
+            ),
+          failed: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringFailedMin,
+            ),
+          timed_out: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringTimedOutMin,
+            ),
+        }),
+      }),
+      status_counts: zod.object({
+        queued: zod.number(),
+        in_progress: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        error: zod.number(),
+        cancelled: zod.number(),
+        inconclusive: zod.number(),
+        no_score: zod.number(),
+      }),
+      histograms: zod
+        .record(zod.string(), zod.array(zod.number()))
+        .describe("Per evaluation, matching calls' scores in ten 10% bands."),
+    }),
+  ),
+  evaluation_columns: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      kind: zod.enum(["evaluation", "sub_goal"]),
+    }),
+  ),
+  facets: zod.object({
+    goal: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    sub_goal: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    actor: zod
+      .array(
+        zod.object({
+          value: zod.string().min(1),
+          count: zod.number(),
+          label: zod.string().min(1),
+          delivered: zod
+            .number()
+            .describe(
+              "Calls where at least one of the actor's lines reached the agent.",
+            ),
+          acted: zod
+            .number()
+            .describe(
+              "Calls where the actor said no line but took part through the world, by its actions.",
+            ),
+          dropped: zod
+            .number()
+            .describe(
+              "Calls where the actor was due but neither spoke a line nor acted in the world.",
+            ),
+          not_triggered: zod
+            .number()
+            .describe(
+              "Calls the actor was planned for but never triggered in.",
+            ),
+        }),
+      )
+      .optional(),
+    status: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    persona: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    age: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    attack: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    task: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+  }),
+  level_labels: zod.record(zod.string(), zod.string().min(1)),
+  changed_count: zod.number(),
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod
+    .number()
+    .describe(
+      "Rows a page holds at most: fewer when its rows hold many calls.",
+    ),
+  total_pages: zod.number(),
+  groups: zod.array(
+    zod.object({
+      key: zod.string().min(1),
+      label: zod.string().min(1),
+      row_ids: zod.array(zod.string().min(1)),
+      row_count: zod
         .number()
-        .nullable()
-        .describe("Pass-rate change in percentage points."),
-      interval: zod
-        .object({
-          low: zod.number(),
-          high: zod.number(),
-        })
-        .nullable()
-        .describe("Newcombe 95% interval of the difference."),
-      current: zod
-        .object({
-          passed: zod.number(),
-          trials: zod.number().describe("Trials a verdict was reached on."),
-          undecided: zod
-            .number()
-            .describe(
-              "Trials that ran to an end but a sub-goal check was undecided.",
-            ),
-          pass_rate: zod.number().nullable(),
-          eval_pass_rate: zod
-            .number()
-            .nullable()
-            .describe("Context only; never decides the verdict."),
-        })
-        .nullable(),
-      against: zod
-        .object({
-          passed: zod.number(),
-          trials: zod.number().describe("Trials a verdict was reached on."),
-          undecided: zod
-            .number()
-            .describe(
-              "Trials that ran to an end but a sub-goal check was undecided.",
-            ),
-          pass_rate: zod.number().nullable(),
-          eval_pass_rate: zod
-            .number()
-            .nullable()
-            .describe("Context only; never decides the verdict."),
-        })
-        .nullable(),
-      changed_sub_goals: zod.array(zod.string().min(1)),
-      reason: zod.string().min(1).nullable(),
-      removed_in: zod
-        .object({
-          id: zod.string().uuid().optional(),
-          label: zod.string().min(1).nullish(),
-        })
-        .nullable(),
-      changed_test: zod
-        .boolean()
-        .optional()
+        .describe("The scenario rows in this group on every page."),
+      runs: zod
+        .record(
+          zod.string(),
+          zod.object({
+            total: zod.number(),
+            outcomes: zod.object({
+              queued: zod.number(),
+              in_progress: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              error: zod.number(),
+              cancelled: zod.number(),
+              inconclusive: zod.number(),
+              no_score: zod.number(),
+            }),
+            measured: zod.number(),
+            pass_rate: zod.number(),
+            duration: zod.object({
+              average: zod.number(),
+              p50: zod.number(),
+              p75: zod.number(),
+              p90: zod.number(),
+              p95: zod.number(),
+              p99: zod.number(),
+              measured: zod.number(),
+              total: zod.number(),
+            }),
+            latency: zod.object({
+              average: zod.number(),
+              p50: zod.number(),
+              p75: zod.number(),
+              p90: zod.number(),
+              p95: zod.number(),
+              p99: zod.number(),
+              measured: zod.number(),
+              total: zod.number(),
+            }),
+            tokens: zod.object({
+              average: zod.number(),
+              p50: zod.number(),
+              p75: zod.number(),
+              p90: zod.number(),
+              p95: zod.number(),
+              p99: zod.number(),
+              measured: zod.number(),
+              total: zod.number(),
+              total_value: zod.number(),
+            }),
+            cost_cents: zod.object({
+              average: zod.number(),
+              p50: zod.number(),
+              p75: zod.number(),
+              p90: zod.number(),
+              p95: zod.number(),
+              p99: zod.number(),
+              measured: zod.number(),
+              total: zod.number(),
+              total_value: zod.number(),
+            }),
+            key: zod.string().min(1),
+            label: zod.string().min(1),
+            result_ids: zod.array(zod.string().uuid()),
+            aggregates: zod.object({
+              csat: zod.number(),
+              turns: zod.number(),
+              latency_ms: zod.number(),
+              avg_stop_time_after_interruption: zod
+                .number()
+                .describe(
+                  "Mean call stop latency in milliseconds, excluding unmeasured calls.",
+                ),
+              ai_interruptions: zod
+                .number()
+                .describe(
+                  "Mean AI interruption count per call, excluding unmeasured calls.",
+                ),
+              tokens: zod.number(),
+              evaluations: zod.object({}).passthrough(),
+            }),
+          }),
+        )
         .describe(
-          "The case changed between the two runs (its content, or a source it cites).",
+          "By run id: that run's calls page group for the same filters.",
         ),
     }),
   ),
-  summary: zod.object({
-    paired: zod.number(),
-    improved: zod.number(),
-    regressed: zod.number(),
-    no_meaningful_change: zod.number(),
-    inconclusive: zod.number(),
-    criteria_changed: zod.number(),
-    new: zod.number(),
-    not_applicable: zod.number(),
-    current_pass_rate: zod.number().nullable(),
-    against_pass_rate: zod.number().nullable(),
-    margin: zod.number(),
-    excluded_not_comparable: zod
-      .number()
-      .describe(
-        "Trials of either run left out because they did not start from the seeded records.",
-      ),
-  }),
-  versions: zod.object({
-    current: zod.object({
-      agent: zod
+  rows: zod.array(
+    zod.object({
+      row_id: zod.string().min(1),
+      trial_index: zod.number(),
+      scenario_key: zod.string().min(1),
+      scenario: zod.string().min(1),
+      use_case: zod.string().min(1),
+      persona: zod.string().min(1).nullable(),
+      persona_details: zod
         .object({
-          id: zod.string().uuid().optional(),
-          label: zod.string().min(1).nullish(),
+          name: zod.string().min(1),
+          voice: zod.string().min(1),
+          age: zod.string().min(1),
+          traits: zod.array(zod.string().min(1)),
         })
         .nullable(),
-      environment: zod
-        .object({
-          id: zod.string().uuid().optional(),
-          label: zod.string().min(1).nullish(),
-        })
-        .nullable(),
-      suite: zod
-        .object({
-          id: zod.string().uuid().optional(),
-          label: zod.string().min(1).nullish(),
-        })
-        .nullable(),
+      situation: zod.string().min(1).nullable(),
+      ideal_outcome: zod.string().min(1).nullable(),
+      calls: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod.object({
+              id: zod.string().uuid(),
+              scenario: zod.string().min(1),
+              scenario_details: zod.union([zod.string().min(1), zod.null()]),
+              goal: zod.string().min(1),
+              ideal_outcome: zod.union([zod.string().min(1), zod.null()]),
+              conversation_branch: zod.union([zod.string().min(1), zod.null()]),
+              persona: zod.union([zod.string().min(1), zod.null()]),
+              persona_details: zod.object({
+                name: zod.string().min(1),
+                voice: zod.string().min(1),
+                age: zod.string().min(1),
+                traits: zod.array(zod.string().min(1)),
+              }),
+              sub_goals: zod.array(zod.string().min(1)),
+              sub_goal_results: zod.array(
+                zod.object({
+                  name: zod.string().min(1),
+                  passed: zod.boolean(),
+                  result: zod
+                    .enum(["not_applicable", "inconclusive", "unmeasured"])
+                    .optional(),
+                  reason: zod.string().optional(),
+                  evidence: zod
+                    .array(zod.string().min(1))
+                    .optional()
+                    .describe(
+                      "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                    ),
+                  subject: zod.string().min(1).optional(),
+                  subject_kind: zod
+                    .enum(["task", "worker"])
+                    .default(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemCallsItemSubGoalResultsItemSubjectKindDefault,
+                    ),
+                  worker_id: zod
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe("The worker whose own check this is."),
+                  display_name: zod
+                    .string()
+                    .min(1)
+                    .describe(
+                      "What the results show: its name, with the worker's name when it is one worker's own check.",
+                    ),
+                }),
+              ),
+              harness_outcome_status: zod.union([
+                zod.string().min(1),
+                zod.null(),
+              ]),
+              source_scenario_key: zod.union([zod.string().min(1), zod.null()]),
+              trial_index: zod.union([zod.number(), zod.null()]),
+              outcome: zod.enum([
+                "queued",
+                "in_progress",
+                "passed",
+                "failed",
+                "inconclusive",
+                "no_score",
+                "error",
+                "cancelled",
+              ]),
+              outcome_reason: zod
+                .union([zod.string().min(1), zod.null()])
+                .optional(),
+              execution_status: zod.string().min(1),
+              modality: zod.string().min(1),
+              provider: zod.union([zod.string().min(1), zod.null()]),
+              started_at: zod.union([
+                zod.string().datetime({ offset: true }),
+                zod.null(),
+              ]),
+              completed_at: zod.union([
+                zod.string().datetime({ offset: true }),
+                zod.null(),
+              ]),
+              duration_seconds: zod.union([zod.number(), zod.null()]),
+              latency_ms: zod.union([zod.number(), zod.null()]),
+              avg_stop_time_after_interruption: zod.union([
+                zod
+                  .number()
+                  .describe(
+                    "Average stop time after caller interruption in milliseconds.",
+                  ),
+                zod.null(),
+              ]),
+              ai_interruption_count: zod.union([zod.number(), zod.null()]),
+              turn_count: zod.union([zod.number(), zod.null()]),
+              tokens: zod.union([zod.number(), zod.null()]),
+              cost_cents: zod.union([zod.number(), zod.null()]),
+              cost_breakdown_cents: zod.object({
+                stt: zod.number(),
+                llm: zod.number(),
+                tts: zod.number(),
+                storage: zod.number(),
+                customer: zod.number(),
+              }),
+              csat: zod.union([zod.number(), zod.null()]),
+              ended_reason: zod.union([zod.string(), zod.null()]),
+              error_message: zod.union([zod.string(), zod.null()]),
+              evaluations: zod.array(
+                zod.object({
+                  id: zod.string().min(1),
+                  name: zod.string().min(1),
+                  type: zod.string(),
+                  value: zod
+                    .object({})
+                    .passthrough()
+                    .describe("Any valid JSON value."),
+                  score: zod.number(),
+                  passed: zod.boolean(),
+                  reason: zod.string(),
+                  status: zod.enum([
+                    "pending",
+                    "succeeded",
+                    "failed",
+                    "timed_out",
+                    "skipped",
+                  ]),
+                }),
+              ),
+              scoring_status: zod.enum([
+                "not_applicable",
+                "pending",
+                "succeeded",
+                "failed",
+                "timed_out",
+              ]),
+              csat_status: zod.enum([
+                "not_applicable",
+                "pending",
+                "succeeded",
+                "failed",
+                "timed_out",
+                "skipped",
+              ]),
+              csat_reason: zod.union([zod.string().min(1), zod.null()]),
+              failure_domain: zod.union([
+                zod.enum([
+                  "agent",
+                  "simulator",
+                  "environment",
+                  "connectivity",
+                  "infrastructure",
+                  "grading",
+                  "platform_sync",
+                  "artifact",
+                ]),
+                zod.null(),
+              ]),
+              failure_code: zod.union([zod.string().min(1), zod.null()]),
+              diff: zod.union([
+                zod
+                  .object({
+                    was: zod.union([
+                      zod
+                        .enum([
+                          "queued",
+                          "in_progress",
+                          "passed",
+                          "failed",
+                          "inconclusive",
+                          "no_score",
+                          "error",
+                          "cancelled",
+                        ])
+                        .describe(
+                          "The baseline call's outcome, when this call's differs.",
+                        ),
+                      zod.null(),
+                    ]),
+                    sub_goals: zod.union([
+                      zod
+                        .object({
+                          up: zod.boolean(),
+                          better: zod.boolean(),
+                          change: zod
+                            .number()
+                            .describe(
+                              "The absolute change: ms, a tenth of CSAT, points of a score.",
+                            ),
+                        })
+                        .describe(
+                          "Sub-goals met; null when neither has sub-goals.",
+                        ),
+                      zod.null(),
+                    ]),
+                    measures: zod
+                      .record(
+                        zod.string(),
+                        zod.union([
+                          zod
+                            .object({
+                              up: zod.boolean(),
+                              better: zod.boolean(),
+                              change: zod
+                                .number()
+                                .describe(
+                                  "The absolute change: ms, a tenth of CSAT, points of a score.",
+                                ),
+                            })
+                            .describe(
+                              "Sub-goals met; null when neither has sub-goals.",
+                            ),
+                          zod.null(),
+                        ]),
+                      )
+                      .describe(
+                        "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
+                      ),
+                    evals: zod
+                      .record(
+                        zod.string(),
+                        zod.union([
+                          zod
+                            .object({
+                              up: zod.boolean(),
+                              better: zod.boolean(),
+                              change: zod
+                                .number()
+                                .describe(
+                                  "The absolute change: ms, a tenth of CSAT, points of a score.",
+                                ),
+                            })
+                            .describe(
+                              "Sub-goals met; null when neither has sub-goals.",
+                            ),
+                          zod.null(),
+                        ]),
+                      )
+                      .describe(
+                        "By evaluation id, in percentage points; null when unchanged.",
+                      ),
+                  })
+                  .describe(
+                    "Null on the baseline's calls and when the baseline has none.",
+                  ),
+                zod.null(),
+              ]),
+            }),
+          ),
+        )
+        .describe(
+          "By run id, in trial order; empty when the run did not run it.",
+        ),
+      movement: zod.enum([
+        "regressed",
+        "mixed",
+        "improved",
+        "inconclusive",
+        "same",
+      ]),
+      edited_run_ids: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Runs that played this row's scenario unlike the baseline did.",
+        ),
+      unverified_run_ids: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Runs pinned to a scenario version unlike the baseline, so whether they played the same scenario can't be checked.",
+        ),
     }),
-    against: zod
-      .object({
-        agent: zod
-          .object({
-            id: zod.string().uuid().optional(),
-            label: zod.string().min(1).nullish(),
-          })
-          .nullable(),
-        environment: zod
-          .object({
-            id: zod.string().uuid().optional(),
-            label: zod.string().min(1).nullish(),
-          })
-          .nullable(),
-        suite: zod
-          .object({
-            id: zod.string().uuid().optional(),
-            label: zod.string().min(1).nullish(),
-          })
-          .nullable(),
-      })
-      .nullable(),
-  }),
+  ),
 });
 
 /**
@@ -75523,6 +77241,12 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .describe(
       "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "The split of the locked version the run would run; absent previews the scenarios selected.",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
@@ -75547,6 +77271,20 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
         label: zod.string().min(1).nullish(),
       })
       .nullable(),
+    split: zod
+      .enum(["train", "test"])
+      .nullable()
+      .describe("The split the run runs; null for the scenarios selected."),
+    locked_version: zod
+      .object({
+        id: zod.string().uuid().optional(),
+        label: zod.string().min(1).nullish(),
+        locked: zod.boolean().optional(),
+      })
+      .nullable()
+      .describe(
+        "The locked version the run of a split ran under; null without a split.",
+      ),
   }),
   warnings: zod.array(
     zod.object({
@@ -75593,12 +77331,19 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     ),
   blocked_code: zod
     .enum(["production_only"])
+    .nullable()
     .describe("Why the run would be refused; null when it is runnable."),
   held_back: zod
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
       "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+    ),
+  scenario_keys: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe(
+      "The scenarios a run of the split would run, in suite order; absent without a split.",
     ),
 });
 
@@ -75627,7 +77372,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .max(simulateApiHarnessEnvironmentsRunBodyScenarioIdsMax)
     .optional()
     .describe(
-      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
     ),
   trials: zod
     .number()
@@ -80742,7 +82493,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .max(simulateApiHarnessJobsRunsBodyScenarioIdsMax)
     .optional()
     .describe(
-      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+      "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  split: zod
+    .enum(["train", "test"])
+    .optional()
+    .describe(
+      "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
     ),
   trials: zod
     .number()
@@ -89246,6 +91003,20 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "The run's Stop and how far it got confirmed; null for a run never stopped.",
           ),
+        split: zod
+          .enum(["train", "test"])
+          .nullish()
+          .describe("The split the run ran; null for the scenarios selected."),
+        locked_version: zod
+          .object({
+            id: zod.string().uuid().optional(),
+            label: zod.string().min(1).optional(),
+            locked: zod.boolean().optional(),
+          })
+          .nullish()
+          .describe(
+            "The locked version the run of a split ran under; null without a split.",
+          ),
       }),
     )
     .optional(),
@@ -94338,7 +96109,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           zod.object({
             id: zod.string().min(1),
             label: zod.string().min(1),
-            area: zod.string().min(1),
+            area: zod.union([zod.string().min(1), zod.null()]),
             status: zod.enum([
               "supported",
               "partial",
@@ -94352,15 +96123,18 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
               .describe(
                 "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
               ),
-            finding: zod.enum([
-              "passed",
-              "failed",
-              "limited",
-              "not_applicable",
-              "not_run",
+            finding: zod.union([
+              zod.enum([
+                "passed",
+                "failed",
+                "limited",
+                "not_applicable",
+                "not_run",
+              ]),
+              zod.null(),
             ]),
-            reason_code: zod.string().min(1),
-            reason: zod.string().min(1),
+            reason_code: zod.union([zod.string().min(1), zod.null()]),
+            reason: zod.union([zod.string().min(1), zod.null()]),
             targets: zod.array(
               zod.object({
                 kind: zod
@@ -94372,15 +96146,18 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                 result: zod.string().min(1),
               }),
             ),
-            blocked_by: zod.string().min(1),
-            stale_because: zod.string().min(1),
-            was: zod.enum([
-              "supported",
-              "partial",
-              "blocked",
-              "unavailable",
-              "untested",
-              "stale",
+            blocked_by: zod.union([zod.string().min(1), zod.null()]),
+            stale_because: zod.union([zod.string().min(1), zod.null()]),
+            was: zod.union([
+              zod.enum([
+                "supported",
+                "partial",
+                "blocked",
+                "unavailable",
+                "untested",
+                "stale",
+              ]),
+              zod.null(),
             ]),
             evidence: zod
               .array(
@@ -94399,38 +96176,137 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
               .describe(
                 "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
               ),
-            checked_at: zod.string().min(1),
-            fix: zod.object({
-              type: zod.string().min(1),
-              category: zod
-                .enum([
-                  "startup",
-                  "message_mapping",
-                  "tool_routing",
-                  "evidence",
-                  "agent_version",
-                ])
-                .describe(
-                  "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-                ),
-              target: zod.string().min(1),
-              action: zod.string().min(1),
-              would: zod.string().min(1),
-              recheck: zod
-                .object({
-                  scope: zod.enum(["agent", "pair"]),
-                  method: zod.enum(["POST"]),
-                  path: zod.string().min(1),
-                })
-                .describe(
-                  "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-                ),
-            }),
+            checked_at: zod.union([zod.string().min(1), zod.null()]),
+            fix: zod.union([
+              zod.object({
+                type: zod.string().min(1),
+                category: zod.union([
+                  zod
+                    .enum([
+                      "startup",
+                      "message_mapping",
+                      "tool_routing",
+                      "evidence",
+                      "agent_version",
+                    ])
+                    .describe(
+                      "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                    ),
+                  zod.null(),
+                ]),
+                target: zod.union([zod.string().min(1), zod.null()]),
+                action: zod.string().min(1),
+                would: zod.string().min(1),
+                recheck: zod.union([
+                  zod
+                    .object({
+                      scope: zod.enum(["agent", "pair"]),
+                      method: zod.enum(["POST"]),
+                      path: zod.string().min(1),
+                    })
+                    .describe(
+                      "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                    ),
+                  zod.null(),
+                ]),
+                message: zod
+                  .union([
+                    zod
+                      .string()
+                      .min(1)
+                      .describe(
+                        "What a builder fix sends to the builder chat; null for the others.",
+                      ),
+                    zod.null(),
+                  ])
+                  .optional(),
+              }),
+              zod.null(),
+            ]),
+            fix_group: zod
+              .union([
+                zod
+                  .enum(["needs_you", "builder", "recheck"])
+                  .describe(
+                    "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+                  ),
+                zod.null(),
+              ])
+              .optional(),
             consequence: zod
               .string()
               .min(1)
               .describe(
                 "What the status means for the cases, their spend and their independence.",
+              ),
+            fix_progress: zod
+              .object({
+                state: zod.enum([
+                  "queued",
+                  "fixing",
+                  "waiting_on_you",
+                  "waiting_on_other",
+                  "fixed",
+                  "could_not_fix",
+                ]),
+                reason: zod.object({
+                  code: zod.string().min(1),
+                  message: zod.string(),
+                }),
+                waiting_on: zod
+                  .string()
+                  .min(1)
+                  .describe("The row this one waits on to be fixed first."),
+                fix_id: zod.string().uuid(),
+              })
+              .optional()
+              .describe(
+                "Where a fix run stands on this row; on live reads only.",
+              ),
+            fix_result: zod
+              .object({
+                state: zod.enum(["fixed", "could_not_fix"]),
+                environment: zod.object({
+                  id: zod.string().uuid().optional(),
+                  label: zod.string().min(1).optional(),
+                }),
+                suite: zod.object({
+                  id: zod.string().uuid().optional(),
+                  label: zod.string().min(1).optional(),
+                }),
+                checked: zod
+                  .boolean()
+                  .describe(
+                    "The saved versions were re-checked; else the state is unconfirmed.",
+                  ),
+                fix_id: zod.string().uuid(),
+              })
+              .optional()
+              .describe(
+                "What a saved fix did for this row, on the versions it saved from.",
+              ),
+            fix_action: zod
+              .object({
+                available: zod
+                  .boolean()
+                  .describe(
+                    "The builder chat can fix this row and no fix is on it.",
+                  ),
+                held: zod
+                  .enum([
+                    "fix_needs_defaults",
+                    "chat_unavailable",
+                    "rebuild_running",
+                    "fix_running",
+                    "unsaved_changes",
+                  ])
+                  .describe(
+                    "Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.",
+                  ),
+              })
+              .optional()
+              .describe(
+                "Whether Fix can run on this row now; on live reads only.",
               ),
           }),
         ),
@@ -94498,33 +96374,53 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                     simulateV3TestExecutionCallsResponseExecutionCapabilitySnapshotWorkersItemBypassedCountMin,
                   )
                   .describe("All such recent calls."),
-                fix: zod.object({
-                  type: zod.string().min(1),
-                  category: zod
-                    .enum([
-                      "startup",
-                      "message_mapping",
-                      "tool_routing",
-                      "evidence",
-                      "agent_version",
-                    ])
-                    .describe(
-                      "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
-                    ),
-                  target: zod.string().min(1),
-                  action: zod.string().min(1),
-                  would: zod.string().min(1),
-                  recheck: zod
-                    .object({
-                      scope: zod.enum(["agent", "pair"]),
-                      method: zod.enum(["POST"]),
-                      path: zod.string().min(1),
-                    })
-                    .describe(
-                      "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
-                    ),
-                }),
-                checked_at: zod.string().min(1),
+                fix: zod.union([
+                  zod.object({
+                    type: zod.string().min(1),
+                    category: zod.union([
+                      zod
+                        .enum([
+                          "startup",
+                          "message_mapping",
+                          "tool_routing",
+                          "evidence",
+                          "agent_version",
+                        ])
+                        .describe(
+                          "The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.",
+                        ),
+                      zod.null(),
+                    ]),
+                    target: zod.union([zod.string().min(1), zod.null()]),
+                    action: zod.string().min(1),
+                    would: zod.string().min(1),
+                    recheck: zod.union([
+                      zod
+                        .object({
+                          scope: zod.enum(["agent", "pair"]),
+                          method: zod.enum(["POST"]),
+                          path: zod.string().min(1),
+                        })
+                        .describe(
+                          "How to read the row again once fixed; null when this pairing is certified already, so only a new agent or environment version (checked on its own) can change it.",
+                        ),
+                      zod.null(),
+                    ]),
+                    message: zod
+                      .union([
+                        zod
+                          .string()
+                          .min(1)
+                          .describe(
+                            "What a builder fix sends to the builder chat; null for the others.",
+                          ),
+                        zod.null(),
+                      ])
+                      .optional(),
+                  }),
+                  zod.null(),
+                ]),
+                checked_at: zod.union([zod.string().min(1), zod.null()]),
               })
               .describe(
                 "One row per declared worker; empty when the contract declares none.",
@@ -94655,7 +96551,21 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       })
       .optional()
       .describe(
-        "The cases readiness held back from this run and why; null when runs are not pinned to versions, and for a coding agent's key.",
+        "The selected cases readiness held back from this run, and why; null for a coding agent's key.",
+      ),
+    split: zod
+      .enum(["train", "test"])
+      .nullish()
+      .describe("The split the run ran; null for the scenarios selected."),
+    locked_version: zod
+      .object({
+        id: zod.string().uuid().optional(),
+        label: zod.string().min(1).optional(),
+        locked: zod.boolean().optional(),
+      })
+      .nullish()
+      .describe(
+        "The locked version the run of a split ran under; null without a split.",
       ),
     build_notice: zod
       .string()
@@ -95154,7 +97064,32 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         count: zod.number(),
       }),
     ),
+    persona: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    age: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    attack: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    task: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
   }),
+  level_labels: zod.record(zod.string(), zod.string().min(1)),
   status_counts: zod.object({
     queued: zod.number(),
     in_progress: zod.number(),
@@ -134075,7 +136010,7 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
         updated_at: zod.string().datetime({ offset: true }),
         metric_type: zod.string().min(1),
         filters: zod.object({}).passthrough(),
-        status: zod.enum(["triggered", "healthy"]),
+        status: zod.enum(["triggered", "healthy", "needs_project"]),
         no_of_alerts: zod
           .number()
           .min(
