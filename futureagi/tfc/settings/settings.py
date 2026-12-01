@@ -1257,6 +1257,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1330,6 +1335,10 @@ HARNESS_ACTORS_SHARE = (
 # Raising agent-change nudges; only takes effect while versioning is enabled.
 HARNESS_VERSIONING_NUDGES_ENABLED = os.getenv(
     "HARNESS_VERSIONING_NUDGES_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Run readiness offers its Fix groups; only takes effect while versioning is enabled.
+HARNESS_READINESS_FIX_ENABLED = os.getenv(
+    "HARNESS_READINESS_FIX_ENABLED", ""
 ).lower() in ("1", "true", "yes")
 # Accepting source.subfolder on a build; only once the sandbox's agent-learning-kit
 # reads it, else the harness would silently build from the repository root.
@@ -1681,6 +1690,15 @@ RECAPTCHA_HOSTNAMES = tuple(
     host.strip().lower()
     for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
     if host.strip()
+)
+
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
 
 # Integration encryption key (Fernet) for storing external platform credentials

@@ -10,6 +10,13 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { useDebounce } from "src/hooks/use-debounce";
+import {
+  designDraftsOf,
+  designReviewOf,
+  designVersionsOf,
+  isDesignEnvId,
+  saveDesignDrafts,
+} from "./designEnvironment";
 
 /**
  * The version history of one environment: its agent, environment and scenario
@@ -155,20 +162,26 @@ export const versionPickFields = (picks = {}) =>
   );
 
 export const getEnvironmentVersions = async (envId) =>
-  (await axios.get(versionsPath(envId))).data;
+  isDesignEnvId(envId)
+    ? designVersionsOf(envId)
+    : (await axios.get(versionsPath(envId))).data;
 
 export const getLockPreview = async (envId) =>
   (await axios.get(lockPreviewPath(envId))).data;
 
 export const getVersionDiff = async (envId, piece, versionId, against) =>
-  (
-    await axios.get(versionDiffPath(envId, piece, versionId), {
-      params: against ? { against } : undefined,
-    })
-  ).data;
+  isDesignEnvId(envId)
+    ? null
+    : (
+        await axios.get(versionDiffPath(envId, piece, versionId), {
+          params: against ? { against } : undefined,
+        })
+      ).data;
 
 export const getSuiteMembers = async (envId, versionId) =>
-  (await axios.get(suiteMembersPath(envId, versionId))).data;
+  isDesignEnvId(envId)
+    ? []
+    : (await axios.get(suiteMembersPath(envId, versionId))).data;
 
 // The default the user saw rides along; a newer one refuses the move (409).
 export const moveDefault = async (envId, piece, versionId, expectedDefaultId) =>
@@ -219,13 +232,14 @@ export const changeCredentials = async (envId, environmentValues, files) =>
 export const createAgentVersion = async (envId, body) =>
   (await axios.post(agentVersionsPath(envId), body)).data;
 
-// No scenarioKeys means every scenario.
-export const getRunPlan = async (envId, picks, scenarioKeys) =>
+// No scenarioKeys means every scenario, or every scenario of the split.
+export const getRunPlan = async (envId, picks, scenarioKeys, split = null) =>
   (
     await axios.get(runPlanPath(envId), {
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
+        ...(split ? { split } : {}),
       },
     })
   ).data;
@@ -240,7 +254,9 @@ export const stopNudge = async (envId, nudgeId) =>
   (await axios.post(stopNudgePath(envId, nudgeId), {})).data;
 
 export const getDrafts = async (envId) =>
-  (await axios.get(draftsPath(envId))).data;
+  isDesignEnvId(envId)
+    ? designDraftsOf(envId)
+    : (await axios.get(draftsPath(envId))).data;
 
 // Each draft carries the default it started from and the revision the user
 // saw; a newer edit or default refuses the save (409).
@@ -249,17 +265,21 @@ export const saveDrafts = async (
   envId,
   { drafts, idempotencyKey, reviewDigest, name },
 ) =>
-  (
-    await axios.post(saveDraftsPath(envId), {
-      drafts,
-      idempotency_key: idempotencyKey,
-      ...(reviewDigest ? { expected_review_digest: reviewDigest } : {}),
-      ...(name ? { name } : {}),
-    })
-  ).data;
+  isDesignEnvId(envId)
+    ? saveDesignDrafts(envId, name)
+    : (
+        await axios.post(saveDraftsPath(envId), {
+          drafts,
+          idempotency_key: idempotencyKey,
+          ...(reviewDigest ? { expected_review_digest: reviewDigest } : {}),
+          ...(name ? { name } : {}),
+        })
+      ).data;
 
 export const getDraftReview = async (envId) =>
-  (await axios.get(draftReviewPath(envId))).data;
+  isDesignEnvId(envId)
+    ? designReviewOf(envId)
+    : (await axios.get(draftReviewPath(envId))).data;
 
 // Decide changes in the review: [{ id | kind | remaining, decision: "accepted" | "rejected" }], sent with the
 // revisions the person saw. Answers the whole review again, with a new digest.
@@ -437,11 +457,17 @@ export const draftsKey = (envId) => [
 export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
-export const runPlanKey = (envId, picks = {}, scenarioKeys = null) => [
+export const runPlanKey = (
+  envId,
+  picks = {},
+  scenarioKeys = null,
+  split = null,
+) => [
   ...environmentVersionsKey(envId),
   "run-plan",
   ...VERSION_PIECES.map((piece) => picks?.[piece] || null),
   scenarioKeys,
+  split,
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -508,6 +534,19 @@ export const lockedVersionFromApi = (item = {}) => ({
   test: item.test ?? 0,
 });
 
+// The locked version of an environment and scenario version pair, or null.
+export const currentLockedVersion = (
+  lockedVersions,
+  environmentVersionId,
+  suiteVersionId,
+) =>
+  (lockedVersions || []).find(
+    (lockedVersion) =>
+      !lockedVersion.unlockedAt &&
+      lockedVersion.environmentVersionId === environmentVersionId &&
+      lockedVersion.suiteVersionId === suiteVersionId,
+  ) || null;
+
 // Whether the default pair can be locked now, why not, and its splits.
 export const lockFromApi = (item = {}) => ({
   environmentVersionId: item.environment_version_id || null,
@@ -544,7 +583,7 @@ export const checkRunning = (version) =>
   !isStuck(version);
 // A check this environment waits on: one still running, or one that passed
 // and whose move of the default is not recorded yet.
-const awaitedCheck = (version) =>
+export const awaitedCheck = (version) =>
   checkRunning(version) ||
   (version.preflightStatus === "passed" &&
     version.requestedHere &&
@@ -669,11 +708,11 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null } = {},
+  { enabled = true, scenarioKeys = null, split = null } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys),
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys),
+    queryKey: runPlanKey(envId, picks, scenarioKeys, split),
+    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },
@@ -688,12 +727,17 @@ export const refreshFollowers = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: ["harness-environment", envId] });
   queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
   queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
+  queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] });
 };
+
+// The environment's readiness fix run; its outcome reads the fix's draft.
+export const readinessFixKey = (envId) => ["harness-readiness-fix", envId];
 
 // A draft keeps its id as it is edited, so its diff and members are asked
 // again with the drafts.
 export const refreshDrafts = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+  queryClient.invalidateQueries({ queryKey: readinessFixKey(envId) });
   queryClient.invalidateQueries({
     queryKey: [...environmentVersionsKey(envId), "diff"],
   });
@@ -1042,6 +1086,7 @@ export function useDraftReview(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: draftReviewKey(envId),
     queryFn: () => getDraftReview(envId),
+    staleTime: isDesignEnvId(envId) ? Infinity : 0,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
     meta: { errorHandled: true },
@@ -1055,11 +1100,25 @@ export function useDecideChanges(envId) {
   return useMutation({
     scope: { id: `draft-review-${envId}` },
     meta: { errorHandled: true },
-    mutationFn: (vars) => decideReviewChanges(envId, vars),
+    mutationFn: async (vars) => {
+      if (!isDesignEnvId(envId)) return decideReviewChanges(envId, vars);
+      const current =
+        queryClient.getQueryData(draftReviewKey(envId)) ??
+        designReviewOf(envId);
+      const { withSampleDecisions } = await import("./_fixtures/draftReview");
+      const updated = withSampleDecisions(current, vars.decisions);
+      return {
+        ...current,
+        changes: updated.changes,
+        counts: updated.counts,
+        can_save: updated.can_save,
+      };
+    },
     onSuccess: (review) => {
       queryClient.setQueryData(draftReviewKey(envId), review);
       // A decision outdates any validation of the earlier set.
-      queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+      if (!isDesignEnvId(envId))
+        queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
     },
   });
 }
