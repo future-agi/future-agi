@@ -2385,20 +2385,14 @@ describe("RunDetail Fix with your coding agent", () => {
   it.each([
     ["a run where every case passed", { status: "passed" }],
     ["a cancelled run where nothing failed", { status: "cancelled" }],
-  ])("is not offered on %s", async (_label, identity) => {
+  ])("is not offered on %s", (_label, identity) => {
     codingAgentOn.mockReturnValue(true);
     fixLaunchOptions.mockReturnValue(failing(false));
     useRunDetail.mockReturnValue({
       identity: { ...IDENTITY, ...identity },
       stats: STATS,
     });
-    const user = userEvent.setup();
     renderDetail();
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
-
-    // Nor in Debug failures.
-    await user.click(screen.getByRole("button", { name: "Debug failures" }));
-    await screen.findByRole("presentation");
     expect(screen.queryByRole("button", { name: NAME })).toBeNull();
   });
 
@@ -2457,30 +2451,17 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("opens the brief from Debug failures in its place", async () => {
+  it("is not offered in Debug failures, which charges for a diagnosis", async () => {
     codingAgentOn.mockReturnValue(true);
     const user = userEvent.setup();
     renderDetail();
+    // The header offers it on this run.
+    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Debug failures" }));
     const drawer = await screen.findByRole("presentation");
-    await user.click(
-      Array.from(drawer.querySelectorAll("button")).find(
-        (button) => button.textContent === NAME,
-      ),
-    );
-
-    expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByText("Diagnosis")).not.toBeInTheDocument(),
-    );
-  });
-
-  it("is not offered in Debug failures while coding-agent attempts are off", async () => {
-    const user = userEvent.setup();
-    renderDetail();
-    await user.click(screen.getByRole("button", { name: "Debug failures" }));
-    await screen.findByRole("presentation");
-    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    expect(
+      Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
+    ).not.toContain(NAME);
   });
 });

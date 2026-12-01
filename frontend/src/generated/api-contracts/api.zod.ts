@@ -82799,6 +82799,202 @@ export const SimulateApiHarnessJobsScenariosParams = zod.object({
   id: zod.string(),
 });
 
+export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
+  page: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe("A page number from 1, or last for the last page."),
+  limit: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe("Scenarios per page; any other value takes the default."),
+  search: zod.string().optional().describe("Every word must match."),
+  ordering: zod
+    .string()
+    .optional()
+    .describe("number, name or use_case; prefix - to reverse."),
+  group_by: zod
+    .string()
+    .optional()
+    .describe(
+      "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+    ),
+  lifecycle: zod
+    .string()
+    .optional()
+    .describe(
+      "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+    ),
+  agent_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  environment_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  suite_version_id: zod
+    .string()
+    .optional()
+    .describe("Absent or empty: the environment's default."),
+  name: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario is one of these values."),
+  name_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario is not one of these values."),
+  use_case: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Use case is one of these values."),
+  use_case_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Use case is not one of these values."),
+  instruction: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation is one of these values."),
+  instruction_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation is not one of these values."),
+  "persona.name": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Name is one of these values."),
+  "persona.name_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Name is not one of these values."),
+  "persona.accent": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Accent is one of these values."),
+  "persona.accent_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Accent is not one of these values."),
+  "persona.languages": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Language is one of these values."),
+  "persona.languages_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Language is not one of these values."),
+  "persona.age_group": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Age is one of these values."),
+  "persona.age_group_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Age is not one of these values."),
+  "persona.gender": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Gender is one of these values."),
+  "persona.gender_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Gender is not one of these values."),
+  "persona.location": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Location is one of these values."),
+  "persona.location_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Location is not one of these values."),
+  "persona.personality": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Personality is one of these values."),
+  "persona.personality_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Personality is not one of these values."),
+  "persona.communication_style": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Style is one of these values."),
+  "persona.communication_style_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Style is not one of these values."),
+  background_noise: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Background is one of these values."),
+  background_noise_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Background is not one of these values."),
+  actors: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Actors is one of these values."),
+  actors_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Actors is not one of these values."),
+  "coverage.overlay": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack is one of these values."),
+  "coverage.overlay_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack is not one of these values."),
+  "coverage.overlay_intensity": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Attack intensity is one of these values."),
+  "coverage.overlay_intensity_not": zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Attack intensity is not one of these values.",
+    ),
+  "coverage.task": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Task is one of these values."),
+  "coverage.task_not": zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Task is not one of these values."),
+  sub_goals: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Sub-goal is one of these values."),
+  sub_goals_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Sub-goal is not one of these values."),
+  keywords: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Keywords is one of these values."),
+  keywords_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Keywords is not one of these values."),
+  status: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Status is one of these values."),
+  status_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Status is not one of these values."),
+});
+
 export const SimulateApiHarnessJobsScenariosResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
@@ -97565,6 +97761,13 @@ export const SimulateV3TestExecutionTrialRoutesQueryParams = zod.object({
     .describe(
       "Also a column for each tool called, by who called it and the tool.",
     ),
+  compare: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+    ),
 });
 
 export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
@@ -97591,6 +97794,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               state: zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97610,6 +97814,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                   zod.enum([
                     "step",
                     "failed",
+                    "refused",
                     "no_answer",
                     "cut_off",
                     "repeated",
@@ -97618,6 +97823,11 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                 )
                 .describe(
                   "Each occurrence's own state, in the order the trial took them.",
+                ),
+              inputs: zod
+                .array(zod.string().min(1))
+                .describe(
+                  "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
                 ),
             })
             .describe(
@@ -97632,9 +97842,9 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
   columns: zod.array(
     zod.object({
       key: zod.string().min(1),
-      kind: zod.enum(["handoff", "tool_call"]),
+      kind: zod.enum(["handoff", "tool_call", "said", "reply"]),
       from_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe(
           "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
         ),
@@ -97647,7 +97857,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
         .min(1)
         .describe("Null when the record does not name it."),
       to_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe("Null on a tool-call column."),
       to_id: zod.string().min(1),
       to_name: zod.string().min(1),
@@ -97663,6 +97873,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
           state: zod.enum([
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -97674,6 +97885,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97689,6 +97901,30 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
     })
     .describe("Null when every trial took the same route."),
   same_route: zod.boolean(),
+  comparison: zod
+    .object({
+      trials: zod.array(zod.number()),
+      rows: zod
+        .array(
+          zod
+            .object({
+              column: zod.number().describe("The column's index in `columns`."),
+              same: zod
+                .boolean()
+                .describe(
+                  "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                ),
+              differs: zod
+                .enum(["end", "input"])
+                .describe(
+                  "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                ),
+            })
+            .describe("Every column either trial took, in column order."),
+        )
+        .describe("Every column either trial took, in column order."),
+    })
+    .describe("Null unless `compare` was sent."),
 });
 
 export const telemetryHeartbeatCreateBodySchemaVersionDefault = 1;
