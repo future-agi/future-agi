@@ -291,7 +291,6 @@ function AskOptionRow({
   bottomChildren,
   groupName,
 }) {
-  const Control = multi ? Checkbox : Radio;
   return (
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
