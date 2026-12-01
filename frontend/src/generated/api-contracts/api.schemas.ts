@@ -32351,6 +32351,23 @@ export interface RunExecutionApi {
   must_pass_failed?: string[];
 }
 
+export type HarnessCompareRunComparabilityApiReasonsItem =
+  (typeof HarnessCompareRunComparabilityApiReasonsItem)[keyof typeof HarnessCompareRunComparabilityApiReasonsItem];
+
+export const HarnessCompareRunComparabilityApiReasonsItem = {
+  different_versions: "different_versions",
+  different_split: "different_split",
+} as const;
+
+/**
+ * Against the baseline; the baseline's own is always comparable.
+ */
+export interface HarnessCompareRunComparabilityApi {
+  /** False when the run or the baseline ran a split and the two differ in environment version, suite version or split. */
+  comparable: boolean;
+  reasons: HarnessCompareRunComparabilityApiReasonsItem[];
+}
+
 export interface SimulateRunV3ScoringCountsApi {
   /** @minimum 0 */
   not_applicable: number;
@@ -32384,6 +32401,7 @@ export type HarnessCompareRunApiHistograms = { [key: string]: number[] };
 export interface HarnessCompareRunApi {
   execution: RunExecutionApi;
   is_baseline: boolean;
+  comparability: HarnessCompareRunComparabilityApi;
   summary: SimulateRunV3CallsSummaryApi;
   status_counts: OutcomeCountsApi;
   /** Per evaluation, matching calls' scores in ten 10% bands. */
