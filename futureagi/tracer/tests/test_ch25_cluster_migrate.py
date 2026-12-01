@@ -264,19 +264,26 @@ def test_a_drained_distributed_queue_is_not_a_pending_file(topology):
     assert migrate.cluster_health(drained, topology) == []
 
 
-TARGET = dict(host="ch-cluster", http_port=8123, tcp_port=9000, database="new_db")
+TARGET = {
+    "host": "ch-cluster",
+    "http_port": 8123,
+    "tcp_port": 9000,
+    "database": "new_db",
+}
 
 
 def _inventory():
     return {
         role: [
-            dict(
-                workload=role + "-deployment",
-                transport=transport,
-                host="ch-cluster",
-                port=8123 if transport == "http" else 9000,
-                database="new_catalog" if role in inventory.CATALOG_ROLES else "new_db",
-            )
+            {
+                "workload": role + "-deployment",
+                "transport": transport,
+                "host": "ch-cluster",
+                "port": 8123 if transport == "http" else 9000,
+                "database": "new_catalog"
+                if role in inventory.CATALOG_ROLES
+                else "new_db",
+            }
         ]
         for role, transport in inventory.ROLES.items()
     }

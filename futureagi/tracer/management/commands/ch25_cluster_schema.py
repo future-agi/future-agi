@@ -76,7 +76,7 @@ class Command(BaseCommand):
                 connect=http_session_factory(cfg["host"], cfg["http_port"]),
             )
             verify_columns(client, topology, steps)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - redact any driver failure
             # Driver failures may echo connection details. Do not print them.
             raise CommandError(
                 f"cluster apply failed ({type(exc).__name__}); inspect DDL queue and retry the same plan"

@@ -80,7 +80,7 @@ def _check_insert_authority(session, principal):
                 and type(rows[0][0]) is int
                 and rows[0][0] == 1
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - redact any driver failure
             # Driver failures can contain credentials/query text; never echo.
             raise ClusterSchemaError(
                 f"{principal.role}: INSERT permission check failed for {database}.{table}"

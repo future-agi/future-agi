@@ -349,7 +349,7 @@ def _collect_schema(reader, topology, steps):
     try:
         verify(reader, topology, steps)
         schema["verify_error"] = None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - health reports, never raises
         schema["verify_error"] = _error(exc)
     try:
         schema["ledger"] = [
@@ -359,7 +359,7 @@ def _collect_schema(reader, topology, steps):
             ).result_rows
         ]
         schema["ledger_error"] = None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - health reports, never raises
         schema["ledger"], schema["ledger_error"] = None, _error(exc)
     schema["identity"] = topology.identity
     return schema

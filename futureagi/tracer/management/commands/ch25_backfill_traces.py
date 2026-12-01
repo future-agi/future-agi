@@ -25,7 +25,7 @@ pick up the now-populated trace name. New inserts compute it automatically.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -90,7 +90,7 @@ class Command(BaseCommand):
         if opts["since"]:
             qs = qs.filter(
                 created_at__gte=datetime.fromisoformat(opts["since"]).replace(
-                    tzinfo=timezone.utc
+                    tzinfo=UTC
                 )
                 if "T" not in opts["since"]
                 else datetime.fromisoformat(opts["since"])

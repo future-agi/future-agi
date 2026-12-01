@@ -50,7 +50,7 @@ import socket
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Iterator
 
 import clickhouse_connect  # HTTP — used for ALL CH I/O, see below.
@@ -295,7 +295,7 @@ def _upsert_checkpoint(
     keep from which row. The ENTIRE row is replaced.
     """
     if started_at is None:
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now(UTC)
     durable_insert(
         ch_http,
         "backfill_checkpoints",
@@ -351,9 +351,9 @@ def _completed_windows(ch_http) -> set[tuple[str, datetime]]:
     out: set[tuple[str, datetime]] = set()
     for pid, hb in rows:
         if hb.tzinfo is None:
-            hb = hb.replace(tzinfo=timezone.utc)
+            hb = hb.replace(tzinfo=UTC)
         else:
-            hb = hb.astimezone(timezone.utc)
+            hb = hb.astimezone(UTC)
         out.add((pid, hb))
     return out
 
@@ -439,9 +439,9 @@ def _discover_windows(
             # on the session this comes back as UTC-aware already. Coerce via
             # astimezone (not .replace, which would mis-label non-UTC values).
             if hb.tzinfo is None:
-                hb = hb.replace(tzinfo=timezone.utc)
+                hb = hb.replace(tzinfo=UTC)
             else:
-                hb = hb.astimezone(timezone.utc)
+                hb = hb.astimezone(UTC)
             out.append((str(r["project_id"]), hb, int(r["row_estimate"])))
         return out
 
@@ -473,7 +473,7 @@ def _stream_window(
     if until is not None and until < hour_end:
         hour_end = until
 
-    last_ts = datetime.min.replace(tzinfo=timezone.utc)
+    last_ts = datetime.min.replace(tzinfo=UTC)
     last_id = ""
     while True:
         with pg.cursor() as cur:
@@ -496,7 +496,7 @@ def _stream_window(
         tail = batch[-1]
         last_ts = tail["start_time"]
         if last_ts.tzinfo is None:
-            last_ts = last_ts.replace(tzinfo=timezone.utc)
+            last_ts = last_ts.replace(tzinfo=UTC)
         last_id = tail["id"]
         if len(batch) < batch_size:
             return
@@ -525,7 +525,7 @@ def _process_window(
     This keeps the checkpoint table clean — a dry-run must never make a
     subsequent real run skip work as if it had been done.
     """
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
     if not dry_run:
         _upsert_checkpoint(
             ch_http,
@@ -575,7 +575,7 @@ def _process_window(
                         "error_class": "ADAPTER_FAIL",
                         "error_message": str(e)[:1000],
                         "error_stage": "adapter",
-                        "attempted_at": datetime.now(timezone.utc),
+                        "attempted_at": datetime.now(UTC),
                         "backfill_run_id": run_id,
                     }
                 )
@@ -660,7 +660,7 @@ def _process_window(
     # actual FINAL row count is verified by the validator at end-of-run.
     ch_count = rows_inserted
 
-    finished_at = datetime.now(timezone.utc)
+    finished_at = datetime.now(UTC)
     _upsert_checkpoint(
         ch_http,
         project_id=project_id,
@@ -712,12 +712,12 @@ def _build_argparser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--since",
-        type=lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc),
+        type=lambda s: datetime.fromisoformat(s).replace(tzinfo=UTC),
         help="Only windows where start_time >= this (ISO8601)",
     )
     p.add_argument(
         "--until",
-        type=lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc),
+        type=lambda s: datetime.fromisoformat(s).replace(tzinfo=UTC),
         help="Only windows where start_time < this (ISO8601)",
     )
     p.add_argument(
@@ -789,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return _cmd_status(args)
 
-    run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     log.info(
         "backfill_start",

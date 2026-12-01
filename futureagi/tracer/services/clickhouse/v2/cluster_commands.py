@@ -36,7 +36,7 @@ def quiet_driver_errors():
             logger.disabled = True
         yield
     finally:
-        for logger, disabled in zip(loggers, previous):
+        for logger, disabled in zip(loggers, previous, strict=True):
             logger.disabled = disabled
 
 
