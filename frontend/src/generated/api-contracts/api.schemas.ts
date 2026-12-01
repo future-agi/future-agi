@@ -40746,7 +40746,7 @@ export interface RiskApi {
   total: number;
   outcomes: OutcomeCountsApi;
   measured: number;
-  pass_rate: number;
+  pass_rate: number | null;
   duration: MetricStatsApi;
   latency: MetricStatsApi;
   tokens: TotalMetricStatsApi;
@@ -40790,7 +40790,7 @@ export interface ReliabilityRowApi {
   scenario_key: string;
   runs: number;
   evaluated: number;
-  pass_rate: number;
+  pass_rate: number | null;
   verdict: ReliabilityRowApiVerdict;
   call_ids: string[];
 }
@@ -40840,7 +40840,7 @@ export interface EvaluationSummaryApi {
   measured: number;
   errored: number;
   missing: number;
-  pass_rate: number;
+  pass_rate: number | null;
   average_score: number;
 }
 
@@ -40876,7 +40876,7 @@ export interface ProviderBreakdownApi {
   total: number;
   outcomes: OutcomeCountsApi;
   measured: number;
-  pass_rate: number;
+  pass_rate: number | null;
   duration: MetricStatsApi;
   latency: MetricStatsApi;
   tokens: TotalMetricStatsApi;
@@ -40889,7 +40889,7 @@ export interface ModalityBreakdownApi {
   total: number;
   outcomes: OutcomeCountsApi;
   measured: number;
-  pass_rate: number;
+  pass_rate: number | null;
   duration: MetricStatsApi;
   latency: MetricStatsApi;
   tokens: TotalMetricStatsApi;
@@ -40902,7 +40902,7 @@ export interface TrendApi {
   total: number;
   outcomes: OutcomeCountsApi;
   measured: number;
-  pass_rate: number;
+  pass_rate: number | null;
   duration: MetricStatsApi;
   latency: MetricStatsApi;
   tokens: TotalMetricStatsApi;
@@ -41120,7 +41120,7 @@ export interface SimulateRunV3CallsSummaryApi {
   total: number;
   outcomes: OutcomeCountsApi;
   measured: number;
-  pass_rate: number;
+  pass_rate: number | null;
   duration: MetricStatsApi;
   latency: MetricStatsApi;
   tokens: TotalMetricStatsApi;

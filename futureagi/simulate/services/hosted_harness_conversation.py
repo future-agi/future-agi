@@ -36,6 +36,7 @@ from simulate.selectors.runs import user_environment_runs
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
+    current_receipt_filter,
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
@@ -2124,18 +2125,31 @@ def conversation_runs(
     run = runs.filter(id=run_id).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
-    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=run).select_related(
-        "scenario", "execution"
+    receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
+        execution__isnull=True, scenario__call_execution__deleted=True
+    )
+    # Detail must show the same current attempt and live calls as the list;
+    # replacement receipts and soft-deleted calls are historical, not results.
+    receipts = (
+        HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
+        .exclude(receipt_of_deleted_call)
+        .select_related("scenario", "execution")
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
         body = receipt.body if isinstance(receipt.body, dict) else {}
         call = body.get("call") or {}
+        failure = body.get("failure") or {}
+        status = (
+            "failed"
+            if receipt.status == "errored" and failure.get("domain") == "agent"
+            else receipt.status
+        )
         calls.append(
             {
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
-                "status": receipt.status,
+                "status": status,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,

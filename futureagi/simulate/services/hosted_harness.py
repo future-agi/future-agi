@@ -4275,6 +4275,12 @@ def current_receipt_filter(job: HostedHarnessJob) -> Q:
     metadata = job.payload.get("metadata") or {}
     rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
     if not rerun_keys:
+        # Jobs created before attempt numbering was introduced kept the job at
+        # zero while their first receipts were persisted as attempt one. Only
+        # that legacy-zero state may read the adjacent attempt; current numbered
+        # jobs must remain exact so stale replacement receipts stay excluded.
+        if job.current_attempt_number == 0:
+            return scoped & Q(attempt_number__in=(0, 1))
         return scoped & Q(attempt_number=job.current_attempt_number)
 
     # While the rerun is queued its attempt number has not advanced yet. Its

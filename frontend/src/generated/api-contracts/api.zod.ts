@@ -93864,7 +93864,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -93954,7 +93954,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         scenario_key: zod.string().min(1),
         runs: zod.number(),
         evaluated: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
         call_ids: zod.array(zod.string().min(1)),
       }),
@@ -93982,7 +93982,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       measured: zod.number(),
       errored: zod.number(),
       missing: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       average_score: zod.number(),
     }),
   ),
@@ -94078,7 +94078,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -94138,7 +94138,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -94198,7 +94198,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -94901,7 +94901,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -94966,7 +94966,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -95184,7 +95184,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),

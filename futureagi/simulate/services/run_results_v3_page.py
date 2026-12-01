@@ -197,6 +197,9 @@ def _aggregate_values(
     values: dict[str, Any] = {
         "total": len(rows),
         "measured": sum(outcome in EVALUATED_OUTCOMES for outcome in outcomes),
+        "environment_errors": sum(
+            row.get("result_environment_error", False) for row in rows
+        ),
         "tokens_total_value": _total([row["result_tokens"] for row in rows]),
         "cost_cents_total_value": _total([row["result_cost_cents"] for row in rows]),
         "csat_average": _average([row["result_csat"] for row in rows]),

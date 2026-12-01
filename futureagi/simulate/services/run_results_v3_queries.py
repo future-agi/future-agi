@@ -1232,7 +1232,12 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
 def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
     expressions: dict[str, Any] = {
         "total": Count("id"),
+        # Keep raw error counts for the public outcome buckets, while retaining
+        # the health-error count needed to build the graded denominator.
         "measured": Count("id", filter=Q(result_outcome__in=EVALUATED_OUTCOMES)),
+        "environment_errors": Count(
+            "id", filter=Q(result_outcome="error", result_environment_error=True)
+        ),
         "tokens_total_value": Sum("result_tokens"),
         "cost_cents_total_value": Sum("result_cost_cents"),
         "csat_average": Avg("result_csat"),
@@ -1260,8 +1265,12 @@ def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
 
 def _summary_from_values(values: dict[str, Any]) -> dict[str, Any]:
     total = values.get("total") or 0
-    measured = values.get("measured") or 0
     outcomes = {outcome: values.get(f"outcome_{outcome}") or 0 for outcome in OUTCOMES}
+    # `error` is a raw public bucket. Only proven hosted health errors are
+    # outside grading; an ordinary transport/evaluation error is a failure.
+    environment_errors = values.get("environment_errors") or 0
+    graded_failed = outcomes["failed"] + max(outcomes["error"] - environment_errors, 0)
+    measured = outcomes["passed"] + graded_failed
 
     def stats(name: str) -> dict[str, Any]:
         return {

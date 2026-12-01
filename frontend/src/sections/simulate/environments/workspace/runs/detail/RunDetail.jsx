@@ -27,6 +27,7 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -168,10 +169,18 @@ export default function RunDetail({
     const was = previousStatus.current;
     previousStatus.current = executionStatus;
     if (
-      was === "evaluating" &&
       executionStatus &&
-      executionStatus !== "evaluating"
+      executionStatus !== was &&
+      (was === "evaluating" ||
+        ["completed", "failed", "cancelled"].includes(executionStatus))
     ) {
+      // A live KPI/summary response is deliberately cached for five minutes,
+      // but terminal grading and reruns change its meaning immediately. Drop
+      // both snapshots so a terminal read cannot reuse `failing_calls: null`.
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: ["test-execution-detail", "KPIS", executionId],
+      });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });

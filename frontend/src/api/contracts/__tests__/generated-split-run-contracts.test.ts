@@ -4,6 +4,7 @@ import {
   SimulateApiHarnessEnvironmentsCompareResponse,
   SimulateApiHarnessEnvironmentsRunPlanResponse,
   SimulateRunTestsExecutionsListResponse,
+  SimulateV3TestExecutionAnalyticsResponse,
   SimulateV3TestExecutionCallsResponse,
 } from "src/generated/api-contracts/api.zod";
 
@@ -44,6 +45,43 @@ describe("generated run-plan response", () => {
     expect(SimulateApiHarnessEnvironmentsRunPlanResponse.parse(body)).toEqual(
       body,
     );
+  });
+});
+
+describe.each([
+  [
+    "analytics scenario risk",
+    SimulateV3TestExecutionAnalyticsResponse.shape.scenario_risk.element.shape,
+  ],
+  [
+    "analytics reliability row",
+    SimulateV3TestExecutionAnalyticsResponse.shape.reliability.shape.rows.element.shape,
+  ],
+  [
+    "analytics evaluation",
+    SimulateV3TestExecutionAnalyticsResponse.shape.evaluations.element.shape,
+  ],
+  [
+    "analytics provider",
+    SimulateV3TestExecutionAnalyticsResponse.shape.provider_breakdown.element.shape,
+  ],
+  [
+    "analytics modality",
+    SimulateV3TestExecutionAnalyticsResponse.shape.modality_breakdown.element.shape,
+  ],
+  [
+    "analytics trend",
+    SimulateV3TestExecutionAnalyticsResponse.shape.trends.element.shape,
+  ],
+  [
+    "calls summary",
+    SimulateV3TestExecutionCallsResponse.shape.summary.shape,
+  ],
+])("generated analytics rate fields", (_name, shape) => {
+  it("accepts null and zero but rejects strings", () => {
+    expect(shape.pass_rate.safeParse(null).success).toBe(true);
+    expect(shape.pass_rate.safeParse(0).success).toBe(true);
+    expect(shape.pass_rate.safeParse("0").success).toBe(false);
   });
 });
 

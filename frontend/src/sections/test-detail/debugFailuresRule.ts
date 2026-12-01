@@ -7,6 +7,8 @@ export const MIN_CONNECTED_CALLS = 15;
 export const TOO_FEW_CALLS_REASON = `You need at least ${MIN_CONNECTED_CALLS} connected calls to debug failures.`;
 export const NOTHING_FAILED_REASON =
   "Nothing failed in this run, so there’s nothing to debug.";
+export const UNKNOWN_COUNTS_REASON =
+  "Debug failure counts are not available for this run yet.";
 
 // The server's refusal codes for the two cases, so a refused request reads the same.
 export const DEBUG_FAILURES_REFUSALS: Readonly<Record<string, string>> = {
@@ -41,14 +43,13 @@ export interface DebugFailuresCounts {
   failingCalls?: number | null;
 }
 
-/** Why Debug failures is blocked, or null. A count the server did not send blocks nothing. */
+/** Why Debug failures is blocked, or null. Unknown connected calls fail closed. */
 export function debugFailuresBlockedReason({
   connectedCalls,
   failingCalls,
 }: DebugFailuresCounts): string | null {
-  if (connectedCalls != null && connectedCalls < MIN_CONNECTED_CALLS) {
-    return TOO_FEW_CALLS_REASON;
-  }
+  if (connectedCalls == null) return UNKNOWN_COUNTS_REASON;
+  if (connectedCalls < MIN_CONNECTED_CALLS) return TOO_FEW_CALLS_REASON;
   if (failingCalls != null && failingCalls < 1) return NOTHING_FAILED_REASON;
   return null;
 }
