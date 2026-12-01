@@ -9,6 +9,9 @@ export const READY_TO_RUN_COPY = {
   recheck: "Re-check",
   checking: "Checking…",
   checkingPair: "Checking these versions together…",
+  // The toast when a check of these picks ends failed.
+  checksFailed: (n) =>
+    `${n > 1 ? `${n} checks failed` : "The check failed"}. The fix is in Ready to run.`,
   areas: {
     start_and_message: "Starts and replies",
     tool_binding: "Tools wired to the test world",

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
@@ -40,6 +41,7 @@ function stateText(state, reason) {
 }
 
 const areaLabel = (area) => COPY.areas[area] || area;
+const isBlocked = (line) => line.status === "blocked";
 
 /**
  * The Readiness row's verdict: how many of the picked scenarios will run, or why none can start, with what's left
@@ -102,13 +104,15 @@ export default function ReadyToRunSection({
   selection = null,
   notes = null,
   focus = null,
+  runHeld = false,
 }) {
   const recheck = useRecheck(envId);
   const retryAgent = useRetryAgentVersion(envId);
   // Which line's button started the check, so that button shows it running.
   const [pressed, setPressed] = useState(null);
-  // One line open at a time keeps the section short; the dialog body scrolls.
-  const [openArea, setOpenArea] = useState(null);
+  // One line open at a time keeps the section short; the dialog body scrolls. Until one is picked, the first
+  // blocker shows open.
+  const [openArea, setOpenArea] = useState(undefined);
   // After an agent retry, until the report has been read again.
   const [refreshing, setRefreshing] = useState(false);
   const cardRef = useRef(null);
@@ -131,7 +135,7 @@ export default function ReadyToRunSection({
   const { reset: resetRetry } = retryAgent;
   useEffect(() => {
     setPressed(null);
-    setOpenArea(null);
+    setOpenArea(undefined);
     resetRecheck();
     resetRetry();
   }, [picksKey, resetRecheck, resetRetry]);
@@ -146,6 +150,15 @@ export default function ReadyToRunSection({
     );
     return () => cancelAnimationFrame(frame);
   }, [focus]);
+  // A check of these picks that ends failed says so once, wherever the drawer is scrolled.
+  const viewState = view?.state;
+  const failedCount = view ? view.open.filter(isBlocked).length : 0;
+  const checkingFor = useRef(null);
+  useEffect(() => {
+    if (checkingFor.current === picksKey && viewState === "failed")
+      enqueueSnackbar(COPY.checksFailed(failedCount), { variant: "error" });
+    checkingFor.current = viewState === "checking" ? picksKey : null;
+  }, [viewState, picksKey, failedCount]);
 
   // What the plan says beside the check (held back, changed since proved) stays under the row in every state.
   const notesBox = (cardFollows) =>
@@ -247,7 +260,19 @@ export default function ReadyToRunSection({
       },
     );
   };
-  const blockers = view.open.filter((line) => line.status === "blocked").length;
+  const blockers = view.open.filter(isBlocked).length;
+  // The first blocker with a fix to show, in the card's order; it starts open, and is the drawer's primary action
+  // while nothing can run.
+  const listed = view.groups
+    ? [...view.groups.needs_you, ...view.groups.builder, ...view.groups.recheck]
+    : view.open;
+  const firstFix = listed.find(
+    (line) =>
+      isBlocked(line) &&
+      line.fix &&
+      (!line.progress || line.progress.state === "could_not_fix"),
+  );
+  const shownArea = openArea === undefined ? firstFix?.area ?? null : openArea;
   const readyLabels = view.ready.map(areaLabel);
   // Grading is ready only once some scenario is known to be gradable.
   if (view.grading.gradable > 0 && !view.grading.notGradable) {
@@ -272,7 +297,7 @@ export default function ReadyToRunSection({
   const renderLine = (line, chatFix = null) => {
     const asksValues = Boolean(view.groups) && line.fix?.type === "preflight";
     const toggle = () =>
-      setOpenArea((area) => (area === line.area ? null : line.area));
+      setOpenArea(shownArea === line.area ? null : line.area);
     return (
       <ReadinessLine
         key={line.area}
@@ -282,7 +307,8 @@ export default function ReadyToRunSection({
         keys={keys}
         trials={trials}
         report={view.computedAt}
-        open={openArea === line.area}
+        open={shownArea === line.area}
+        primary={runHeld && line.area === firstFix?.area}
         onToggle={toggle}
         checking={checking}
         inFlight={checking && pressed === line.area}
@@ -585,4 +611,6 @@ ReadyToRunSection.propTypes = {
   notes: PropTypes.node,
   // {area} → open that line and bring it into view; a new object each time it's asked.
   focus: PropTypes.shape({ area: PropTypes.string }),
+  // Nothing picked can run, so Run is off and the first fix is the drawer's primary button.
+  runHeld: PropTypes.bool,
 };

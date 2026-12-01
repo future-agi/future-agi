@@ -1513,11 +1513,7 @@ describe("RunDialog", () => {
       expect(
         section.getByText("Also ready: Run can be stopped"),
       ).toBeInTheDocument();
-      await user.click(
-        section.getByRole("button", {
-          name: "Details for Tools wired to the test world",
-        }),
-      );
+      // The only blocker starts open, its fix showing.
       await user.click(
         section.getByRole("button", { name: "Open agent versions" }),
       );

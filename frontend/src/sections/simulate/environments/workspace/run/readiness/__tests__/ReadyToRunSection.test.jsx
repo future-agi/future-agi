@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
 
 // The report the server answered, and what the buttons asked for.
 let report;
@@ -16,6 +17,11 @@ let fixRun = null;
 let canEdit = true;
 const resetFix = vi.fn();
 const startFix = vi.fn();
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 vi.mock("src/api/simulate-environments/readiness", () => ({
   useRecheck: () => ({ mutate: recheck, reset, ...recheckResult }),
@@ -195,15 +201,37 @@ describe("ReadyToRunSection", () => {
     expect(onSendingChange).toHaveBeenLastCalledWith(true);
   });
 
-  it("closes an open fix when other versions are picked", async () => {
+  it("opens the first blocker by itself, and again for other versions once closed", async () => {
     report = blockedReport("pair");
     const { rerender } = render(<Section picks={picks} />);
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
+    expect(details()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(details());
+    expect(details()).toHaveAttribute("aria-expanded", "false");
     rerender(<Section picks={{ agent: "agent-v3" }} />);
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /^Details for/ }),
-      ).toHaveAttribute("aria-expanded", "false"),
+      expect(details()).toHaveAttribute("aria-expanded", "true"),
+    );
+  });
+
+  it("makes the first fix the primary button only while nothing can run", () => {
+    report = blockedReport("pair");
+    const { rerender } = render(<Section picks={picks} />);
+    const fix = () =>
+      screen.getByRole("button", { name: "Re-check this pair" });
+    expect(fix()).toHaveClass("MuiButton-outlined");
+    rerender(<Section picks={picks} runHeld />);
+    expect(fix()).toHaveClass("MuiButton-contained");
+  });
+
+  it("says in a toast when a check of these picks ends failed", () => {
+    report = { ...blockedReport("pair"), validation: { state: "validating" } };
+    const { rerender } = render(<Section picks={picks} />);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    report = { ...report, validation: { state: "failed", error: null } };
+    rerender(<Section picks={picks} />);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "The check failed. The fix is in Ready to run.",
+      { variant: "error" },
     );
   });
 
@@ -241,7 +269,7 @@ describe("ReadyToRunSection", () => {
     const [first, second] = screen.getAllByRole("button", {
       name: /^Details for/,
     });
-    await userEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(second);
     expect(
       screen.getByText("Make the world return to its seeded state"),
@@ -289,7 +317,6 @@ describe("ReadyToRunSection", () => {
     report.rows[0].checked_at = new Date().toISOString();
     render(<Section picks={picks} />);
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(screen.getByText("Last check")).toBeVisible();
     expect(
       screen.getByText("Check again before trusting these cases"),
@@ -306,7 +333,6 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText("· 1 blocker to fix")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(
       screen.getByText("Point issue_refund at the test world"),
     ).toBeVisible();
@@ -336,7 +362,6 @@ describe("ReadyToRunSection", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     await userEvent.click(
       screen.getByRole("button", { name: "Retry the agent's start" }),
     );
@@ -374,7 +399,6 @@ describe("ReadyToRunSection", () => {
       <Section onOpenAgentVersions={onOpenAgentVersions} />,
     );
 
-    await userEvent.click(details());
     expect(
       screen.queryByRole("button", { name: "Open agent versions" }),
     ).toBeNull();

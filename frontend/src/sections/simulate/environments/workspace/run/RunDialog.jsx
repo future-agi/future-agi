@@ -627,6 +627,7 @@ export default function RunDialog({
               nothingPicked={runIds?.length === 0}
               focus={focus}
               notes={heldNotes}
+              runHeld={Boolean(blocked) || Boolean(readyView?.holdsRun)}
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&

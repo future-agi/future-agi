@@ -152,6 +152,7 @@ export default function ReadinessLine({
   chatFix = null,
   credentials = null,
   saved = null,
+  primary = false,
 }) {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { fix } = line;
@@ -341,7 +342,7 @@ export default function ReadinessLine({
                 >
                   <Button
                     size="small"
-                    variant="outlined"
+                    variant={primary && !agentFix ? "contained" : "outlined"}
                     disabled={checking || chatFix.locked}
                     onClick={chatFix.onFixOne}
                   >
@@ -355,7 +356,7 @@ export default function ReadinessLine({
                 {agentFix && (
                   <Button
                     size="small"
-                    variant="contained"
+                    variant={primary ? "contained" : "outlined"}
                     onClick={onOpenAgentVersions}
                   >
                     {COPY.openAgentVersions}
@@ -364,7 +365,7 @@ export default function ReadinessLine({
                 {rechecks && (
                   <Button
                     size="small"
-                    variant={agentFix ? "outlined" : "contained"}
+                    variant={primary && !agentFix ? "contained" : "outlined"}
                     disabled={checking}
                     startIcon={inFlight ? <Spinner /> : null}
                     onClick={
@@ -415,4 +416,6 @@ ReadinessLine.propTypes = {
   // The form for the agent's missing values, and the version they were saved as.
   credentials: PropTypes.node,
   saved: PropTypes.node,
+  // While nothing can run, this line's fix is the drawer's one primary button; otherwise fixes stay outlined.
+  primary: PropTypes.bool,
 };
