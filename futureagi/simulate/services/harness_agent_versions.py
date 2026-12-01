@@ -65,6 +65,11 @@ HAND_MOVE_KEY = "agent_default_hand_move"
 _OFFERED = frozenset(
     {"default_moved_by_hand", "not_parent_default", "rollback_unavailable"}
 )
+# What leaves an environment behind with nothing waiting to move it: offered where the
+# version is production.
+_LEFT_BEHIND = frozenset(
+    {"major_change", "unmeasured", "pair_failed", "validation_retry"}
+)
 # How long another environment's request holds a version against a discard when
 # nothing recorded is still going to move it.
 _WAIT_LIMIT = timedelta(hours=1)
@@ -197,14 +202,21 @@ def values_gate(
     )
 
 
-def values_to_warn_of(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
-    """The missing required names a person is told of before a build or rebuild, which
+def values_to_warn_of(
+    runtime: HarnessAgentVersionRuntime | None,
+    production: HarnessAgentVersionRuntime | None = None,
+) -> list[str]:
+    """The missing required names, and any ``production`` has that it lacks, that
+    a person is told of before a build or rebuild, which
     goes on whatever they are. Only the version's own values count: a job of a
     connected agent carries no other to it. A legacy row's values are an environment's
     refs, not its names, so it warns of none."""
     if runtime is None:
         return []
-    missing = missing_required_names(runtime)
+    names = set(missing_required_names(runtime))
+    if production is not None:
+        names |= set(version_credential_names(production))
+    missing = sorted(names - set(version_credential_names(runtime)))
     return missing if missing and own_credential_set(runtime) else []
 
 
@@ -1091,12 +1103,25 @@ def _match(
     today = own.filter(agent_version=production or parent).first()
     if today is not None and _runtime_hash(today) == runtime.hash:
         return today
-    found = None
+    every = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=runtime.agent_definition_id
+        )
+        .defer("credential_blob")
+        .order_by("-agent_version__version_number")
+    )
+    found, after = None, runtime.hash
     met: set[Any] = set()
-    while (match := live.filter(hash=runtime.hash).first()) is not None:
+    while match := (
+        live.filter(hash=after).first() or every.filter(hash=after).first()
+    ):
         if match.agent_version_id in met:
             raise RuntimeError("an agent version's identity repeats")
         met.add(match.agent_version_id)
+        after = _runtime_hash(runtime, after=match.agent_version_id)
+        if match.preflight_status in _NOT_DEDUPED:
+            # Set aside: never taken, and it does not hide a newer one.
+            continue
         stored = match.agent_payload or {}
         if not values or (
             match.parent_id == getattr(today, "id", None)
@@ -1105,7 +1130,7 @@ def _match(
             and not stored.get("created_for_environment")
         ):
             found = match
-        runtime.hash = _runtime_hash(runtime, after=match.agent_version_id)
+        runtime.hash = after
     return found
 
 
@@ -2358,11 +2383,12 @@ def _activate(
                 environment_id,
                 outcome,
             )
-        if outcome == "pinned" and str(environment_id) in quietly:
-            # Pinned meanwhile, it chose to stay: a values-only change offers it
-            # nothing new.
+        stayed = outcome in _OFFERED or outcome == "pinned"
+        if stayed and str(environment_id) in quietly:
             replace_offer(environment_id, version)
-        elif outcome in _OFFERED or outcome == "pinned":
+        # Pinned meanwhile, it chose to stay: a values-only change offers it nothing
+        # new.
+        if stayed and not (outcome == "pinned" and str(environment_id) in quietly):
             schedule_environment_nudge(environment_id, version.id, default_moved=False)
     _record_activation(version.id, outcomes)
     if errors:

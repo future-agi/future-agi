@@ -100,7 +100,10 @@ def _start(kind: str, environment_id: str, *args: Any) -> None:
         elif kind == "check":
             tasks.schedule_nudge_check_task(environment_id)
         else:
-            tasks.schedule_reconcile_task(environment_id)
+            try:
+                tasks.schedule_reconcile_task(environment_id)
+            except Exception:  # noqa: BLE001 - once more: no later trigger is certain
+                tasks.schedule_reconcile_task(environment_id)
     except Exception as exc:  # noqa: BLE001 - the next trigger or reconcile recovers it
         logger.warning(
             "harness_nudge_schedule_failed type=%s environment=%s error=%s",
@@ -241,7 +244,8 @@ def _write_card(
         answered = standing.answered_at
         standing = standing if answered and answered > card.created_at else None
     if (
-        locked.environment_version_id is None
+        not nudges_enabled()
+        or locked.environment_version_id is None
         or _superseded(locked, version.id, default_moved)
         or built == version.id
         or (built is not None and values_only(runtime, _side_row(built)))
@@ -340,6 +344,7 @@ def _superseded(
             trigger_agent_version__version_number__gt=offered.version_number or 0,
         )
         .exclude(state=State.REPLACED)
+        .exclude(state=State.APPLIED, summary__has_key="agent_not_moved")
         .exclude(facts__agent_default_moved=True)
         .exists()
     )
@@ -1590,18 +1595,25 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
     """The one offer a reconcile may raise. At most one environment nudge is pending,
     and a pending default-move card wins: the raise holds an offer behind it. Else
     the candidate is the newest passed version above the default that this
-    environment can pick and whose recorded activation is waiting; older ones are
+    environment can pick and whose recorded activation is waiting, or is production's
+    and left it behind; older ones are
     never offered. It is offered only if it has no environment nudge other than
     replaced ones: a skipped, open or empty (no_change) one stands. A direct offer
     holds while such an offer row stands for a newer version. Closing a pending
     default-move card schedules one reconcile; a reconcile that closes none
     schedules none."""
-    from simulate.services.harness_agent_versions import _OFFERED, lineage_version_ids
+    from simulate.services.harness_agent_versions import (
+        _LEFT_BEHIND,
+        _OFFERED,
+        lineage_version_ids,
+        production_of,
+    )
 
     default = AgentVersion._base_manager.filter(id=environment.agent_version_id).first()
     if default is None:
         return None
     waiting = ("environment_busy", "not_requested", *_OFFERED)
+    production = production_of(default.agent_definition_id)
     allowed = lineage_version_ids(environment, default.agent_definition_id)
     for runtime in (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -1615,9 +1627,10 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
         if allowed is not None and str(runtime.agent_version_id) not in allowed:
             continue
         outcome = reads._activation_outcome(runtime.preflight_report, environment.id)
-        if outcome in waiting and agent_version_pickable(
-            environment, runtime.agent_version_id
-        ):
+        left = production is not None and production.id == runtime.agent_version_id
+        if (
+            outcome in waiting or (left and outcome in _LEFT_BEHIND)
+        ) and agent_version_pickable(environment, runtime.agent_version_id):
             break
     else:
         return None
@@ -1664,6 +1677,29 @@ def _reconcile_suite(environment: HostedHarnessJob) -> None:
     )
 
 
+def _newer_asked_for(environment: HostedHarnessJob) -> bool:
+    """Whether the default's own card would take the place of production's open one, or
+    undo a rebuild that landed and left this default where it was for changed values."""
+    from simulate.services.harness_agent_versions import production_of
+
+    default, landed = environment.agent_version, environment.environment_version.nudge
+    production = production_of(default.agent_definition_id) if default else None
+    if production is None or production == default:
+        return False
+    answered = (getattr(landed, "draft_snapshot", None) or {}).get(
+        "answered_default_agent_id"
+    )
+    not_moved = (getattr(landed, "summary", None) or {}).get("agent_not_moved")
+    return (not_moved == VALUES_CHANGED and answered == str(default.id)) or (
+        HarnessNudge.no_workspace_objects.filter(
+            job=environment,
+            target=Target.ENVIRONMENT,
+            state__in=(State.PENDING, State.FAILED),
+            trigger_agent_version=production,
+        ).exists()
+    )
+
+
 def reconcile_environment_nudges(environment_id: Any) -> str:
     """Raise what busy guards, flag timing or a lost schedule skipped; the one offer
     is ``_missed_offer``'s. It schedules another reconcile only when it closes a
@@ -1671,7 +1707,8 @@ def reconcile_environment_nudges(environment_id: Any) -> str:
     environment = _head(environment_id)
     if not _raisable(environment):
         return "skipped"
-    if environment.environment_version.agent_version_id is not None:
+    built = environment.environment_version.agent_version_id
+    if built is not None and not _newer_asked_for(environment):
         raise_environment_nudge(
             environment.id, environment.agent_version_id, default_moved=True
         )
@@ -1767,17 +1804,22 @@ def _queued_behind_input(nudge: HarnessNudge) -> bool:
 
 
 def _missing_values(nudge: HarnessNudge) -> list[str]:
-    """The required names the version a rebuild would use has no value for, read now
-    and not as the offer was raised; none once it can't be answered."""
-    from simulate.services.harness_agent_versions import _side_row, values_to_warn_of
+    """The required names, and production's own, that the version a rebuild would use
+    has no value for, read now and not as the offer was raised; none once it can't be
+    answered."""
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        production_of,
+        values_to_warn_of,
+    )
 
-    if (
-        nudge.target != Target.ENVIRONMENT
-        or nudge.state not in (State.PENDING, State.FAILED)
-        or nudge.trigger_agent_version_id is None
-    ):
+    version = nudge.trigger_agent_version
+    if nudge.state not in (State.PENDING, State.FAILED) or version is None:
         return []
-    return values_to_warn_of(_side_row(nudge.trigger_agent_version_id))
+    production = production_of(version.agent_definition_id)
+    return values_to_warn_of(
+        _side_row(version.id), _side_row(production.id) if production else None
+    )
 
 
 def nudge_item(

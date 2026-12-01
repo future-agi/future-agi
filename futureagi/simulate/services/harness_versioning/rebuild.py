@@ -565,7 +565,7 @@ def close_nudge(
         state,
         (error or {}).get("code"),
     )
-    if state == State.FAILED and nudges.settle_older_values(locked):
+    if state == State.FAILED and restore and nudges.settle_older_values(locked):
         # "Rebuild again" would bring back a value changed while it ran.
         nudge.refresh_from_db(fields=["state", "error", "updated_at"])
     transaction.on_commit(
