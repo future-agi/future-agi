@@ -919,7 +919,9 @@ def test_long_call_with_one_recording_still_plays():
     enrich_voice_detail(request=_voice_request(), result=result, reader=reader)
     assert result["recording_attachment"]["state"] == "ready"
     args, kwargs = reader.recording_is_unique.call_args
-    assert [target.parent.span_id for target in args[1]] == [ROOT]
+    # Every windowed parent is passed; the reader widens to their traces.
+    assert len(args[1]) == MAX_PARENTS
+    assert args[1][0].parent.span_id == ROOT
     assert kwargs == {
         "recording_id": None,
         "occurrence_id": RECORDING["occurrence_id"],
