@@ -198,7 +198,6 @@ export default function AskUserQuestionCard({
             description={opt.description}
             selected={rowIsSelected(i)}
             multi={question.multiSelect}
-            index={i + 1}
             onSelect={() => pick(i)}
             groupName={groupName}
           />
@@ -208,7 +207,6 @@ export default function AskUserQuestionCard({
             label="Other"
             selected={otherActive}
             multi={question.multiSelect}
-            index={otherIndex + 1}
             // Picked by typing: the row hands focus to its text box.
             onSelect={() => otherInput.current?.focus()}
             bottomChildren={
@@ -286,16 +284,17 @@ function AskOptionRow({
   description,
   selected,
   multi,
-  index,
   onSelect,
   bottomChildren,
   groupName,
 }) {
+  const descriptionId = useId();
   return (
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
       role={multi ? "checkbox" : "radio"}
       aria-label={label}
+      aria-describedby={description ? descriptionId : undefined}
       aria-checked={Boolean(selected)}
       tabIndex={0}
       onClick={(event) => {
@@ -332,7 +331,7 @@ function AskOptionRow({
             size="small"
             onChange={() => {}}
             inputProps={{ "aria-hidden": true }}
-            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
           />
         ) : (
           <Radio
@@ -342,7 +341,7 @@ function AskOptionRow({
             name={groupName}
             onChange={() => {}}
             inputProps={{ "aria-hidden": true }}
-            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+            sx={{ p: 0, mt: "1px", flexShrink: 0, pointerEvents: "none" }}
           />
         )}
         <Box flex={1} minWidth={0}>
@@ -357,34 +356,13 @@ function AskOptionRow({
           </Typography>
           {description && (
             <Typography
+              id={descriptionId}
               sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
             >
               {description}
             </Typography>
           )}
         </Box>
-        {bottomChildren && (
-          <Box
-            aria-hidden="true"
-            sx={{
-              minWidth: 24,
-              height: 20,
-              px: 0.75,
-              borderRadius: "4px",
-              flexShrink: 0,
-              mt: "1px",
-              display: "grid",
-              placeItems: "center",
-              bgcolor: selected ? "text.primary" : "action.selected",
-              color: selected ? "background.paper" : "text.secondary",
-              typography: "s3",
-              fontWeight: 500,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {index}
-          </Box>
-        )}
       </Stack>
       {bottomChildren}
     </Box>
@@ -395,7 +373,6 @@ AskOptionRow.propTypes = {
   description: PropTypes.string,
   selected: PropTypes.bool,
   multi: PropTypes.bool,
-  index: PropTypes.number,
   onSelect: PropTypes.func,
   bottomChildren: PropTypes.node,
   groupName: PropTypes.string,

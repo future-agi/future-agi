@@ -44,6 +44,38 @@ it.each([
   },
 );
 
+it.each([
+  [false, "radio"],
+  [true, "checkbox"],
+])(
+  "exposes descriptions separately from labels (multiSelect: %s)",
+  (multiSelect, role) => {
+    const options = [
+      { label: "Returns", description: "Use refund records." },
+      { label: "Shipping", description: "Use delivery records." },
+    ];
+    render(
+      <AskUserQuestionCard
+        question={{
+          step: 1,
+          total: 1,
+          prompt: "Choose records",
+          multiSelect,
+          options,
+        }}
+      />,
+    );
+    for (const { label, description } of options) {
+      expect(
+        screen.getByRole(role, { name: label }),
+      ).toHaveAccessibleDescription(description);
+    }
+    expect(
+      screen.getByRole(role, { name: "Other" }),
+    ).not.toHaveAccessibleDescription();
+  },
+);
+
 it("selects an option with Enter and keeps one tab stop per row", async () => {
   const user = userEvent.setup();
   render(
