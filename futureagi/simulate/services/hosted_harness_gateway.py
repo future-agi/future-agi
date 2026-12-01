@@ -122,6 +122,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderUnavailableError,
     get_sandbox_provider,
 )
+from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -7948,6 +7949,10 @@ def store_authoring_archive(
     return object_key
 
 
+_FINGERPRINT_METADATA = "source-fingerprint"
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
 def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
@@ -7958,18 +7963,21 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
     source_id = str(uuid.uuid4())
     archive = io.BytesIO()
     total = 0
-    seen: set[str] = set()
+    members: dict[str, Any] = {}
+    for uploaded, raw_path in zip(files, paths, strict=True):
+        relative = _safe_source_member(raw_path)
+        if relative in members:
+            raise HostedHarnessError(
+                "source_path_duplicate",
+                f"duplicate source path: {relative}",
+                status_code=400,
+            )
+        members[relative] = uploaded
+    fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for uploaded, raw_path in zip(files, paths, strict=True):
-            relative = _safe_source_member(raw_path)
-            if relative in seen:
-                raise HostedHarnessError(
-                    "source_path_duplicate",
-                    f"duplicate source path: {relative}",
-                    status_code=400,
-                )
-            seen.add(relative)
-            data = uploaded.read()
+        for relative in sorted(members, key=path_order):
+            data = members[relative].read()
+            fingerprint.add(relative, data)
             total += len(data)
             info = tarfile.TarInfo(f"source/{relative}")
             info.size = len(data)
@@ -7983,6 +7991,9 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
+    metadata = {"folder-name": quote((name or "uploaded-agent")[:255])}
+    if digest := fingerprint.hexdigest():
+        metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -7991,7 +8002,7 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
         data=io.BytesIO(body),
         length=len(body),
         content_type="application/gzip",
-        metadata={"folder-name": quote((name or "uploaded-agent")[:255])},
+        metadata=metadata,
     )
     return {
         "source_id": source_id,
@@ -8001,19 +8012,37 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
     }
 
 
-def stored_upload_name(organization_id: Any, source_id: Any) -> str | None:
-    """The folder name an upload was stored with; None for an older upload or one
-    that can't be read."""
+def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
     try:
         stat = get_storage_client().stat_object(
             UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
         )
-    except (S3Error, HTTPError):
+    except (S3Error, HTTPError) as exc:
+        logger.warning(
+            "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
+            source_id,
+            name,
+            type(exc).__name__,
+        )
         return None
     for key, value in (getattr(stat, "metadata", None) or {}).items():
-        if str(key).lower() in ("x-amz-meta-folder-name", "folder-name"):
-            return unquote(str(value)) or None
+        if str(key).lower() in (f"x-amz-meta-{name}", name):
+            return str(value) or None
     return None
+
+
+def stored_upload_name(organization_id: Any, source_id: Any) -> str | None:
+    """The folder name an upload was stored with; None for an older upload or one
+    that can't be read."""
+    name = _upload_metadata(organization_id, source_id, "folder-name")
+    return unquote(name) if name else None
+
+
+def stored_upload_fingerprint(organization_id: Any, source_id: Any) -> str | None:
+    """The fingerprint an upload was stored with, the kit's of its unpacked files;
+    None for an older upload, one without one or one that can't be read."""
+    value = _upload_metadata(organization_id, source_id, _FINGERPRINT_METADATA)
+    return value if value and _FINGERPRINT.fullmatch(value) else None
 
 
 def _load_source_archive(job: HostedHarnessJob) -> bytes:

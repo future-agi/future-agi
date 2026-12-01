@@ -857,6 +857,10 @@ def legacy_side_row(
     if existing is not None:
         return existing
     runtime.trigger = trigger
+    if trigger == Trigger.CREATION:
+        runtime.source_fingerprint = _uploaded_fingerprint(
+            environment.organization_id, (environment.payload or {}).get("source") or {}
+        )
     try:
         with transaction.atomic():
             runtime.save()
@@ -930,6 +934,17 @@ def _runtime_hash(runtime: HarnessAgentVersionRuntime) -> str:
     )
 
 
+def _uploaded_fingerprint(
+    organization_id: Any, source: Mapping[str, Any]
+) -> str | None:
+    """The fingerprint of the upload ``source`` names; None for any other source."""
+    from simulate.services.hosted_harness_gateway import stored_upload_fingerprint
+
+    if source.get("kind") != "archive" or not source.get("archive_artifact_id"):
+        return None
+    return stored_upload_fingerprint(organization_id, source["archive_artifact_id"])
+
+
 def create_agent_version(
     definition: AgentDefinition,
     *,
@@ -972,6 +987,10 @@ def create_agent_version(
     replaced = {str(name) for name in secret_values or {}} | {
         one.alias for one in secret_files
     }
+    # Read before the agent is locked: it is asked of storage.
+    uploaded_fingerprint = _uploaded_fingerprint(
+        definition.organization_id, source or {}
+    )
     reused = None
     with transaction.atomic():
         definition = AgentDefinition.no_workspace_objects.select_for_update().get(
@@ -1037,10 +1056,10 @@ def create_agent_version(
             source_kind, source_facts = legacy_source(
                 {"source": dict(source or {}), "agent": payload}
             )
-            fingerprint = None
+            fingerprint = uploaded_fingerprint
         else:
             source_kind, source_facts = parent_kind, copy.deepcopy(parent_source)
-            fingerprint = None if legacy_parent else parent_runtime.source_fingerprint
+            fingerprint = parent_facts.source_fingerprint
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
