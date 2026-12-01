@@ -19,6 +19,11 @@ const (
 	usageLossInterval = 60 * time.Second
 )
 
+// ProcessStart is when the collector process started. The admin /metrics
+// endpoint and the usage loss line both report it, so a log line and a metric
+// sample from the same process carry the same value.
+var ProcessStart = time.Now()
+
 type usageFields func() map[string]any
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
@@ -85,7 +90,7 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		defer close(w.lossDone)
 		// A new worker's totals are zero, so a loss before this goroutine
 		// first runs is still reported.
-		reportUsageLoss(lossCtx, UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval)
+		reportUsageLoss(lossCtx, UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval, ProcessStart)
 	}()
 	go func() {
 		defer close(w.done)
@@ -228,8 +233,10 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 // reportUsageLoss logs one "usage loss" warning per interval in which the
 // dropped or failed totals grew past last, and nothing while they are
 // unchanged, until ctx ends. It only reads the snapshot, so it never holds up
-// ingestion. The line carries totals and deltas only, for log-based alerting.
-func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration) {
+// ingestion. The line carries totals and deltas only, for log-based alerting,
+// plus the process start time: totals reset when the process restarts, so a
+// reader compares start_time_seconds before subtracting totals across lines.
+func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration, start time.Time) {
 	if interval <= 0 {
 		interval = usageLossInterval
 	}
@@ -259,6 +266,7 @@ func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() Us
 			"dropped_delta", droppedDelta,
 			"failed_delta", failedDelta,
 			"interval_seconds", interval.Seconds(),
+			"start_time_seconds", start.Unix(),
 		)
 	}
 }

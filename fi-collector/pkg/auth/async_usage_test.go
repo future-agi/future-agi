@@ -337,10 +337,11 @@ func TestUsageLossReporterLogsOnlyIncreases(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	baseline := src.snapshot()
+	start := time.Unix(1700000000, 0)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		reportUsageLoss(ctx, baseline, src.snapshot, slog.New(slog.NewJSONHandler(logs, nil)), interval)
+		reportUsageLoss(ctx, baseline, src.snapshot, slog.New(slog.NewJSONHandler(logs, nil)), interval, start)
 	}()
 
 	// Totals carried in from before the start are the baseline, not a loss.
@@ -372,10 +373,10 @@ func TestUsageLossReporterLogsOnlyIncreases(t *testing.T) {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		if wantKeys := []string{"dropped_delta", "dropped_total", "failed_delta", "failed_total", "interval_seconds", "level", "msg", "time"}; !slices.Equal(keys, wantKeys) {
+		if wantKeys := []string{"dropped_delta", "dropped_total", "failed_delta", "failed_total", "interval_seconds", "level", "msg", "start_time_seconds", "time"}; !slices.Equal(keys, wantKeys) {
 			t.Fatalf("usage loss fields = %v, want %v", keys, wantKeys)
 		}
-		if rec["level"] != "WARN" || rec["interval_seconds"] != interval.Seconds() {
+		if rec["level"] != "WARN" || rec["interval_seconds"] != interval.Seconds() || rec["start_time_seconds"] != float64(start.Unix()) {
 			t.Fatalf("usage loss line = %v", rec)
 		}
 		for k, v := range want[i] {

@@ -7,14 +7,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 )
 
 // metricsContentType is the Prometheus text exposition format, version 0.0.4.
 const metricsContentType = "text/plain; version=0.0.4; charset=utf-8"
 
 // processStart is when the collector process started, for
-// fi_collector_start_time_seconds.
-var processStart = time.Now()
+// fi_collector_start_time_seconds. It is the same value the usage loss line
+// reports.
+var processStart = auth.ProcessStart
 
 // helpEscaper escapes HELP text as the exposition format requires: a
 // backslash as \\ and a line feed as \n.
