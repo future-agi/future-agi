@@ -31,6 +31,7 @@ from simulate.serializers.harness_job import (
     HarnessRunHeldBackSerializer,
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
+    RunLockedVersionLabelSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessLifecycleCountsSerializer,
@@ -3081,6 +3082,15 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
     )
     limited_validation = serializers.BooleanField(
         help_text="Too few cases were held back to call a version verified."
+    )
+    held_back_by = serializers.ChoiceField(
+        choices=("sample", "lock"),
+        help_text="How the held-back cases were chosen: a sample of the scenarios, or the"
+        " test split of the locked versions. A verify from before a lock stays a sample.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        allow_null=True,
+        help_text="The locked version whose test split was held back; null for a sample.",
     )
 
 
