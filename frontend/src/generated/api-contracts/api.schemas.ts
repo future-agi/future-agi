@@ -33031,6 +33031,17 @@ export const EvidenceImportReviewApiStartingData = {
   blocked: "blocked",
 } as const;
 
+/**
+ * Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.
+ */
+export type EvidenceProgressApiStoppedReason =
+  (typeof EvidenceProgressApiStoppedReason)[keyof typeof EvidenceProgressApiStoppedReason];
+
+export const EvidenceProgressApiStoppedReason = {
+  user: "user",
+  usage_limit: "usage_limit",
+} as const;
+
 export interface EvidenceProgressApi {
   /** @minimum 0 */
   total: number;
@@ -33070,6 +33081,10 @@ export interface EvidenceProgressApi {
   batches_total: number;
   /** Stop was asked: no further batch starts. */
   stopped: boolean;
+  /** Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped. */
+  stopped_reason: EvidenceProgressApiStoppedReason;
+  /** What the drafting view says about the stop, in plain words; blank while not stopped. */
+  stopped_message: string;
 }
 
 export type EvidenceEpochApiState =
@@ -53507,7 +53522,8 @@ export type TraceListTableRowApiOutput = { [key: string]: unknown };
  * Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.
  */
 export interface TraceListTableRowApi {
-  trace_id?: string;
+  /** @minLength 1 */
+  trace_id: string;
   project_id?: string;
   trace_name?: string;
   start_time?: string;
@@ -53606,8 +53622,10 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
 } as const;
 
 export interface TraceVoiceCallRowApi {
-  id?: string;
-  trace_id?: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  trace_id: string;
   project_id?: string;
   call_id?: string;
   phone_number?: string;

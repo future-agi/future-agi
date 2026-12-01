@@ -126581,6 +126581,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "batches_done",
         "batches_total",
         "stopped",
+        "stopped_reason",
+        "stopped_message",
       ],
       type: "object",
       properties: {
@@ -126653,6 +126655,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Stopped",
           description: "Stop was asked: no further batch starts.",
           type: "boolean",
+        },
+        stopped_reason: {
+          title: "Stopped reason",
+          description:
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          type: "string",
+          enum: ["user", "usage_limit"],
+          "x-nullable": true,
+        },
+        stopped_message: {
+          title: "Stopped message",
+          description:
+            "What the drafting view says about the stop, in plain words; blank while not stopped.",
+          type: "string",
         },
       },
     },
@@ -156436,17 +156452,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     TraceVoiceCallRow: {
+      required: ["id", "trace_id"],
       type: "object",
       properties: {
         id: {
           title: "Id",
           type: "string",
-          "x-nullable": true,
+          minLength: 1,
         },
         trace_id: {
           title: "Trace id",
           type: "string",
-          "x-nullable": true,
+          minLength: 1,
         },
         project_id: {
           title: "Project id",
@@ -179055,12 +179072,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
     TraceListTableRow: {
       description:
         "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+      required: ["trace_id"],
       type: "object",
       properties: {
         trace_id: {
           title: "Trace id",
           type: "string",
-          "x-nullable": true,
+          minLength: 1,
         },
         project_id: {
           title: "Project id",

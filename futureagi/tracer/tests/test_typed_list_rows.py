@@ -50,6 +50,7 @@ def test_a_row_without_its_trace_is_refused():
 
 def test_voice_row_pins_core_cells_and_preserves_extras():
     row = {
+        "id": "t-1",
         "trace_id": "t-1",
         "phone_number": "+15550100",
         "customer_name": "+15550100",

@@ -74484,6 +74484,16 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod
+        .enum(["user", "usage_limit"])
+        .describe(
+          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+        ),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
     }),
     epoch_blocker: zod.object({
       code: zod.string().min(1),
@@ -74736,6 +74746,16 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod
+        .enum(["user", "usage_limit"])
+        .describe(
+          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+        ),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
     }),
     epoch_blocker: zod.object({
       code: zod.string().min(1),
@@ -74971,6 +74991,16 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod
+        .enum(["user", "usage_limit"])
+        .describe(
+          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+        ),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
     }),
     epoch_blocker: zod.object({
       code: zod.string().min(1),
@@ -75284,6 +75314,16 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod
+        .enum(["user", "usage_limit"])
+        .describe(
+          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+        ),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
     }),
     epoch_blocker: zod.object({
       code: zod.string().min(1),
@@ -133746,7 +133786,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
       .array(
         zod
           .object({
-            trace_id: zod.string().optional(),
+            trace_id: zod.string().min(1),
             project_id: zod.string().optional(),
             trace_name: zod.string().optional(),
             start_time: zod.string().datetime({ offset: true }).optional(),
@@ -133973,8 +134013,8 @@ export const TracerTraceListVoiceCallsResponse = zod.object({
   previous: zod.number().min(1).nullable(),
   results: zod.array(
     zod.object({
-      id: zod.string().optional(),
-      trace_id: zod.string().optional(),
+      id: zod.string().min(1),
+      trace_id: zod.string().min(1),
       project_id: zod.string().optional(),
       call_id: zod.string().optional(),
       phone_number: zod.string().optional(),
