@@ -459,6 +459,37 @@ class TestReviewApi:
         assert fresh.status_code == 200, fresh.content
         start.assert_called_once()
 
+    def test_approving_the_design_someone_already_approved_says_approved(
+        self, client, workspace, waiting, stored_contracts
+    ):
+        shown = _get(client, workspace, URL.format(waiting.id)).json()["revision"]
+
+        with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+            first = _approve(client, workspace, waiting, shown)
+            second = _approve(client, workspace, waiting, shown)
+
+        assert first.status_code == 200, first.content
+        assert second.status_code == 409
+        assert second.json()["error"] == "design_review_closed"
+
+    def test_approving_an_older_design_after_another_was_approved_says_changed(
+        self, client, workspace, waiting, stored_contracts
+    ):
+        shown = _get(client, workspace, URL.format(waiting.id)).json()["revision"]
+        _remove_notify(client, workspace, waiting)
+
+        with patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start:
+            approved = _approve(client, workspace, waiting)
+            stale = _approve(client, workspace, waiting, shown)
+
+        assert approved.status_code == 200, approved.content
+        assert stale.status_code == 409
+        assert stale.json()["error"] == "design_review_changed"
+        assert "different version" in stale.json()["message"]
+        start.assert_called_once()
+
     def test_approving_without_the_revision_on_screen_is_refused(
         self, client, workspace, waiting
     ):

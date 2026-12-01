@@ -72,7 +72,7 @@ from simulate.services.production_project import (
     ProductionProjectError,
     link_production_project,
 )
-from simulate.services.provider_profile import connect_document
+from simulate.services.provider_profile import connect_document, reads_at_connect
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from tfc.ee_stub import _ee_stub
 
@@ -104,6 +104,10 @@ from tracer.utils.otel import ResourceLimitError
 from tracer.utils.replay_session import link_agent_to_replay_session
 
 logger = structlog.get_logger(__name__)
+
+
+class _ChecksOnly(Exception):
+    pass
 
 
 class AgentInUse(APIException):
@@ -321,8 +325,6 @@ class CreateAgentDefinitionView(APIView):
                 request.user, "workspace", None
             )
             user_id = str(request.user.id)
-            commit_message = validated["commit_message"]
-            description = validated.get("description", "")
             enable_observability = validated.get("observability_enabled", False)
             assistant_id = validated.get("assistant_id")
             api_key = validated.get("api_key")
@@ -341,64 +343,24 @@ class CreateAgentDefinitionView(APIView):
                 ]
             )
 
-            with transaction.atomic():
-                # Create agent definition — livekit_* fields are NOT model
-                # columns, they're routed to ProviderCredentials below.
-                agent = AgentDefinition.objects.create(
-                    agent_name=validated["agent_name"],
-                    agent_type=validated["agent_type"],
-                    description=description,
-                    provider=provider,
-                    api_key=api_key,
-                    assistant_id=assistant_id,
-                    authentication_method=validated.get("authentication_method") or "",
-                    language=validated.get("language"),
-                    languages=validated.get("languages") or ["en"],
-                    contact_number=validated.get("contact_number"),
-                    inbound=validated.get("inbound", True),
-                    target_speaks_first=validated.get("target_speaks_first"),
-                    knowledge_base_id=validated.get("knowledge_base"),
-                    model=validated.get("model"),
-                    model_details=validated.get("model_details") or {},
-                    websocket_url=validated.get("websocket_url"),
-                    websocket_headers=validated.get("websocket_headers") or {},
+            def create():
+                return self._create_agent(
+                    request,
+                    validated,
                     organization=organization,
                     workspace=workspace,
-                    observability_provider=None,
+                    user_id=user_id,
+                    turn_on_observability=turn_on_observability,
                 )
 
-                # Create the first version first so ProviderCredentials can link to it.
-                version = agent.create_version(
-                    description=description,
-                    commit_message=commit_message,
-                    status=AgentVersion.StatusChoices.ACTIVE,
-                )
-
-                # Route livekit/provider credentials to ProviderCredentials table,
-                # now linked to the version instead of the agent definition.
-                creds_input = ProviderCredentialsInput(
-                    provider=provider or "",
-                    api_key=api_key,
-                    assistant_id=assistant_id,
-                    livekit_url=validated.get("livekit_url"),
-                    livekit_api_key=validated.get("livekit_api_key"),
-                    livekit_api_secret=validated.get("livekit_api_secret"),
-                    livekit_agent_name=validated.get("livekit_agent_name"),
-                    livekit_config_json=validated.get("livekit_config_json"),
-                    livekit_max_concurrency=validated.get("livekit_max_concurrency"),
-                    provider_was_provided="provider" in request.data,
-                )
-                sync_provider_credentials(version, creds_input)
-
-                if turn_on_observability:
-                    set_agent_observability(
-                        agent_definition=agent,
-                        enabled=True,
-                        user_id=user_id,
-                        organization=organization,
-                        workspace=agent.workspace,
-                    )
-
+            document = None
+            if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                try:
+                    with transaction.atomic():
+                        create()
+                        raise _ChecksOnly()
+                except _ChecksOnly:
+                    pass
                 document = connect_document(
                     provider or "",
                     assistant_id=assistant_id or "",
@@ -406,14 +368,16 @@ class CreateAgentDefinitionView(APIView):
                     agent_type=validated["agent_type"],
                 )
 
-                # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
-                version.configuration_snapshot = version.create_snapshot(
-                    commit_message=version.commit_message or ""
-                )
-                version.save(update_fields=["configuration_snapshot"])
+            with transaction.atomic():
+                agent, version = create()
 
             if document is not None:
-                store_provider_document(version, document)
+                try:
+                    store_provider_document(version, document, at_connect=True)
+                except Exception:
+                    logger.exception(
+                        "connect_document_not_stored", agent_version_id=str(version.id)
+                    )
 
             if replay_session_id:
                 link_agent_to_replay_session(
@@ -440,6 +404,85 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.internal_server_error_response(
                 f"Failed to create agent definition: {str(e)}"
             )
+
+    def _create_agent(
+        self,
+        request,
+        validated,
+        *,
+        organization,
+        workspace,
+        user_id,
+        turn_on_observability,
+    ):
+        description = validated.get("description", "")
+        provider = validated.get("provider")
+        api_key = validated.get("api_key")
+        assistant_id = validated.get("assistant_id")
+        commit_message = validated["commit_message"]
+        # Create agent definition: livekit_* fields are NOT model
+        # columns, they're routed to ProviderCredentials below.
+        agent = AgentDefinition.objects.create(
+            agent_name=validated["agent_name"],
+            agent_type=validated["agent_type"],
+            description=description,
+            provider=provider,
+            api_key=api_key,
+            assistant_id=assistant_id,
+            authentication_method=validated.get("authentication_method") or "",
+            language=validated.get("language"),
+            languages=validated.get("languages") or ["en"],
+            contact_number=validated.get("contact_number"),
+            inbound=validated.get("inbound", True),
+            target_speaks_first=validated.get("target_speaks_first"),
+            knowledge_base_id=validated.get("knowledge_base"),
+            model=validated.get("model"),
+            model_details=validated.get("model_details") or {},
+            websocket_url=validated.get("websocket_url"),
+            websocket_headers=validated.get("websocket_headers") or {},
+            organization=organization,
+            workspace=workspace,
+            observability_provider=None,
+        )
+
+        # Create the first version first so ProviderCredentials can link to it.
+        version = agent.create_version(
+            description=description,
+            commit_message=commit_message,
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+
+        # Route livekit/provider credentials to ProviderCredentials table,
+        # now linked to the version instead of the agent definition.
+        creds_input = ProviderCredentialsInput(
+            provider=provider or "",
+            api_key=api_key,
+            assistant_id=assistant_id,
+            livekit_url=validated.get("livekit_url"),
+            livekit_api_key=validated.get("livekit_api_key"),
+            livekit_api_secret=validated.get("livekit_api_secret"),
+            livekit_agent_name=validated.get("livekit_agent_name"),
+            livekit_config_json=validated.get("livekit_config_json"),
+            livekit_max_concurrency=validated.get("livekit_max_concurrency"),
+            provider_was_provided="provider" in request.data,
+        )
+        sync_provider_credentials(version, creds_input)
+
+        if turn_on_observability:
+            set_agent_observability(
+                agent_definition=agent,
+                enabled=True,
+                user_id=user_id,
+                organization=organization,
+                workspace=agent.workspace,
+            )
+
+        # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
+        version.configuration_snapshot = version.create_snapshot(
+            commit_message=version.commit_message or ""
+        )
+        version.save(update_fields=["configuration_snapshot"])
+        return agent, version
 
 
 class AgentDefinitionDetailView(APIView):

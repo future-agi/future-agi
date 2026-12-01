@@ -14,6 +14,9 @@ const KEY_LABEL = 'Vapi API key';
 // reads at mock-llm, which answers 404 to every route it does not serve, as Vapi does here.
 const UNKNOWN_ASSISTANT = '00000000-0000-0000-0000-000000000000';
 const FAKE_KEY = 'e2e-vapi-key-not-real';
+// A phone agent is saved without any provider read (provider_profile.py reads_at_connect), so it
+// gives the no-row check a row it must find in the same table and organization.
+const CONTROL_NUMBER = '+14155551234';
 // futureagi/simulate/services/provider_profile.py connect_document: the refusal and its code.
 const REFUSAL = 'Vapi has no assistant with this ID; check the ID and try again';
 const REFUSAL_CODE = 'provider_agent_not_found';
@@ -41,7 +44,7 @@ test(
       ],
       backendChecks: [
         'the create response the page received is 422 with code provider_agent_not_found',
-        'no PG simulate_agent_definition row has the minted name in the actor org',
+        'no PG simulate_agent_definition row has the minted name in the actor org, while the same query finds the control agent seeded there',
       ],
     }),
   },
@@ -69,10 +72,10 @@ test(
       await testInfo.attach('create-response', { contentType: 'application/json', body });
       expect(response.status(), body).toBe(422);
       refusal = JSON.parse(body);
-      await expect(page.getByText(REFUSAL, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByLabel(ID_LABEL, { exact: true })).toHaveAttribute('aria-invalid', 'true');
-      await expect(page).toHaveURL(/\/dashboard\/agents\/connect\?source=vapi$/);
-      await expect(page.getByLabel(NAME_LABEL, { exact: true })).toHaveValue(agentName);
+      await expect(page.getByLabel(ID_LABEL, { exact: true })).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
+      await expect(page.getByText(REFUSAL, { exact: true })).toHaveCount(1, { timeout: UI_READY });
+      await expect(page).toHaveURL(/\/dashboard\/agents\/connect\?source=vapi$/, { timeout: UI_READY });
+      await expect(page.getByLabel(NAME_LABEL, { exact: true })).toHaveValue(agentName, { timeout: UI_READY });
     }, { timeout: UI_READY });
 
     await test.step('the refusal names the unknown assistant', async () => {
@@ -81,11 +84,22 @@ test(
     });
 
     await test.step('no agent definition was saved', async () => {
-      const rows = await probe.pg<{ id: string }>(
-        `SELECT id FROM simulate_agent_definition
-          WHERE organization_id = $1 AND agent_name = $2`,
-        [actor.organizationId, agentName]);
-      expect(rows).toEqual([]);
+      const controlName = `${agentName}-control`;
+      await actor.api.post(CREATE_PATH, {
+        agent_type: 'voice',
+        agent_name: controlName,
+        provider: 'others',
+        languages: ['en'],
+        commit_message: 'e2e control',
+        inbound: true,
+        target_speaks_first: false,
+        contact_number: CONTROL_NUMBER,
+      });
+      const rows = await probe.pg<{ agent_name: string }>(
+        `SELECT agent_name FROM simulate_agent_definition
+          WHERE organization_id = $1 AND agent_name = ANY($2::text[])`,
+        [actor.organizationId, [agentName, controlName]]);
+      expect(rows.map((r) => r.agent_name)).toEqual([controlName]);
     });
   },
 );

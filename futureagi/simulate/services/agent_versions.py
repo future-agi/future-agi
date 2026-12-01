@@ -425,20 +425,25 @@ def provider_sync(
     return version
 
 
-def store_provider_document(version: AgentVersion, document: dict[str, Any]) -> None:
+def store_provider_document(
+    version: AgentVersion, document: dict[str, Any], *, at_connect: bool = False
+) -> None:
     """Keep the agent document read from a Vapi or Retell agent's provider on one of
     its versions, as a reading, so its profile is there for whatever reads it next.
     A document the store refuses is logged and the version stands without it; a
     later Sync stores it."""
     from simulate.models.agent_setup import AgentVersionSetup
     from simulate.services.agent_setup import AgentStoreError, store_agent
-    from simulate.services.provider_profile import PLATFORM_SDK_VERSION
+    from simulate.services.provider_profile import (
+        CONNECT_SDK_VERSION,
+        PLATFORM_SDK_VERSION,
+    )
 
     try:
         store_agent(
             agent_version_id=version.id,
             agent=document,
-            sdk_version=PLATFORM_SDK_VERSION,
+            sdk_version=CONNECT_SDK_VERSION if at_connect else PLATFORM_SDK_VERSION,
             origin=AgentVersionSetup.Origin.READING,
         )
     except AgentStoreError as exc:
