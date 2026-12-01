@@ -2,7 +2,13 @@ import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
 import { REVIEW_COPY, REVIEW_STATUS } from "../designReview.constants";
 
@@ -219,5 +225,41 @@ describe("DesignReviewStage edits", () => {
 
     finish();
     await screen.findByText("Greet the caller. Always.");
+  });
+});
+
+const isApprove = (url) => String(url).includes("/design-review/approve/");
+
+describe("DesignReviewStage approve", () => {
+  it("sends one approve when Approve and build is clicked twice", async () => {
+    axios.post.mockImplementation(() => new Promise(() => {}));
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    fireEvent.click(approveButton());
+    fireEvent.click(approveButton());
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(isApprove(axios.post.mock.calls[0][0])).toBe(true);
+  });
+
+  it("shows the approved design, not an error, when the server says it is already approved", async () => {
+    axios.post.mockImplementation(async (url) => {
+      if (!isApprove(url)) return { data: review };
+      review = { ...review, status: "approved" };
+      throw {
+        statusCode: 409,
+        error: "design_review_closed",
+        message: "This design was already approved",
+      };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(approveButton());
+
+    expect(await screen.findByText(REVIEW_COPY.approved)).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

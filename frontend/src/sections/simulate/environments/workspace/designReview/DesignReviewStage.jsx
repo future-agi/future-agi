@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -25,6 +25,7 @@ import ErrorState from "src/components/error-state";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   getDesignImpact,
+  isDesignClosed,
   useAddDesignEdit,
   useApproveDesign,
   useDesignReview,
@@ -146,6 +147,7 @@ export default function DesignReviewStage({ envId }) {
   const [checking, setChecking] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const approving = useRef(false);
 
   if (isLoading)
     return <ContentSkeleton variant="page" sx={{ px: 3, py: 2.5 }} />;
@@ -253,8 +255,22 @@ export default function DesignReviewStage({ envId }) {
   };
 
   const removeTool = (tool) => remove("tool", tool, tool.name);
-  const onApprove = () =>
-    approve.mutate(review.revision, { onError: showError });
+  const onApprove = () => {
+    if (approving.current) return;
+    approving.current = true;
+    approve.mutate(review.revision, {
+      onError: async (error) => {
+        if (isDesignClosed(error)) {
+          const { data } = await refetch();
+          if (data?.status === REVIEW_STATUS.APPROVED) return;
+        }
+        showError(error);
+      },
+      onSettled: () => {
+        approving.current = false;
+      },
+    });
+  };
   const onContinue = () => setContinuedAt(Date.now());
   const onDiscard = () =>
     discard.mutate(undefined, {

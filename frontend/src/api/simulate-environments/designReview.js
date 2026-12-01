@@ -33,6 +33,14 @@ const discardPath = (envId) =>
 
 export const designReviewKey = (envId) => ["design-review", envId];
 
+const CLOSED_CODES = new Set([
+  "design_review_closed",
+  "design_review_not_waiting",
+]);
+
+export const isDesignClosed = (error) =>
+  error?.statusCode === 409 && CLOSED_CODES.has(error?.error);
+
 export const getDesignReview = async (envId) =>
   (await axios.get(reviewPath(envId))).data;
 

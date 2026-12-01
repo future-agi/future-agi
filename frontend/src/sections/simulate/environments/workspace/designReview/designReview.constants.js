@@ -2,6 +2,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 export const REVIEW_STATUS = {
   AWAITING: "awaiting_approval",
+  APPROVED: "approved",
 };
 
 export const PARK_AFTER_MS = 15 * 60 * 1000;
