@@ -238,12 +238,7 @@ export default function DesignReviewStage({ envId }) {
   const onUndo = () => {
     const { editId } = undo;
     setUndo(null);
-    undoEdit.mutate(editId, {
-      onError: (error) => {
-        showError(error);
-        if (error?.statusCode === 409) refetch();
-      },
-    });
+    undoEdit.mutate(editId, { onError: showError });
   };
 
   const saveRule = (rule, text) => {
@@ -300,7 +295,7 @@ export default function DesignReviewStage({ envId }) {
           ? { text: REVIEW_COPY.emptyWorld, ...discardCta }
           : null;
 
-  const editingOpen = editingRule !== null;
+  const editingOpen = editable && editingRule !== null;
   const approveTip = review.agent_changed
     ? REVIEW_COPY.agentChanged
     : emptyWorld
@@ -626,7 +621,7 @@ export default function DesignReviewStage({ envId }) {
             source={ruleCommon ? sourceWords(ruleCommon) : null}
           >
             {rules.map((rule) =>
-              editingRule === rule.id ? (
+              editingOpen && editingRule === rule.id ? (
                 <RuleEditor
                   key={`${rule.id}-edit`}
                   rule={rule}
@@ -751,7 +746,7 @@ export default function DesignReviewStage({ envId }) {
         }
       />
 
-      {undo && (
+      {editable && undo && (
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1.5 }}>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
             {REVIEW_COPY.removedFromPlan(undo.label)}

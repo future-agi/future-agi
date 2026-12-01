@@ -8,9 +8,12 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 }));
 
 const axios = (await import("src/utils/axios")).default;
-const { designReviewKey, useApproveDesign, useDiscardDesign } = await import(
-  "../designReview"
-);
+const {
+  designReviewKey,
+  useAddDesignEdit,
+  useApproveDesign,
+  useDiscardDesign,
+} = await import("../designReview");
 const { harnessEnvironmentKey } = await import("../environment");
 
 const REVISION = "a".repeat(64);
@@ -108,5 +111,35 @@ describe("useDiscardDesign", () => {
     expect(spy).toHaveBeenCalledWith({
       queryKey: ["simulate-environments", "list"],
     });
+  });
+});
+
+describe.each([
+  [
+    "useAddDesignEdit",
+    () => useAddDesignEdit,
+    { op: "remove", kind: "tool", id: "t1" },
+  ],
+  ["useDiscardDesign", () => useDiscardDesign, undefined],
+])("%s on a closed design", (_name, hook, variables) => {
+  beforeEach(() => {
+    axios.post.mockReset();
+  });
+
+  it("reads the design and the job again", async () => {
+    axios.post.mockRejectedValue({
+      statusCode: 409,
+      error: "design_review_closed",
+    });
+    const { client, wrapper } = makeWrapper();
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const useHook = hook();
+
+    const { result } = renderHook(() => useHook("env-1"), { wrapper });
+    result.current.mutate(variables);
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(spy).toHaveBeenCalledWith({ queryKey: designReviewKey("env-1") });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["harness-job", "env-1"] });
   });
 });

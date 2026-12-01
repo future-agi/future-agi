@@ -67,6 +67,7 @@ function useReviewMutation(envId, mutationFn) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn,
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: (review) => {
       queryClient.setQueryData(designReviewKey(envId), review);
     },
@@ -106,6 +107,7 @@ export function useDiscardDesign(envId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: async () => (await axios.post(discardPath(envId), {})).data,
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: designReviewKey(envId) });
       queryClient.removeQueries({ queryKey: harnessEnvironmentKey(envId) });

@@ -280,3 +280,32 @@ describe("DesignReviewStage approve", () => {
     expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
   });
 });
+
+describe("DesignReviewStage in a stale tab", () => {
+  it("closes the editor and the edit controls when an edit finds the design already approved", async () => {
+    const closed = "This design was already approved";
+    axios.post.mockImplementation(async () => {
+      review = { ...review, status: REVIEW_STATUS.APPROVED };
+      throw { statusCode: 409, error: "design_review_closed", message: closed };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
+    await user.type(field, " Always.{enter}");
+
+    expect(await screen.findByText(REVIEW_COPY.approved)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: REVIEW_COPY.ruleLabel }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: REVIEW_COPY.edit })).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: REVIEW_COPY.removeNamed("lookup_order"),
+      }),
+    ).toBeNull();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
+  });
+});
