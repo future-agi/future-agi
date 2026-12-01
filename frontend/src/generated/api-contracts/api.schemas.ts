@@ -42730,6 +42730,7 @@ export type RouteCellApiState =
 export const RouteCellApiState = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -42742,6 +42743,7 @@ export type RouteCellApiStatesItem =
 export const RouteCellApiStatesItem = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -42760,6 +42762,8 @@ export interface RouteCellApi {
   count: number;
   /** Each occurrence's own state, in the order the trial took them. */
   states: RouteCellApiStatesItem[];
+  /** Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept. */
+  inputs: string[];
 }
 
 export interface RouteTrialApi {
@@ -42779,6 +42783,8 @@ export type RouteColumnApiKind =
 export const RouteColumnApiKind = {
   handoff: "handoff",
   tool_call: "tool_call",
+  said: "said",
+  reply: "reply",
 } as const;
 
 /**
@@ -42791,6 +42797,7 @@ export const RouteColumnApiFromKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 /**
@@ -42803,6 +42810,7 @@ export const RouteColumnApiToKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 export interface RouteColumnApi {
@@ -42837,6 +42845,7 @@ export type RouteSplitGroupApiState =
 export const RouteSplitGroupApiState = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -42849,6 +42858,7 @@ export type RouteSplitGroupApiStatesItem =
 export const RouteSplitGroupApiStatesItem = {
   step: "step",
   failed: "failed",
+  refused: "refused",
   no_answer: "no_answer",
   cut_off: "cut_off",
   repeated: "repeated",
@@ -42873,6 +42883,38 @@ export interface RouteSplitApi {
   groups: RouteSplitGroupApi[];
 }
 
+/**
+ * What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).
+ */
+export type RouteComparisonRowApiDiffers =
+  (typeof RouteComparisonRowApiDiffers)[keyof typeof RouteComparisonRowApiDiffers];
+
+export const RouteComparisonRowApiDiffers = {
+  end: "end",
+  input: "input",
+} as const;
+
+/**
+ * Every column either trial took, in column order.
+ */
+export interface RouteComparisonRowApi {
+  /** The column's index in `columns`. */
+  column: number;
+  /** Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept. */
+  same: boolean;
+  /** What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`). */
+  differs: RouteComparisonRowApiDiffers;
+}
+
+/**
+ * Null unless `compare` was sent.
+ */
+export interface RouteComparisonApi {
+  trials: number[];
+  /** Every column either trial took, in column order. */
+  rows: RouteComparisonRowApi[];
+}
+
 export interface TrialRoutesResponseApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -42881,6 +42923,7 @@ export interface TrialRoutesResponseApi {
   columns: RouteColumnApi[];
   split: RouteSplitApi;
   same_route: boolean;
+  comparison: RouteComparisonApi;
 }
 
 export interface DeploymentHeartbeatApi {
@@ -60871,6 +60914,11 @@ export type SimulateV3TestExecutionTrialRoutesParams = {
    * Also a column for each tool called, by who called it and the tool.
    */
   tool_calls?: boolean;
+  /**
+   * Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.
+   * @minLength 1
+   */
+  compare?: string;
 };
 
 export type TracerAlertsListParams = {

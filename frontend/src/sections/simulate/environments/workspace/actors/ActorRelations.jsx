@@ -1,79 +1,74 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
-import Iconify from "src/components/iconify";
+import {
+  Box,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+} from "@mui/material";
 import SectionCard from "../../components/SectionCard";
 import { ACTORS_COPY } from "./actors.constants";
+import { actorTitle } from "./actorUtils";
 
 const R = ACTORS_COPY.relations;
+const CELL = {
+  typography: "s2",
+  verticalAlign: "top",
+  wordBreak: "break-word",
+};
 
-export function actorEdges(cast) {
+export default function ActorRelations({ cast }) {
+  if (!cast.length) return null;
+  // Who brings in or is reached by whom reads by person: a role can be shared by several.
   const names = Object.fromEntries(
     cast.map((one) => [one.id, one.name || one.id]),
   );
-  const edges = [];
-  const seen = new Set();
-  const add = (from, to, label) => {
-    const key = `${from}→${to}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    edges.push({ key, from, to, label });
-  };
-  cast.forEach((actor) => {
-    const name = names[actor.id];
-    const when = actor.when_label || "";
-    if (actor.side === "caller") add(name, R.agent, when);
-    else if (actor.parent) add(names[actor.parent] || actor.parent, name, when);
-    else add(R.agent, name, when);
-  });
-  cast.forEach((actor) =>
-    (actor.reaches || []).forEach((id) =>
-      add(names[actor.id], names[id] || id, R.canReach),
-    ),
-  );
-  return edges;
-}
-
-const cellSx = { px: 2, py: 1, borderTop: "1px solid", borderColor: "divider" };
-
-export default function ActorRelations({ cast }) {
-  const edges = actorEdges(cast);
-  if (!edges.length) return null;
   return (
     <SectionCard title={R.title} subtitle={R.subtitle}>
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: "minmax(200px, 280px) minmax(0, 1fr)",
-        }}
-      >
-        {edges.map((edge) => (
-          <Box key={edge.key} sx={{ display: "contents" }}>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={0.75}
-              sx={cellSx}
-            >
-              <Typography sx={{ typography: "s2" }}>{edge.from}</Typography>
-              <Iconify
-                icon="solar:arrow-right-linear"
-                width={12}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography sx={{ typography: "s2" }}>{edge.to}</Typography>
-            </Stack>
-            <Typography
-              sx={{
-                ...cellSx,
-                typography: "s2",
-                color: "text.secondary",
-                wordBreak: "break-word",
-              }}
-            >
-              {edge.label}
-            </Typography>
-          </Box>
-        ))}
+      <Box sx={{ overflowX: "auto" }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              {Object.values(R.columns).map((label) => (
+                <TableCell
+                  key={label}
+                  sx={{
+                    ...CELL,
+                    fontWeight: 600,
+                    color: "text.secondary",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {label}
+                </TableCell>
+              ))}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {cast.map((actor) => {
+              const reaches = actor.reaches.map((id) => names[id] || id);
+              return (
+                <TableRow key={actor.id}>
+                  <TableCell sx={{ ...CELL, fontWeight: 600 }}>
+                    {[actorTitle(actor).main, actorTitle(actor).speaksAs]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </TableCell>
+                  <TableCell sx={CELL}>{actor.when_label}</TableCell>
+                  <TableCell sx={CELL}>
+                    {actor.parent
+                      ? names[actor.parent] || actor.parent
+                      : R.none}
+                  </TableCell>
+                  <TableCell sx={CELL}>
+                    {reaches.length ? reaches.join(", ") : R.reachesNoOne}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       </Box>
     </SectionCard>
   );
