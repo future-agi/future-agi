@@ -13,8 +13,10 @@ from urllib.parse import quote
 import pytest
 import urllib3
 from django.db import connection, transaction
+from django.utils import timezone
 from minio import Minio
 from minio.error import S3Error
+from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 
@@ -23,10 +25,7 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
-from simulate.services import (
-    harness_agent_versions,
-    harness_provider,
-)
+from simulate.services import harness_agent_versions
 from simulate.services.agent_connect import connect_agent
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_versions import (
@@ -47,6 +46,13 @@ from simulate.services.hosted_harness_gateway import (
     stored_upload_fingerprint,
     stored_upload_name,
 )
+from simulate.tests.test_harness_agent_creation import (
+    VALUES,
+    _body,
+    _job,
+    _post,
+)
+from simulate.tests.test_harness_agent_creation import gates as gates  # noqa: F401
 from simulate.tests.test_harness_agent_source_api import _archive, _environment
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
@@ -282,6 +288,18 @@ class TestTheUploadsFingerprint:
         assert refused.value.code == "source_path_duplicate"
         assert uploads.objects == {}
 
+    def test_the_client_that_uploads_is_not_given_it(self, user):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        answer = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            {"files": [io.BytesIO(b"print(1)")], "paths": ["agent.py"], "name": "a"},
+            format="multipart",
+        )
+        assert answer.status_code == 201, answer.content
+        told = {"source_id", "name", "file_count", "total_bytes"}
+        assert set(answer.json()) == told
+
     def test_a_name_that_is_not_text_has_none(self):
         assert _fingerprint_of({"bad\udc80.py": b"x"}) is None
 
@@ -346,26 +364,39 @@ class TestTheUploadsFingerprint:
         assert sum(len(key) + len(value) for key, value in kept.items()) <= 2048
         shown = stored_upload_name(organization.id, source_id)
         assert shown and name.startswith(shown)
-        # As much of it as fits, and never less than before where it did.
+        # A limit with a margin under 2048: the name is cut to it, never shorter.
         assert len(shown) >= min(255, 1900 // len(quote(name[0])))
 
 
 class _Answers(urllib3.PoolManager):
     """A real minio client's transport that answers with this status, or fails."""
 
-    def __init__(self, answer):
+    def __init__(self, answer, body=b"", content_type="text/plain"):
         super().__init__()
         self.answer = answer
+        self.body = body
+        self.content_type = content_type
 
     def urlopen(self, *_: Any, **__: Any) -> urllib3.HTTPResponse:
         if isinstance(self.answer, Exception):
             raise self.answer
         return urllib3.HTTPResponse(
-            body=io.BytesIO(b""),
+            body=io.BytesIO(self.body),
             status=self.answer,
-            headers={"Content-Type": "text/plain"},
+            headers={"Content-Type": self.content_type},
             preload_content=True,
         )
+
+
+def _storage_that_answers(monkeypatch, region, *answer):
+    client = Minio(
+        "storage.test",
+        access_key="key",
+        secret_key="value",
+        region=region,
+        http_client=_Answers(*answer),
+    )
+    monkeypatch.setattr(storage_client, "_client", client)
 
 
 @pytest.mark.parametrize("region", ["us-east-1", None], ids=["region", "no_region"])
@@ -394,17 +425,7 @@ class TestStorageThatDoesNotAnswer:
     def answers(self, agent, uploads, monkeypatch, answer, region):
         self.first = _version(agent, _upload(agent.organization, AGENT))
         self.other = _upload(agent.organization, OTHER)
-        monkeypatch.setattr(
-            storage_client,
-            "_client",
-            Minio(
-                "storage.test",
-                access_key="key",
-                secret_key="value",
-                region=region,
-                http_client=_Answers(answer),
-            ),
-        )
+        _storage_that_answers(monkeypatch, region, answer)
 
     def test_the_version_is_made_without_one(self, agent, caplog):
         with capture_logs() as logs, caplog.at_level("WARNING"):
@@ -419,6 +440,27 @@ class TestStorageThatDoesNotAnswer:
 
     def test_its_folder_has_no_name(self, agent):
         assert stored_upload_name(agent.organization_id, self.other) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, b"", "application/xml"),
+        (200, b"<html><body><br></body></html>", "text/html"),
+        (403, b"<Error><Code>AccessDen", "application/xml"),
+    ],
+    ids=["empty", "a_page", "cut_short"],
+)
+def test_an_answer_that_cannot_be_read_leaves_it_without_one(
+    agent, monkeypatch, caplog, answer
+):
+    """Without a region the bucket's is asked for first, and that answer is read."""
+    source_id = _upload(agent.organization, AGENT)
+    _storage_that_answers(monkeypatch, None, *answer)
+    with capture_logs() as logs, caplog.at_level("WARNING"):
+        version = _version(agent, source_id)
+    assert _on(version) is None
+    assert "source_upload_metadata_unread" in caplog.text + str(logs)
 
 
 class TestAVersionsFingerprint:
@@ -466,23 +508,17 @@ class TestAVersionsFingerprint:
         assert uploads.asked == []
         assert _on(values) == _on(prompt) == _fingerprint_of(AGENT)
 
-    def test_a_github_version_has_none(self, agent):
-        version = create_agent_version(
-            agent,
-            parent=None,
-            env=None,
-            source={
-                "kind": "github",
-                "repository": "acme/agent",
-                "ref": "main",
-                "commit_sha": "c" * 40,
-                # Accepted on any source, and of no meaning on this one.
-                "archive_artifact_id": _upload(agent.organization, AGENT),
-            },
-            agent_payload={"connector": "auto", "config": {}},
-            trigger=Trigger.CONNECT,
-        )
-        assert _on(version) is None
+    def test_a_github_source_has_none(self, agent, uploads):
+        source = {
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "commit_sha": "c" * 40,
+            # Accepted on any source, and of no meaning on this one.
+            "archive_artifact_id": _upload(agent.organization, AGENT),
+        }
+        assert uploaded_fingerprint(agent.organization_id, source) is None
+        assert uploads.asked == []
 
     def test_moving_an_upload_to_github_drops_it(self, agent):
         first = _version(agent, _upload(agent.organization, AGENT))
@@ -670,6 +706,10 @@ class TestWhoReadsIt:
         settings.HARNESS_VERSIONING_ENABLED = True
         settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
 
+    @pytest.fixture
+    def hosted(self, settings):
+        settings.HARNESS_PROVIDER = "hosted"
+
     def _source(self, organization, files=AGENT):
         return {
             "kind": "archive",
@@ -712,41 +752,49 @@ class TestWhoReadsIt:
         assert _on(version) == _fingerprint_of(OTHER)
         assert set(uploads.asked) == {0}
 
-    @pytest.mark.parametrize("bound", [False, True], ids=["new", "version_bound"])
-    def test_creating_an_environment(
-        self, user, workspace, uploads, monkeypatch, bound
+    def _create(self, user, workspace, source, *, key=None, metadata=None):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        body = _body(source=source, values=VALUES, metadata=metadata)
+        return _job(_post(client, workspace, body, key))
+
+    @pytest.mark.usefixtures("hosted", "gates")
+    def test_creating_an_environment(self, user, workspace, uploads):
+        source = self._source(user.organization)
+
+        job = self._create(user, workspace, source, key="fp-create")
+
+        assert uploads.asked == [0]
+        assert _on(job.agent_version) == _fingerprint_of(AGENT)
+
+        # Sent again, it answers with the same environment and asks nothing.
+        uploads.asked.clear()
+        assert self._create(user, workspace, source, key="fp-create").id == job.id
+        assert uploads.asked == []
+
+    @pytest.mark.usefixtures("hosted", "gates")
+    def test_creating_one_for_a_connected_agent_asks_nothing(
+        self, agent, user, workspace, uploads
     ):
-        given = []
-        monkeypatch.setattr(
-            harness_agent_versions,
-            "check_creation_credentials",
-            lambda *_args: harness_agent_versions.CreationCheck({}, None),
+        version = _version(agent, _upload(agent.organization, AGENT))
+        # Ready to build from: its check passed and a person looked at what it found.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            found_checked_at=timezone.now()
         )
-        monkeypatch.setattr(
-            harness_agent_versions,
-            "ensure_environment_agent",
-            lambda _job, **kwargs: given.append(kwargs["source_fingerprint"]),
-        )
-        payload = {
-            "agent": {"secret_refs": {}, "connector": "auto"},
-            "source": self._source(user.organization),
-        }
+        uploads.asked.clear()
 
-        make = harness_provider._environment_agent_maker(
-            user.organization,
-            payload,
-            {},
-            None,
+        job = self._create(
             user,
-            workspace=workspace,
-            version_bound=bound,
+            workspace,
+            self._source(user.organization, OTHER),
+            metadata={"agent_definition_id": str(agent.id)},
         )
-        asked = list(uploads.asked)
-        with transaction.atomic():
-            make(None)
 
-        assert uploads.asked == asked == ([] if bound else [0])
-        assert given == [None if bound else _fingerprint_of(AGENT)]
+        assert job.agent_version_id == version.id
+        assert uploads.asked == []
 
     def test_an_environments_first_version_takes_the_one_given(self, monkeypatch):
         """The value the creation read reaches the version."""
@@ -785,9 +833,9 @@ class TestWhoReadsIt:
         uploads.asked.clear()
 
         prepared = kind.prepare_candidate(run, OTHER, 1)
-        assert uploads.asked == [0]
         with transaction.atomic():
             version = kind.candidate_version(run, prepared, 1)
 
-        assert uploads.asked == [0]
+        # It has just stored the upload: the value is in memory.
+        assert uploads.asked == []
         assert _on(version) == _fingerprint_of(OTHER)

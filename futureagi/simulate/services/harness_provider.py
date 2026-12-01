@@ -1555,6 +1555,7 @@ def _environment_agent_maker(
     repository_id=None,
     workspace=None,
     version_bound=False,
+    source_fingerprint=None,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -1564,7 +1565,6 @@ def _environment_agent_maker(
         check_creation_credentials,
         ensure_environment_agent,
         submitted_credentials,
-        uploaded_fingerprint,
     )
     from simulate.services.harness_credentials import is_names_only_ref
 
@@ -1591,11 +1591,6 @@ def _environment_agent_maker(
 
     if (payload.get("metadata") or {}).get("adaptation"):
         return _secret_ref_minter(secret_values)
-    source_fingerprint = (
-        None
-        if bound
-        else uploaded_fingerprint(organization.id, payload.get("source") or {})
-    )
 
     def make(job) -> None:
         ensure_environment_agent(
@@ -1916,7 +1911,10 @@ class HostedHarnessProvider:
         """Admit one validated hosted job payload and start its gateway workflow.
         `request_digest` is of the client's request, when the payload resolves more than it."""
         from simulate.serializers.harness_job import names_agent_version
-        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_agent_versions import (
+            advisory_xact_lock,
+            uploaded_fingerprint,
+        )
         from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
             HostedHarnessError,
@@ -2049,6 +2047,19 @@ class HostedHarnessProvider:
                 return response
             raise
         try:
+            # Asked of storage, so before the transaction and its lock. Only a creation
+            # that makes an agent version of its own has a use for it.
+            source_fingerprint = None
+            if (
+                replayed is None
+                and versioning_enabled()
+                and not version_bound
+                and not (payload.get("metadata") or {}).get("adaptation")
+                and not _builds_connected_agent(organization, workspace, payload)
+            ):
+                source_fingerprint = uploaded_fingerprint(
+                    organization.id, payload.get("source") or {}
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -2085,6 +2096,7 @@ class HostedHarnessProvider:
                         repository_id,
                         workspace=workspace,
                         version_bound=version_bound,
+                        source_fingerprint=source_fingerprint,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
@@ -3899,6 +3911,7 @@ class HostedHarnessProvider:
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
+        result.pop("source_fingerprint")
         return Response(result, status=status.HTTP_201_CREATED)
 
     def health(self) -> dict[str, Any]:
