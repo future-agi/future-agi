@@ -38,6 +38,8 @@ export default function SummaryTable({
   canSelect,
   onToggleSelect,
 }) {
+  // Scenario columns show once the server counts scenarios per run.
+  const scenarioCols = rows.some((r) => r.scenarioCounts);
   return (
     // The card no longer clips (the graph tooltip must escape it), so clip the
     // table to the card's bottom corners here; a scroll box can't clip its own
@@ -74,7 +76,13 @@ export default function SummaryTable({
               <TableCell align="right">Scenarios</TableCell>
               <TableCell align="right">Trials</TableCell>
               <TableCell align="right">Simulations</TableCell>
-              <TableCell align="right">Pass</TableCell>
+              {scenarioCols && (
+                <TableCell align="right">Scenario pass</TableCell>
+              )}
+              <TableCell align="right">
+                {scenarioCols ? "Call pass" : "Pass"}
+              </TableCell>
+              {scenarioCols && <TableCell align="right">Flaky</TableCell>}
               <TableCell align="right">Duration</TableCell>
               <TableCell align="right">Tokens</TableCell>
               <TableCell align="right">Cost</TableCell>
@@ -92,6 +100,7 @@ export default function SummaryTable({
                 row={r}
                 evals={evals}
                 onOpenRun={onOpenRun}
+                scenarioCols={scenarioCols}
                 selected={selectedIds.includes(r.executionId)}
                 selectable={!!canSelect?.(r)}
                 onToggleSelect={onToggleSelect}
@@ -119,6 +128,7 @@ function SummaryRow({
   row,
   evals,
   onOpenRun,
+  scenarioCols = false,
   selected,
   selectable,
   onToggleSelect,
@@ -259,6 +269,28 @@ function SummaryRow({
       <NumCell value={row.scenarioCount ?? DASH} />
       <NumCell value={row.trials ?? 1} />
       <NumCell value={row.tasks} />
+      {scenarioCols && (
+        <NumCell
+          value={
+            row.scenarioPassRate != null ? (
+              <>
+                {`${Math.round(row.scenarioPassRate)}%`}
+                {row.scenarioCounts?.scored ? (
+                  <Typography
+                    component="span"
+                    sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+                  >
+                    {`${row.scenarioCounts.passed ?? 0}/${row.scenarioCounts.scored}`}
+                  </Typography>
+                ) : null}
+              </>
+            ) : (
+              DASH
+            )
+          }
+          bold
+        />
+      )}
 
       <NumCell
         value={
@@ -271,6 +303,12 @@ function SummaryRow({
         }
         bold
       />
+      {scenarioCols && (
+        <NumCell
+          value={row.scenarioCounts ? row.scenarioCounts.flaky ?? 0 : DASH}
+          muted={!row.scenarioCounts?.flaky}
+        />
+      )}
       <NumCell
         value={row.durationS != null ? formatDuration(row.durationS) : DASH}
       />
@@ -294,6 +332,7 @@ SummaryRow.propTypes = {
   row: PropTypes.object.isRequired,
   evals: PropTypes.array.isRequired,
   onOpenRun: PropTypes.func,
+  scenarioCols: PropTypes.bool,
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,

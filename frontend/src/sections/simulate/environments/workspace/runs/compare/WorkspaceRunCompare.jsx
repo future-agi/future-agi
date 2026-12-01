@@ -33,6 +33,7 @@ import {
   TraceGroupByPicker,
 } from "../detail/trace/TracePickers";
 import {
+  SCENARIO_CHIPS,
   VOICE_ONLY_COLUMNS,
   compactHiddenSx,
   isChatRun,
@@ -244,8 +245,17 @@ export function RunCompare({ env, envState }) {
     ],
   );
   const filterCount = countFilterValues(filters);
-  // Counted under every filter but status, over every run's calls.
+  // Counted under every filter but status: scenarios by result once the
+  // server counts them, every run's calls before that.
+  const scenarioStatusCounts = data?.scenarioStatusCounts ?? null;
+  const chipKey = scenarioStatusCounts ? "scenario_result" : "status";
   const statusCounts = useMemo(() => {
+    if (scenarioStatusCounts) {
+      return {
+        all: Object.values(scenarioStatusCounts).reduce((a, n) => a + n, 0),
+        ...scenarioStatusCounts,
+      };
+    }
     const counts = { all: 0 };
     runs.forEach((run) =>
       Object.entries(run.statusCounts ?? {}).forEach(([key, n]) => {
@@ -254,7 +264,7 @@ export function RunCompare({ env, envState }) {
       }),
     );
     return counts;
-  }, [runs]);
+  }, [runs, scenarioStatusCounts]);
 
   // A refetch can leave fewer pages than the one shown: go to the last.
   useEffect(() => {
@@ -496,10 +506,13 @@ export function RunCompare({ env, envState }) {
             action={
               <Stack direction="row" alignItems="center" spacing={1.5}>
                 <StatusFilterChips
-                  value={statusChipOf(filters)}
+                  value={statusChipOf(filters, chipKey)}
                   counts={statusCounts}
+                  chips={scenarioStatusCounts ? SCENARIO_CHIPS : undefined}
                   onChange={(value) => {
-                    setFilters((current) => withStatusChip(current, value));
+                    setFilters((current) =>
+                      withStatusChip(current, value, chipKey),
+                    );
                     setPage(1);
                   }}
                 />

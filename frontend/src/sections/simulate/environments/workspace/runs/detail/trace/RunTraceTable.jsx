@@ -48,6 +48,7 @@ import {
 import {
   CLOSED_GROUP_VIEW,
   GROUPINGS,
+  SCENARIO_CHIPS,
   VOICE_ONLY_COLUMNS,
   compactHiddenSx,
   defaultTraceColumns,
@@ -202,6 +203,7 @@ export default function RunTraceTable({
     facets = {},
     levelLabels,
     statusCounts: serverStatusCounts = {},
+    scenarioStatusCounts = null,
     totalPages = 1,
     agentType = null,
     runActive = false,
@@ -419,19 +421,19 @@ export default function RunTraceTable({
   const filterCount = countFilterValues(filters);
 
   // Counted under every filter but status, so the chips don't empty each other.
+  // Scenarios by result once the server counts them, calls before that.
+  const chipCounts = scenarioStatusCounts ?? serverStatusCounts;
+  const chipKey = scenarioStatusCounts ? "scenario_result" : "status";
   const statusCounts = useMemo(
     () => ({
-      all: Object.values(serverStatusCounts).reduce(
-        (sum, count) => sum + count,
-        0,
-      ),
-      ...serverStatusCounts,
+      all: Object.values(chipCounts).reduce((sum, count) => sum + count, 0),
+      ...chipCounts,
     }),
-    [serverStatusCounts],
+    [chipCounts],
   );
   // The chips and the panel's Status field edit the same filter; a chip lights
   // up only when it alone describes it.
-  const statusChip = statusChipOf(filters);
+  const statusChip = statusChipOf(filters, chipKey);
 
   // The panel edits its own fields; the affected-calls scope stays until its chip
   // is dismissed.
@@ -582,8 +584,9 @@ export default function RunTraceTable({
         value={statusChip}
         counts={statusCounts}
         firstLoad={isFirstLoad}
+        chips={scenarioStatusCounts ? SCENARIO_CHIPS : undefined}
         onChange={(value) => {
-          setFilters((current) => withStatusChip(current, value));
+          setFilters((current) => withStatusChip(current, value, chipKey));
           setPage(1);
         }}
       />

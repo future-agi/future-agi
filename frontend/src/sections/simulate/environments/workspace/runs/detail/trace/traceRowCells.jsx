@@ -4,6 +4,8 @@ import { Box, Stack, TableCell, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import ScenarioResult from "../../ScenarioResult";
+import TrialDots from "../../TrialDots";
 import {
   SubTasksCell,
   TruncTooltip,
@@ -137,8 +139,37 @@ SubGoalVerdicts.propTypes = {
   sx: PropTypes.object,
 };
 
+// A scenario row's result across its trials, its dots and how many passed;
+// a call row's own outcome otherwise.
+function OutcomeLine({ task: t }) {
+  if (!t.scenarioResult) {
+    const outcome = runOutcome(t.status);
+    return (
+      <StatusBadge
+        status={t.status}
+        label={outcome.label}
+        role={outcome.role}
+        variant="dot"
+      />
+    );
+  }
+  return (
+    <>
+      <ScenarioResult result={t.scenarioResult} />
+      <TrialDots trials={t.trials} currentId={t.id} />
+      {t.trialsRun > 1 && (
+        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+          {`${t.trialsPassed ?? 0} of ${t.trialsRun} trials passed`}
+        </Typography>
+      )}
+    </>
+  );
+}
+OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
+
 function CallDetailsBody({ task: t, durationAdornment }) {
-  const outcome = runOutcome(t.status);
+  // A scenario row's cause stands where a call shows its outcome reason.
+  const reason = t.scenarioResult ? t.cause : t.outcomeReason;
   return (
     <Box minWidth={0}>
       <Stack
@@ -174,12 +205,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         )}
       </Stack>
       <Stack direction="row" alignItems="center" spacing={0.75}>
-        <StatusBadge
-          status={t.status}
-          label={outcome.label}
-          role={outcome.role}
-          variant="dot"
-        />
+        <OutcomeLine task={t} />
         {t.durationMs != null && (
           <>
             <Box
@@ -197,7 +223,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           </>
         )}
       </Stack>
-      {t.outcomeReason && (
+      {reason && (
         <Typography
           sx={{
             typography: "s3",
@@ -205,7 +231,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             wordBreak: "break-word",
           }}
         >
-          {t.outcomeReason}
+          {reason}
         </Typography>
       )}
       {t.subGoalResults?.length > 0 && (
@@ -312,9 +338,7 @@ export function TraceCell({
           onClick={open}
           {...span}
         >
-          <SubTasksCell
-            subTasks={(t.subGoalResults || []).map(subGoalLabel)}
-          />
+          <SubTasksCell subTasks={(t.subGoalResults || []).map(subGoalLabel)} />
         </TableCell>
       );
     case "idealOutcome":

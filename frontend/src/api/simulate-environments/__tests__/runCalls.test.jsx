@@ -131,6 +131,39 @@ describe("mapCallRow", () => {
     ).toBeNull();
   });
 
+  it("reads a scenario row's result and its trials in order, without a trial in its name", () => {
+    const task = mapCallRow(
+      {
+        id: "c1",
+        source_scenario_key: "refund",
+        trial_index: 1,
+        scenario_result: "flaky",
+        trials_passed: 1,
+        trials_run: 2,
+        trials: [
+          { trial_index: 1, call_id: "c1", outcome: "passed" },
+          { trial_index: 2, call_id: "c2", outcome: "failed" },
+        ],
+        cause: null,
+      },
+      [],
+    );
+    expect(task.scenario).toBe("refund");
+    expect(task).toMatchObject({
+      scenarioResult: "flaky",
+      trialsPassed: 1,
+      trialsRun: 2,
+      trials: [
+        { trialIndex: 1, callId: "c1", outcome: "passed" },
+        { trialIndex: 2, callId: "c2", outcome: "failed" },
+      ],
+    });
+    // A plain call row keeps its trial in the name and has no result.
+    const call = mapCallRow({ source_scenario_key: "refund", trial_index: 2 });
+    expect(call.scenario).toBe("refund · Trial 2");
+    expect(call.scenarioResult).toBeNull();
+  });
+
   it.each([0, null, undefined])(
     "preserves missing and zero interruption metrics: %s",
     (value) => {
@@ -489,7 +522,10 @@ describe("useRunCalls", () => {
 
   it("with keepPrevious, keeps the last answer's facets while the next filter loads, still as loading", async () => {
     axios.get.mockResolvedValueOnce({
-      data: { ...payload(), facets: { actor: [{ value: "friend", count: 2 }] } },
+      data: {
+        ...payload(),
+        facets: { actor: [{ value: "friend", count: 2 }] },
+      },
     });
     const { result, rerender } = renderHook(
       ({ filters }) => useRunCalls("ex-keep", { filters, keepPrevious: true }),

@@ -68,8 +68,21 @@ export default function CompareRunPills({
                   ` × ${COMPARE_COPY.runLabel(null, run.environmentLabel)}`
                 : COMPARE_COPY.runLabel(null, run.environmentLabel)}
             </Box>
-            {` · ${run.passRate == null ? "-" : `${run.passRate}%`}`}
-            {run.measured ? ` ${run.passed}/${run.measured}` : ""}
+            {/* Scenarios that passed every trial once the server counts
+                them, the run's calls before that. */}
+            {run.scenarioCounts ? (
+              <>
+                {` · ${run.scenarioPassRate == null ? "-" : `${run.scenarioPassRate}%`}`}
+                {run.scenarioCounts.scored
+                  ? ` ${run.scenarioCounts.passed ?? 0}/${run.scenarioCounts.scored}`
+                  : ""}
+              </>
+            ) : (
+              <>
+                {` · ${run.passRate == null ? "-" : `${run.passRate}%`}`}
+                {run.measured ? ` ${run.passed}/${run.measured}` : ""}
+              </>
+            )}
           </Typography>
           {run.isBaseline && (
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

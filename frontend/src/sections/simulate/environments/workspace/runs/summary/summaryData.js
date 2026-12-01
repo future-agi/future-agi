@@ -41,6 +41,8 @@ export function buildSummaryRow(run, scores) {
     trials: run?.trials ?? 1,
     // Null when no call passed or failed.
     passRate: run?.passRate,
+    scenarioPassRate: run?.scenarioPassRate ?? null,
+    scenarioCounts: run?.scenarioCounts ?? null,
     durationS: run?.durationS ?? null,
     scores: scores || {},
     tokens: null,

@@ -3,6 +3,7 @@ import React, { memo, useState } from "react";
 import {
   ButtonBase,
   Chip,
+  Fade,
   Stack,
   Table,
   TableBody,
@@ -11,6 +12,7 @@ import {
   TableRow,
   Typography,
   tableCellClasses,
+  useMediaQuery,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -36,6 +38,7 @@ import {
 } from "./compare.constants";
 import { wordDiff } from "./compareDiff";
 import { CompareStatusCell, DiffArrow, RunDot } from "./compareCells";
+import ScenarioResult from "../ScenarioResult";
 
 const LEAD_CLASS = "compare-lead";
 // Every cell takes a left divider, except the scenario column: with spanned
@@ -62,6 +65,15 @@ const groupCellSx = {
 };
 // Under a group, a scenario's lead cell steps in so it reads as the group's.
 const nestedLeadCellSx = { ...leadCellSx, pl: 4 };
+// A trial's lead cell steps in past its scenario's chevron.
+const trialLeadCellSx = (nested) => ({ ...leadCellSx, pl: nested ? 7 : 5 });
+const chevronSx = (open) => ({
+  color: "text.subtitle",
+  flexShrink: 0,
+  transform: open ? "rotate(90deg)" : "none",
+  transition: (theme) => theme.transitions.create("transform"),
+  "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+});
 const focusRingSx = {
   "&:focus-visible": {
     outline: "2px solid",
@@ -308,6 +320,9 @@ function CompareTable({
   onOpenRow,
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
+  // Scenario rows whose trials are open.
+  const [openTrials, setOpenTrials] = useState(() => new Set());
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const show = (key) => columns.has(key);
   const keys = COMPARE_CELL_KEYS.filter(show);
   const sharedKeys = keys.filter((k) => SHARED_COLUMNS.has(k));
@@ -315,13 +330,23 @@ function CompareTable({
   const scored = [...(show("subGoalEvals") ? subGoalEvals : []), ...evals];
   const firstLineKey = lineKeys[0];
 
-  const renderLine = (row, rep, lines, line, index, prefix) => {
+  // `trialOf` is set on a scenario's trial lines: they lead with "Trial N".
+  const renderLine = (row, rep, lines, line, index, prefix, trialOf = null) => {
     const { run, task } = line;
     const marker = <RunDot ordinal={run.ordinal} colorIndex={run.colorIndex} />;
     const diff = showDiff && task ? wordDiff(task.diff) : null;
-    const name = `${rep.sourceScenario || row.scenario || row.scenarioKey}${
-      row.trialIndex != null ? ` · ${COMPARE_COPY.trial(row.trialIndex)}` : ""
-    }`;
+    const scenarioName = rep.sourceScenario || row.scenario || row.scenarioKey;
+    const name =
+      trialOf != null
+        ? COMPARE_COPY.trial(trialOf)
+        : `${scenarioName}${
+            row.trialIndex != null && !row.results
+              ? ` · ${COMPARE_COPY.trial(row.trialIndex)}`
+              : ""
+          }`;
+    const hasTrials = trialOf == null && row.trials?.length > 1;
+    const trialsOpen = openTrials.has(row.rowId);
+    const result = trialOf == null ? row.results?.[run.id] : null;
     const nameText = (
       <Typography
         component="span"
@@ -348,74 +373,124 @@ function CompareTable({
         sx={{ cursor: "pointer" }}
         data-run={run.id}
       >
-        {index === 0 && (
+        {index === 0 && trialOf != null && (
+          <TableCell
+            className={LEAD_CLASS}
+            rowSpan={lines.length}
+            sx={trialLeadCellSx(!!groups)}
+          >
+            {nameText}
+          </TableCell>
+        )}
+        {index === 0 && trialOf == null && (
           <TableCell
             className={LEAD_CLASS}
             rowSpan={lines.length}
             sx={groups ? nestedLeadCellSx : leadCellSx}
           >
-            {onOpenRow ? (
-              <ButtonBase
-                disableRipple
-                aria-label={COMPARE_COPY.openRow(name)}
-                onClick={ownClick(() => onOpenRow(row))}
-                sx={leadButtonSx}
-              >
-                {nameText}
-              </ButtonBase>
-            ) : (
-              nameText
-            )}
-            {row.useCase && (
-              <Typography
-                sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-              >
-                {row.useCase}
-              </Typography>
-            )}
-            {row.editedRunIds.length > 0 && (
-              <CustomTooltip
-                show
-                describeChild
-                title={editedBy || COMPARE_COPY.editedHint}
-              >
-                <Chip
+            <Stack direction="row" alignItems="flex-start" spacing={0.75}>
+              {hasTrials && (
+                <CustomTooltip
+                  show
+                  arrow
                   size="small"
-                  label={COMPARE_COPY.edited}
-                  color="warning"
-                  tabIndex={0}
-                  sx={{ mt: 0.5 }}
-                />
-              </CustomTooltip>
-            )}
-            {editedBy && (
-              <Typography
-                sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-              >
-                {editedBy}
-              </Typography>
-            )}
-            {row.unverifiedRunIds.length > 0 && (
-              <CustomTooltip
-                show
-                describeChild
-                title={COMPARE_COPY.cantVerifyHint}
-              >
-                <Chip
-                  size="small"
-                  label={COMPARE_COPY.cantVerify}
-                  tabIndex={0}
-                  sx={{ mt: 0.5 }}
-                />
-              </CustomTooltip>
-            )}
-            {unverifiedBy && (
-              <Typography
-                sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-              >
-                {unverifiedBy}
-              </Typography>
-            )}
+                  title={
+                    trialsOpen
+                      ? COMPARE_COPY.hideTrials
+                      : COMPARE_COPY.showTrials
+                  }
+                >
+                  <ButtonBase
+                    disableRipple
+                    aria-expanded={trialsOpen}
+                    aria-label={`${
+                      trialsOpen
+                        ? COMPARE_COPY.hideTrials
+                        : COMPARE_COPY.showTrials
+                    }: ${scenarioName}`}
+                    onClick={ownClick(() =>
+                      setOpenTrials((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(row.rowId)) next.delete(row.rowId);
+                        else next.add(row.rowId);
+                        return next;
+                      }),
+                    )}
+                    sx={{ mt: 0.25, borderRadius: 0.5, ...focusRingSx }}
+                  >
+                    <Iconify
+                      icon="solar:alt-arrow-right-linear"
+                      width={13}
+                      sx={chevronSx(trialsOpen)}
+                    />
+                  </ButtonBase>
+                </CustomTooltip>
+              )}
+              <Stack sx={{ minWidth: 0 }}>
+                {onOpenRow ? (
+                  <ButtonBase
+                    disableRipple
+                    aria-label={COMPARE_COPY.openRow(name)}
+                    onClick={ownClick(() => onOpenRow(row))}
+                    sx={leadButtonSx}
+                  >
+                    {nameText}
+                  </ButtonBase>
+                ) : (
+                  nameText
+                )}
+                {row.useCase && (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+                  >
+                    {row.useCase}
+                  </Typography>
+                )}
+                {row.editedRunIds.length > 0 && (
+                  <CustomTooltip
+                    show
+                    describeChild
+                    title={editedBy || COMPARE_COPY.editedHint}
+                  >
+                    <Chip
+                      size="small"
+                      label={COMPARE_COPY.edited}
+                      color="warning"
+                      tabIndex={0}
+                      sx={{ mt: 0.5 }}
+                    />
+                  </CustomTooltip>
+                )}
+                {editedBy && (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+                  >
+                    {editedBy}
+                  </Typography>
+                )}
+                {row.unverifiedRunIds.length > 0 && (
+                  <CustomTooltip
+                    show
+                    describeChild
+                    title={COMPARE_COPY.cantVerifyHint}
+                  >
+                    <Chip
+                      size="small"
+                      label={COMPARE_COPY.cantVerify}
+                      tabIndex={0}
+                      sx={{ mt: 0.5 }}
+                    />
+                  </CustomTooltip>
+                )}
+                {unverifiedBy && (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+                  >
+                    {unverifiedBy}
+                  </Typography>
+                )}
+              </Stack>
+            </Stack>
           </TableCell>
         )}
         {index === 0 &&
@@ -443,6 +518,22 @@ function CompareTable({
                 ) : (
                   dash
                 )}
+              </TableCell>
+            );
+          // A scenario row's status is its result across the run's trials.
+          if (key === STATUS_COLUMN.key && result)
+            return (
+              <TableCell key={key} sx={bodyCellSx}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  {marker}
+                  <ScenarioResult
+                    result={result.result}
+                    trialsPassed={result.trialsPassed}
+                    trialsRun={result.trialsRun}
+                    cause={result.cause}
+                    showCause
+                  />
+                </Stack>
               </TableCell>
             );
           if (key === STATUS_COLUMN.key)
@@ -489,9 +580,43 @@ function CompareTable({
   const renderRow = (row, prefix = "") => {
     const lines = rowLines(row, runs);
     const rep = representative(row, runs);
-    return lines.map((line, i) =>
+    const scenarioLines = lines.map((line, i) =>
       renderLine(row, rep, lines, line, i, `${prefix}${row.rowId}`),
     );
+    if (!(row.trials?.length > 1)) return scenarioLines;
+    // Each trial's lines under the scenario, every run's call for that trial.
+    // Mounted only while open; each fades so opening and closing never jump.
+    const open = openTrials.has(row.rowId);
+    const trialLines = row.trials.flatMap((trial) => {
+      const trialRow = {
+        ...row,
+        calls: trial.calls,
+        trialIndex: trial.trialIndex,
+        results: null,
+        trials: null,
+      };
+      const linesOfTrial = rowLines(trialRow, runs);
+      const trialPrefix = `${prefix}${row.rowId}:t${trial.trialIndex}`;
+      return linesOfTrial.map((line, i) => (
+        <Fade
+          key={`${trialPrefix}:${i}`}
+          in={open}
+          timeout={reduceMotion ? 0 : undefined}
+          unmountOnExit
+        >
+          {renderLine(
+            trialRow,
+            representative(trialRow, runs),
+            linesOfTrial,
+            line,
+            i,
+            trialPrefix,
+            trial.trialIndex,
+          )}
+        </Fade>
+      ));
+    });
+    return [...scenarioLines, ...trialLines];
   };
 
   const headCell = (key) => (

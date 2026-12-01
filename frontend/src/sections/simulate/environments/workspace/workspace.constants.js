@@ -781,6 +781,8 @@ export const COMPARE_COPY = {
   cantVerifyHint:
     "Only one side was pinned to a scenario version, so we can't tell whether it played the same scenario as the baseline.",
   openRow: (name) => `Open calls for ${name}`,
+  showTrials: "Show trials",
+  hideTrials: "Hide trials",
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };

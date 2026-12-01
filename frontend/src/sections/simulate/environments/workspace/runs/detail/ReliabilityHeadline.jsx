@@ -9,6 +9,27 @@ const MIN_INTERVAL_SCENARIOS = 10;
 
 const percent = (value) => `${Math.round(value)}%`;
 
+// The pass rate's hover: every scenario count behind it, then the trials'.
+function PassedHelp({ reliability }) {
+  const counts = reliability.scenario_result_counts;
+  const every = reliability.k ? `all ${reliability.k} trials` : "every trial";
+  const rest = [
+    counts.failed && `${counts.failed} failed`,
+    counts.flaky && `${counts.flaky} flaky`,
+    counts.not_scored && `${counts.not_scored} not scored`,
+  ].filter(Boolean);
+  return (
+    <Stack spacing={0.25}>
+      <span>{`${counts.passed ?? 0} of ${counts.scored ?? 0} passed ${every}`}</span>
+      {rest.length > 0 && <span>{rest.join(" · ")}</span>}
+      {reliability.trials_evaluated > 0 && (
+        <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
+      )}
+    </Stack>
+  );
+}
+PassedHelp.propTypes = { reliability: PropTypes.object.isRequired };
+
 function Stat({ label, value, help }) {
   return (
     <Tooltip arrow title={help}>
@@ -33,7 +54,7 @@ function Stat({ label, value, help }) {
 Stat.propTypes = {
   label: PropTypes.string.isRequired,
   value: PropTypes.string.isRequired,
-  help: PropTypes.string.isRequired,
+  help: PropTypes.node.isRequired,
 };
 
 /** pass^1, pass^k and the pass^1 95% range for a finished run. */
@@ -61,6 +82,16 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
       alignItems="center"
       sx={{ flexShrink: 0, minWidth: 0 }}
     >
+      {/* A scenario passed only if every trial passed: the number the runs
+          list and Compare show too. */}
+      {reliability.scenario_result_counts &&
+        reliability.scenario_pass_rate != null && (
+          <Stat
+            label="Passed"
+            value={percent(reliability.scenario_pass_rate)}
+            help={<PassedHelp reliability={reliability} />}
+          />
+        )}
       {/* Too few scenarios for a rate: show the pooled trial count, labelled
           as such, rather than a scenario average it would not match. */}
       {countsOnly ? (
