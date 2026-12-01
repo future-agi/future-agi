@@ -39,7 +39,9 @@ def test_a_credential_with_a_nul_byte_is_refused_before_any_lookup(headers):
 @pytest.mark.parametrize(
     "credentials", ["public\x00:secret", "public:sec\x00ret"], ids=["public", "secret"]
 )
-def test_a_basic_auth_credential_with_a_nul_byte_is_refused_before_any_lookup(credentials):
+def test_a_basic_auth_credential_with_a_nul_byte_is_refused_before_any_lookup(
+    credentials,
+):
     encoded = base64.b64encode(credentials.encode()).decode()
     request = APIRequestFactory().get("/", HTTP_AUTHORIZATION=f"Basic {encoded}")
     with patch("accounts.authentication.OrgApiKey.objects") as keys:
