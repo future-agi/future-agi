@@ -359,6 +359,23 @@ def test_a_sources_variants_are_never_repeats_of_each_other(cases, user, schedul
     assert len(_in_flight(made)) == 6
 
 
+def test_a_batch_holds_twenty_cases_counting_variants(cases, user, scheduled):
+    """Seven sources with two variants each are 21 cases: the first builder turn
+    drafts 20 of them, and the 21st waits for the next batch."""
+    ids = [str(uuid.uuid4()) for _ in range(7)]
+    found = {one: _said(one, f"Where is parcel {n}") for n, one in enumerate(ids)}
+
+    with _observe(found):
+        made = _imported(cases, user, found, goal=EvidenceImport.Goal.VARIANTS)
+        _draft(made, user)
+
+    first = made.cases.filter(id__in=_in_flight(made))
+    assert made.cases.count() == 21
+    assert first.count() == DRAFT_BATCH == 20
+    assert first.filter(variant=0).count() == 7
+    assert batches(_count(made, QUEUED)) == 2
+
+
 @pytest.mark.parametrize(
     ("cases_left", "expected"), [(0, 0), (1, 1), (20, 1), (21, 2), (1284, 65)]
 )

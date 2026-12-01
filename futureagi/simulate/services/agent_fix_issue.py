@@ -59,7 +59,11 @@ from simulate.selectors.agent_fix_issue import (
     pick_reasons,
     runnable_cases,
 )
-from simulate.selectors.evidence_import import MAX_SOURCES, import_evidence
+from simulate.selectors.evidence_import import (
+    MAX_SOURCES,
+    OPEN_CASE_STATUSES,
+    import_evidence,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
 from simulate.services.agent_fix_runs import (
@@ -424,7 +428,26 @@ def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError 
     ):
         return _refused("evidence_drafting_busy", DRAFTING_BUSY)
     environment = evidence_import.environment
-    return environment_blocker(environment) or _active_epoch_refusal(environment)
+    return (
+        environment_blocker(environment)
+        or _active_epoch_refusal(environment)
+        or _nothing_to_run(evidence_import)
+    )
+
+
+def _nothing_to_run(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """Run Epoch's refusal when the import holds no case it can run and none still
+    to draft or review: an Epoch added the cases it kept and discarded the rest,
+    or every case was left out. The next step is more evidence."""
+    if (
+        runnable_cases(evidence_import).exists()
+        or evidence_import.cases.filter(status__in=OPEN_CASE_STATUSES).exists()
+    ):
+        return None
+    return _refused(
+        "evidence_nothing_to_run",
+        f"Nothing in this import is left to run. {_next_step(evidence_import)}",
+    )
 
 
 def run_import_epoch(
@@ -458,6 +481,8 @@ def run_import_epoch(
                     "evidence_import_in_epoch",
                     "Run Epoch already started from this import.",
                 )
+            if blocked := _nothing_to_run(locked):
+                raise blocked
             job = AgentFixIssueJob.no_workspace_objects.create(
                 organization_id=locked.organization_id,
                 workspace_id=locked.workspace_id,
@@ -576,7 +601,11 @@ def _run(
 def _again(job: AgentFixIssueJob) -> str:
     """What to do once the job ended after Run Epoch discarded the drafts it did not
     keep: an import has none left to run, so it needs more; an issue starts again."""
-    if job.evidence_import.source_issue_id:
+    return _next_step(job.evidence_import)
+
+
+def _next_step(evidence_import: EvidenceImport) -> str:
+    if evidence_import.source_issue_id:
         return "Run Epoch again."
     return "Import more evidence, then run Epoch."
 

@@ -53,9 +53,14 @@ from tracer.utils.pii_scrubber import (
 
 # Sources an Error Feed issue's import or a transcript import may hold.
 MAX_SOURCES = 20
-# Cases one Observe or dataset import may hold, and how many one builder turn
-# drafts: an import drafts in batches, one batch at a time.
-MAX_IMPORT_CASES = 2000
+# Sources one Observe or dataset import may hold: sessions, calls, traces or rows.
+MAX_IMPORT_SOURCES = 2000
+# The generated variants a ``variants`` import drafts of each source.
+VARIANTS = (1, 2)
+# Cases one import may hold: each source and, in a variants import, its variants.
+MAX_IMPORT_CASES = MAX_IMPORT_SOURCES * (1 + len(VARIANTS))
+# Cases one builder turn drafts, variants included: an import drafts in batches,
+# one batch at a time.
 DRAFT_BATCH = 20
 # Characters of conversation text and tool inputs and outputs one import
 # carries, shared equally by its sources. Redaction analyses every one of them

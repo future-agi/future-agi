@@ -15,7 +15,11 @@ from accounts.models import Workspace
 from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.services.bulk_selection import ResolveResult
 from simulate.models import EvidenceImport, EvidenceImportCase
-from simulate.selectors.evidence_import import DRAFT_BATCH
+from simulate.selectors.evidence_import import (
+    DRAFT_BATCH,
+    MAX_IMPORT_CASES,
+    MAX_IMPORT_SOURCES,
+)
 from simulate.selectors.evidence_review import _draft
 from simulate.services import evidence_drafts
 from simulate.services.harness_versioning import archives
@@ -183,6 +187,60 @@ class TestCreate:
         variants = made.cases.filter(variant__gt=0)
         assert sorted(variants.values_list("variant", flat=True)) == [1, 2]
         assert set(variants.values_list("variant_of", flat=True)) == {source.id}
+
+    @pytest.mark.parametrize(
+        ("kind", "resolver"),
+        [("session", "session"), ("call", "trace")],
+        ids=["sessions", "calls"],
+    )
+    @pytest.mark.parametrize("more", [False, True], ids=["the-cap", "one-more"])
+    def test_the_cap_counts_the_picked_sources_not_their_variants(
+        self, client, environment, project, kind, resolver, more
+    ):
+        """A variants import of as many sources as an import takes is taken, with
+        two variants of each; one more is refused, naming what was picked."""
+        ids = [str(uuid.uuid4()) for _ in range(MAX_IMPORT_SOURCES)]
+        resolved = ResolveResult(
+            ids=ids, total_matching=len(ids) + more, truncated=more
+        )
+
+        with (
+            patch(
+                f"model_hub.services.bulk_selection.resolve_filtered_{resolver}_ids",
+                return_value=resolved,
+            ),
+            _observe({one: _evidence(one) for one in ids[:DRAFT_BATCH]}),
+        ):
+            response = client.post(
+                f"{ENVIRONMENTS}/{environment.id}/evidence-imports/",
+                {
+                    "project_id": str(project.id),
+                    "source_kind": kind,
+                    "goal": "variants",
+                    "selection": {
+                        "mode": "filter",
+                        "source_type": "trace_session"
+                        if kind == "session"
+                        else "trace",
+                        "project_id": str(project.id),
+                    },
+                },
+                format="json",
+            )
+
+        if more:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert response.json()["error"] == "evidence_import_too_large"
+            assert response.json()["message"] == (
+                f"An import takes up to 2,000 {kind}s. Pick fewer, or narrow the "
+                "filter."
+            )
+            assert not EvidenceImport.no_workspace_objects.exists()
+            return
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        made = EvidenceImport.no_workspace_objects.get(id=response.data["id"])
+        assert made.cases.filter(variant=0).count() == MAX_IMPORT_SOURCES
+        assert made.cases.count() == 3 * MAX_IMPORT_SOURCES == MAX_IMPORT_CASES
 
 
 class TestReview:

@@ -19,6 +19,7 @@ from simulate.selectors.dataset_evidence import MAX_LABEL_COLUMNS
 from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
     MAX_IMPORT_CASES,
+    MAX_IMPORT_SOURCES,
     MAX_SOURCES,
 )
 from simulate.serializers.agent_fix import (
@@ -189,7 +190,7 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
     )
     ids = serializers.ListField(
         child=serializers.UUIDField(),
-        max_length=MAX_IMPORT_CASES,
+        max_length=MAX_IMPORT_SOURCES,
         required=False,
         help_text="Session, call and trace imports: session ids, or the trace ids "
         "of calls or traces, in the order picked. Dataset imports: row ids, or "
