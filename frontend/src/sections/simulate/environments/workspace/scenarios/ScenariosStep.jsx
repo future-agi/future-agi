@@ -130,6 +130,7 @@ export default function ScenariosStep({
   onStartRun,
   runDialogOpen = false,
   runPlan = null,
+  trialsInPlan = false,
   onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
@@ -707,7 +708,7 @@ export default function ScenariosStep({
                         onStartRun && !canRun ? runBlockedReason : undefined
                       }
                       trials={trials}
-                      onTrialsChange={setTrials}
+                      onTrialsChange={trialsInPlan ? undefined : setTrials}
                       composition={env?.composition}
                       matching={{
                         mode: sel.mode,
@@ -939,6 +940,8 @@ ScenariosStep.propTypes = {
   runDialogOpen: PropTypes.bool,
   // The open run plan, null while it is closed; its keys are undefined while it runs every scenario.
   runPlan: PropTypes.shape({ keys: PropTypes.arrayOf(PropTypes.string) }),
+  // Runs open the run plan, which sets trials; the selection bar has no picker of its own.
+  trialsInPlan: PropTypes.bool,
   // (keys) when the table's pick changes while the run plan is open.
   onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the selection bar's Run button.

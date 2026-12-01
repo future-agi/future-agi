@@ -255,13 +255,13 @@ function LimitsRow({ env, seed }) {
               {time && (
                 <LimitLine
                   label={voice ? COPY.longestCall : COPY.perTrial}
-                  detail={COPY.setInSettings}
+                  detail={COPY.fromContract}
                 >
                   {time}
                 </LimitLine>
               )}
               {end?.max_turns ? (
-                <LimitLine label={COPY.turnLimit} detail={COPY.setInSettings}>
+                <LimitLine label={COPY.turnLimit} detail={COPY.fromContract}>
                   {COPY.turns(end.max_turns)}
                 </LimitLine>
               ) : null}

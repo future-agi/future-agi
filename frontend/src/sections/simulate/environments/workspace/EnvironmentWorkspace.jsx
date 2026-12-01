@@ -723,6 +723,7 @@ export default function EnvironmentWorkspace() {
         backed={source === "harness"}
         onFork={onFork}
         onStartRun={startRun}
+        trialsInPlan={planned}
         selectionActive={selectionActive}
         scenarioCount={
           backedScenarioCount != null
@@ -822,6 +823,7 @@ export default function EnvironmentWorkspace() {
               onStartRun={startRun}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
               runPlan={runDialog ? { keys: runDialog.ids } : null}
+              trialsInPlan={planned}
               onRunPlanKeysChange={setRunPlanKeys}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(

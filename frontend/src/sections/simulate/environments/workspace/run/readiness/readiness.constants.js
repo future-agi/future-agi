@@ -211,7 +211,7 @@ export const RUN_PLAN_COPY = {
   perTrial: "Per-trial timeout",
   longestCall: "Longest call",
   turnLimit: "Turn limit",
-  setInSettings: "Set in the environment's Settings",
+  fromContract: "From the environment's contract",
   turns: (n) => `${n} ${n === 1 ? "turn" : "turns"}`,
   limitTime: (seconds) => {
     if (!seconds) return null;
