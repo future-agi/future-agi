@@ -413,8 +413,162 @@ def test_a_rebuild_already_running_does_not_take_the_older_version_back(world):
     assert str(card.trigger_agent_version_id) == code
     assert (
         rebuild._agent_move_refusal(locked, card, world.version(code))
-        == "default_moved_by_hand"
+        == "values_changed"
     )
+
+
+# --- no card puts a changed or removed value back -------------------------------------
+
+
+@pytest.fixture
+def older_offer(world):
+    """An offer of newer code, not production, then a change of a value since."""
+    code = world.code(production=False)
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    assert world.open_cards == [(code, State.PENDING)]
+
+    def change(change="change"):
+        version_id = world.values(**CHANGES[change])
+        assert world.default == version_id
+        card.refresh_from_db()
+        return version_id
+
+    return card, change
+
+
+@pytest.mark.parametrize("change", sorted(CHANGES))
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_an_offer_made_before_a_value_changed_is_closed_with_its_reason(
+    world, older_offer, state, change
+):
+    card, change_value = older_offer
+    HarnessNudge.no_workspace_objects.filter(id=card.id).update(
+        state=state, error={"code": "turn_failed"} if state == State.FAILED else None
+    )
+
+    # Nothing scheduled after the move runs.
+    with patch.object(nudges, "_start"):
+        change_value(change)
+
+    assert (card.state, card.error) == (State.REPLACED, {"code": "values_changed"})
+    assert world.open_cards == []
+
+
+@pytest.mark.parametrize("look", ["first", "locked"])
+@pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+def test_a_yes_to_it_is_refused_before_the_code_is_read(
+    world, older_offer, state, look
+):
+    card, change_value = older_offer
+    version_id = change_value()
+    # As left open by an environment the change had not reached.
+    HarnessNudge.no_workspace_objects.filter(id=card.id).update(state=state, error=None)
+
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)) as facts:
+        if look == "first":
+            answered = _answer(world.client, world.env, card, "yes")
+        else:
+            # The value changed while the code was read.
+            with patch.object(rebuild, "_refuse_older_values"):
+                answered = _answer(world.client, world.env, card, "yes")
+
+    assert answered.status_code == 409, answered.content
+    assert facts.called is (look == "locked")
+    card.refresh_from_db()
+    assert (card.state, card.error) == (State.REPLACED, {"code": "values_changed"})
+    assert world.default == version_id
+    assert world.open_cards == []
+
+
+@pytest.mark.parametrize("look", ["first", "locked"])
+def test_it_is_not_offered_again(world, older_offer, look):
+    card, change_value = older_offer
+    change_value()
+    real, calls = nudges._superseded, []
+
+    def superseded(*args):
+        calls.append(args)
+        return False if look == "locked" and len(calls) == 1 else real(*args)
+
+    with (
+        patch.object(nudges, "_superseded", superseded),
+        patch.object(nudges, "diff_facts", return_value=dict(card.facts)),
+    ):
+        raised = nudges.raise_environment_nudge(
+            world.env.id, card.trigger_agent_version_id, default_moved=False
+        )
+
+    assert raised is None
+    assert len(calls) == (2 if look == "locked" else 1)
+    assert world.open_cards == []
+
+
+def test_a_rebuild_stopped_after_a_value_changed_cannot_be_run_again(world):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        assert _answer(world.client, world.env, card, "yes").status_code == 200
+    version_id = world.values(**CHANGES["change"])
+    assert world.open_cards == []
+
+    # Nothing scheduled after it stops runs.
+    with patch.object(nudges, "_start"):
+        stopped = rebuild.stop_rebuild(world.env, card.id, user=None)
+
+    assert (str(stopped.trigger_agent_version_id), stopped.state) == (
+        code,
+        State.REPLACED,
+    )
+    # Its code is offered at once, with today's value.
+    assert world.default == version_id
+    assert world.open_cards == [(version_id, State.PENDING)]
+    assert _answer(world.client, world.env, card, "yes").status_code == 409
+
+
+def test_a_rebuild_stopped_with_no_value_changed_can_be_run_again(world):
+    code = world.code()
+    [card] = HarnessNudge.no_workspace_objects.filter(job=world.env)
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        assert _answer(world.client, world.env, card, "yes").status_code == 200
+
+    rebuild.stop_rebuild(world.env, card.id, user=None)
+
+    assert world.open_cards == [(code, State.FAILED)]
+
+
+@pytest.mark.parametrize("follows", ["pinned", "left-behind"])
+def test_an_environment_being_built_keeps_an_offer_of_todays_values(world, follows):
+    document = _with_a_new_tool() if follows == "left-behind" else None
+    if follows == "pinned":
+        _pinned(world.env)
+    code = world.code(document=document)
+    assert world.default == world.base
+    assert world.open_cards == [(code, State.PENDING)]
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
+
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["change"])
+    version_id = saved["version"]["id"]
+    if document is not None:
+        _store(version_id, document)
+    world.check(version_id, read=document is None)
+
+    assert world.version(version_id).status == "active"
+    assert world.default == world.base
+    assert world.open_cards == [(version_id, State.PENDING)]
+    [card] = HarnessNudge.no_workspace_objects.filter(
+        job=world.env, state=State.PENDING
+    )
+    assert card.facts["agent_default_moved"] is False
+
+    # An ordinary raise later finds it.
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    world.reconcile()
+    assert world.open_cards == [(version_id, State.PENDING)]
 
 
 @pytest.mark.parametrize("certify", [True, False])

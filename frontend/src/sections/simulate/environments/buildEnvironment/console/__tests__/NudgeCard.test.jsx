@@ -291,6 +291,22 @@ describe("NudgeCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says a card closed because a value changed, and how to get its code", () => {
+    render(
+      <NudgeCard
+        turn={turnFor({
+          state: "replaced",
+          error: { code: "values_changed" },
+          replaced_by: { id: "n2", trigger_label: "v9" },
+        })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Closed because a value was changed after this version was made. The same code is offered again with today's values after the next sync or upload.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("offers a version that isn't this environment's default", () => {
     render(
       <NudgeCard

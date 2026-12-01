@@ -353,6 +353,7 @@ def answer_rebuild(
     require_harness_authoring(str(environment.organization_id))
     trigger = _trigger(nudge)
     if trigger is not None:
+        _refuse_older_values(environment.id, nudge)
         values_gate(_side_row(trigger.id))
     # Outside any transaction: it may read storage or GitHub.
     facts = _facts(environment, nudge)
@@ -385,6 +386,8 @@ def answer_rebuild(
             nudge.state = State.REPLACED
             nudge.save(update_fields=["state", "updated_at"])
             replaced = True
+        elif nudges.settle_older_values(locked, nudge):
+            replaced = True
         else:
             for older in HarnessNudge.no_workspace_objects.select_for_update().filter(
                 job=locked, state__in=OPEN
@@ -399,9 +402,21 @@ def answer_rebuild(
                 )
             _queue(locked, nudge, facts, user=user)
     if replaced:
-        raise nudges._closed(nudge)
+        raise nudges._closed(SimpleNamespace(state=State.REPLACED))
     logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
     return nudge
+
+
+def _refuse_older_values(environment_id: Any, nudge: HarnessNudge) -> None:
+    """Close, and refuse, a card whose version would bring back a value changed since
+    it was made. Asked before the version's missing values and before its facts, which
+    may read GitHub; the answer asks again under its own lock."""
+    with transaction.atomic():
+        locked = nudges._head(environment_id, lock=True)
+        current = _lock_nudge(locked, nudge.id) if locked is not None else None
+        settled = current is not None and nudges.settle_older_values(locked, current)
+    if settled:
+        raise nudges._closed(SimpleNamespace(state=State.REPLACED))
 
 
 def _queue(
@@ -548,6 +563,9 @@ def close_nudge(
         state,
         (error or {}).get("code"),
     )
+    if state == State.FAILED and nudges.settle_older_values(locked):
+        # "Rebuild again" would bring back a value changed while it ran.
+        nudge.refresh_from_db(fields=["state", "error", "updated_at"])
     transaction.on_commit(
         partial(
             _after_close,
@@ -764,8 +782,11 @@ def _agent_move_refusal(
         Status,
         _side_row,
         require_agent_pick,
+        takes_values_back,
     )
 
+    if takes_values_back(locked, trigger):
+        return nudges.VALUES_CHANGED
     answered = (nudge.draft_snapshot or {}).get("answered_default_agent_id")
     if _id(locked.agent_version_id) not in (answered, str(trigger.id)):
         return "default_moved_by_hand"

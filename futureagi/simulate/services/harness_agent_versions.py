@@ -2408,6 +2408,75 @@ def values_only(
     ).get("source_access")
 
 
+def _own_fingerprints(version_id: Any) -> dict[str, str] | None:
+    """The fingerprints of a version's own values; ``None`` when it has none of its own
+    to compare (a legacy version, or one made without a side row)."""
+    runtime = _side_row(version_id) if version_id else None
+    if runtime is None or not own_credential_set(runtime):
+        return None
+    return dict(runtime.credential_fingerprints or {})
+
+
+def production_of(agent_id: Any) -> AgentVersion | None:
+    return AgentVersion._base_manager.filter(
+        agent_definition_id=agent_id,
+        status=AgentVersion.StatusChoices.ACTIVE,
+        deleted=False,
+    ).first()
+
+
+def _last_in_production(version: AgentVersion) -> Any:
+    """The version ``version`` started from that was production: itself, or the nearest
+    one it was made from."""
+    runtime = _side_row(version.id)
+    while runtime is not None:
+        if runtime.agent_version.status in ("active", "archived"):
+            return runtime.agent_version_id
+        parent = runtime.parent
+        runtime = _side_row(parent.agent_version_id) if parent is not None else None
+    return None
+
+
+def takes_values_back(environment: HostedHarnessJob, version: AgentVersion) -> bool:
+    """Whether making ``version`` this environment's default would bring back a value
+    that production changed or removed since the version was made.
+
+    Asked of a connected agent's version that is neither the environment's default nor
+    production; a pinned environment may also keep to its own default's values. Compares
+    fingerprints, never a value. A version whose own values can't be read takes them
+    back, and one whose start can't be read may hold production's values alone.
+    """
+    if environment.agent_version_id == version.id or not connected_agent(
+        version.agent_definition_id
+    ):
+        return False
+    production = production_of(version.agent_definition_id)
+    if production is None or production.id == version.id:
+        return False
+    held = _own_fingerprints(production.id)
+    if held is None:
+        return False
+    values = _own_fingerprints(version.id)
+    if values is None:
+        return True
+    started = _own_fingerprints(_last_in_production(version))
+
+    def keeps(today: Mapping[str, str] | None) -> bool:
+        return today is not None and all(
+            values.get(name) == today.get(name)
+            or (started is not None and started.get(name) == today.get(name))
+            for name in {*values, *today, *(started or {})}
+        )
+
+    return not (
+        keeps(held)
+        or (
+            environment_policy(environment) == POLICY_PINNED
+            and keeps(_own_fingerprints(environment.agent_version_id))
+        )
+    )
+
+
 def activate_agent_version(version: AgentVersion) -> list[Any]:
     """Make a passed version the default of the environments that asked for it.
 
