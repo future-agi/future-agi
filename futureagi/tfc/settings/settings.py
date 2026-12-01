@@ -1283,6 +1283,14 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
     "true",
     "yes",
 )
+# RL front door kill switch: off refuses new trainer sessions, first episodes and runs, while
+# sessions already running finish (a drain). On unless explicitly switched off.
+RL_ADMISSIONS_OPEN = os.getenv("RL_ADMISSIONS_OPEN", "").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

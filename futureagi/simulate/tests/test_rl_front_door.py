@@ -940,6 +940,35 @@ class TestSandboxLost:
         assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.READY
 
 
+class TestKillSwitch:
+    """RL plan, T46: a kill switch for new admissions, and a drain for running sessions."""
+
+    def test_closed_admissions_refuse_new_sessions_and_first_episodes_but_running_ones_finish(
+        self, trainer, lock, provider, settings
+    ):
+        running = _open(trainer)
+        assert (
+            _create(trainer, running, {"split": "train", "index": 0}).status_code == 200
+        )
+        waiting = _open(trainer)  # opened, but no sandbox yet
+
+        settings.RL_ADMISSIONS_OPEN = False
+
+        refused = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert (refused.status_code, refused.json()["error"]) == (
+            503,
+            "rl_admissions_closed",
+        )
+        first = _call(
+            trainer, "post", "/create", waiting, {"split": "train", "index": 0}
+        )
+        assert (first.status_code, first.json()["error"]) == (
+            503,
+            "rl_admissions_closed",
+        )
+        assert _call(trainer, "get", "/prompt", running).status_code == 200
+
+
 class TestWorkspaceScope:
     def test_another_workspaces_session_is_404(
         self, trainer, lock, provider, user, workspace

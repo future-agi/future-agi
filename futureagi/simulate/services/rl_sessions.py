@@ -213,8 +213,20 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
 # --- sessions ----------------------------------------------------------------------------
 
 
+def require_admissions_open() -> None:
+    """The kill switch: with admissions closed nothing new starts, and running sessions finish."""
+    if not getattr(settings, "RL_ADMISSIONS_OPEN", True):
+        raise HostedHarnessError(
+            "rl_admissions_closed",
+            "New RL sessions are paused; sessions already running continue.",
+            status_code=503,
+            retryable=True,
+        )
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode."""
+    require_admissions_open()
     now = timezone.now()
     return RlSession.no_workspace_objects.create(
         organization=playable.lock.environment.organization,
@@ -317,6 +329,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.READY:
         return True
     if session.state == RlSession.State.OPEN:
+        require_admissions_open()
         _require_sandbox_capacity(session)
         require_harness_call_usage(session.locked_version.environment)
     claimed = RlSession.no_workspace_objects.filter(

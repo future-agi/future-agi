@@ -122,6 +122,7 @@ def start_run(
     )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+    rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key = _policy(body["policy"])
     playable = rl_sessions.resolve_playable(
