@@ -109,6 +109,31 @@ describe("DraftSettings", () => {
     ).toBeInTheDocument();
   });
 
+  it("names ticked dataset rows by their count and dataset, never by their ids", () => {
+    wrap(
+      <DraftSettings
+        env={ENV}
+        kind="dataset"
+        picks={{
+          count: 2,
+          datasetId: "d1",
+          datasetName: "Support transcripts",
+          isProduction: false,
+          rowIds: ["row-id-one", "row-id-two"],
+          selectedAllRows: false,
+          roles: { c1: "request" },
+        }}
+        onCreated={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("2 rows from Support transcripts"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/row-id-one/)).toBeNull();
+  });
+
   it("keeps the goals that come later disabled", () => {
     observe(2);
 

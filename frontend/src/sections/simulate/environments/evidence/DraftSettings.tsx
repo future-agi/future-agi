@@ -281,10 +281,9 @@ function Selection(props: DraftSettingsProps) {
   const { kind, picks, onBack } = props;
   let ids: string[] = [];
   let scope: string | null = null;
+  // A dataset row's id means nothing to a person: its count and dataset say it.
   if (props.kind === "transcript") ids = props.picks.names;
-  else if (props.kind === "dataset")
-    ids = props.picks.selectedAllRows ? [] : props.picks.rowIds;
-  else {
+  else if (props.kind !== "dataset") {
     ids = props.picks.ids ?? [];
     scope = SETTINGS_COPY.observeScope({
       projectName: props.picks.projectName,

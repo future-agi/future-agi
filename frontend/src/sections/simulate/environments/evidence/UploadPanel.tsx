@@ -312,6 +312,7 @@ function TranscriptMode({
               multiline
               minRows={5}
               maxRows={14}
+              size="small"
               fullWidth
               value={pasted}
               onChange={(event) => setPasted(event.target.value)}
