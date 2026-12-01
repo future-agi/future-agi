@@ -9,9 +9,9 @@ operation is chosen by ``SEED_OPERATION``:
     The builder finished the import's drafting batch and saved one scenario per case:
     the turn's end is recorded as the runtime records it, the save goes through
     ``evidence_drafts.land`` (the landing a finished turn's checkpoint reaches), and the
-    forget activity it schedules settles the batch, which starts the next batch unless
-    drafting was stopped. The sandbox start's placeholder claim is aged to its
-    deadline first: the stack's starter never returns a sandbox.
+    batch is settled (``forget``, by its activity or as the sweep does), which starts
+    the next batch unless drafting was stopped. The sandbox start's placeholder claim
+    is aged to its deadline on each pass: the stack's starter never returns a sandbox.
 ``end_baseline``
     The runner never takes the epoch's baseline run: it fails as a run that could not
     be scheduled (``fail_unscheduled_run``), and ``advance_issue_job`` ends the job, as
@@ -32,6 +32,7 @@ import uuid
 
 
 def land_batch(evidence_import):
+    from django.db import DatabaseError
     from django.utils import timezone
 
     from simulate.models import (
@@ -43,6 +44,7 @@ def land_batch(evidence_import):
     )
     from simulate.services import evidence_drafts
     from simulate.services.harness_versioning import archives, drafts
+    from simulate.services.hosted_harness import HostedHarnessError
 
     job_id = evidence_import.drafting_job_id
     if job_id is None:
@@ -95,24 +97,29 @@ def land_batch(evidence_import):
         digest="sha256:" + "0" * 64,
         emitted_at=timezone.now(),
     )
-    # The turn's sandbox start never returns a sandbox on this stack (the seeded agent's
-    # repository is not reachable), and forget keeps a starter's placeholder claim until
-    # its deadline. Time is planted, not waited out: the claim's deadline is now, so
-    # forget drops it by its own rule.
-    HostedHarnessConversationLease._base_manager.filter(
-        conversation=conversation, provider_ref__startswith="pending:"
-    ).update(expires_at=timezone.now())
-    # The landing schedules the forget activity once it commits; that settles the batch
-    # and starts the next one unless drafting was stopped.
     evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
+    # The landing schedules the forget activity, which settles the batch. On this stack
+    # the turn's sandbox start never returns a sandbox (the seeded agent's repository is
+    # not reachable), and its retries and the runtime recovery keep renewing the start's
+    # placeholder claim, which forget waits out until its deadline. Time is planted, not
+    # waited out: each pass ages the claim to now, then settles the batch as the sweep
+    # does (forget), unless the activity already did.
     for _ in range(150):
+        HostedHarnessConversationLease._base_manager.filter(
+            conversation=conversation, provider_ref__startswith="pending:"
+        ).update(expires_at=timezone.now())
         if not EvidenceImport._base_manager.filter(
             id=evidence_import.id, drafting_job_id=job_id
         ).exists():
             break
-        time.sleep(1)
+        try:
+            evidence_drafts.forget(str(evidence_import.id), str(job_id))
+        except (HostedHarnessError, DatabaseError):
+            # A start that renewed its claim since, or the activity's own forget
+            # running at the same time: the next pass settles it.
+            time.sleep(1)
     else:
-        raise RuntimeError("the forget activity did not settle the batch in 150 s")
+        raise RuntimeError("the batch did not settle in 150 passes")
     drafted = EvidenceImportCase.objects.filter(
         id__in=[case.id for case in cases], status=EvidenceImportCase.Status.DRAFTED
     )
