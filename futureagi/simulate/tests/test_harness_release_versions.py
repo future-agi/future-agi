@@ -9,7 +9,6 @@ import pytest
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from structlog.testing import capture_logs
 
 from simulate.models import (
     HarnessEnvironmentVersion,
@@ -553,7 +552,7 @@ class TestNotIndexed:
         assert [len(one) for one in _versions(bare)] == [0, 0]
 
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
-        self, bare, organization, workspace, archives
+        self, bare, organization, workspace, archives, caplog
     ):
         from importlib import import_module
 
@@ -582,16 +581,22 @@ class TestNotIndexed:
             .apps
         )
 
-        with capture_logs() as logs:
-            migration.index_releases(apps, None)
+        # caplog, not structlog's capture_logs: building the test database ran this
+        # migration, which cached its logger before any capture could hook it.
+        caplog.clear()
+        migration.index_releases(apps, None)
+        first = [
+            (
+                record.levelname,
+                "harness_release_versions_index_failed" in record.getMessage(),
+            )
+            for record in caplog.records
+            if record.name == migration.__name__
+        ]
         migration.index_releases(apps, None)
 
         # A failed copy is an error in the deploy log, not a counter at info level.
-        assert [
-            (one["event"], one["log_level"])
-            for one in logs
-            if one["event"].startswith("harness_release_versions_index")
-        ] == [("harness_release_versions_index_failed", "error")]
+        assert first == [("ERROR", True)]
         assert [len(one) for one in _versions(bare)] == [1, 1]
         assert default_pair(bare) is not None
         assert [len(one) for one in _versions(broken)] == [0, 0]
