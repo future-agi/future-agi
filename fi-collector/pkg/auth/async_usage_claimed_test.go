@@ -1,0 +1,183 @@
+package auth
+
+import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+)
+
+const eventsOrg = "00000000-0000-4000-8000-0000000000e1"
+
+// blockedBufferedEmitter starts a buffered emitter whose worker is held inside
+// its first entry until release is closed. Storage mode is set for goldenOrg
+// and events mode for eventsOrg.
+func blockedBufferedEmitter(t *testing.T, logs *bytes.Buffer) (u *UsageEmitter, rdb *redis.Client, mr *miniredis.Miniredis, release chan struct{}) {
+	t.Helper()
+	mr = miniredis.RunT(t)
+	rdb = redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	setTracingMode(t, rdb, goldenOrg, "storage")
+	setTracingMode(t, rdb, eventsOrg, "events")
+	u = NewBufferedUsageEmitter(rdb, nil, slog.New(slog.NewJSONHandler(logs, nil)), 0)
+	started, release := make(chan struct{}), make(chan struct{})
+	u.submit(func() map[string]any {
+		close(started)
+		<-release
+		return nil
+	})
+	<-started
+	return u, rdb, mr, release
+}
+
+func assertClaimedWritten(t *testing.T, rdb *redis.Client, mr *miniredis.Miniredis, claim *BilledClaim, dedupKey string) {
+	t.Helper()
+	got := streamFields(t, rdb)
+	if len(got) != 1 || got[0]["event_id"] != billingEventID(dedupKey) || got[0]["event_type"] != "observe_add" || got[0]["amount"] != "10000" {
+		t.Fatalf("stream %v, want only the claimed observe_add for %q", got, dedupKey)
+	}
+	key := claim.KeyPrefix + billingEventID(dedupKey)
+	if !mr.Exists(key) || mr.TTL(key) != claim.TTL {
+		t.Fatalf("claim exists=%v ttl=%s, want ttl %s", mr.Exists(key), mr.TTL(key), claim.TTL)
+	}
+}
+
+// TestBufferedClaimedEventWrittenWhenQueueFull: with the worker's queue full,
+// a claimed storage event is written synchronously by its caller (claim and
+// XADD together) and never dropped, while unclaimed usage (EmitIngestion, a
+// nil claim, an events-mode org) keeps dev's best-effort drop.
+func TestBufferedClaimedEventWrittenWhenQueueFull(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	for i := 0; i < usageQueueSize; i++ {
+		u.submit(func() map[string]any { return nil })
+	}
+	if s := u.UsageSnapshot(); s.Queued != usageQueueSize || s.Dropped != 0 {
+		t.Fatalf("queue not full: %+v", s)
+	}
+	claim := testClaim()
+
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-full", claim)
+	// Written before the worker is released: the caller wrote it.
+	assertClaimedWritten(t, rdb, mr, claim, "trace-full")
+	if s := u.UsageSnapshot(); s.Dropped != 0 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+		t.Fatalf("after claimed event at full queue: %+v", s)
+	}
+
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-nil-claim", nil)
+	u.EmitIngestionClaimed(eventsOrg, 1, 3, 10_000, "trace-events", claim)
+	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInline != 1 {
+		t.Fatalf("unclaimed usage at full queue must be dropped as on dev: %+v", s)
+	}
+	if mr.Exists(claim.KeyPrefix + billingEventID("trace-events")) {
+		t.Fatal("an events-mode event wrote a claim")
+	}
+
+	close(release)
+	u.Close()
+	assertClaimedWritten(t, rdb, mr, claim, "trace-full")
+	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+		t.Fatalf("final snapshot %+v", s)
+	}
+	if !strings.Contains(logs.String(), `"event":"usage_claimed_inline"`) {
+		t.Fatalf("no usage_claimed_inline log: %s", logs.String())
+	}
+}
+
+// TestBufferedClaimedEventWrittenWhileWorkerClosing: once Close has begun
+// (its drain deadline is set while the worker is still busy), a claimed event
+// is written synchronously instead of dropped; an unclaimed event is dropped
+// as on dev.
+func TestBufferedClaimedEventWrittenWhileWorkerClosing(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	closed := make(chan struct{})
+	go func() {
+		u.Close()
+		close(closed)
+	}()
+	waitFor(t, func() bool {
+		u.worker.mu.RLock()
+		defer u.worker.mu.RUnlock()
+		return !u.worker.deadline.IsZero()
+	})
+	claim := testClaim()
+
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-closing", claim)
+	assertClaimedWritten(t, rdb, mr, claim, "trace-closing")
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 {
+		t.Fatalf("while closing: %+v", s)
+	}
+
+	close(release)
+	<-closed
+	assertClaimedWritten(t, rdb, mr, claim, "trace-closing")
+}
+
+// TestBufferedClaimedEventWrittenAfterClose: after Close returned, a late
+// claimed event is written synchronously; a late unclaimed one is dropped.
+func TestBufferedClaimedEventWrittenAfterClose(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	setTracingMode(t, rdb, goldenOrg, "storage")
+	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+	u.Close()
+	claim := testClaim()
+
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-late", claim)
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
+	assertClaimedWritten(t, rdb, mr, claim, "trace-late")
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+		t.Fatalf("after close: %+v", s)
+	}
+}
+
+// TestBufferedClaimedEventQueuedAtCloseDeadlineIsWritten: a claimed event
+// still queued when the close deadline cancelled the worker is written in a
+// final transaction, not dropped; an unclaimed one queued with it is dropped
+// as on dev.
+func TestBufferedClaimedEventQueuedAtCloseDeadlineIsWritten(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	// Fill the held batch, so the next entries stay queued after it.
+	for i := 1; i < usageBatchSize; i++ {
+		u.submit(func() map[string]any { return nil })
+	}
+	claim := testClaim()
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-queued", claim)
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
+	if s := u.UsageSnapshot(); s.Queued != usageBatchSize+1 || s.Dropped != 0 || s.ClaimedInline != 0 {
+		t.Fatalf("before the deadline: %+v", s)
+	}
+	if n := len(streamFields(t, rdb)); n != 0 {
+		t.Fatalf("stream has %d events before the worker ran", n)
+	}
+
+	// The close deadline fired while the worker was still busy.
+	u.worker.cancel()
+	close(release)
+	u.Close()
+
+	assertClaimedWritten(t, rdb, mr, claim, "trace-queued")
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+		t.Fatalf("after the deadline: %+v", s)
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

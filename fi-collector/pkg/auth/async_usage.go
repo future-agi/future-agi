@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"log/slog"
+	"math/bits"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,9 @@ import (
 const (
 	usageBatchSize     = 128
 	usageSubmitTimeout = 5 * time.Second
+	// usageWriteTimeout bounds one Redis write of usage events (a worker
+	// batch, or a synchronous write).
+	usageWriteTimeout = 2 * time.Second
 )
 
 type usageFields func() map[string]any
@@ -28,7 +32,10 @@ type usageEntry struct {
 }
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
-// or request context. One worker preserves submission order without blocking ingest.
+// or request context. One worker writes queued events in submission order
+// without blocking ingest. A claimed event that cannot be queued (full queue,
+// or the worker closing) is written synchronously by its caller instead, so it
+// can reach the stream ahead of events queued before it.
 type usageWorker struct {
 	queue       chan usageEntry
 	done        chan struct{}
@@ -40,7 +47,11 @@ type usageWorker struct {
 	dropped     atomic.Uint64
 	written     atomic.Uint64
 	failed      atomic.Uint64
-	closeLog    sync.Once
+	// claimedInline counts claimed events written outside the worker's
+	// batches instead of being dropped: synchronously by the caller (queue
+	// full, or the worker closing), or still queued at the close deadline.
+	claimedInline atomic.Uint64
+	closeLog      sync.Once
 }
 
 // UsageSnapshot reports the current queue depth (excluding the in-flight batch)
@@ -50,6 +61,10 @@ type UsageSnapshot struct {
 	Written uint64 `json:"written"`
 	Failed  uint64 `json:"failed"`
 	Dropped uint64 `json:"dropped"`
+	// ClaimedInline: claimed events written outside the worker's batches
+	// (queue full, worker closing, or still queued at the close deadline)
+	// instead of being dropped. They are also in Written/Failed.
+	ClaimedInline uint64 `json:"claimed_inline"`
 }
 
 func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
@@ -57,7 +72,7 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 		return UsageSnapshot{}
 	}
 	w := u.worker
-	return UsageSnapshot{Queued: len(w.queue), Written: w.written.Load(), Failed: w.failed.Load(), Dropped: w.dropped.Load()}
+	return UsageSnapshot{Queued: len(w.queue), Written: w.written.Load(), Failed: w.failed.Load(), Dropped: w.dropped.Load(), ClaimedInline: w.claimedInline.Load()}
 }
 
 // NewBufferedUsageEmitter starts the collector's best-effort billing worker.
@@ -77,12 +92,28 @@ func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 	u.worker = w
 	go func() {
 		defer close(w.done)
+		// Claimed events still queued once the close deadline cancelled
+		// ctx are not dropped: they are written after the loop in one
+		// MULTI/EXEC under a fresh usage deadline.
+		var leftover []queuedUsage
 		for first := range w.queue {
 			if ctx.Err() != nil {
-				u.dropUsage()
+				if first.claimKey == "" {
+					u.dropUsage()
+					continue
+				}
+				if fields := first.fields(); fields != nil {
+					leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL})
+				}
 				continue
 			}
 			u.writeBatch(ctx, first)
+		}
+		if len(leftover) > 0 {
+			lctx, lcancel := context.WithTimeout(context.Background(), usageWriteTimeout)
+			u.writeClaimedBatch(lctx, leftover)
+			lcancel()
+			u.noteClaimedInline(uint64(len(leftover)))
 		}
 	}()
 	return u
@@ -90,7 +121,7 @@ func NewBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 
 // Drain only the available backlog: an isolated event never waits to form a batch.
 func (u *UsageEmitter) writeBatch(parent context.Context, first usageEntry) {
-	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
 	defer cancel()
 	var batch []queuedUsage
 	claimed := false
@@ -179,15 +210,49 @@ func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsag
 	u.worker.written.Add(uint64(len(xadds)) - failed)
 }
 
-// writeClaimedNow is the unbuffered (no worker) write of one claimed event.
-func (u *UsageEmitter) writeClaimedNow(fields map[string]any, claimKey string, claimTTL time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+// writeClaimedNow writes one claimed event synchronously (claim and XADD in
+// one MULTI/EXEC, under the usage write deadline): the path with no worker,
+// and the buffered path's fallback when the event cannot be queued. It
+// reports whether XADD returned its entry id.
+func (u *UsageEmitter) writeClaimedNow(fields map[string]any, claimKey string, claimTTL time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 	defer cancel()
 	pipe := u.rdb.TxPipeline()
 	pipe.SetNX(ctx, claimKey, "1", claimTTL)
-	pipe.XAdd(ctx, u.xaddArgs(fields))
-	if _, err := pipe.Exec(ctx); err != nil {
+	xadd := pipe.XAdd(ctx, u.xaddArgs(fields))
+	_, err := pipe.Exec(ctx)
+	if err != nil {
 		u.log.Warn("usage event emit failed", "err", err)
+	}
+	return xadd.Err() == nil && xadd.Val() != ""
+}
+
+// writeClaimedInline is the buffered path's fallback for a claimed event
+// that could not be queued (full queue, or the worker closing): a claimed
+// storage event is billing and is never dropped, so it is written
+// synchronously, as with no worker, and counted.
+func (u *UsageEmitter) writeClaimedInline(entry usageEntry) {
+	fields := entry.fields()
+	if fields == nil {
+		return
+	}
+	w := u.worker
+	if u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL) {
+		w.written.Add(1)
+	} else {
+		w.failed.Add(1)
+	}
+	u.noteClaimedInline(1)
+}
+
+// noteClaimedInline counts claimed events written outside the worker queue
+// and logs at every power-of-two total.
+func (u *UsageEmitter) noteClaimedInline(n uint64) {
+	w := u.worker
+	total := w.claimedInline.Add(n)
+	if bits.Len64(total-n) != bits.Len64(total) {
+		u.log.Warn("usage queue unavailable; claimed usage event written synchronously",
+			"event", "usage_claimed_inline", "count", n, "claimed_inline_total", total)
 	}
 }
 
@@ -204,7 +269,7 @@ func (u *UsageEmitter) submitEntry(entry usageEntry) {
 				u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL)
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 			defer cancel()
 			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
 				u.log.Warn("usage event emit failed", "err", err)
@@ -222,6 +287,13 @@ func (u *UsageEmitter) submitEntry(entry usageEntry) {
 		}
 	}
 	w.mu.RUnlock()
+	// Full queue or closing worker. Unclaimed usage keeps dev's
+	// best-effort drop; a claimed event is written now, outside the lock so
+	// a slow write never holds up Close.
+	if entry.claimKey != "" {
+		u.writeClaimedInline(entry)
+		return
+	}
 	u.dropUsage()
 }
 
@@ -291,7 +363,11 @@ func (u *UsageEmitter) dropUsage() {
 
 // Close rejects new waiters, closes the bounded queue, and allows the worker's
 // current pipeline (up to two seconds) plus a further two-second drain budget
-// to finish. Late emissions are counted instead of racing a closed channel.
+// to finish. Unclaimed events still queued after that budget are dropped and
+// counted; claimed events still queued are written in one further MULTI/EXEC
+// (up to two more seconds). Late unclaimed emissions are counted as dropped
+// instead of racing a closed channel; late claimed emissions are written
+// synchronously by their caller.
 func (u *UsageEmitter) Close() {
 	if u == nil || u.worker == nil {
 		return

@@ -436,9 +436,13 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // single-trace key the event_id is also claimed (BilledClaim) in the same
 // MULTI/EXEC as the XADD, so a later export chunk of the same trace knows it
 // is a duplicate. Events-mode orgs, empty keys and a nil claim take
-// EmitIngestion itself. Like EmitIngestion it binds the mode at acceptance and
-// queues the write on the buffered usage worker, so a Redis stall never
-// blocks ingestion.
+// EmitIngestion itself (best effort, dropped when the queue is full). Like
+// EmitIngestion it binds the mode at acceptance and queues the write on the
+// buffered usage worker. A claimed event is billing and is never dropped:
+// when the queue is full or the worker is closing it is written
+// synchronously by the caller (bounded by the usage write deadline), so
+// during a Redis stall with a full queue the caller can wait up to that
+// deadline.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return

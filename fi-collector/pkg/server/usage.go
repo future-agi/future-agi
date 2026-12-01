@@ -161,12 +161,28 @@ type trajectoryResult struct {
 // deduplicated (dev's EmitIngestion, byte for byte) and every deduplicated
 // request of an events-mode org (also EmitIngestion: traces + spans).
 //
-// Known gap, open before enabling: a deduplicated storage-mode request is
-// emitted after its drain, so a request of the same trace that was not
-// deduplicated and was accepted after it can reach the stream first. The
-// consumer then keeps the later chunk's amount where dev keeps the
-// first-accepted chunk's. The claim keeps the deduplicated chunk's items
-// from being credited, but the billed amount can differ from dev's.
+// Ordering (open before enabling): chunks of one trace share an event_id,
+// and the consumer keeps one event per event_id. The two paths that write
+// those events are not ordered with each other:
+//   - a request that was not deduplicated queues its claimed event
+//     (EmitIngestionClaimed) on the buffered usage worker at accept, in FIFO
+//     order with the other queued usage; when the queue is full or the
+//     worker is closing it is written synchronously at accept instead, so it
+//     can reach the stream ahead of events queued before it, including an
+//     earlier chunk of the same trace;
+//   - a deduplicated storage-mode request is emitted after its drain, by a
+//     usage job (EmitStorageBatch, its own MULTI/EXEC), independent of that
+//     queue.
+//
+// Each event sets its claim in the same MULTI/EXEC as its XADD, so the
+// transaction that executes first holds the claim and its event is the one
+// kept. Either order is possible: a deduplicated chunk accepted first can be
+// overtaken by a later chunk that was not deduplicated (its drain has not
+// finished), and a chunk that was not deduplicated and was accepted first
+// can be overtaken by a later deduplicated chunk (the worker queue has a
+// backlog). The kept amount is then not always the first-accepted chunk's,
+// as on dev. Whichever event wins, only the deduplicated chunk that holds
+// the claim has its items credited as billed.
 func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport, u *pendingUsage) {
 	if u == nil {
 		s.emitUsageWithReport(ctx, traces, report)
