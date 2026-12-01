@@ -759,6 +759,66 @@ def test_no_card_is_written_behind_a_newer_offer_turned_down(world):
     assert _cards_of(world, version_id) == []
 
 
+def _moved_by_hand(world, *version_ids):
+    for one in version_ids:
+        with world.committed(execute=True):
+            versions.promote_to_production(world.version(one))
+        with world.committed(execute=True):
+            settle_validations(world.env)
+
+
+def test_a_card_made_after_the_same_rebuild_was_turned_down_is_followed(world):
+    world.code()
+    card = HarnessNudge.no_workspace_objects.get(job=world.env, state=State.PENDING)
+    assert _answer(world.client, world.env, card, "no").status_code == 200
+    version_id = world.values(**CHANGES["change"])
+    assert world.default == version_id
+    assert world.open_cards == []
+    _moved_by_hand(world, world.base, version_id)
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+    newer = world.values(**CHANGES["add"])
+
+    assert world.default == newer
+    assert _cards_of(world, version_id) == [State.REPLACED]
+    assert world.open_cards == [(newer, State.PENDING)]
+
+
+def test_no_card_is_written_where_the_same_rebuild_was_turned_down_since(world):
+    code = world.code()
+    card = HarnessNudge.no_workspace_objects.get(job=world.env, state=State.PENDING)
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        assert _answer(world.client, world.env, card, "yes").status_code == 200
+    version_id = world.values(**CHANGES["change"])
+    _moved_by_hand(world, world.base, version_id)
+    later = HarnessNudge.no_workspace_objects.get(job=world.env, state=State.PENDING)
+    assert str(later.trigger_agent_version_id) == version_id
+    assert _answer(world.client, world.env, later, "no").status_code == 200
+
+    rebuild.stop_rebuild(world.env, card.id, user=None)
+
+    assert _cards_of(world, code) == [State.REPLACED]
+    assert _cards_of(world, version_id) == [State.ANSWERED_NO]
+    assert world.open_cards == []
+
+
+def test_no_card_is_written_while_the_same_rebuild_runs(world):
+    code = world.code()
+    card = HarnessNudge.no_workspace_objects.get(job=world.env, state=State.PENDING)
+    with patch.object(nudges, "nudge_facts", return_value=dict(card.facts)):
+        assert _answer(world.client, world.env, card, "yes").status_code == 200
+    version_id = world.values(**CHANGES["change"])
+    _moved_by_hand(world, world.base, version_id)
+    assert world.open_cards == [(version_id, State.PENDING)]
+
+    newer = world.values(**CHANGES["add"])
+
+    assert world.default == newer
+    assert _cards_of(world, code) == [State.QUEUED]
+    assert _cards_of(world, version_id) == [State.REPLACED]
+    assert world.open_cards == []
+
+
 def test_a_rebuild_stopped_names_the_default_where_production_is_other_code(world):
     other = world.code(production=False, document=_with_a_new_tool())
     code = world.code(head="c")
@@ -853,7 +913,9 @@ def test_a_card_for_production_is_not_one_of_a_moved_default(world):
     with world.committed(execute=True):
         settle_validations(world.env)
 
-    version_id = world.values(**CHANGES["change"])
+    # Nothing scheduled after it runs.
+    with patch.object(nudges, "_start"):
+        version_id = world.values(**CHANGES["change"])
 
     card = HarnessNudge.no_workspace_objects.get(job=world.env, state=State.PENDING)
     assert str(card.trigger_agent_version_id) == version_id
