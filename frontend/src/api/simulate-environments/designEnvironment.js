@@ -297,11 +297,11 @@ export function designReviewOf(envId) {
 }
 
 /** The agent picked on a saved design's environment, kept with the draft. */
-export const connectDesignEnvAgent = (envId, agent) =>
+export const connectDesignEnvAgent = (envId, pick) =>
   useDesignDraftStore.getState().connectDesignAgent(envId, {
-    id: agent.id,
-    name: agent.name,
-    version: agent.latestLabel || null,
+    id: pick.agentId,
+    name: pick.name,
+    version: pick.versionLabel || null,
   });
 
 // Writes a design's environment can't take until it's on the server.

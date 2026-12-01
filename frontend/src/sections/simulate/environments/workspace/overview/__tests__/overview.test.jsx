@@ -22,7 +22,28 @@ vi.mock("../../agents/AgentVersionsPanel", () => ({
 vi.mock("../LockedVersionCard", () => ({
   default: ({ envId }) => <div data-testid="locked-version-card">{envId}</div>,
 }));
+// The drawer reads the agents list; here it only hands back a pick.
+vi.mock("../../agents/ConnectAgentDrawer", () => ({
+  default: ({ open, onPick }) =>
+    open ? (
+      <button
+        type="button"
+        onClick={() =>
+          onPick({
+            agentId: "agent-9",
+            name: "Refunds desk",
+            versionLabel: "v2",
+            source: "github",
+            sample: true,
+          })
+        }
+      >
+        pick in drawer
+      </button>
+    ) : null,
+}));
 import { HardRulesCard } from "../OverviewCards";
+import { useEnvironmentAgentStore } from "../../../store/useEnvironmentAgentStore";
 
 const connectedState = {
   agent: { via: "endpoint", typeId: "livekit", values: {} },
@@ -651,5 +672,27 @@ describe("OverviewPanel", () => {
       ).toBeInTheDocument();
       expect(manage()).toBeNull();
     });
+  });
+
+  it("leads a designed environment with Connect agent and keeps the pick here (UI only)", async () => {
+    useEnvironmentAgentStore.getState().reset();
+    renderPanel({
+      env: { ...MOCK_WORLD, id: "env-designed", fromDesign: true },
+      agentConnected: false,
+    });
+    expect(
+      screen.getByText("Connect your agent to start testing."),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Connect agent" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "pick in drawer" }),
+    );
+    expect(screen.getByText("Refunds desk v2")).toBeInTheDocument();
+    expect(screen.getByLabelText("UI only")).toBeInTheDocument();
+    expect(useEnvironmentAgentStore.getState().picks["env-designed"].name).toBe(
+      "Refunds desk",
+    );
   });
 });
