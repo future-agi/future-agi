@@ -294,7 +294,20 @@ function AskOptionRow({
   return (
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
-      component={bottomChildren ? "div" : "label"}
+      role={multi ? "checkbox" : "radio"}
+      aria-checked={Boolean(selected)}
+      tabIndex={0}
+      onClick={(event) => {
+        if (bottomChildren && event.target.closest("input")) return;
+        onSelect();
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === " " || event.key === "Enter") {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       sx={{
         p: 1.5,
         borderRadius: "8px",
@@ -311,6 +324,26 @@ function AskOptionRow({
       }}
     >
       <Stack direction="row" alignItems="flex-start" spacing={1.25}>
+        {multi ? (
+          <Checkbox
+            checked={Boolean(selected)}
+            tabIndex={-1}
+            size="small"
+            onChange={() => {}}
+            inputProps={{ "aria-hidden": true }}
+            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+          />
+        ) : (
+          <Radio
+            checked={Boolean(selected)}
+            tabIndex={-1}
+            size="small"
+            name={groupName}
+            onChange={() => {}}
+            inputProps={{ "aria-hidden": true }}
+            sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+          />
+        )}
         <Box flex={1} minWidth={0}>
           <Typography
             sx={{
@@ -329,31 +362,7 @@ function AskOptionRow({
             </Typography>
           )}
         </Box>
-        {multi ? (
-          <Checkbox
-            checked={Boolean(selected)}
-            tabIndex={bottomChildren ? -1 : undefined}
-            size="small"
-            onChange={bottomChildren ? undefined : onSelect}
-            inputProps={
-              bottomChildren ? { "aria-hidden": true } : { "aria-label": label }
-            }
-            sx={{
-              p: 0,
-              flexShrink: 0,
-              ...(bottomChildren ? { pointerEvents: "none" } : {}),
-            }}
-          />
-        ) : !bottomChildren ? (
-          <Radio
-            checked={Boolean(selected)}
-            size="small"
-            name={groupName}
-            onChange={onSelect}
-            inputProps={{ "aria-label": label }}
-            sx={{ p: 0, flexShrink: 0 }}
-          />
-        ) : (
+        {bottomChildren && (
           <Box
             sx={{
               minWidth: 24,

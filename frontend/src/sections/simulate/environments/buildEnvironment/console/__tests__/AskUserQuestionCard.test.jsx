@@ -32,6 +32,7 @@ it.each([
       await user.tab();
       await user.keyboard("[Space]");
     }
+    if (!multiSelect) await user.tab();
     const submit = screen.getByRole("button", { name: "Submit" });
     await user.tab();
     expect(submit).toHaveFocus();
@@ -41,3 +42,41 @@ it.each([
     );
   },
 );
+
+it("selects an option with Enter and keeps one tab stop per row", async () => {
+  const user = userEvent.setup();
+  render(
+    <AskUserQuestionCard
+      question={{
+        step: 1,
+        total: 1,
+        prompt: "Choose a policy",
+        options: [{ label: "Escalate" }, { label: "Auto-approve" }],
+      }}
+    />,
+  );
+  const options = screen.getAllByRole("radio");
+  expect(options).toHaveLength(3);
+  await user.tab();
+  expect(options[0]).toHaveFocus();
+  await user.keyboard("[Enter]");
+  expect(options[0]).toHaveAttribute("aria-checked", "true");
+  await user.tab();
+  expect(options[1]).toHaveFocus();
+});
+
+it("focuses the Other text box when its row is clicked", async () => {
+  const user = userEvent.setup();
+  render(
+    <AskUserQuestionCard
+      question={{
+        step: 1,
+        total: 1,
+        prompt: "Choose a policy",
+        options: [{ label: "Escalate" }],
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("radio", { name: "Other" }));
+  expect(screen.getByRole("textbox", { name: "Other answer" })).toHaveFocus();
+});
