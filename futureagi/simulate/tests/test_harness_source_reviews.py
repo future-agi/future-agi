@@ -681,3 +681,67 @@ def test_failed_acceptance_returns_to_ready_with_its_error(
     with django_capture_on_commit_callbacks(execute=True):
         again = reviews.accept_review(req, ready["id"], **_accept_args(ready))
     assert again["state"] == "accepting" and again["acceptance_error"] is None
+
+
+@pytest.mark.django_db
+def test_an_acceptance_lost_with_its_worker_returns_and_can_be_cancelled(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    # Dispatched, never run: the worker died before the activity's failure path.
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", lambda **_: None)
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="guide.txt", body=b"safe"
+    )
+    created = reviews.create_review(
+        req,
+        scope=scope,
+        document_ids=[document.id],
+        knowledge_base=[],
+        idempotency_key="lost",
+    )
+    reviews.process_preparation(created["id"])
+    ready = reviews.get_review(req, created["id"])
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    assert reviews.get_review(req, ready["id"])["state"] == "accepting"
+
+    row = reviews.HarnessSourceReview.objects.get(pk=ready["id"])
+    budget = timedelta(seconds=tasks.SOURCE_REVIEW_BUDGET_SECONDS)
+    row.acceptance["started_at"] = (timezone.now() - budget).isoformat()
+    row.save(update_fields=["acceptance"])
+    returned = reviews.get_review(req, ready["id"])
+    assert returned["state"] == "ready"
+    assert returned["acceptance_error"] == "source_acceptance_timed_out"
+    # The same acceptance can be sent again.
+    with django_capture_on_commit_callbacks(execute=True):
+        again = reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    assert again["state"] == "accepting"
+
+    cancelled = reviews.cancel_review(
+        req,
+        ready["id"],
+        expected_revision=again["revision"],
+        expected_draft_digest=again["draft_digest"],
+    )
+    assert cancelled["state"] == "cancelled"
+    # A late finish of the cancelled acceptance writes nothing.
+    reviews.process_acceptance(ready["id"])
+    assert reviews.get_review(req, ready["id"])["state"] == "cancelled"

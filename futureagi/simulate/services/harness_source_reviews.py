@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -989,8 +989,21 @@ def _end_parked_owner(row):
     )
 
 
+def _acceptance_stale(row: HarnessSourceReview) -> bool:
+    """An acceptance whose every activity attempt is over without it finishing."""
+    from simulate.tasks.environment_source_imports import SOURCE_REVIEW_BUDGET_SECONDS
+
+    started = (row.acceptance or {}).get("started_at")
+    since = datetime.fromisoformat(started) if started else row.expires_at
+    return timezone.now() >= since + timedelta(seconds=SOURCE_REVIEW_BUDGET_SECONDS)
+
+
 @transaction.atomic
 def _expire(row: HarnessSourceReview) -> HarnessSourceReview:
+    # A worker lost mid-acceptance never runs its failure path; give the review back for a retry.
+    if row.state == State.ACCEPTING and _acceptance_stale(row):
+        _fail_acceptance(row.id, row.acceptance_digest, "source_acceptance_timed_out")
+        row.refresh_from_db()
     if row.expires_at <= timezone.now() and row.state in {State.READING, *_REVIEWABLE}:
         HarnessSourceReview.objects.filter(pk=row.id, revision=row.revision).update(
             state=State.EXPIRED, revision=row.revision + 1, preview={}
@@ -1208,7 +1221,8 @@ def cancel_review(
         )
         if row.state == State.CANCELLED:
             return public_review(row)
-        if row.state not in {State.READING, *_REVIEWABLE} or (
+        # Cancelling an acceptance in flight: its late finishing write is refused on state.
+        if row.state not in {State.READING, State.ACCEPTING, *_REVIEWABLE} or (
             expected_revision,
             expected_draft_digest or "",
         ) != (row.revision, row.draft_digest):
@@ -1304,6 +1318,7 @@ def _accept(
         if _build_selection(owner, row.owner_kind)
         else None,
         "return_state": row.state,
+        "started_at": timezone.now().isoformat(),
     }
     row.acceptance_key = idempotency_key
     row.acceptance_digest = digest

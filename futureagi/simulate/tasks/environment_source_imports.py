@@ -74,11 +74,16 @@ def _retry_available() -> bool:
 
 
 _SOURCE_REVIEW_RETRIES = 3
+_SOURCE_REVIEW_LIMIT_SECONDS = 900
+# Every attempt of a source review activity, with its retry delays: past this, none is still running.
+SOURCE_REVIEW_BUDGET_SECONDS = (_SOURCE_REVIEW_RETRIES + 1) * (
+    _SOURCE_REVIEW_LIMIT_SECONDS + 30
+)
 
 
 # One sandbox prepare (create 2 min + exec 4 min + download) with headroom.
 @temporal_activity(
-    time_limit=900,
+    time_limit=_SOURCE_REVIEW_LIMIT_SECONDS,
     max_retries=_SOURCE_REVIEW_RETRIES,
     retry_delay=30,
     queue="simulation_runner",
@@ -92,7 +97,7 @@ def prepare_environment_source_review(review_id: str) -> None:
 
 
 @temporal_activity(
-    time_limit=900,
+    time_limit=_SOURCE_REVIEW_LIMIT_SECONDS,
     max_retries=_SOURCE_REVIEW_RETRIES,
     retry_delay=30,
     queue="simulation_runner",
