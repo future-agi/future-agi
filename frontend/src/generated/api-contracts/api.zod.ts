@@ -97405,6 +97405,11 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                 .describe(
                   "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
                 ),
+              differs: zod
+                .enum(["end", "input"])
+                .describe(
+                  "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                ),
             })
             .describe("Every column either trial took, in column order."),
         )

@@ -1,5 +1,6 @@
 """The v3 call's worker record: which of a multi-agent app's workers did what, as the Participants tab reads it."""
 
+import re
 from typing import Any, get_args
 
 from rest_framework import serializers
@@ -9,6 +10,7 @@ from simulate.types import (
     PlacementStatus,
     RouteCellState,
     RouteColumnKind,
+    RouteDifference,
     RouteParty,
     SubGoalUnscored,
     TextFormat,
@@ -277,7 +279,9 @@ class TrialRoutesQuerySerializer(serializers.Serializer):
 
     def validate_compare(self, value: str) -> tuple[int, int]:
         parts = value.split(",")
-        if len(parts) != 2 or not all(part.strip().isdigit() for part in parts):
+        if len(parts) != 2 or not all(
+            re.fullmatch(r"[0-9]+", part.strip()) for part in parts
+        ):
             raise serializers.ValidationError("Give two trial numbers, as `3,1`.")
         first, second = (int(part) for part in parts)
         if first == second or min(first, second) < 1:
@@ -363,6 +367,11 @@ class RouteComparisonRowSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Both trials ended each occurrence the same way and called a tool with the same input; null when "
         "it can't be told, as a tool input was not kept.",
+    )
+    differs = serializers.ChoiceField(
+        choices=get_args(RouteDifference),
+        allow_null=True,
+        help_text="What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
     )
 
 

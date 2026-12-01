@@ -708,8 +708,8 @@ describe("CallWorkersPanel, the scenario's trials", () => {
           trials: [1, 2],
           rows: [
             { column: 0, same: true },
-            { column: 1, same: false },
-            { column: 2, same: null },
+            { column: 1, same: false, differs: "end" },
+            { column: 2, same: null, differs: null },
           ],
         },
       },
@@ -720,10 +720,13 @@ describe("CallWorkersPanel, the scenario's trials", () => {
         callExecutionId="c1"
         testExecutionId="ex1"
         scenarioKey="refund"
+        callerName="Lucas Silva"
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
     const compare = screen.getByTestId("compare-sequence");
+    // The caller's lane named by the scenario's persona, labelled as the call's own diagram labels it.
+    expect(compare).toHaveTextContent("Lucas Silva");
     expect(compare).toHaveTextContent("Caller");
     const rows = within(compare).getAllByTestId("compare-row");
     expect(rows.map((one) => one.dataset.same)).toEqual([

@@ -474,7 +474,7 @@ def test_the_run_serves_one_scenario_s_trials_lined_up_and_only_in_its_workspace
         body["columns"]
     )
     assert auth_client.get(url, query).json()["comparison"] is None
-    for bad in ("1,1", "1", "1,2,3", "a,b", "0,1"):
+    for bad in ("1,1", "1", "1,2,3", "a,b", "0,1", "\u00b2,1"):
         assert auth_client.get(url, {**query, "compare": bad}).status_code == 400, bad
     unknown = auth_client.get(url, {**query, "compare": "1,9"})
     assert unknown.status_code == 400
@@ -754,9 +754,19 @@ def test_two_trials_go_the_same_way_at_a_tool_only_with_the_same_input_and_end(
 
     # One rule decides both the strip's first split and the side-by-side rows; an input not kept can't be told apart
     # and never splits the strip.
+    differs = (
+        None
+        if same is not False
+        else "end"
+        if "refusal_code" in first | second
+        else "input"
+    )
     assert routes["comparison"] == {
         "trials": [2, 1],
-        "rows": [{"column": 0, "same": True}, {"column": 1, "same": same}],
+        "rows": [
+            {"column": 0, "same": True, "differs": None},
+            {"column": 1, "same": same, "differs": differs},
+        ],
     }
     assert routes["same_route"] is (same is not False)
     assert (
@@ -812,8 +822,35 @@ def test_compared_trials_have_the_caller_s_turns_and_a_missing_reply_differs():
     ]
     assert routes["columns"][0]["to_name"] == "Front desk"
     assert [row["same"] for row in routes["comparison"]["rows"]] == [True] * 6 + [False]
+    # The caller's turns never split trials, so the split reads the same with and without them.
+    assert routes["split"] is None and plain["split"] is None
     assert [cell["state"] for cell in routes["trials"][1]["cells"]][-1] == "no_answer"
     assert routes["trials"][0]["cells"][0]["step"] is None
+
+
+@pytest.mark.parametrize("order", [(1, 2, 3), (2, 3, 1), (3, 1, 2)])
+def test_trials_split_where_any_two_are_shown_to_differ_whatever_their_order(order):
+    kept = {
+        1: {"input_omitted": True},
+        2: {"input": {"amount": 50}},
+        3: {"input": {"amount": 500}},
+    }
+    trials = [_trial(number, _refund(**kept[number])) for number in order]
+
+    routes = trial_routes("s", trials, tool_calls=True)
+
+    assert routes["split"]["column"] == 1
+    groups = [
+        sorted(order[n - 1] for n in group["trials"])
+        for group in routes["split"]["groups"]
+    ]
+    assert sorted(map(tuple, groups)) in (
+        [(1, 2), (3,)],
+        [(1, 3), (2,)],
+        [(2,), (1, 3)],
+        [(1, 2), (3,)],
+    )
+    assert not any(set(group) == {2, 3} for group in groups)
 
 
 def test_a_call_the_world_refused_reads_refused_not_failed():

@@ -41920,6 +41920,17 @@ export interface RouteSplitApi {
 }
 
 /**
+ * What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).
+ */
+export type RouteComparisonRowApiDiffers =
+  (typeof RouteComparisonRowApiDiffers)[keyof typeof RouteComparisonRowApiDiffers];
+
+export const RouteComparisonRowApiDiffers = {
+  end: "end",
+  input: "input",
+} as const;
+
+/**
  * Every column either trial took, in column order.
  */
 export interface RouteComparisonRowApi {
@@ -41927,6 +41938,8 @@ export interface RouteComparisonRowApi {
   column: number;
   /** Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept. */
   same: boolean;
+  /** What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`). */
+  differs: RouteComparisonRowApiDiffers;
 }
 
 /**

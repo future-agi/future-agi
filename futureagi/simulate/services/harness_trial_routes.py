@@ -15,6 +15,7 @@ from simulate.types import (
     RouteCellState,
     RouteColumn,
     RouteComparison,
+    RouteDifference,
     RouteParty,
     RouteSplit,
     RouteSplitGroup,
@@ -267,30 +268,37 @@ def _same_way(column: RouteColumn, one: RouteCell, other: RouteCell) -> bool | N
 
 
 def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit | None:
-    """The first column where the compared trials did different things, and which trials did what there."""
+    """The first hand-off or tool-call column where two compared trials are shown to have done different things, and
+    which trials did what there. The caller's turns never split trials, so the split reads the same with `compare`."""
     compared = [one for one in trials if one["cells"] is not None]
     for index, column in enumerate(columns):
-        groups: list[tuple[RouteCell, RouteSplitGroup]] = []
+        if column["kind"] in ("said", "reply"):
+            continue
+        groups: list[tuple[list[RouteCell], RouteSplitGroup]] = []
         for trial in compared:
             cell = (trial["cells"] or [])[index]
-            # Trials split only where they are shown to differ; an input not kept never splits them.
-            group = next(
+            # A trial joins a group only when no trial in it is shown to differ; an input not kept never splits.
+            found = next(
                 (
-                    g
-                    for first, g in groups
-                    if _same_way(column, first, cell) is not False
+                    (members, g)
+                    for members, g in groups
+                    if all(_same_way(column, one, cell) is not False for one in members)
                 ),
                 None,
             )
-            if group is None:
-                group = {
-                    "state": cell["state"],
-                    "count": cell["count"],
-                    "states": cell["states"],
-                    "trials": [],
-                }
-                groups.append((cell, group))
-            group["trials"].append(trial["number"])
+            if found is None:
+                found = (
+                    [],
+                    {
+                        "state": cell["state"],
+                        "count": cell["count"],
+                        "states": cell["states"],
+                        "trials": [],
+                    },
+                )
+                groups.append(found)
+            found[0].append(cell)
+            found[1]["trials"].append(trial["number"])
         if len(groups) > 1:
             return {
                 "column": index,
@@ -298,6 +306,20 @@ def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit |
                 "groups": [g for _, g in groups],
             }
     return None
+
+
+def _differs(
+    column: RouteColumn, one: RouteCell, other: RouteCell
+) -> RouteDifference | None:
+    """What went differently in a row two trials did not take the same way: how it ended, or only the tool input."""
+    same = _same_way(column, one, other)
+    if same is not False:
+        return None
+    return (
+        "end"
+        if (one["state"], one["states"]) != (other["state"], other["states"])
+        else "input"
+    )
 
 
 def _comparison(
@@ -311,7 +333,11 @@ def _comparison(
     return {
         "trials": list(pair),
         "rows": [
-            {"column": index, "same": _same_way(column, first[index], second[index])}
+            {
+                "column": index,
+                "same": _same_way(column, first[index], second[index]),
+                "differs": _differs(column, first[index], second[index]),
+            }
             for index, column in enumerate(columns)
             if first[index]["count"] or second[index]["count"]
         ],

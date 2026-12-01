@@ -4,15 +4,9 @@ import { Box, Stack, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { TRIAL_COMPARE_COPY as C } from "../callTraces.constants";
 import { cellBad, cellWords, compareRowsOf } from "./compareUtils";
-import {
-  CH,
-  SVG_TYPE,
-  coloursOf,
-  cut,
-  onEnter,
-  useWidth,
-} from "./sequenceLayout";
+import { SVG_TYPE, coloursOf, onEnter, useWidth } from "./sequenceLayout";
 import CompareLanes from "./CompareLanes";
+import CompareStep from "./CompareStep";
 import { Toggle } from "./SequenceParts";
 
 const GUT = 170;
@@ -28,7 +22,12 @@ const TOP = 76;
   either made, each trial's end and own arrow (A in ink, B in the accent, a problem red), rows the server says went
   differently shaded and rows it can't tell apart greyed.
 */
-export default function CompareSequence({ routes, onStop, onPick }) {
+export default function CompareSequence({
+  routes,
+  callerName = null,
+  onStop,
+  onPick,
+}) {
   const theme = useTheme();
   const ref = useRef(null);
   const width = useWidth(ref);
@@ -41,7 +40,10 @@ export default function CompareSequence({ routes, onStop, onPick }) {
     tint: alpha(theme.palette.warning.main, 0.08),
     unknown: alpha(theme.palette.text.disabled, 0.08),
   };
-  const { lanes, rows: all } = useMemo(() => compareRowsOf(routes), [routes]);
+  const { lanes, rows: all } = useMemo(
+    () => compareRowsOf(routes, callerName),
+    [routes, callerName],
+  );
   const rows = onlyDiff ? all.filter((r) => r.same !== true) : all;
   const hidden = onlyDiff ? all.length - rows.length : 0;
 
@@ -80,61 +82,6 @@ export default function CompareSequence({ routes, onStop, onPick }) {
       <path d="M0,0 L8,4 L0,8 z" fill={fill} />
     </marker>
   );
-
-  // One trial's step at height y in its colour: an arrow for a message or hand-off (dashed for a reply), a loop on the
-  // calling lane for a tool call. A problem draws red.
-  const step = (r, cell, y, base, mk) => {
-    const bad = cellBad(cell);
-    const col = bad ? c.bad : base;
-    const x1 = X[r.from];
-    if (r.kind !== "tool_call") {
-      const x2 = X[r.to];
-      const dir = x2 > x1 ? 1 : -1;
-      return (
-        <line
-          x1={x1}
-          y1={y}
-          x2={x2 - dir * 3}
-          y2={y}
-          stroke={col}
-          strokeWidth="1.5"
-          strokeDasharray={r.kind === "reply" ? "4 3" : undefined}
-          markerEnd={`url(#${bad ? "cq-bad" : mk})`}
-        />
-      );
-    }
-    // The loop and name sit right of the lane, or left of it when the right edge is too close, never over a lane head.
-    const right = svgW - x1 - 28;
-    const left = right < r.tool.length * CH && x1 - GUT - 28 > right;
-    const name = cut(
-      r.tool,
-      Math.floor(Math.max(left ? x1 - GUT - 28 : right, 80) / CH),
-    );
-    return (
-      <g>
-        <path
-          d={
-            left
-              ? `M${x1},${y - 5} h-12 a5,5 0 0 0 0,10 h9`
-              : `M${x1},${y - 5} h12 a5,5 0 0 1 0,10 h-9`
-          }
-          fill="none"
-          stroke={col}
-          strokeWidth="1.3"
-        />
-        <text
-          x={left ? x1 - 22 : x1 + 22}
-          y={y + 4}
-          textAnchor={left ? "end" : "start"}
-          fontSize={SVG_TYPE.sm}
-          fill={col}
-          fontFamily={SVG_TYPE.mono}
-        >
-          {name}
-        </text>
-      </g>
-    );
-  };
 
   return (
     <Stack ref={ref} data-testid="compare-sequence">
@@ -215,6 +162,7 @@ export default function CompareSequence({ routes, onStop, onPick }) {
           <CompareLanes lanes={lanes} X={X} headW={headW} height={H} c={c} />
           {placed.map((r) => {
             const y = r.top + r.h / 2;
+            const drawn = { r, X, svgW, gut: GUT, c };
             const open = r.a.step !== null;
             const tint =
               r.same === false
@@ -255,11 +203,29 @@ export default function CompareSequence({ routes, onStop, onPick }) {
                 >
                   {cellWords(r.b)}
                 </text>
-                {r.a.count > 0 &&
-                  step(r, r.a, r.two ? y - 10 : y, c.fg, "cq-fg")}
-                {r.b.count > 0 &&
-                  (r.two || r.a.count === 0) &&
-                  step(r, r.b, r.two ? y + 12 : y, c.accent, "cq-acc")}
+                {r.differs === "input" && (
+                  <text x={14} y={y + 20} fontSize={SVG_TYPE.sm} fill={c.warn}>
+                    {C.differentInput}
+                  </text>
+                )}
+                {r.a.count > 0 && (
+                  <CompareStep
+                    {...drawn}
+                    cell={r.a}
+                    y={r.two ? y - 10 : y}
+                    base={c.fg}
+                    mk="cq-fg"
+                  />
+                )}
+                {r.b.count > 0 && (r.two || r.a.count === 0) && (
+                  <CompareStep
+                    {...drawn}
+                    cell={r.b}
+                    y={r.two ? y + 12 : y}
+                    base={c.accent}
+                    mk="cq-acc"
+                  />
+                )}
               </g>
             );
           })}
@@ -285,6 +251,8 @@ export default function CompareSequence({ routes, onStop, onPick }) {
 
 CompareSequence.propTypes = {
   // The trial-routes response for two trials put side by side (`compare`): its `comparison` decides each row.
+  // The scenario persona's name, for the caller's lane.
+  callerName: PropTypes.string,
   routes: PropTypes.shape({
     trials: PropTypes.array.isRequired,
     columns: PropTypes.array.isRequired,

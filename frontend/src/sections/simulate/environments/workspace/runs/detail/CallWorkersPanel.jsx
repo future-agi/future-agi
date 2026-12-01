@@ -232,6 +232,7 @@ export default function CallWorkersPanel({
         comparison ? (
           <CompareSequence
             routes={comparison}
+            callerName={callerName}
             onStop={() => setCompare(null)}
             onPick={(stepKey) => {
               setCompare(null);

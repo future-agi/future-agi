@@ -543,10 +543,16 @@ class RouteSplit(TypedDict):
     groups: list[RouteSplitGroup]
 
 
+# What went differently in a compared row: how it ended, or only the tool input.
+RouteDifference = Literal["end", "input"]
+
+
 class RouteComparisonRow(TypedDict):
     column: int
     # Null when it can't be told: a tool input was not kept in either trial.
     same: bool | None
+    # Null unless `same` is false.
+    differs: RouteDifference | None
 
 
 class RouteComparison(TypedDict):

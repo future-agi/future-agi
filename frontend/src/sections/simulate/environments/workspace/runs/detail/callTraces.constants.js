@@ -190,7 +190,6 @@ export const TRIAL_COMPARE_COPY = {
   onlyDifferences: "Only differences",
   stop: "Stop comparing",
   trialLabel: (n) => `TRIAL ${n}`,
-  party: { coordinator: "Coordinator", unknown: "Unknown", caller: "Caller" },
   cell: {
     step: "done",
     failed: "failed",
@@ -200,6 +199,7 @@ export const TRIAL_COMPARE_COPY = {
     absent: "not taken",
   },
   times: (n) => `×${n}`,
+  differentInput: "different input",
   aria: (a, b) => `Trial ${a} compared with trial ${b}`,
   openStep: (a) => `Open this step in trial ${a}`,
   footer: (a) =>

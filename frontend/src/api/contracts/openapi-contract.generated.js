@@ -178909,7 +178909,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     RouteComparisonRow: {
       description: "Every column either trial took, in column order.",
-      required: ["column", "same"],
+      required: ["column", "same", "differs"],
       type: "object",
       properties: {
         column: {
@@ -178922,6 +178922,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
           type: "boolean",
+          "x-nullable": true,
+        },
+        differs: {
+          title: "Differs",
+          description:
+            "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+          type: "string",
+          enum: ["end", "input"],
           "x-nullable": true,
         },
       },

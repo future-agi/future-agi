@@ -24,7 +24,7 @@ export default function CompareLanes({ lanes, X, headW, height, c }) {
       />
       <text
         x={X[l.id]}
-        y={34}
+        y={27}
         textAnchor="middle"
         fontSize={SVG_TYPE.md}
         fontWeight="600"
@@ -32,13 +32,26 @@ export default function CompareLanes({ lanes, X, headW, height, c }) {
       >
         {cut(l.name, Math.floor((headW - 12) / 6.6))}
       </text>
+      <text
+        x={X[l.id]}
+        y={42}
+        textAnchor="middle"
+        fontSize={SVG_TYPE.sm}
+        fill={c.muted}
+      >
+        {cut(l.role, Math.floor((headW - 12) / 5.8))}
+      </text>
     </g>
   ));
 }
 
 CompareLanes.propTypes = {
   lanes: PropTypes.arrayOf(
-    PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
+    PropTypes.shape({
+      id: PropTypes.string,
+      name: PropTypes.string,
+      role: PropTypes.string,
+    }),
   ).isRequired,
   // Each lane's x position, by lane id.
   X: PropTypes.object.isRequired,
