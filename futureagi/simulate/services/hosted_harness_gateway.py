@@ -3556,6 +3556,26 @@ class HostedHarnessGateway:
                     "/work/authoring/environment-bundle/runtime-validation.json"
                 ))
                 bundle_steps.extend(bundle_cache.certify_steps(prove=False, deadline_at=deadline_at))
+                expected_digest = (dispatch_payload.get("metadata") or {}).get("bundle_digest")
+                digest_check = (
+                    "import json, sys\n"
+                    "from pathlib import Path\n"
+                    f"expected = {expected_digest!r}\n"
+                    "try:\n"
+                    "    manifest = json.loads(Path('/work/bundle/manifest.json').read_text())\n"
+                    "    actual = manifest.get('digest') if isinstance(manifest, dict) else None\n"
+                    "except (OSError, ValueError):\n"
+                    "    actual = None\n"
+                    "if not expected or actual != expected:\n"
+                    "    failure = {'domain': 'artifact', 'stage': 'validating_runtime', "
+                    "'code': 'bundle_changed_by_certification', "
+                    "'message': 'Certification changed the uploaded bundle digest', "
+                    "'retryable': False, 'details': {}}\n"
+                    "    Path('/work/authoring/failure.json').write_text(json.dumps(failure))\n"
+                    "    sys.stderr.write('bundle_changed_by_certification\\n')\n"
+                    "    sys.exit(78)\n"
+                )
+                bundle_steps.append(SandboxCommandStep("python -c " + shlex.quote(digest_check)))
                 source_check = bundle_cache.source_check_command(
                     (dispatch_payload.get("metadata") or {}).get("bundle_source_digest")
                 )

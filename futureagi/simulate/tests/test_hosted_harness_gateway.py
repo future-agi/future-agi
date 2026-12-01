@@ -3302,6 +3302,8 @@ def _refusal(**overrides):
     ("refusal_file", "expected_code", "expected_retry"),
     [
         (_refusal(), "agent_type_unsupported", False),
+        (_refusal(domain="artifact", stage="validating_runtime", code="bundle_changed_by_certification"),
+         "bundle_changed_by_certification", False),
         (
             _refusal(code="subfolder_not_found", stage="acquiring_source"),
             "subfolder_not_found",
@@ -7897,7 +7899,7 @@ def provided_bundle_launch(organization, settings, monkeypatch):
 
     payload = _payload()
     payload["source"] = {"kind": "remote", "endpoint": "https://agent.example.com"}
-    payload["metadata"] = {"provided_bundle": True, "bundle_source_digest": "a" * 64}
+    payload["metadata"] = {"provided_bundle": True, "bundle_source_digest": "a" * 64, "bundle_digest": "sha256:" + "b" * 64}
     job, _ = create_hosted_job(organization, payload, idempotency_key="provided-bundle")
     client = _Daytona()
     gateway = object.__new__(HostedHarnessGateway)
@@ -7930,7 +7932,11 @@ def test_provided_bundle_runs_certify_and_source_check_before_entrypoint(provide
     source = next(i for i, text in enumerate(commands) if "bundle_source_mismatch" in text)
     copy = next(i for i, text in enumerate(commands) if "cp -a /work/authoring/environment-bundle /work/bundle" in text)
     entrypoint = next(i for i, text in enumerate(commands) if "python -m fi.alk.harness.hosted_entrypoint " in text)
-    assert certify < source < copy < entrypoint
+    unchanged = next(i for i, text in enumerate(commands) if "bundle_changed_by_certification" in text)
+    assert certify < unchanged < source < copy < entrypoint
+    assert "/work/bundle/manifest.json" in commands[unchanged]
+    assert "sha256:" + "b" * 64 in commands[unchanged]
+    assert "/work/authoring/failure.json" in commands[unchanged]
     assert "a" * 64 in commands[source]
     assert "--prove-scenarios" not in request.command
     assert "/work/certify-job.json" in uploads
@@ -7952,3 +7958,29 @@ def test_uploaded_bundle_guest_source_uses_existing_archive_contract():
     dispatched = guest_job_document(payload)
     assert dispatched["source"] == {"kind": "archive", "archive_artifact_id": "source-id"}
     assert payload["source"]["kind"] == "bundle"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("manifest", [{"digest": "sha256:" + "b" * 64}, {"digest": "different"}, {}, None, []])
+def test_provided_bundle_digest_guard_executes(provided_bundle_launch, manifest, tmp_path):
+    import shlex
+    from simulate.services.hosted_harness_gateway import refusal_failure
+
+    request, _ = provided_bundle_launch
+    command = next(step.command for step in request.steps if "bundle_changed_by_certification" in step.command)
+    code = shlex.split(command)[2]
+    bundle = tmp_path / "manifest.json"
+    failure = tmp_path / "failure.json"
+    if manifest is not None:
+        bundle.write_text(json.dumps(manifest))
+    code = code.replace("/work/bundle/manifest.json", str(bundle)).replace("/work/authoring/failure.json", str(failure))
+    if manifest == {"digest": "sha256:" + "b" * 64}:
+        exec(code, {})
+        assert not failure.exists()
+    else:
+        with pytest.raises(SystemExit) as error:
+            exec(code, {})
+        assert error.value.code == 78
+        record = refusal_failure({"refusal_file": json.loads(failure.read_text())})
+        assert record["code"] == "bundle_changed_by_certification"
+        assert record["retryable"] is False
