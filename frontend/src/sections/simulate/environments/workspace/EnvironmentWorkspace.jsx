@@ -723,7 +723,8 @@ export default function EnvironmentWorkspace() {
         locked={locked}
         backed={source === "harness"}
         onFork={onFork}
-        onStartRun={startRun}
+        // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
+        onStartRun={planned ? openRunPlan : startRun}
         trialsInPlan={planned}
         selectionActive={selectionActive}
         scenarioCount={

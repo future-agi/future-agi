@@ -748,7 +748,8 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/verify_identity/)).toBeNull();
   });
 
-  it("keeps checked scenarios available after cancelling the run plan", async () => {
+  // A versioned environment with three scenarios, whose runs go through the run plan.
+  const mockPlannedRows = () => {
     const rows = SAMPLE_ROWS.slice(0, 3);
     getHarnessJob.mockResolvedValue({
       ...COMPLETED_JOB,
@@ -775,6 +776,36 @@ describe("EnvironmentWorkspace route shell", () => {
       }
       return base(url, config);
     });
+  };
+
+  it("brings a folded run plan back as it was from the header's Run", async () => {
+    mockPlannedRows();
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("checkbox");
+    await user.click(first);
+    await user.click(second);
+    await user.click(
+      screen.getByText("Run simulation (2)", { selector: "button" }),
+    );
+    const plan = await screen.findByRole("complementary", { name: "Run plan" });
+    expect(
+      await within(plan).findByText("Runs 2 selected scenarios."),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Collapse run plan" }));
+    await user.click(screen.getByRole("tab", { name: /Overview/ }));
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    expect(
+      within(screen.getByRole("complementary", { name: "Run plan" })).getByText(
+        "Runs 2 selected scenarios.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps checked scenarios available after cancelling the run plan", async () => {
+    mockPlannedRows();
     const user = userEvent.setup();
     renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
 
