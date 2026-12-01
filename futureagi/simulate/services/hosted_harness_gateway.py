@@ -6819,8 +6819,10 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
             for key, value in document["metadata"].items()
             if key not in _SERVER_ONLY_METADATA
         }
-        if isinstance(design := document["metadata"].get("design"), dict):
-            design = dict(design)
+        from simulate.services.harness_designs import is_design
+
+        if is_design(document["metadata"]):
+            design = dict(document["metadata"]["design"])
             if payload["metadata"].get("design_source_selection"):
                 design.pop("documents", None)
             if template := design.get("template"):

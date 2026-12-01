@@ -3025,9 +3025,11 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_409_CONFLICT,
             )
-        if job.state in terminal_states and (
+        from simulate.services.harness_designs import is_design
+
+        if job.state in terminal_states and is_design(
             (job.payload or {}).get("metadata") or {}
-        ).get("design"):
+        ):
             # Only the design process answers its conversation, and it has exited.
             waiting = (job.failure or {}).get("code") in {
                 "design_waiting",

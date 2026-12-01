@@ -380,7 +380,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             else listed_environments(request)
         )
         if not designs:
-            jobs = jobs.exclude(payload__metadata__has_key="design")
+            from simulate.services.harness_designs import DESIGN_JOBS
+
+            jobs = jobs.exclude(DESIGN_JOBS)
         return jobs
 
     def _queryset(self, request, *, designs: bool = False, adaptations: bool = False):

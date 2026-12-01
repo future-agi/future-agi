@@ -29,7 +29,7 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from simulate.constants.harness_environment import (
@@ -350,9 +350,22 @@ def _documents(
 # --- the job -------------------------------------------------------------------------------------
 
 
+def is_design(metadata: dict[str, Any]) -> bool:
+    # A customize copy also carries `design` (its template); it is launched and finished as a copy.
+    return isinstance(metadata.get("design"), dict) and not metadata.get(
+        "customization"
+    )
+
+
+# The same test, for a queryset.
+DESIGN_JOBS = Q(payload__metadata__has_key="design") & ~Q(
+    payload__metadata__has_key="customization"
+)
+
+
 def design_of(job: HostedHarnessJob) -> dict[str, Any] | None:
-    value = ((job.payload or {}).get("metadata") or {}).get("design")
-    return value if isinstance(value, dict) else None
+    metadata = (job.payload or {}).get("metadata") or {}
+    return metadata["design"] if is_design(metadata) else None
 
 
 # ALK's approve option, as `chosen_option` matches it: its id, label, or flattened card text.
