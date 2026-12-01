@@ -249,12 +249,16 @@ export interface LinkedEnvironment {
   name: string;
   status?: string;
 }
+export const linkedEnvironmentsKey = (projectId?: string | null) => [
+  "harness-environments-for-project",
+  projectId,
+];
 export function useLinkedEnvironments(
   projectId?: string | null,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   return useQuery({
-    queryKey: ["harness-environments-for-project", projectId],
+    queryKey: linkedEnvironmentsKey(projectId),
     queryFn: async () => {
       const { data } = await axios.get<{ results: LinkedEnvironment[] }>(
         apiPath("/simulate/api/harness-environments/"),
@@ -274,7 +278,8 @@ export function useLinkedEnvironments(
 
 // Every row matching a filter, minus the ones a person unticked: the bulk
 // selection the annotation queues already send (model_hub SelectionSerializer).
-// Calls are traces of a voice project, Simulator calls included.
+// Calls are traces of a voice project, Simulator calls included unless the
+// grid's "exclude simulation calls" is on, so the import matches the grid.
 export interface ObserveSelection extends PanelSelection {
   mode: "filter";
   source_type: "trace_session" | "trace";
@@ -282,13 +287,14 @@ export interface ObserveSelection extends PanelSelection {
   filter: unknown[];
   exclude_ids: string[];
   is_voice_call: boolean;
-  remove_simulation_calls: false;
+  remove_simulation_calls: boolean;
 }
 export const observeSelection = (
   kind: ObserveKind,
   projectId: string,
   filter: unknown[],
   excludeIds: string[] = [],
+  removeSimulationCalls = false,
 ): ObserveSelection => ({
   mode: "filter",
   source_type: kind === "session" ? "trace_session" : "trace",
@@ -296,7 +302,7 @@ export const observeSelection = (
   filter,
   exclude_ids: excludeIds,
   is_voice_call: kind === "call",
-  remove_simulation_calls: false,
+  remove_simulation_calls: kind === "call" && removeSimulationCalls,
 });
 
 // --- The Observe rows the picker lists ---------------------------------------

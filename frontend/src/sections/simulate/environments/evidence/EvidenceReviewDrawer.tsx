@@ -4,6 +4,7 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import ErrorState from "src/components/error-state";
 import SelectionBar from "src/components/selection-bar";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -24,7 +25,7 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 import DraftDetail from "./DraftDetail";
 import DraftList from "./DraftList";
-import { baselineHref, mergeSets } from "./draftGroups";
+import { PAGE_ROWS, baselineHref, mergeSets } from "./draftGroups";
 import EpochStatus from "./EpochStatus";
 import RunEpochConfirm from "./RunEpochConfirm";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
@@ -81,9 +82,14 @@ export default function EvidenceReviewDrawer({
   const add = useAddEvidenceCases(envId, importId);
   const merge = useMergeCases(envId, importId as string);
   const [openId, setOpenId] = useState<string | null>(null);
-  // Every draft is in the add until unticked, new ones included.
+  // Every drawn draft is in the add until unticked, new ones included. One the
+  // list does not draw joins only through "Select all N drafts".
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  const [shownRows, setShownRows] = useState(PAGE_ROWS);
+  const [allPicked, setAllPicked] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // The merge waiting for its confirm: it can't be undone.
+  const [mergeAsk, setMergeAsk] = useState<ReviewCase[][] | null>(null);
   const toasted = useRef<string | null>(null);
 
   const data = review.data;
@@ -93,12 +99,22 @@ export default function EvidenceReviewDrawer({
     () => new Set(drafted.map((one) => one.id)),
     [drafted],
   );
+  const shownIds = useMemo(
+    () => new Set(cases.slice(0, shownRows).map((one) => one.id)),
+    [cases, shownRows],
+  );
+  const hiddenDrafts = drafted.filter((one) => !shownIds.has(one.id)).length;
   const ticked = useMemo(
     () =>
       new Set(
-        drafted.filter((one) => !unticked.has(one.id)).map((one) => one.id),
+        drafted
+          .filter(
+            (one) =>
+              !unticked.has(one.id) && (allPicked || shownIds.has(one.id)),
+          )
+          .map((one) => one.id),
       ),
-    [drafted, unticked],
+    [drafted, unticked, allPicked, shownIds],
   );
   const suggestions = useMemo(() => mergeSets(drafted), [drafted]);
   const running = draftingLeft(data) > 0;
@@ -149,16 +165,25 @@ export default function EvidenceReviewDrawer({
     );
   };
 
-  const mergeAll = async (sets: ReviewCase[][]) => {
-    for (const set of sets)
-      await merge.mutateAsync({
-        case_ids: set.map((one) => one.id),
-        keep: set[0].id,
-      });
-    enqueueSnackbar(
-      REVIEW_COPY.merged(sets.reduce((sum, set) => sum + set.length, 0)),
-      { variant: "success" },
-    );
+  const merging = mergeAsk?.reduce((sum, set) => sum + set.length, 0) ?? 0;
+  // A refused merge stays in the confirm, which shows merge.error.
+  const onMerge = async () => {
+    if (!mergeAsk) return;
+    try {
+      for (const set of mergeAsk)
+        await merge.mutateAsync({
+          case_ids: set.map((one) => one.id),
+          keep: set[0].id,
+        });
+    } catch {
+      return;
+    }
+    setMergeAsk(null);
+    enqueueSnackbar(REVIEW_COPY.merged(merging), { variant: "success" });
+  };
+  const askMerge = (sets: ReviewCase[][]) => {
+    merge.reset();
+    setMergeAsk(sets);
   };
 
   // The baseline's run has no page id at first: the Epoch block links it
@@ -282,14 +307,15 @@ export default function EvidenceReviewDrawer({
                         icon: "solar:layers-minimalistic-linear",
                         disabled: merge.isPending,
                         onClick: () =>
-                          mergeAll([
+                          askMerge([
                             drafted.filter((one) => ticked.has(one.id)),
                           ]),
                       },
                     ]}
-                    onCancel={() =>
-                      setUnticked(new Set(drafted.map((one) => one.id)))
-                    }
+                    onCancel={() => {
+                      setAllPicked(false);
+                      setUnticked(new Set(drafted.map((one) => one.id)));
+                    }}
                     sx={{ m: 1 }}
                   />
                 ) : null}
@@ -299,6 +325,8 @@ export default function EvidenceReviewDrawer({
                   ticked={ticked}
                   tickable={tickable}
                   batchSize={data.progress.batch_size}
+                  shownRows={shownRows}
+                  onShowMore={() => setShownRows((n) => n + PAGE_ROWS)}
                   openId={openId}
                   drafting={running}
                   canEdit={canEdit}
@@ -306,7 +334,7 @@ export default function EvidenceReviewDrawer({
                   merging={merge.isPending}
                   onToggle={toggle}
                   onOpen={setOpenId}
-                  onMergeSuggested={() => mergeAll(suggestions)}
+                  onMergeSuggested={() => askMerge(suggestions)}
                 />
               </Box>
               <Box
@@ -335,9 +363,9 @@ export default function EvidenceReviewDrawer({
                 )}
               </Box>
             </Stack>
-            {add.error || merge.error ? (
+            {add.error ? (
               <Alert severity="error" sx={{ mx: 2.5, mb: 1 }}>
-                {errorText(add.error || merge.error)}
+                {errorText(add.error)}
               </Alert>
             ) : null}
             <Stack
@@ -358,6 +386,17 @@ export default function EvidenceReviewDrawer({
               >
                 {REVIEW_COPY.selected(k, drafted.length)}
               </Typography>
+              {canEdit && hiddenDrafts > 0 ? (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setAllPicked((all) => !all)}
+                >
+                  {allPicked
+                    ? REVIEW_COPY.selectShown
+                    : REVIEW_COPY.selectAll(drafted.length)}
+                </Button>
+              ) : null}
               <Tooltip title={addReason ?? ""}>
                 <span>
                   <LoadingButton
@@ -390,6 +429,34 @@ export default function EvidenceReviewDrawer({
           </>
         ) : null}
       </Stack>
+      {mergeAsk ? (
+        <ConfirmDialog
+          open
+          onClose={() => setMergeAsk(null)}
+          closeDisabled={merge.isPending}
+          title={REVIEW_COPY.mergeConfirmTitle(merging)}
+          content={
+            <Stack spacing={1.5}>
+              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                {REVIEW_COPY.mergeConfirmBody(mergeAsk.length)}
+              </Typography>
+              {merge.error ? (
+                <Alert severity="error">{errorText(merge.error)}</Alert>
+              ) : null}
+            </Stack>
+          }
+          action={
+            <LoadingButton
+              variant="contained"
+              color="primary"
+              loading={merge.isPending}
+              onClick={onMerge}
+            >
+              {REVIEW_COPY.mergeConfirm(merging)}
+            </LoadingButton>
+          }
+        />
+      ) : null}
       {confirming && data?.epoch_defaults && importId ? (
         <RunEpochConfirm
           envId={envId}

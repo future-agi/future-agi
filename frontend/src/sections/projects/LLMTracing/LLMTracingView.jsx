@@ -4608,6 +4608,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                   return withoutReplayForRestrictedOrgs(
                     [
+                      // First, and shown to every organization,
+                      // environment-only ones included.
+                      evidenceAction,
                       {
                         id: REPLAY_ACTION_ID,
                         label: "Replay Calls",
@@ -4635,9 +4638,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         disabledReason:
                           "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
                       },
-                      // Shown to every organization, environment-only ones
-                      // included.
-                      evidenceAction,
                     ],
                     restrictSimulateToEnvironments,
                   );
@@ -4666,10 +4666,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   },
                 ];
                 // Annotate requires a span — hide on trace tab. A test is
-                // made from whole traces, so only the trace tab offers it.
+                // made from whole conversations: first on the trace tab, and
+                // off on the spans tab, with the reason.
                 return selectedTab === "trace"
-                  ? [...all.filter((a) => a.id !== "annotate"), evidenceAction]
-                  : all;
+                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
+                  : [
+                      {
+                        ...evidenceAction,
+                        disabled: true,
+                        disabledReason: HANDOFF_COPY.notSpans,
+                      },
+                      ...all,
+                    ];
               })()}
               selectedCount={
                 projectSource === PROJECT_SOURCE.SIMULATOR
@@ -5255,6 +5263,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           "call",
                           observeId,
                           gridFilter,
+                          [],
+                          !!excludeSimulationCalls,
                         ),
                       };
                     return {

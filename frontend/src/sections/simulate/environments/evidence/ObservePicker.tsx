@@ -244,13 +244,50 @@ export default function ObservePicker({
   const lowerBound = Boolean(first?.totalIsLowerBound);
   const degraded = Boolean(list.data?.pages.some((page) => page.degraded));
 
-  // A select-all brought from Observe counts once its filter's first page is in.
+  // The count drives the cost warning, so it must be exact: a lower-bound
+  // total is counted again. Over one import's cap, nothing is selected.
+  const countAll = async () => {
+    setCapError(false);
+    let all = total ?? 0;
+    if (lowerBound && kind !== "call") {
+      setCounting(true);
+      try {
+        const exact = await fetchObservePage({
+          kind,
+          projectId: project.id,
+          filters,
+          exact: true,
+        });
+        all = exact.total ?? all;
+      } finally {
+        setCounting(false);
+      }
+    }
+    if (all > MAX_IMPORT_SOURCES) {
+      setCapError(true);
+      return null;
+    }
+    return all;
+  };
+
+  // A select-all brought from Observe is counted the same way, once its
+  // filter's first page is in.
+  const handedAll = useRef(selection.mode === "all");
   useEffect(() => {
-    if (selection.mode === "all" && selection.count === 0 && total != null)
-      setSelection((current) =>
-        current.mode === "all" ? { ...current, count: total } : current,
-      );
-  }, [selection, total]);
+    if (!handedAll.current || total == null) return;
+    handedAll.current = false;
+    countAll()
+      .then((all) =>
+        setSelection((current) => {
+          if (current.mode !== "all") return current;
+          return all == null ? NONE : { ...current, count: all };
+        }),
+      )
+      // Fail closed: not counted means nothing picked. "Select all" counts again.
+      .catch(() => setSelection(NONE));
+    // Counted once, when the first page's total is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [total]);
 
   // A changed filter, date or search means another set: "all matching" no
   // longer names what was counted, so it clears, as the Sessions grid does.
@@ -291,30 +328,10 @@ export default function ObservePicker({
       return { ...current, excluded };
     });
 
-  // The count drives the cost warning, so it must be exact: a lower-bound
-  // total is counted again before select-all switches on.
   const selectAll = async () => {
-    setCapError(false);
-    let count = total ?? 0;
-    if (lowerBound && kind !== "call") {
-      setCounting(true);
-      try {
-        const exact = await fetchObservePage({
-          kind,
-          projectId: project.id,
-          filters,
-          exact: true,
-        });
-        count = exact.total ?? count;
-      } finally {
-        setCounting(false);
-      }
-    }
-    if (count > MAX_IMPORT_SOURCES) {
-      setCapError(true);
-      return;
-    }
-    setSelection({ mode: "all", count, excluded: new Set() });
+    const all = await countAll();
+    if (all != null)
+      setSelection({ mode: "all", count: all, excluded: new Set() });
   };
 
   const changeKind = (next: ObserveKind | null) => {

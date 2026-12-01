@@ -22,7 +22,7 @@ import type {
   ObservePreselect,
   SourcePanelProps,
 } from "./sourcePanel";
-import { OBSERVE_COPY } from "./reviewCopy";
+import { HANDOFF_COPY, OBSERVE_COPY } from "./reviewCopy";
 
 interface AgentDetail {
   id: string;
@@ -99,7 +99,7 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
       {write.error ? (
         <Alert severity="error" sx={{ mt: 1.5, maxWidth: 480, mx: "auto" }}>
           {errorMessage(write.error) ||
-            (code ? "Couldn't link that project" : OBSERVE_COPY.turnOnError)}
+            (code ? HANDOFF_COPY.linkError : OBSERVE_COPY.turnOnError)}
         </Alert>
       ) : null}
     </Box>

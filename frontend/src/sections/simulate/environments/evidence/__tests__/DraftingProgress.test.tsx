@@ -180,6 +180,22 @@ describe("DraftingProgress", () => {
     expect(row).not.toHaveTextContent("no_starting_state");
   });
 
+  it("says why a case is not drafted: already in the environment, or its source gone", async () => {
+    const cases = [
+      reviewCase({ id: "u1", status: "duplicate", source_ref: "session-u1" }),
+      reviewCase({ id: "u2", status: "unavailable", source_ref: "session-u2" }),
+      ...rows("drafted", 1),
+    ];
+    show({ [REVIEW]: review(cases) });
+
+    expect(await screen.findByTestId("progress-row-u1")).toHaveTextContent(
+      "Already in this environment",
+    );
+    expect(screen.getByTestId("progress-row-u2")).toHaveTextContent(
+      "Source gone",
+    );
+  });
+
   it("opens the review once drafting is done, and offers none before a draft", async () => {
     const done = rows("drafted", 3);
     const { onReview } = show({ [REVIEW]: review(done) });

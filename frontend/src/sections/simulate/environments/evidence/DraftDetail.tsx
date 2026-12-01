@@ -10,8 +10,6 @@ import {
   TableCell,
   TableRow,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -170,20 +168,19 @@ function Sections({
     <>
       {row.shows ? (
         <Block title={REVIEW_COPY.recordShows}>
+          {/* A value set before drafting, so a badge, not a control. */}
           <Tooltip title={REVIEW_COPY.showsTip}>
-            <span>
-              <ToggleButtonGroup
-                exclusive
-                size="small"
-                value={row.shows}
-                disabled
-              >
-                {(["failure", "success", "partial"] as const).map((value) => (
-                  <ToggleButton key={value} value={value}>
-                    {REVIEW_COPY.shows[value]}
-                  </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
+            <span data-testid="draft-shows">
+              <StatusBadge
+                role={
+                  SHOWS_ROLE[row.shows as keyof typeof SHOWS_ROLE] ?? "neutral"
+                }
+                label={
+                  REVIEW_COPY.shows[row.shows as keyof typeof SHOWS_ROLE] ??
+                  row.shows
+                }
+                size="sm"
+              />
             </span>
           </Tooltip>
         </Block>
@@ -328,6 +325,12 @@ function Sections({
 
 // C2's right pane: one draft, read when opened. Everything is read-only but
 // "Remove", which rejects the draft with a reason kept in the import.
+const SHOWS_ROLE = {
+  failure: "danger",
+  success: "success",
+  partial: "warning",
+} as const;
+
 export default function DraftDetail({
   envId,
   review,

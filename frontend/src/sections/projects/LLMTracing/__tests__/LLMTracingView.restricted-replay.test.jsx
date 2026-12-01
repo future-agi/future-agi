@@ -20,6 +20,7 @@ const harness = vi.hoisted(() => ({
     setHeaderConfig: vi.fn(),
   },
   callLogsGridProps: [],
+  selectAllBannerProps: [],
   llmTracingState: {},
   params: { observeId: "project-1" },
   primaryGraphProps: [],
@@ -248,7 +249,12 @@ vi.mock("../GraphSection/PrimaryGraph", () => ({
 }));
 vi.mock("../GraphSection/AgentGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentPath", () => ({ default: () => null }));
-vi.mock("../SelectAllBanner", () => ({ default: () => null }));
+vi.mock("../SelectAllBanner", () => ({
+  default: (props) => {
+    harness.selectAllBannerProps.push(props);
+    return null;
+  },
+}));
 vi.mock("../FilterChips", () => ({ default: () => null }));
 vi.mock("../TracingControls", () => ({ default: () => null }));
 vi.mock("../CustomColumnDialog", () => ({ default: () => null }));
@@ -377,6 +383,9 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
         disabledReason: null,
       }),
     );
+    expect(harness.toolbarProps.at(-1).bulkActions[0].id).toBe(
+      EVIDENCE_ACTION_ID,
+    );
 
     harness.handoffProps = null;
     act(() =>
@@ -390,6 +399,53 @@ describe("LLMTracingView replay for an org restricted to Environments", () => {
         kind: "trace",
       }),
     );
+  });
+
+  it("puts the environment test first among the voice actions", async () => {
+    harness.user = { restrict_simulate_to_environments: false };
+    renderView();
+    expect((await voiceBulkActionIds())[0]).toBe(EVIDENCE_ACTION_ID);
+  });
+
+  it("puts the environment test first on the traces tab, and turns it off on the spans tab", async () => {
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.projectDetail = { source: "observe" };
+    harness.selectedTab = "spans";
+    renderView();
+    await waitFor(() =>
+      expect(harness.toolbarProps.at(-1)?.bulkActions[0]).toMatchObject({
+        id: EVIDENCE_ACTION_ID,
+        disabled: true,
+        disabledReason:
+          "A test needs whole conversations. Switch to Traces to pick them.",
+      }),
+    );
+  });
+
+  it("sends a select-all of calls without the simulation calls the grid leaves out", async () => {
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.removeSimulationCalls = true;
+    harness.selectAllBannerProps = [];
+    renderView();
+    await voiceBulkActionIds();
+    act(() =>
+      harness.selectAllBannerProps
+        .findLast((props) => props.noun === "call")
+        .onSelectAll(),
+    );
+    harness.handoffProps = null;
+    act(() =>
+      harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID, {
+        currentTarget: document.createElement("button"),
+      }),
+    );
+    await waitFor(() =>
+      expect(harness.handoffProps).toMatchObject({
+        kind: "call",
+        selection: { is_voice_call: true, remove_simulation_calls: true },
+      }),
+    );
+    harness.removeSimulationCalls = undefined;
   });
 
   it("keeps Replay Calls for other orgs", async () => {

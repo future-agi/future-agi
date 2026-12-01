@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Autocomplete,
@@ -10,7 +11,11 @@ import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
-import { useLinkObserveProject } from "src/api/agents/agentDetail";
+import {
+  useAgentDetail,
+  useLinkObserveProject,
+} from "src/api/agents/agentDetail";
+import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
 import { useCodeAgentEnvironments } from "src/api/errorFeed/epochFromIssue";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { HANDOFF_COPY } from "./reviewCopy";
@@ -64,14 +69,32 @@ export default function LinkProjectModal({
     () => agentsOf((environments.data as EnvironmentRow[] | undefined) ?? []),
     [environments.data],
   );
+  const queryClient = useQueryClient();
   const [picked, setPicked] = useState<AgentChoice | null>(null);
   const link = useLinkObserveProject(picked?.id);
+  // An agent takes one project's traffic: linking this one moves the link off
+  // the agent's current project, so the modal names it first.
+  const detail = useAgentDetail(picked?.id);
+  const current = (
+    detail.data as { observeProject?: { id: string; name: string } | null }
+  )?.observeProject;
+  const moving = current && current.id !== projectId ? current : null;
 
   const onSubmit = () => {
     if (!picked) return;
     link.mutate(
       { projectId },
-      { onSuccess: () => onLinked(picked.environmentId) },
+      {
+        onSuccess: () => {
+          // Both projects' environment lists changed.
+          [projectId, moving?.id].filter(Boolean).forEach((id) =>
+            queryClient.invalidateQueries({
+              queryKey: linkedEnvironmentsKey(id as string),
+            }),
+          );
+          onLinked(picked.environmentId);
+        },
+      },
     );
   };
 
@@ -115,6 +138,11 @@ export default function LinkProjectModal({
             />
           )}
         />
+        {moving && picked ? (
+          <Alert severity="warning" data-testid="link-move">
+            {HANDOFF_COPY.moveLink(picked.name, moving.name)}
+          </Alert>
+        ) : null}
         {link.error ? (
           <Alert severity="error">
             {errorMessage(link.error) || HANDOFF_COPY.linkError}
@@ -130,9 +158,16 @@ export default function LinkProjectModal({
       onClose={onClose}
       title={HANDOFF_COPY.linkTitle}
       // With nothing to link, Close is the only way out.
-      actionBtnTitle={none ? HANDOFF_COPY.close : HANDOFF_COPY.linkAndContinue}
+      actionBtnTitle={
+        none
+          ? HANDOFF_COPY.close
+          : moving
+            ? HANDOFF_COPY.moveAndContinue
+            : HANDOFF_COPY.linkAndContinue
+      }
       hideCancelBtn={none}
-      isValid={none || Boolean(picked)}
+      // The picked agent's current link must be known before it moves.
+      isValid={none || Boolean(picked && detail.isSuccess)}
       isLoading={link.isPending}
       onSubmit={none ? onClose : onSubmit}
     >

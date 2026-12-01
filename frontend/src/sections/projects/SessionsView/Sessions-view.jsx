@@ -48,6 +48,13 @@ const AddToQueueDialog = lazy(
 );
 
 const SESSION_BULK_ACTIONS = [
+  // First, and shown to every organization: an environment-only one builds
+  // its tests through its environments, not the legacy Replay.
+  {
+    id: EVIDENCE_ACTION_ID,
+    label: EVIDENCE_COPY.action,
+    icon: "solar:test-tube-linear",
+  },
   {
     id: REPLAY_ACTION_ID,
     label: "Replay Sessions",
@@ -57,13 +64,6 @@ const SESSION_BULK_ACTIONS = [
     id: "annotation-queue",
     label: "Add to annotation queue",
     icon: "solar:clipboard-list-linear",
-  },
-  // Shown to every organization: an environment-only one builds its tests
-  // through its environments, not the legacy Replay.
-  {
-    id: EVIDENCE_ACTION_ID,
-    label: EVIDENCE_COPY.action,
-    icon: "solar:test-tube-linear",
   },
 ];
 

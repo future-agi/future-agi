@@ -21,6 +21,7 @@ export const KIND_NOUN: Record<ObserveKind, string> = {
 export const HANDOFF_COPY = {
   // [ours]
   viewer: "Viewers can't add scenarios to an environment.",
+  notSpans: "A test needs whole conversations. Switch to Traces to pick them.",
   loading: "Finding this project's environments…",
   loadError: "Couldn't load this project's environments.",
   retry: "Retry",
@@ -32,6 +33,9 @@ export const HANDOFF_COPY = {
   agentLabel: "Agent",
   agentPlaceholder: "Choose an agent",
   linkAndContinue: "Link and continue",
+  moveLink: (agent: string, project: string) =>
+    `${agent} takes production traffic from ${project} now. Linking this project moves it here, and ${project} stops feeding its environments.`,
+  moveAndContinue: "Move the link and continue",
   noAgent: "No agent with an environment can take this project yet.",
   agentsError: "Couldn't load your agents.",
   linkError: "Couldn't link that project",
@@ -116,6 +120,9 @@ export const PROGRESS_COPY = {
     queued: "Queued",
     pending: "Not drafted",
     blocked: "Blocked",
+    // Not drafted: the environment holds it already, or its source is gone.
+    duplicate: "Already in this environment",
+    unavailable: "Source gone",
   } as Record<string, string>,
   stop: "Stop",
   stopping_: "Stopping…",
@@ -183,6 +190,9 @@ export const REVIEW_COPY = {
     merged: "Merged",
     added: "Added",
     discarded: "Discarded",
+    // [ours]
+    duplicate: "Already in this environment",
+    unavailable: "Source gone",
   } as Record<string, string>,
   variant: "· generated variant",
   stillDrafting: (size: number) =>
@@ -192,6 +202,18 @@ export const REVIEW_COPY = {
   merge: (k: number) => `Merge ${k} — every source is kept`,
   // The selection bar sits in the narrow list pane: the short form.
   mergeTicked: (k: number) => `Merge ${k}`,
+  // [ours] A merge can't be undone, so it names its count first.
+  mergeConfirmTitle: (k: number) => `Merge ${plural(k, "draft")}?`,
+  mergeConfirmBody: (sets: number) =>
+    sets === 1
+      ? "They become one draft. The first one is kept, with every source attached. A merge can't be undone."
+      : `Each of the ${plural(sets, "set")} becomes one draft. The first of each is kept, with every source attached. A merge can't be undone.`,
+  mergeConfirm: (k: number) => `Merge ${k}`,
+  // Long imports: the list draws a page at a time, [ours].
+  showMore: (n: number) => `Show ${n.toLocaleString("en-US")} more`,
+  notShown: (n: number) => `${plural(n, "case")} not shown`,
+  selectAll: (d: number) => `Select all ${plural(d, "draft")}`,
+  selectShown: "Select only the shown drafts",
   empty: "Nothing left to review in this import.",
   pickOne: "Pick a draft to see it.",
   // Right pane

@@ -152,9 +152,10 @@ describe("Sessions replay for an org restricted to Environments", () => {
   it("drops Replay Sessions from a restricted org's bulk actions", async () => {
     harness.user = { restrict_simulate_to_environments: true };
     renderView();
+    // The environment test comes first (Vel's Add scenarios flow).
     expect(await lastBulkActionIds()).toEqual([
-      "annotation-queue",
       EVIDENCE_ACTION_ID,
+      "annotation-queue",
     ]);
   });
 
@@ -162,9 +163,9 @@ describe("Sessions replay for an org restricted to Environments", () => {
     harness.user = { restrict_simulate_to_environments: false };
     renderView();
     expect(await lastBulkActionIds()).toEqual([
+      EVIDENCE_ACTION_ID,
       "replay",
       "annotation-queue",
-      EVIDENCE_ACTION_ID,
     ]);
   });
 });

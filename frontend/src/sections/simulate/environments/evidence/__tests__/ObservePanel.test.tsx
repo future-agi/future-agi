@@ -177,6 +177,7 @@ describe("ObservePanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Select all 3 matching" }),
     );
+    await waitFor(() => expect(pickBox("s2bbbbbb")).toBeChecked());
     fireEvent.click(pickBox("s2bbbbbb"));
     expect(screen.getByTestId("observe-count")).toHaveTextContent(
       "2 of 3 picked",
@@ -253,6 +254,60 @@ describe("ObservePanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Select all 2,500 matching" }),
     );
+
+    expect(
+      await screen.findByText(
+        "An import takes up to 2,000 sessions. Narrow the filter or the date range.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Pick sessions" }),
+    ).toBeDisabled();
+  });
+
+  it("counts a select-all handed over from Observe exactly before it is picked", async () => {
+    const { post } = show(
+      {
+        [`POST ${SESSIONS}`]: (body: unknown) =>
+          (body as { allow_sampled?: boolean }).allow_sampled === false
+            ? sessionPage(ROWS, { total: 3 })
+            : sessionPage(ROWS, { total: 500, lowerBound: true }),
+      },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        selection: { filter: [], exclude_ids: [] },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("observe-count")).toHaveTextContent(
+        "3 picked in Observe",
+      ),
+    );
+    expect(
+      post.mock.calls.some(
+        ([url, body]) =>
+          url === SESSIONS &&
+          (body as { allow_sampled?: boolean }).allow_sampled === false,
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Continue with 3 sessions" }),
+    ).toBeEnabled();
+  });
+
+  it("refuses a handed-over select-all larger than one import before drafting", async () => {
+    show(
+      { [`POST ${SESSIONS}`]: sessionPage(ROWS, { total: 2500 }) },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        selection: { filter: [], exclude_ids: [] },
+      },
+    );
+    await screen.findByText("Where is my refund?");
 
     expect(
       await screen.findByText(

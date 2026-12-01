@@ -1,17 +1,22 @@
-import { Box, ButtonBase, Checkbox, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Checkbox,
+  Stack,
+  Typography,
+} from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import ContentSkeleton from "src/components/content-skeleton";
 import StatusBadge from "src/components/status-badge";
 import type { ReviewCase } from "src/api/simulate-environments/evidenceReview";
 import { REVIEW_COPY } from "./reviewCopy";
-import { caseTitle } from "./draftGroups";
-
-// The rows the list draws at once: an import holds up to 2,000 cases, and the
-// review is read again every 10 s while batches draft.
-const SHOWN_ROWS = 300;
+import { PAGE_ROWS, caseTitle } from "./draftGroups";
 
 const BADGE_ROLE: Record<string, "danger" | "neutral" | "success"> = {
   blocked: "danger",
+  duplicate: "neutral",
+  unavailable: "neutral",
   rejected: "neutral",
   merged: "neutral",
   added: "success",
@@ -25,6 +30,9 @@ interface DraftListProps {
   // The cases a person can tick for the add and Run Epoch.
   tickable: Set<string>;
   batchSize: number;
+  // How many rows are drawn; "Show more" draws another page.
+  shownRows: number;
+  onShowMore: () => void;
   openId: string | null;
   drafting: boolean;
   canEdit: boolean;
@@ -43,6 +51,8 @@ export default function DraftList({
   ticked,
   tickable,
   batchSize,
+  shownRows,
+  onShowMore,
   openId,
   drafting,
   canEdit,
@@ -52,7 +62,7 @@ export default function DraftList({
   onOpen,
   onMergeSuggested,
 }: DraftListProps) {
-  const shown = cases.slice(0, SHOWN_ROWS);
+  const shown = cases.slice(0, shownRows);
   const more = cases.length - shown.length;
   const suggested = suggestions.reduce((sum, set) => sum + set.length, 0);
   return (
@@ -152,9 +162,22 @@ export default function DraftList({
         );
       })}
       {more > 0 ? (
-        <Typography sx={{ typography: "s3", color: "text.tertiary", p: 1.5 }}>
-          {`and ${more.toLocaleString("en-US")} more`}
-        </Typography>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ p: 1.5 }}
+          data-testid="draft-list-more"
+        >
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
+          >
+            {REVIEW_COPY.notShown(more)}
+          </Typography>
+          <Button size="small" variant="text" onClick={onShowMore}>
+            {REVIEW_COPY.showMore(Math.min(more, PAGE_ROWS))}
+          </Button>
+        </Stack>
       ) : null}
       {drafting ? (
         <Box sx={{ p: 1.5 }} data-testid="draft-list-drafting">

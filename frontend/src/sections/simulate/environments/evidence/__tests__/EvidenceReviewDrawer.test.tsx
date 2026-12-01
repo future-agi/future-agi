@@ -247,6 +247,11 @@ describe("EvidenceReviewDrawer", () => {
         name: "Merge 2 — every source is kept",
       }),
     );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Merge 2",
+      }),
+    );
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(importUrl("merge/"), {
@@ -271,12 +276,112 @@ describe("EvidenceReviewDrawer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Merge 2" }));
 
+    // A merge can't be undone: nothing is sent before its confirm.
+    const confirm = await screen.findByRole("dialog");
+    expect(confirm).toHaveTextContent("Merge 2 drafts?");
+    expect(confirm).toHaveTextContent("A merge can't be undone.");
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Merge 2" }));
+
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(importUrl("merge/"), {
         case_ids: ["c1", "c2"],
         keep: "c1",
       }),
     );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps a refused merge in its confirm, with the backend's reason", async () => {
+    open(
+      routesFor(review(five.slice(0, 2)), {
+        [`POST ${importUrl("merge/")}`]: refusal(
+          "That draft changed. Read the review again.",
+        ),
+      }),
+    );
+    await screen.findByTestId("draft-list");
+    fireEvent.click(screen.getByRole("button", { name: "Merge 2" }));
+    const confirm = await screen.findByRole("dialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Merge 2" }));
+
+    expect(
+      await within(confirm).findByText(
+        "That draft changed. Read the review again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBe(confirm);
+    expect(snackbar.enqueue).not.toHaveBeenCalledWith(
+      "2 drafts merged into one",
+      expect.anything(),
+    );
+  });
+
+  it("ticks only the drafts the list draws, until Select all names them all", async () => {
+    const many = Array.from({ length: 302 }, (_, i) =>
+      reviewCase({ id: `d${i}`, scenario_name: `Case ${i}` }),
+    );
+    const { post } = open(
+      routesFor(review(many), {
+        [`POST ${importUrl("add/")}`]: { saved: true, evidence_import: {} },
+      }),
+    );
+    const list = await screen.findByTestId("draft-list");
+    expect(within(list).getAllByRole("checkbox")).toHaveLength(300);
+    expect(footer()).toHaveTextContent("300 of 302 drafted scenarios selected");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add 300 to the suite" }),
+    );
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const sent = (post.mock.calls[0][1] as { case_ids: string[] }).case_ids;
+    expect(sent).toHaveLength(300);
+    expect(sent).not.toContain("d300");
+
+    fireEvent.click(
+      within(footer()).getByRole("button", { name: "Select all 302 drafts" }),
+    );
+    expect(footer()).toHaveTextContent("302 of 302 drafted scenarios selected");
+
+    fireEvent.click(
+      within(screen.getByTestId("draft-list-more")).getByRole("button", {
+        name: "Show 2 more",
+      }),
+    );
+    expect(within(list).getAllByRole("checkbox")).toHaveLength(302);
+    expect(screen.queryByTestId("draft-list-more")).toBeNull();
+  });
+
+  it("shows what the record shows as a value, not a dead control", async () => {
+    open();
+    const detail = await screen.findByTestId("draft-detail-c1");
+    expect(await within(detail).findByTestId("draft-shows")).toHaveTextContent(
+      "Failure",
+    );
+    expect(
+      within(detail).queryByRole("button", { name: "Failure" }),
+    ).toBeNull();
+  });
+
+  it("labels a case the environment already holds and one whose source is gone", async () => {
+    open(
+      routesFor(
+        review([
+          five[0],
+          reviewCase({ id: "u1", status: "duplicate", name: "Repeat call" }),
+          reviewCase({ id: "u2", status: "unavailable", name: "Gone call" }),
+        ]),
+      ),
+    );
+    await screen.findByTestId("draft-list");
+    expect(
+      within(screen.getByTestId("draft-row-u1")).getByText(
+        "Already in this environment",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("draft-row-u2")).getByText("Source gone"),
+    ).toBeInTheDocument();
   });
 
   it("says why Run Epoch is off: the environment's blocker", async () => {

@@ -19,7 +19,7 @@ import { stubDrafting } from './evidence-import-drafts.stubs';
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. seed the second session in another project: the stored set lacks it.
-// 2. expect the old three-item menu: the menu is exactly two items.
+// 2. expect the old order, the environment test last: it is first, and the menu is two items.
 // 3. seed the environment without `owner`: the hand-off opens the link modal, not the drawer.
 // 4. untick one session before Continue: the import holds one case, not two.
 // 5. untick one draft in the review: the add sends one case id.
@@ -62,7 +62,7 @@ test(
       ],
       backendChecks: [
         'both seeded sessions are stored for the minted project in ClickHouse trace_sessions (FINAL)',
-        'the Actions menu is exactly "Add to annotation queue" and "Create environment test": no Replay for an environment-only org',
+        'the Actions menu is exactly "Create environment test", first, then "Add to annotation queue": no Replay for an environment-only org',
         "the hand-off lands on the linked environment's Scenarios tab with the drawer on From production, and the picker shows exactly the two seeded sessions, both picked",
         'simulate_evidence_import has one row for the actor org, the seeded environment and the minted project, goal reproduce, with two cases whose source ids are the seeded sessions; its import re-reads Observe with the minted ask and the minted email redacted',
         'from the Actions click on, the only mutating /simulate/ requests are the evidence-imports POST (201), its draft/ and its add/, the add carries both case ids, no request names replay, and the page never leaves the environment',
@@ -142,7 +142,7 @@ test(
       await page.getByRole('button', { name: 'Actions', exact: true }).click();
       // Check 2. Exact on purpose: a bulk action another PR adds fails this, so its author
       // decides whether an environment-only org should see it.
-      await expect(page.getByRole('menuitem')).toHaveText(['Add to annotation queue', ACTION], { timeout: UI_READY });
+      await expect(page.getByRole('menuitem')).toHaveText([ACTION, 'Add to annotation queue'], { timeout: UI_READY });
     });
 
     const panel = page.getByTestId('observe-panel');

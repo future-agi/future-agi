@@ -44,6 +44,8 @@ const ROW_LABEL: Record<string, string> = {
   queued: PROGRESS_COPY.rowStatus.queued,
   pending: PROGRESS_COPY.rowStatus.pending,
   blocked: PROGRESS_COPY.rowStatus.blocked,
+  duplicate: PROGRESS_COPY.rowStatus.duplicate,
+  unavailable: PROGRESS_COPY.rowStatus.unavailable,
 };
 
 function title(review: EvidenceReview, stopAsked: boolean) {

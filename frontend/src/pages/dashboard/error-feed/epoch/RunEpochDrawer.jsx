@@ -38,6 +38,7 @@ import EvidenceCaseCard from "src/sections/simulate/environments/evidence/Eviden
 import { observeHref } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { Row } from "src/sections/simulate/environments/workspace/improvements/LaunchLimits";
 import EpochLaunchFields from "src/sections/simulate/environments/workspace/improvements/EpochLaunchFields";
+import { sheetSx } from "src/sections/simulate/environments/workspace/improvements/launchFormView";
 import { useLaunchForm } from "src/sections/simulate/environments/workspace/improvements/useLaunchForm";
 import {
   blockerAction,
@@ -111,15 +112,6 @@ function GroupLabel({ children }) {
 }
 GroupLabel.propTypes = { children: PropTypes.node };
 
-// A bordered key-value sheet: the plan's rows read as one block.
-const sheetSx = {
-  border: 1,
-  borderColor: "divider",
-  borderRadius: 1,
-  px: 1.5,
-  py: 0.5,
-  "& > *:first-of-type": { pt: 1 },
-};
 const scenariosHref = (envId) =>
   paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios");
 // A refusal's body: its code, message and any fields it names, at the top level

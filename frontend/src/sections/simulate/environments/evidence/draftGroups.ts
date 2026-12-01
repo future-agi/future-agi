@@ -30,3 +30,8 @@ export const baselineHref = (envId: string, review: EvidenceReview) => {
       )
     : null;
 };
+
+// The rows the review's list draws per page: an import holds up to 2,000
+// cases, and the review is read again every 10 s while batches draft. Only
+// drawn drafts are ticked, unless the person selects all of them by count.
+export const PAGE_ROWS = 300;

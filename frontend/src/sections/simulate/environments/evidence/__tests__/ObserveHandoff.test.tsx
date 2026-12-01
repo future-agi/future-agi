@@ -19,6 +19,12 @@ const { default: ObserveHandoff } = await import("../ObserveHandoff");
 
 const LIST = "/simulate/api/harness-environments/";
 const EDIT = (agent: string) => `/simulate/agent-definitions/${agent}/edit/`;
+const DETAIL = (agent: string) => `/simulate/agent-definitions/${agent}/`;
+// The agent's detail, with the Observe project it is linked to now.
+const agentDetail = (
+  id: string,
+  project: { id: string; name: string } | null,
+) => ({ result: { id, agent_name: id, observe_project: project } });
 const target = (env: string, kind: string) =>
   `/dashboard/simulate/environments/${env}?tab=scenarios&add=production&kind=${kind}`;
 
@@ -130,7 +136,21 @@ describe("ObserveHandoff", () => {
   });
 
   it("links the project to an agent in a modal when none is linked, then goes to its environment", async () => {
-    const { put } = handOff([], {}, { [`PUT ${EDIT("agent-b")}`]: {} });
+    const { get, put } = handOff(
+      [],
+      {},
+      {
+        [`GET ${DETAIL("agent-b")}`]: agentDetail("agent-b", null),
+        [`PUT ${EDIT("agent-b")}`]: {},
+      },
+    );
+    const linkedReads = () =>
+      get.mock.calls.filter(
+        ([url, config]) =>
+          url === LIST &&
+          (config as { params?: Record<string, unknown> })?.params
+            ?.project_id === PROJECT,
+      ).length;
 
     expect(
       await screen.findByText("Add to an environment's scenarios"),
@@ -140,7 +160,11 @@ describe("ObserveHandoff", () => {
     fireEvent.click(
       await screen.findByRole("option", { name: "Billing agent" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Link and continue" }));
+    const before = linkedReads();
+    const submit = screen.getByRole("button", { name: "Link and continue" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByTestId("link-move")).toBeNull();
+    fireEvent.click(submit);
 
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(EDIT("agent-b"), {
@@ -154,6 +178,41 @@ describe("ObserveHandoff", () => {
           state: expect.objectContaining({ ids: ["s1", "s2"] }),
         }),
       ),
+    );
+    // The project's environments are read again, so the modal doesn't come back.
+    await waitFor(() => expect(linkedReads()).toBeGreaterThan(before));
+  });
+
+  it("names the project an agent is linked to now before moving the link", async () => {
+    const { put } = handOff(
+      [],
+      {},
+      {
+        [`GET ${DETAIL("agent-a")}`]: agentDetail("agent-a", {
+          id: "other-project",
+          name: "Staging",
+        }),
+        [`PUT ${EDIT("agent-a")}`]: {},
+      },
+    );
+    fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Support agent" }),
+    );
+
+    expect(await screen.findByTestId("link-move")).toHaveTextContent(
+      "Support agent takes production traffic from Staging now. Linking this project moves it here, and Staging stops feeding its environments.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Link and continue" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the link and continue" }),
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(EDIT("agent-a"), {
+        production_project_id: PROJECT,
+      }),
     );
   });
 

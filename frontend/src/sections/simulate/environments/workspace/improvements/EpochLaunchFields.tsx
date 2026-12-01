@@ -1,6 +1,7 @@
 import { Box } from "@mui/material";
 import LaunchLimits, { SurfacesRow } from "./LaunchLimits";
 import type { LaunchDefaults, useLaunchForm } from "./useLaunchForm";
+import { sheetSx } from "./launchFormView";
 
 // What Run Epoch is held to, wherever it starts (an Error Feed issue, an
 // evidence import): what it may change, its reply-time and cost limits, and
@@ -9,15 +10,6 @@ import type { LaunchDefaults, useLaunchForm } from "./useLaunchForm";
 // Without traces from a run yet, the epoch locks to the models its baseline calls.
 const MODELS_NOTE =
   "Locked to the models the current version calls, read from its run before the epoch starts.";
-
-const sheetSx = {
-  border: 1,
-  borderColor: "divider",
-  borderRadius: 1,
-  px: 1.5,
-  py: 0.5,
-  "& > *:first-of-type": { pt: 1 },
-};
 
 type LaunchForm = ReturnType<typeof useLaunchForm>;
 
