@@ -420,7 +420,7 @@ class CreateAgentDefinitionView(APIView):
         api_key = validated.get("api_key")
         assistant_id = validated.get("assistant_id")
         commit_message = validated["commit_message"]
-        # Create agent definition — livekit_* fields are NOT model
+        # Create agent definition: livekit_* fields are NOT model
         # columns, they're routed to ProviderCredentials below.
         agent = AgentDefinition.objects.create(
             agent_name=validated["agent_name"],
