@@ -2,9 +2,13 @@
 
 Scope: E1–E5 only, platform branch `feat/TH-11282-bundle-upload`. No push, frontend change, Playwright run, or Docker container/volume lifecycle operation.
 
-## Known integration blocker
+## Authoring archive blocker resolved
 
-The backend upload, admission, provenance, and sandbox command path are implemented and tested. **A successful standalone uploaded-bundle run is not established.** Local inspection of ALK's `harness/authoring_entrypoint.py::_certify_only` shows that the existing `assembly.certify_steps()` helper invokes certification of an authoring tree (contract, scenarios, generic-harness artifacts), not certification directly from an arbitrary V2 bundle. Packing only `environment-bundle/`, as the plan specifies, does not supply that tree. This remains a guest-interface dependency outside the requested platform-only scope. The command path must not be treated as live certification evidence.
+The reviewer resolved the input-shape blocker: ALK uploads the local authoring tree, containing `contract.json`, `scenarios/`, optional `handlers/` and `schema.sql`, and the locally certified Bundle V2 under `environment-bundle/`. It excludes `runs/`, `generic-harness/` internals, and runtime certificates. The platform requires `contract.json` and `environment-bundle/manifest.json`, validates the bundle subtree's V2 schema, seal, file hashes and sizes, and absence of unlisted files. Archive-wide safe-path and no-symlink checks remain enforced. `runs/` and `generic-harness/`, including empty directory entries, are rejected with `bundle_unexpected_path`; every `runtime-validation.json` is stripped regardless of depth.
+
+Job creation stores the sanitized upload bytes unchanged as `metadata.authoring_object_key`, using the existing authoring-archive consumer. After certification and before the source check, bundle copy, and hosted entrypoint, a new step compares `/work/bundle/manifest.json`'s digest with the server-owned uploaded `metadata.bundle_digest`. A changed, missing, or malformed manifest fails closed with `bundle_changed_by_certification`, written as a non-retryable structured refusal. This prevents a certification rebuild with a different digest from running.
+
+**The design blocker is resolved; a successful live uploaded-authoring run remains unverified.** Tests cover archive admission/storage, byte-preserving job input, sandbox step order, execution of the digest guard, and reconciliation of its typed failure. They do not establish that the deployed ALK version certifies this tree without changing its digest.
 
 The existing guest job model also does not accept source kind `bundle`. The platform now sends `archive` to the guest while retaining `bundle` and its IDs/provenance in the stored platform job. A regression test covers that translation.
 
@@ -107,8 +111,36 @@ MCP check passed. `git diff --check` passed.
 - Required explicit `ALK_SANDBOX_VERSION`, returning 503 if absent: template references contain no reliable ALK version. Version mismatch returns 409 with expected/got.
 - Generator version is stored in server-owned job metadata; existing `job.bundle_digest` stores the digest. Upload IDs resolve through a tenant/workspace-scoped object-storage index to content-addressed archives.
 - Removed uploaded runtime certificates **before** certification, preserving the fresh certificate for execution.
-- Translated the source kind for the existing guest job contract; the standalone-bundle certification interface remains a known blocker as described above.
+- Translated the source kind for the existing guest job contract. The authoring-archive design resolves the earlier bare-bundle certification blocker; live certification remains unverified.
 - E1 caller audit found no internal serializer callers passing the newly reserved keys. `_authoring_archive_for` reads an object key without a tenant check; reservation blocks public submission of that key. No cross-workspace data was accessed, and no external security ticket was filed.
 - No ALK imports were added to Django code. Existing guest command strings name ALK modules.
 - No full backend suite, live sandbox certification, live multi-user credential mount, or real object-storage upload/download round trip was run. Storage tests use an in-memory fake.
 - E6 Playwright and E7 frontend were explicitly excluded.
+
+
+## Authoring archive follow-up (2026-12-01)
+
+Each implementation item used failing tests before production changes and has its own local commit. The documentation check likewise failed before this update and passed afterward.
+
+| Item | Red | Green |
+| --- | --- | --- |
+| Upload authoring archive | 12 failed, 9 passed | 21 passed |
+| Preserve job authoring bytes | 1 failed, 5 passed | 6 passed |
+| Post-certification digest guard | 6 failed, 2 passed | 18 passed, including refusal reconciliation |
+
+Follow-up tests run directly from `futureagi/` using `.venv/bin/python -m pytest -q -p no:cacheprovider`, with the existing ClickHouse skip flags above and no timeout wrapper. No Docker containers or volumes were touched, and no commits were pushed.
+
+Remaining live checks: real object-storage round trip; ALK upload through sandbox certification and execution with the same digest; certification mutation producing the typed job failure; multi-user credential mounts; E6 Playwright and E7 frontend. The full backend suite and full OpenAPI drift gate with the EE package remain unverified.
+
+Final follow-up regression command:
+
+```sh
+FI_SKIP_CH25_SCHEMA_APPLY=1 FI_SKIP_CH25_MIGRATION=1 CH_USE_REPLICATED_ENGINES=false \
+  .venv/bin/python -m pytest -q -p no:cacheprovider \
+  simulate/tests/test_hosted_harness_gateway.py \
+  simulate/tests/test_harness_job_serializer.py \
+  simulate/tests/test_harness_bundle_upload.py \
+  simulate/tests/test_harness_bundle_job.py
+```
+
+**529 passed, 0 failed (37.56 seconds):** gateway 459, serializer 43, upload 21, bundle-job 6. `git diff --check` passed. Documentation assertions for the resolved blocker, digest-failure code, and remaining live verification passed.
