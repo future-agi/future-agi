@@ -1,6 +1,8 @@
 """What blocks a run says what to do: a failed check that names no row, every blocked
 row, and an answer of blocked."""
 
+from typing import Any
+
 import pytest
 
 from simulate.models import HarnessAgentVersionRuntime, HarnessAssembledBundle
@@ -171,8 +173,10 @@ class TestAFailedCheckThatNamesNoRow:
 
         assert refused.value.code == "pair_failed"
         assert chosen["held_back"]["by"] == {"pair_failed": 10}
-        assert chosen["reasons"]["pair_failed"] == refused.value.details["reason"]
-        assert plan["reasons"]["pair_failed"] == refused.value.details["reason"]
+        said = refused.value.details
+        assert said is not None
+        assert chosen["reasons"]["pair_failed"] == said["reason"]
+        assert plan["reasons"]["pair_failed"] == said["reason"]
 
     def test_a_pairing_that_did_not_fail_has_no_such_reason(
         self, user, workspace, storage
@@ -224,8 +228,12 @@ class TestEveryBlockedRow:
                 row = rules._row(capability, "blocked", reason_code=code, reason="r")
                 if named:
                     row["targets"] = [
-                        {"kind": kind, "name": "issue_refund", "result": "failed"}
-                        for kind in ("tool", "agent_tool")
+                        {"kind": "tool", "name": "issue_refund", "result": "failed"},
+                        {
+                            "kind": "agent_tool",
+                            "name": "issue_refund",
+                            "result": "failed",
+                        },
                     ]
 
                 fix = rules._fix(pairing, row, certified=certified)
@@ -274,7 +282,7 @@ class TestEveryBlockedRow:
                 for one in ("order_lookup", "refund")
             ]
         }
-        sealed = {"worker_permissions": {}} if not permitted else {}
+        sealed: dict[str, Any] = {} if permitted else {"worker_permissions": {}}
 
         found = workers.worker_boundaries(
             _worker_pairing(contract),
@@ -285,7 +293,8 @@ class TestEveryBlockedRow:
         without = {
             one["reason_code"]
             for one in found
-            if one["status"] == "blocked" and not (one["fix"] or {}).get("action")
+            if one["status"] == "blocked"
+            and not (one["fix"] and one["fix"].get("action"))
         }
         assert without <= self._KNOWN
 
