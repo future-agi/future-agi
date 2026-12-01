@@ -16,6 +16,11 @@ class FeedAlertTrigger(models.TextChoices):
     OCCURRENCES_CROSSED = "occurrences_crossed", "Occurrences crossed"
 
 
+class FeedAlertChannel(models.TextChoices):
+    SLACK = "slack", "Slack"
+    PAGERDUTY = "pagerduty", "PagerDuty"
+
+
 class FeedAlertDeliveryStatus(models.TextChoices):
     PENDING = "pending", "Pending"
     SENDING = "sending", "Sending"
@@ -39,11 +44,30 @@ class ErrorFeedAlertRule(BaseModel):
     trigger_type = models.CharField(max_length=32, choices=FeedAlertTrigger.choices)
     trigger_value = models.JSONField(null=True, blank=True)
     filters = models.JSONField(default=dict, blank=True)
-    slack_connection = models.ForeignKey(
-        "integrations.IntegrationConnection", on_delete=models.PROTECT
+    channel = models.CharField(
+        max_length=16,
+        choices=FeedAlertChannel.choices,
+        default=FeedAlertChannel.SLACK,
+        # A build from before this column creates Slack rules without it.
+        db_default=FeedAlertChannel.SLACK.value,
     )
-    slack_channel_id = models.CharField(max_length=80)
-    slack_channel_name = models.CharField(max_length=255)
+    # Set for Slack rules only.
+    slack_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    slack_channel_id = models.CharField(max_length=80, blank=True)
+    slack_channel_name = models.CharField(max_length=255, blank=True)
+    # Set for PagerDuty rules only.
+    pagerduty_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
     cooldown_seconds = models.PositiveIntegerField(default=3600)
     last_triggered_at = models.DateTimeField(null=True, blank=True)
 

@@ -3,6 +3,7 @@ import json
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
+from integrations.models import IntegrationConnection, IntegrationPlatform
 from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
@@ -112,6 +113,14 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     notification_emails = serializers.ListField(
         child=serializers.EmailField(), required=False, allow_empty=True
     )
+    # Scoped to the monitor's organization and workspace in `validate`.
+    pagerduty_connection = serializers.PrimaryKeyRelatedField(
+        queryset=IntegrationConnection.no_workspace_objects.filter(
+            platform=IntegrationPlatform.PAGERDUTY, deleted=False
+        ),
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = UserAlertMonitor
@@ -122,6 +131,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
             "logs",
             "deleted",
             "deleted_at",
+            "pagerduty_incident_open",
         )
 
     def get_metric_name(self, obj):
@@ -165,6 +175,23 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         if project and organization and project.organization != organization:
             raise serializers.ValidationError(
                 "This project does not belong to the provided organization."
+            )
+
+    def _validate_pagerduty_connection(self, connection, organization, workspace):
+        if connection is None:
+            return
+        # A monitor with no workspace matches no connection: every connection
+        # belongs to a workspace, and its routing key stays with that team.
+        if (
+            organization is None
+            or workspace is None
+            or connection.organization_id != organization.id
+            or connection.workspace_id != workspace.id
+        ):
+            raise serializers.ValidationError(
+                {
+                    "pagerduty_connection": "This PagerDuty connection is not available in this workspace."
+                }
             )
 
     def _validate_unique_name(self, project, name):
@@ -368,6 +395,13 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         filters = full_data.get("filters")
 
         self._validate_project_organization(project, organization)
+        if "pagerduty_connection" in validated_data:
+            workspace = validated_data.get("workspace")
+            if workspace is None and self.instance is not None:
+                workspace = self.instance.workspace
+            self._validate_pagerduty_connection(
+                validated_data["pagerduty_connection"], organization, workspace
+            )
         self._validate_unique_name(project, name)
         # A scoring-eval alert saved before scoring evals stopped taking a
         # choice can still carry one. The client no longer sends it, so on an

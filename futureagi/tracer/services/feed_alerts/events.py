@@ -1,4 +1,4 @@
-"""Transactional Error Feed issue events and Slack delivery drain."""
+"""Transactional Error Feed issue events and Slack/PagerDuty delivery drain."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import uuid
 from datetime import timedelta
 from urllib.parse import quote
 
+import requests
 import structlog
 from django.conf import settings
 from django.db import transaction
@@ -18,12 +19,17 @@ from integrations.models import (
     IntegrationPlatform,
 )
 from integrations.services.credentials import CredentialManager
+from integrations.services.pagerduty_service import (
+    PagerDutyService,
+    load_alert_credentials,
+)
 from tfc.temporal import temporal_activity
 from tracer.models.feed_alert import (
     ErrorFeedAlertDelivery,
     ErrorFeedAlertIssueState,
     ErrorFeedAlertRule,
     ErrorFeedIssueEvent,
+    FeedAlertChannel,
     FeedAlertDeliveryStatus,
     FeedAlertTrigger,
 )
@@ -31,6 +37,15 @@ from tracer.queries.feed import priority_to_severity
 
 logger = structlog.get_logger(__name__)
 _SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+# Delivery channel_id of PagerDuty deliveries (Slack ones hold a channel ID).
+PAGERDUTY_DELIVERY_CHANNEL = "pagerduty"
+_PAGERDUTY_SOURCE = "futureagi-error-feed"
+_PAGERDUTY_SEVERITY = {
+    "low": "info",
+    "medium": "warning",
+    "high": "error",
+    "critical": "critical",
+}
 
 
 def issue_snapshot(cluster) -> dict:
@@ -120,6 +135,78 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
     )
 
 
+def _is_resolution(event: ErrorFeedIssueEvent) -> bool:
+    """An issue that is resolved or deleted closes its PagerDuty incident."""
+    if event.event_kind != "issue_changed":
+        return False
+    before, after = event.before, event.after
+    resolved = before.get("status") != "resolved" and after.get("status") == "resolved"
+    deleted = bool(before.get("visible")) and not after.get("visible")
+    return resolved or deleted
+
+
+def _delivery_channel_id(rule: ErrorFeedAlertRule) -> str:
+    if rule.channel == FeedAlertChannel.PAGERDUTY:
+        return PAGERDUTY_DELIVERY_CHANNEL
+    return rule.slack_channel_id
+
+
+def _retire_unsent_pagerduty(
+    rule: ErrorFeedAlertRule, cluster, error_code: str, *, keep_id=None
+) -> None:
+    """Fail the rule's undelivered PagerDuty events for the issue.
+
+    They share the incident's dedup key, so one delivered after a newer event
+    (including one stuck mid-send, which the drain resends) would undo it.
+    """
+    unsent = ErrorFeedAlertDelivery.no_workspace_objects.filter(
+        rule=rule,
+        cluster=cluster,
+        channel_id=PAGERDUTY_DELIVERY_CHANNEL,
+        status__in=[
+            FeedAlertDeliveryStatus.PENDING,
+            FeedAlertDeliveryStatus.RETRY,
+            FeedAlertDeliveryStatus.SENDING,
+        ],
+    )
+    if keep_id is not None:
+        unsent = unsent.exclude(pk=keep_id)
+    unsent.update(
+        status=FeedAlertDeliveryStatus.FAILED,
+        error_code=error_code,
+        next_attempt_at=None,
+        updated_at=timezone.now(),
+    )
+
+
+def _queue_pagerduty_resolve(
+    rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent
+) -> None:
+    """Queue the resolve of the incident this rule opened for the issue.
+
+    Triggers, filters and the cooldown gate paging only; a resolve follows any
+    page this rule queued for the issue.
+    """
+    state = (
+        ErrorFeedAlertIssueState.no_workspace_objects.select_for_update()
+        .filter(rule=rule, cluster=event.cluster)
+        .first()
+    )
+    if state is None or state.last_queued_at is None:
+        return
+    _retire_unsent_pagerduty(rule, event.cluster, "superseded_by_resolve")
+    ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(
+        rule=rule,
+        event=event,
+        channel_id=PAGERDUTY_DELIVERY_CHANNEL,
+        defaults={"cluster": event.cluster, "next_attempt_at": timezone.now()},
+    )
+    # The cooldown spaces pages for an open incident; once it is closed, the
+    # issue coming back pages straight away.
+    state.last_queued_at = None
+    state.save(update_fields=["last_queued_at", "updated_at"])
+
+
 def _queue_event(event: ErrorFeedIssueEvent) -> None:
     with transaction.atomic():
         event = ErrorFeedIssueEvent.no_workspace_objects.select_for_update().get(
@@ -135,6 +222,9 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
             created_at__lte=event.created_at,
         ).filter(Q(project_id=event.project_id) | Q(project__isnull=True))
         for rule in rules:
+            if rule.channel == FeedAlertChannel.PAGERDUTY and _is_resolution(event):
+                _queue_pagerduty_resolve(rule, event)
+                continue
             if not _matches(rule, event):
                 continue
             state, _ = ErrorFeedAlertIssueState.no_workspace_objects.get_or_create(
@@ -158,7 +248,7 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
                 ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(
                     rule=rule,
                     event=event,
-                    channel_id=rule.slack_channel_id,
+                    channel_id=_delivery_channel_id(rule),
                     defaults={
                         "cluster": event.cluster,
                         "next_attempt_at": timezone.now(),
@@ -166,6 +256,13 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
                 )
             )
             if created:
+                if rule.channel == FeedAlertChannel.PAGERDUTY:
+                    _retire_unsent_pagerduty(
+                        rule,
+                        event.cluster,
+                        "superseded_by_trigger",
+                        keep_id=delivery.pk,
+                    )
                 state.last_event = event
                 state.last_queued_at = event.created_at
                 fields = ["last_event", "last_queued_at", "updated_at"]
@@ -253,6 +350,108 @@ def _message(delivery: ErrorFeedAlertDelivery) -> tuple[str, list[dict]]:
     return text, blocks
 
 
+def pagerduty_dedup_key(rule_id, cluster_id) -> str:
+    """One incident per rule and issue: the trigger and its resolve share it."""
+    return f"futureagi-feed-alert:{rule_id}:{cluster_id}"
+
+
+def _pagerduty_trigger_fields(delivery: ErrorFeedAlertDelivery) -> dict:
+    after = delivery.event.after
+    rule = delivery.rule
+    title = " ".join(str(after.get("title") or "Error Feed issue").split())[:200]
+    issue_id = str(after.get("cluster_id") or "")
+    project_name = str(delivery.event.project.name)[:100]
+    severity = str(after.get("severity") or "unknown").lower()
+    app_base = getattr(settings, "APP_BASE_URL", "").rstrip("/")
+    issue_link = (
+        f"{app_base}/dashboard/error-feed/{quote(issue_id, safe='')}"
+        if app_base and issue_id
+        else ""
+    )
+    return {
+        "alert_type": f"error_feed_{rule.trigger_type}",
+        "summary": f"Error Feed: {title} ({project_name}, {severity})",
+        "severity": _PAGERDUTY_SEVERITY.get(severity, "warning"),
+        "details": {
+            "issue_id": issue_id,
+            "project": project_name,
+            "status": str(after.get("status") or ""),
+            "severity": severity,
+            "occurrences": after.get("occurrences"),
+            "alert_rule": str(rule.name)[:100],
+            "trigger": rule.trigger_type,
+            "issue_url": issue_link,
+        },
+    }
+
+
+def _send_pagerduty_delivery(delivery: ErrorFeedAlertDelivery) -> None:
+    """Trigger or resolve the rule's incident for the issue.
+
+    Sets the delivery outcome; the caller schedules a retry and saves it.
+    """
+    rule = delivery.rule
+    try:
+        credentials = (
+            None
+            if not rule.enabled or rule.deleted
+            else load_alert_credentials(
+                rule.pagerduty_connection_id,
+                organization_id=rule.organization_id,
+                workspace_id=rule.workspace_id,
+            )
+        )
+        if credentials is None:
+            delivery.status = FeedAlertDeliveryStatus.FAILED
+            delivery.error_code = "rule_or_integration_unavailable"
+            return
+        dedup_key = pagerduty_dedup_key(rule.pk, delivery.cluster_id)
+        service = PagerDutyService()
+        if _is_resolution(delivery.event):
+            service.resolve_alert(credentials, dedup_key=dedup_key)
+        else:
+            service.trigger_alert(
+                credentials,
+                **_pagerduty_trigger_fields(delivery),
+                dedup_key=dedup_key,
+                source=_PAGERDUTY_SOURCE,
+            )
+        delivery.status = FeedAlertDeliveryStatus.SENT
+        delivery.sent_at = timezone.now()
+        delivery.error_code = ""
+        if not _is_resolution(delivery.event):
+            ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(
+                last_triggered_at=delivery.sent_at
+            )
+    except Exception as exc:  # noqa: BLE001 - every failure becomes a delivery outcome
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+        # 4xx other than rate limiting means a rejected key or event; resending
+        # the same event cannot succeed.
+        permanent = (
+            isinstance(exc, requests.HTTPError)
+            and isinstance(status_code, int)
+            and 400 <= status_code < 500
+            and status_code != 429
+        )
+        delivery.error_code = (
+            f"http_{status_code}" if isinstance(status_code, int) else "send_failed"
+        )
+        delivery.status = (
+            FeedAlertDeliveryStatus.FAILED
+            if permanent or delivery.attempts >= 5
+            else FeedAlertDeliveryStatus.RETRY
+        )
+        # Only the exception type: the request carries the routing key, so
+        # neither the exception text nor the response body is logged.
+        logger.warning(
+            "feed_alert_pagerduty_send_failed",
+            delivery_id=str(delivery.id),
+            error_type=type(exc).__name__,
+            status_code=status_code if isinstance(status_code, int) else None,
+        )
+
+
 def _send_delivery(delivery_id: uuid.UUID) -> None:
     retry_after = None
     with transaction.atomic():
@@ -277,15 +476,22 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
         delivery.save(update_fields=["status", "attempts", "updated_at"])
 
     rule = delivery.rule
-    connection = IntegrationConnection.no_workspace_objects.filter(
-        pk=rule.slack_connection_id,
-        organization_id=rule.organization_id,
-        workspace_id=rule.workspace_id,
-        platform=IntegrationPlatform.SLACK,
-        status=ConnectionStatus.ACTIVE,
-        deleted=False,
-    ).first()
-    if not rule.enabled or rule.deleted or connection is None:
+    is_pagerduty = delivery.channel_id == PAGERDUTY_DELIVERY_CHANNEL
+    connection = (
+        None
+        if is_pagerduty
+        else IntegrationConnection.no_workspace_objects.filter(
+            pk=rule.slack_connection_id,
+            organization_id=rule.organization_id,
+            workspace_id=rule.workspace_id,
+            platform=IntegrationPlatform.SLACK,
+            status=ConnectionStatus.ACTIVE,
+            deleted=False,
+        ).first()
+    )
+    if is_pagerduty:
+        _send_pagerduty_delivery(delivery)
+    elif not rule.enabled or rule.deleted or connection is None:
         delivery.status = FeedAlertDeliveryStatus.FAILED
         delivery.error_code = "rule_or_integration_unavailable"
     else:

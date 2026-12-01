@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from tfc.ee_gating import EEResource, check_ee_can_create
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
-from tracer.models.feed_alert import FeedAlertTrigger
+from tracer.models.feed_alert import FeedAlertChannel, FeedAlertTrigger
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.serializers.monitor import UserAlertMonitorSerializer
@@ -100,12 +100,18 @@ def _metric_write(request, organization, workspace, monitor=None):
         data["organization"] = organization.id
         data["workspace"] = workspace.id
         data["created_by"] = request.user.id
-    serializer = UserAlertMonitorSerializer(
-        monitor, data=data, partial=monitor is not None
-    )
-    if not serializer.is_valid():
-        raise FeedAlertError(serializer.errors)
     with transaction.atomic():
+        if monitor is not None:
+            # Lock and re-read the row: the save writes every column, so state
+            # an alert check set while this request ran would be put back.
+            monitor = UserAlertMonitor.no_workspace_objects.select_for_update().get(
+                pk=monitor.pk
+            )
+        serializer = UserAlertMonitorSerializer(
+            monitor, data=data, partial=monitor is not None
+        )
+        if not serializer.is_valid():
+            raise FeedAlertError(serializer.errors)
         saved = serializer.save(
             organization=organization,
             workspace=workspace,
@@ -129,10 +135,17 @@ class AlertWriteRequestSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=1_000_000
     )
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField(required=False)
-    slack_channel_id = serializers.CharField(required=False)
+    channel = serializers.ChoiceField(choices=FeedAlertChannel.choices, required=False)
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(required=False, allow_blank=True)
+    pagerduty_connection_id = serializers.UUIDField(required=False, allow_null=True)
     cooldown_seconds = serializers.IntegerField(required=False, min_value=0)
     project = serializers.UUIDField(required=False, allow_null=True)
+    pagerduty_connection = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Metric alerts: the PagerDuty connection that receives incidents.",
+    )
     metric_type = serializers.CharField(required=False)
     metric = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     threshold_type = serializers.CharField(required=False)
@@ -184,9 +197,13 @@ class AlertItemSerializer(serializers.Serializer):
     )
     occurrence_threshold = serializers.IntegerField(required=False)
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField(required=False)
-    slack_channel_id = serializers.CharField(required=False)
-    slack_channel_name = serializers.CharField(required=False)
+    channel = serializers.ChoiceField(choices=FeedAlertChannel.choices, required=False)
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(required=False, allow_blank=True)
+    slack_channel_name = serializers.CharField(required=False, allow_blank=True)
+    pagerduty_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    pagerduty_connection = serializers.UUIDField(required=False, allow_null=True)
+    pagerduty_incident_open = serializers.BooleanField(required=False)
     cooldown_seconds = serializers.IntegerField(required=False)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     health = serializers.CharField(required=False)

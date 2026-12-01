@@ -15,6 +15,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from slack_sdk.webhook import WebhookClient
 
+from integrations.services.pagerduty_service import (
+    PagerDutyService,
+    load_alert_credentials,
+)
 from tfc.routers import force_primary
 from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
@@ -266,6 +270,110 @@ def _send_webhook_notification(
         logger.error("monitor_webhook_failed", monitor_id=str(monitor.id))
 
 
+_PAGERDUTY_SOURCE = "futureagi-monitors"
+_PAGERDUTY_SEVERITY = {
+    AlertTypeChoices.CRITICAL.value: "critical",
+    AlertTypeChoices.WARNING.value: "warning",
+}
+
+
+def _monitor_pagerduty_dedup_key(monitor: UserAlertMonitor) -> str:
+    """One incident per monitor: the trigger and its recovery share this key."""
+    return f"futureagi-monitor:{monitor.id}"
+
+
+def _monitor_pagerduty_credentials(monitor: UserAlertMonitor) -> dict | None:
+    return load_alert_credentials(
+        monitor.pagerduty_connection_id,
+        organization_id=monitor.organization_id,
+        workspace_id=monitor.workspace_id,
+    )
+
+
+def _send_pagerduty_trigger(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    current_value: float | None = None,
+    threshold_value: float | None = None,
+) -> None:
+    """Opens the monitor's PagerDuty incident, or adds this alert to it."""
+    if not monitor.pagerduty_connection_id:
+        return
+    try:
+        credentials = _monitor_pagerduty_credentials(monitor)
+        if credentials is None:
+            logger.warning("monitor_pagerduty_unavailable", monitor_id=str(monitor.id))
+            return
+        alert_type = str(alert_type)
+        PagerDutyService().trigger_alert(
+            credentials,
+            alert_type=alert_type,
+            summary=f"[{alert_type.upper()}] {monitor.name}: {message}",
+            severity=_PAGERDUTY_SEVERITY.get(alert_type, "warning"),
+            details={
+                "monitor_id": str(monitor.id),
+                "monitor_name": monitor.name,
+                "project_id": str(monitor.project_id),
+                "metric": monitor.metric_type,
+                "alert_type": alert_type,
+                "current_value": current_value,
+                "threshold_value": threshold_value,
+            },
+            dedup_key=_monitor_pagerduty_dedup_key(monitor),
+            source=_PAGERDUTY_SOURCE,
+        )
+        if not monitor.pagerduty_incident_open:
+            UserAlertMonitor.objects.filter(pk=monitor.pk).update(
+                pagerduty_incident_open=True
+            )
+            monitor.pagerduty_incident_open = True
+        logger.info("monitor_pagerduty_triggered", monitor_id=str(monitor.id))
+    except Exception as e:  # noqa: BLE001 - best-effort delivery, like the other senders
+        # Only the exception type: the request carries the routing key, so
+        # neither the exception text nor the response body is logged.
+        logger.error(
+            "monitor_pagerduty_failed",
+            monitor_id=str(monitor.id),
+            action="trigger",
+            error_type=type(e).__name__,
+        )
+
+
+def _handle_alert_recovery(monitor: UserAlertMonitor) -> None:
+    """Resolves the monitor's PagerDuty incident once a check finds no breach.
+
+    Called only after a check evaluated the metric, never when data or the
+    historical baseline is missing. A failed resolve keeps the incident marked
+    open, so the next healthy check retries it.
+    """
+    # `is True`: the confidence simulation passes a plain namespace monitor.
+    if getattr(monitor, "pagerduty_incident_open", False) is not True:
+        return
+    if not monitor.pagerduty_connection_id:
+        return
+    try:
+        credentials = _monitor_pagerduty_credentials(monitor)
+        if credentials is None:
+            logger.warning("monitor_pagerduty_unavailable", monitor_id=str(monitor.id))
+            return
+        PagerDutyService().resolve_alert(
+            credentials, dedup_key=_monitor_pagerduty_dedup_key(monitor)
+        )
+        UserAlertMonitor.objects.filter(pk=monitor.pk).update(
+            pagerduty_incident_open=False
+        )
+        monitor.pagerduty_incident_open = False
+        logger.info("monitor_pagerduty_resolved", monitor_id=str(monitor.id))
+    except Exception as e:  # noqa: BLE001 - a recovery must not fail the check
+        logger.error(
+            "monitor_pagerduty_failed",
+            monitor_id=str(monitor.id),
+            action="resolve",
+            error_type=type(e).__name__,
+        )
+
+
 def _handle_alert_trigger(
     monitor: UserAlertMonitor,
     message: str,
@@ -292,6 +400,9 @@ def _handle_alert_trigger(
     _send_alert_email(monitor, message, alert_type)
     _send_slack_notification(monitor, message, alert_type)
     _send_webhook_notification(
+        monitor, message, alert_type, current_value, threshold_value
+    )
+    _send_pagerduty_trigger(
         monitor, message, alert_type, current_value, threshold_value
     )
 
@@ -514,6 +625,8 @@ def _check_static_threshold(
             current_value=current_value,
             threshold_value=threshold_val,
         )
+    else:
+        _handle_alert_recovery(monitor)
     return alert_type
 
 
@@ -589,6 +702,8 @@ def _check_percentage_change_threshold(
             current_value=current_value,
             threshold_value=threshold_val,
         )
+    else:
+        _handle_alert_recovery(monitor)
 
 
 def _compare(value1: float, operator: str, value2: float) -> bool:

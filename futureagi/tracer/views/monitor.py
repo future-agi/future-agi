@@ -694,6 +694,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_connection_id=monitor.pagerduty_connection_id,
             is_mute=False,
             filters=monitor.filters,
             logs=[

@@ -18,6 +18,8 @@ class PagerDutyService(BaseIntegrationService):
     """
 
     TIMEOUT = 15
+    # Events API v2 rejects longer summaries.
+    MAX_SUMMARY_LENGTH = 1024
     EVENTS_URL = "https://events.pagerduty.com/v2/enqueue"
     CHANGE_URL = "https://events.pagerduty.com/v2/change/enqueue"
 
@@ -118,6 +120,9 @@ class PagerDutyService(BaseIntegrationService):
         severity: str = "warning",
         details: dict | None = None,
         org_id: str = "",
+        *,
+        dedup_key: str | None = None,
+        source: str | None = None,
     ) -> dict:
         """Trigger a PagerDuty alert via Events API v2.
 
@@ -128,20 +133,23 @@ class PagerDutyService(BaseIntegrationService):
             severity: One of "critical", "error", "warning", "info".
             details: Custom details dict.
             org_id: Organization ID for dedup key generation.
+            dedup_key: Caller-owned incident key. When omitted, the key is
+                derived from alert_type and org_id.
+            source: Affected system shown in PagerDuty.
 
         Returns:
             dict with status and dedup_key.
         """
         routing_key = credentials.get("routing_key", "")
-        dedup_key = hashlib.sha256(f"{alert_type}:{org_id}".encode()).hexdigest()[:32]
+        dedup_key = dedup_key or self._default_dedup_key(alert_type, org_id)
 
         payload = {
             "routing_key": routing_key,
             "event_action": "trigger",
             "dedup_key": dedup_key,
             "payload": {
-                "summary": summary,
-                "source": "agentcc-gateway",
+                "summary": summary[: self.MAX_SUMMARY_LENGTH],
+                "source": source or "agentcc-gateway",
                 "severity": severity,
                 "custom_details": details or {},
             },
@@ -154,8 +162,10 @@ class PagerDutyService(BaseIntegrationService):
     def resolve_alert(
         self,
         credentials: dict,
-        alert_type: str,
+        alert_type: str = "",
         org_id: str = "",
+        *,
+        dedup_key: str | None = None,
     ) -> dict:
         """Resolve a previously triggered PagerDuty alert.
 
@@ -163,12 +173,13 @@ class PagerDutyService(BaseIntegrationService):
             credentials: PagerDuty credentials with routing_key.
             alert_type: Same alert_type used to trigger.
             org_id: Same org_id used to trigger.
+            dedup_key: Same caller-owned key used to trigger, if one was given.
 
         Returns:
             dict with status.
         """
         routing_key = credentials.get("routing_key", "")
-        dedup_key = hashlib.sha256(f"{alert_type}:{org_id}".encode()).hexdigest()[:32]
+        dedup_key = dedup_key or self._default_dedup_key(alert_type, org_id)
 
         payload = {
             "routing_key": routing_key,
@@ -179,6 +190,37 @@ class PagerDutyService(BaseIntegrationService):
         resp = requests.post(self.EVENTS_URL, json=payload, timeout=self.TIMEOUT)
         resp.raise_for_status()
         return {"dedup_key": dedup_key, "status": "resolved"}
+
+    @staticmethod
+    def _default_dedup_key(alert_type: str, org_id: str) -> str:
+        return hashlib.sha256(f"{alert_type}:{org_id}".encode()).hexdigest()[:32]
+
+
+def load_alert_credentials(
+    connection_id, *, organization_id, workspace_id
+) -> dict | None:
+    """Decrypted credentials of a live PagerDuty connection in this scope.
+
+    Status is not checked: the connection is a sync-category integration, and
+    the sync job moves it through syncing, error and paused (a connection with
+    no mapped project is paused) for reasons unrelated to the routing key.
+    """
+    from integrations.models import IntegrationConnection, IntegrationPlatform
+    from integrations.services.credentials import CredentialManager
+
+    # Every connection has a workspace, so a caller without one gets nothing.
+    if not connection_id or workspace_id is None:
+        return None
+    connection = IntegrationConnection.no_workspace_objects.filter(
+        pk=connection_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        platform=IntegrationPlatform.PAGERDUTY,
+        deleted=False,
+    ).first()
+    if connection is None:
+        return None
+    return CredentialManager.decrypt(bytes(connection.encrypted_credentials))
 
 
 # Self-register on module import

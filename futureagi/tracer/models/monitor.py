@@ -146,6 +146,18 @@ class UserAlertMonitor(BaseModel):
     slack_webhook_url = models.URLField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
     webhook_url = models.URLField(null=True, blank=True)
+    pagerduty_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # A PagerDuty incident for this monitor that still awaits its recovery
+    # resolve. Server-owned.
+    pagerduty_incident_open = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

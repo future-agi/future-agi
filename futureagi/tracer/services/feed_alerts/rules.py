@@ -18,6 +18,7 @@ from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tracer.models.feed_alert import (
     ErrorFeedAlertDelivery,
     ErrorFeedAlertRule,
+    FeedAlertChannel,
     FeedAlertTrigger,
 )
 from tracer.models.project import Project
@@ -45,8 +46,10 @@ _WRITE_KEYS = {
     "severity_threshold",
     "occurrence_threshold",
     "filters",
+    "channel",
     "slack_connection_id",
     "slack_channel_id",
+    "pagerduty_connection_id",
     "cooldown_seconds",
 }
 
@@ -102,6 +105,31 @@ def _connection(connection_id, organization, workspace):
     if connection is None:
         raise FeedAlertError(
             "Connect an active Slack workspace first.", 400, "slack_connection_id"
+        )
+    return connection
+
+
+def _pagerduty_connection(connection_id, organization, workspace):
+    try:
+        connection_id = uuid.UUID(str(connection_id))
+    except (TypeError, ValueError) as exc:
+        raise FeedAlertError(
+            "Choose a PagerDuty connection.", field="pagerduty_connection_id"
+        ) from exc
+    # No status filter: the sync job pauses a PagerDuty connection that has no
+    # mapped project, which says nothing about its routing key.
+    connection = IntegrationConnection.no_workspace_objects.filter(
+        pk=connection_id,
+        organization=organization,
+        workspace=workspace,
+        platform=IntegrationPlatform.PAGERDUTY,
+        deleted=False,
+    ).first()
+    if connection is None:
+        raise FeedAlertError(
+            "Connect a PagerDuty service first.",
+            400,
+            "pagerduty_connection_id",
         )
     return connection
 
@@ -202,8 +230,14 @@ class FeedAlertRuleSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=1_000_000
     )
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField()
-    slack_channel_id = serializers.CharField(max_length=80)
+    channel = serializers.ChoiceField(choices=FeedAlertChannel.choices, required=False)
+    # The Slack fields are required for Slack rules, the PagerDuty one for
+    # PagerDuty rules; `validate` enforces the pairing.
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(
+        max_length=80, required=False, allow_blank=True
+    )
+    pagerduty_connection_id = serializers.UUIDField(required=False, allow_null=True)
     cooldown_seconds = serializers.IntegerField(
         required=False, min_value=0, max_value=86400
     )
@@ -223,6 +257,7 @@ class FeedAlertRuleSerializer(serializers.Serializer):
     def to_representation(self, rule):
         latest_status = getattr(rule, "latest_delivery_status", None)
         latest_error = getattr(rule, "latest_delivery_error", None)
+        pagerduty_connection_id = getattr(rule, "pagerduty_connection_id", None)
         data = {
             "id": str(rule.id),
             "kind": "error_feed",
@@ -231,9 +266,15 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             "project_id": str(rule.project_id) if rule.project_id else None,
             "trigger_type": rule.trigger_type,
             "filters": rule.filters,
-            "slack_connection_id": str(rule.slack_connection_id),
+            "channel": getattr(rule, "channel", FeedAlertChannel.SLACK),
+            "slack_connection_id": (
+                str(rule.slack_connection_id) if rule.slack_connection_id else None
+            ),
             "slack_channel_id": rule.slack_channel_id,
             "slack_channel_name": rule.slack_channel_name,
+            "pagerduty_connection_id": (
+                str(pagerduty_connection_id) if pagerduty_connection_id else None
+            ),
             "cooldown_seconds": rule.cooldown_seconds,
             "last_triggered_at": rule.last_triggered_at,
             "health": "failed" if latest_status == "failed" else "healthy",
@@ -283,17 +324,25 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             _validate_trigger(trigger_type, trigger_value)
             filters = _validate_filters(merged.get("filters", {}))
             project = _project(merged.get("project_id"), organization, workspace)
-            connection = _connection(
-                merged.get("slack_connection_id"), organization, workspace
-            )
-            channel_id = merged.get("slack_channel_id")
-            channel_name = (
-                current.slack_channel_name
-                if current is not None
-                and current.slack_connection_id == connection.id
-                and current.slack_channel_id == channel_id
-                else _channel(connection, channel_id, join_public=True)
-            )
+            delivery_channel = merged.get("channel") or FeedAlertChannel.SLACK
+            if delivery_channel == FeedAlertChannel.PAGERDUTY:
+                pagerduty_connection = _pagerduty_connection(
+                    merged.get("pagerduty_connection_id"), organization, workspace
+                )
+                connection, channel_id, channel_name = None, "", ""
+            else:
+                pagerduty_connection = None
+                connection = _connection(
+                    merged.get("slack_connection_id"), organization, workspace
+                )
+                channel_id = merged.get("slack_channel_id")
+                channel_name = (
+                    current.slack_channel_name
+                    if current is not None
+                    and current.slack_connection_id == connection.id
+                    and current.slack_channel_id == channel_id
+                    else _channel(connection, channel_id, join_public=True)
+                )
         except FeedAlertError as exc:
             self._status_code = exc.status_code
             raise serializers.ValidationError(
@@ -306,9 +355,11 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             "trigger_type": merged["trigger_type"],
             "trigger_value": trigger_value,
             "filters": filters,
+            "channel": delivery_channel,
             "slack_connection": connection,
             "slack_channel_id": channel_id,
             "slack_channel_name": channel_name,
+            "pagerduty_connection": pagerduty_connection,
             "cooldown_seconds": merged.get("cooldown_seconds", 3600),
         }
 
@@ -425,6 +476,9 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
     ).first()
     if rule is None:
         raise FeedAlertError("Alert rule not found.", 404)
+    if rule.channel != FeedAlertChannel.SLACK:
+        # A PagerDuty test would page the on-call rotation.
+        raise FeedAlertError("Test notifications are available for Slack rules only.")
     connection = _connection(rule.slack_connection_id, organization, workspace)
     _channel(connection, rule.slack_channel_id)
     from integrations.services.slack_service import SlackService
