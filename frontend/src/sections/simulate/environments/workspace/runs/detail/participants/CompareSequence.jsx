@@ -86,18 +86,29 @@ export default function CompareSequence({ routes, onStop, onPick }) {
         />
       );
     }
-    const name = cut(r.tool, Math.floor(Math.max(svgW - x1 - 40, 80) / CH));
+    // The loop and name sit right of the lane, or left of it when the right edge is too close, never over a lane head.
+    const right = svgW - x1 - 28;
+    const left = right < r.tool.length * CH && x1 - GUT - 28 > right;
+    const name = cut(
+      r.tool,
+      Math.floor(Math.max(left ? x1 - GUT - 28 : right, 80) / CH),
+    );
     return (
       <g>
         <path
-          d={`M${x1},${y - 5} h12 a5,5 0 0 1 0,10 h-9`}
+          d={
+            left
+              ? `M${x1},${y - 5} h-12 a5,5 0 0 0 0,10 h9`
+              : `M${x1},${y - 5} h12 a5,5 0 0 1 0,10 h-9`
+          }
           fill="none"
           stroke={c.fg}
           strokeWidth="1.3"
         />
         <text
-          x={x1 + 22}
+          x={left ? x1 - 22 : x1 + 22}
           y={y + 4}
+          textAnchor={left ? "end" : "start"}
           fontSize={SVG_TYPE.sm}
           fill={c.fg}
           fontFamily={SVG_TYPE.mono}
