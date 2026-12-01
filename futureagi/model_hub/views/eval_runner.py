@@ -115,12 +115,14 @@ def _evaluator_returned_no_result(eval_result):
     """True when an evaluator run produced nothing to score.
 
     Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
-    an evaluator that could not run returns None inside that list. Shapes
-    other than a list of results are left to the formatter as before.
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
     """
     if eval_result is None:
         return True
     eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
     if not isinstance(eval_results, (list, tuple)):
         return False
     if not eval_results or any(entry is None for entry in eval_results):

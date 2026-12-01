@@ -1,8 +1,11 @@
 """A dataset eval row that cannot be scored is stored as an errored cell.
 
 Drives the real per-row dataset evaluation (EvaluationRunner.
-run_evaluation_for_row, which calls _process_eval_result). Only the evaluator
-instance is replaced, so no provider call is made. Synthetic data only.
+run_evaluation_for_row, which calls _process_eval_result). The evaluator
+instance is replaced, so no provider call is made. The metered tests also
+replace the usage entry points the runner calls (API-call logging, refund and
+the usage emit) with recorders that keep the API-call row in the database.
+Synthetic data only.
 """
 
 import json
@@ -211,6 +214,7 @@ def test_evaluator_result_is_stored_as_before(run_row):
     [
         pytest.param(BatchRunResult(eval_results=[None]), id="none-in-batch"),
         pytest.param(BatchRunResult(eval_results=[]), id="empty-batch"),
+        pytest.param(BatchRunResult(eval_results=None), id="batch-without-results"),
         pytest.param(None, id="none"),
     ],
 )
