@@ -807,21 +807,20 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
         )
 
-    def _latest_state_source_sql(self, alias, *, scope_sql, consumer_sql):
+    def _latest_state_source_sql(
+        self, alias, *, scope_sql, consumer_sql, logical_span_key=False
+    ):
         """Latest state for every identity the scope admits, as a FROM source.
 
-        ``scope_sql`` may restrict only immutable primary-key coordinates: all
-        versions of an admitted identity share them, so the collapse input is
-        complete and a stale value or tombstone can only add work, never a
-        public match. Mutable predicates (deletion, exact timestamps, attribute
-        values) stay in the caller's outer scope, where they see latest state.
+        ``scope_sql`` must admit all revisions of each candidate key (as of
+        the cutoff for snapshot reads). Deletion, exact event timestamps and
+        attribute filters stay outside the election, where they see its winner.
 
-        ``GROUP BY`` is the deployed sorting key in its declared order, so the
-        ``optimize_aggregation_in_order`` the v2 settings boundary appends can
-        stream the collapse in primary-key order rather than buffering the
-        scope. This replaces ``SELECT * FROM spans FINAL``: predicates,
-        ordering and keysets are unchanged, and the projection covers exactly
-        the columns that source's consumers read.
+        Normally ``GROUP BY`` is the deployed sorting key in its declared order,
+        so ``optimize_aggregation_in_order`` can stream the collapse in
+        primary-key order rather than buffering the scope. This replaces
+        ``SELECT * FROM spans FINAL``: predicates, ordering and keysets are
+        unchanged, and the projection covers exactly the columns consumers read.
 
         The winner tuple is unpacked ONE LEVEL ABOVE the aggregate that builds
         it. Unpacking it in the same SELECT would alias ``_physical_winner.N``
@@ -831,7 +830,15 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
         packed = self._latest_state_packed_columns(consumer_sql)
-        keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+        if logical_span_key:
+            # Closed span samples follow a logical span even when a correction
+            # changes its physical hour, service or type. Return those fields
+            # from the same winning revision rather than grouping by them.
+            keys_sql = group_by_sql = "project_id, trace_id, id"
+            packed = ("observation_type", "service_name", *packed)
+        else:
+            keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+            group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -844,7 +851,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                        argMax(tuple({", ".join(packed)}), _version) AS _physical_winner
                 FROM {self.TABLE}
                 PREWHERE {scope_sql}
-                GROUP BY {_PHYSICAL_SPAN_GROUP_BY_SQL}
+                GROUP BY {group_by_sql}
             ) AS replayed_{alias}
         ) AS {alias}"""
 
