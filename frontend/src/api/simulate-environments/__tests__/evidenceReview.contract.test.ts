@@ -25,7 +25,7 @@ import {
 } from "../../../../../e2e/flows/simulate/evidence-import-drafts.payload";
 
 // The fixtures the drafting, review and picker tests read, and the drafts
-// SIM-E2E-051 serves from the browser, are the API's real shapes. Each one
+// SIM-E2E-055 serves from the browser, are the API's real shapes. Each one
 // goes through the generated zod and must come back whole: zod drops a key it
 // doesn't know, so a renamed or lost field fails here, as does a null the
 // contract doesn't allow.
@@ -149,7 +149,7 @@ describe("evidence import review fixtures match the generated contract", () => {
   });
 });
 
-describe("SIM-E2E-051's stubbed drafts match the generated contract", () => {
+describe("SIM-E2E-055's stubbed drafts match the generated contract", () => {
   const stub = { id: CASE_ID, source_id: SOURCE };
 
   it("the drafted review", () => {
