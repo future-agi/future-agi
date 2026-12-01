@@ -24,7 +24,7 @@ from xml.etree.ElementTree import ParseError
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from minio.error import MinioException, S3Error
-from urllib3.exceptions import HTTPError, ResponseError
+from urllib3.exceptions import HTTPError, MaxRetryError, ResponseError
 
 from simulate.models import HarnessAgentVersionRuntime
 from simulate.services.harness_versioning.archives import MAX_ARCHIVE_INFLATED_BYTES
@@ -94,9 +94,9 @@ class Command(BaseCommand):
         uploads = self._uploads(options["organization"])
         self._print("versions found", "versions that name no upload", "uploads to read")
         filled = "versions filled" if apply else "versions that would be filled"
-        done = 0
+        done = unread = 0
         try:
-            for (organization_id, source_id), rows in uploads.items():
+            for n, ((organization_id, source_id), rows) in enumerate(uploads.items()):
                 if done == limit:
                     break
                 try:
@@ -104,6 +104,7 @@ class Command(BaseCommand):
                 except NoFingerprint as why:
                     self.counts[str(why)] += 1
                     if self.unanswered == UNANSWERED_MAX:
+                        unread = len(uploads) - n - 1
                         break
                     continue
                 wrote = len(rows)
@@ -125,9 +126,14 @@ class Command(BaseCommand):
             self._print(filled, *_LEFT)
         if failed := self.counts["storage errors"]:
             kinds = ", ".join(f"{kind} {n}" for kind, n in sorted(self.errors.items()))
-            raise CommandError(
-                f"Storage errors: {failed} ({kinds}). When storage answers, run it again."
+            then = (
+                f"Storage did not answer {UNANSWERED_MAX} times in a row, so the run"
+                f" stopped: {unread} uploads were not read. When it answers, run it again."
+                if self.unanswered == UNANSWERED_MAX
+                else "Mend what will not pass by itself, such as a refusal, then run it"
+                " again."
             )
+            raise CommandError(f"Storage errors: {failed} ({kinds}). {then}")
 
     def _print(self, *names: str) -> None:
         for name in names:
@@ -182,6 +188,8 @@ class Command(BaseCommand):
 
     def _storage_error(self, what: Exception | str) -> NoFingerprint:
         """Counts it by its kind: storage's own word for it, never one of a page's."""
+        if isinstance(what, MaxRetryError) and what.reason is not None:
+            what = what.reason
         kind = what if isinstance(what, str) else type(what).__name__
         code = (what.code or "") if isinstance(what, S3Error) else ""
         self.errors[code if _CODE.fullmatch(code) else kind] += 1
@@ -203,9 +211,13 @@ class Command(BaseCommand):
                 packed.write(chunk)
             headers = {str(k).lower(): str(v) for k, v in response.headers.items()}
         except (MinioException, HTTPError, ValueError, ParseError) as exc:
-            silent = response is None and isinstance(exc, HTTPError)
-            # Tried again and again and refused each time is an answer.
-            silent = silent and not isinstance(getattr(exc, "reason", 0), ResponseError)
+            # An answer's body is read before there is a response: only a request that
+            # was given up, and not for what it was answered each time, had no answer.
+            silent = (
+                response is None
+                and isinstance(exc, MaxRetryError)
+                and not isinstance(exc.reason, ResponseError)
+            )
             self.unanswered = self.unanswered + 1 if silent else 0
             unreadable = not isinstance(exc, (MinioException, HTTPError))
             if unreadable and response is not None:

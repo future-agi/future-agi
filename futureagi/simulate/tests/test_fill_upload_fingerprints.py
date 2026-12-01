@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import tracemalloc
 import uuid
+from http.client import IncompleteRead
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -112,6 +113,13 @@ class _Stored(_Uploads):
         if size is not None:
             found.headers["Content-Length"] = str(size)
         return found
+
+
+class _CutShort(io.BytesIO):
+    """A body shorter than its answer said, as the connection tells of it."""
+
+    def read(self, *_: Any) -> bytes:
+        raise IncompleteRead(self.getvalue(), 999)
 
 
 @pytest.fixture(autouse=True)
@@ -860,12 +868,23 @@ class TestStorageOutOfReach:
         ("error", "reads"),
         [
             (MaxRetryError(Mock(), "/", NewConnectionError(Mock(), "no")), 3),
-            (ReadTimeoutError(Mock(), "/", "timed out"), 3),
+            (
+                MaxRetryError(Mock(), "/", ReadTimeoutError(Mock(), "/", "timed out")),
+                3,
+            ),
+            (ProtocolError("an answer that broke off"), 5),
             (MaxRetryError(Mock(), "/", ResponseError("too many 503")), 5),
             (S3Error(Mock(), "AccessDenied", "no", "r", "q", "h"), 5),
             (ServerError("down", 503), 5),
         ],
-        ids=["no_connection", "timed_out", "refused_each_time", "denied", "server"],
+        ids=[
+            "no_connection",
+            "timed_out",
+            "broke_off",
+            "refused_each_time",
+            "denied",
+            "server",
+        ],
     )
     def test_only_storage_that_says_nothing_three_times_ends_the_run(
         self, agent, uploads, error, reads
@@ -875,15 +894,80 @@ class TestStorageOutOfReach:
         uploads.down = error
         out = io.StringIO()
 
-        with pytest.raises(CommandError, match="run it again"):
+        with pytest.raises(CommandError, match="run it again") as ended:
             call_command("fill_upload_fingerprints", "--apply", stdout=out)
 
         assert len(uploads.reads) == reads
         assert _count(out.getvalue(), "storage errors") == reads
+        # An early end says so, and how much is left.
+        stopped = "the run stopped: 2 uploads were not read"
+        assert (stopped in str(ended.value)) == (reads == 3)
+
+    @pytest.mark.parametrize(
+        ("status", "headers", "answer"),
+        [
+            (403, {"Content-Type": "application/xml"}, _CutShort),
+            (403, {"Content-Encoding": "gzip"}, io.BytesIO),
+            (404, {"Content-Encoding": "gzip"}, io.BytesIO),
+        ],
+        ids=["cut_short", "denied_not_gzip", "gone_not_gzip"],
+    )
+    def test_an_answer_that_cannot_be_read_never_ends_the_run(
+        self, agent, uploads, monkeypatch, status, headers, answer
+    ):
+        """Through the real client: three in a row, then uploads that can be read."""
+        made = [_old(agent, uploads, _packed([("a", bytes([n]))])) for n in range(5)]
+        rows = sorted((_runtime(one) for one in made), key=lambda row: row.id)
+        bodies = [
+            uploads.objects[
+                _source_object_key(
+                    agent.organization_id, row.source["archive_artifact_id"]
+                )
+            ]
+            for row in rows
+        ]
+
+        class _Proxy(urllib3.PoolManager):
+            asked = 0
+
+            def urlopen(self, *_: Any, **__: Any) -> urllib3.HTTPResponse:
+                self.asked += 1
+                bad = self.asked <= 3
+                found = io.BytesIO(bodies[self.asked - 1])
+                return urllib3.HTTPResponse(
+                    body=answer(b"<Error>") if bad else found,
+                    status=status if bad else 200,
+                    headers=headers if bad else {},
+                    preload_content=False,
+                    request_method="GET",
+                )
+
+        proxy = _Proxy()
+        monkeypatch.setattr(
+            storage_client,
+            "_client",
+            Minio(
+                "storage.test",
+                access_key="key",
+                secret_key="value",
+                region="us-east-1",
+                http_client=proxy,
+            ),
+        )
+        out = io.StringIO()
+
+        with pytest.raises(CommandError, match="run it again") as ended:
+            call_command("fill_upload_fingerprints", "--apply", stdout=out)
+
+        assert proxy.asked == 5
+        assert _count(out.getvalue(), "storage errors") == 3
+        assert _count(out.getvalue(), "versions filled") == 2
+        assert "stopped" not in str(ended.value)
 
     @pytest.mark.parametrize("between", ["answer", "denied", "gone"])
     def test_an_answer_in_between_starts_the_count_again(self, agent, uploads, between):
-        nothing = ReadTimeoutError(Mock(), "/", "timed out")
+        timed_out = ReadTimeoutError(Mock(), "/", "timed out")
+        nothing = MaxRetryError(Mock(), "/", timed_out)
         said = {
             "answer": None,
             "denied": S3Error(Mock(), "AccessDenied", "no", "r", "q", "h"),
