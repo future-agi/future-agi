@@ -1,21 +1,22 @@
 import json
 
-# load_dotenv()
-import os
-
 from dsp import LM
 from openai import OpenAI
+
+from agentic_eval.core.llm.provider_keys import required_provider_key
+
+# load_dotenv()
 
 
 class QualitativeEvaluator:
     def __init__(
         self,
-        api_key=os.getenv("OPENROUTER_API_KEY"),
+        api_key=None,
         model_name="anthropic/claude-3-opus",
     ):
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=api_key,
+            api_key=required_provider_key("openrouter", api_key, "OPENROUTER_API_KEY"),
         )
         self.model_name = model_name
 
@@ -65,7 +66,7 @@ class OpenRouterLLM(LM):
         self.model_name = model_name
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.kwargs = kwargs
         self.max_tokens = kwargs.get("max_tokens", 8196)

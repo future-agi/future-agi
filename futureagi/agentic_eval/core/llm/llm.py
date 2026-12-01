@@ -34,6 +34,10 @@ from agentic_eval.core.llm.audio_utils import (
     messages_contain_audio,
     preprocess_messages_for_provider,
 )
+from agentic_eval.core.llm.provider_keys import (
+    optional_provider_key,
+    required_provider_key,
+)
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -243,12 +247,19 @@ class LLM:
         Raises:
             ValueError: If required environment variables are missing.
         """
+
+        def _key_for(name: str, env_var: str) -> str | None:
+            # The caller's key is meant for self.provider only; it takes
+            # precedence over the platform env var for that provider.
+            supplied = api_key if self.provider == name else None
+            return optional_provider_key(supplied, env_var)
+
         self.provider_api_keys = {
-            "groq": os.getenv("GORQ_API_KEY") or api_key,
-            "openai": os.getenv("OPENAI_API_KEY") or api_key,
-            "anthropic": os.getenv("ANTHROPIC_API_KEY") or api_key,
-            "openrouter": os.getenv("OPENROUTER_API_KEY") or api_key,
-            "xai": os.getenv("XAI_API_KEY") or api_key,
+            "groq": _key_for("groq", "GORQ_API_KEY"),
+            "openai": _key_for("openai", "OPENAI_API_KEY"),
+            "anthropic": _key_for("anthropic", "ANTHROPIC_API_KEY"),
+            "openrouter": _key_for("openrouter", "OPENROUTER_API_KEY"),
+            "xai": _key_for("xai", "XAI_API_KEY"),
             "vllm": {
                 "server_url": os.getenv("VLLM_SERVER_URL", ""),
                 "model_name": os.getenv("VLLM_MODEL_NAME", "vllm_model"),
@@ -312,25 +323,32 @@ class LLM:
                 api_key=anthropic_key if isinstance(anthropic_key, str) else None
             )
         elif self.provider == "openrouter":
-            openrouter_key = self.provider_api_keys.get("openrouter")
-            self.llm_client = OpenAI(
-                base_url="https://openrouter.ai/api/v1",
-                api_key=openrouter_key if isinstance(openrouter_key, str) else None,
-            )
-            self.llm_client_async = AsyncOpenAI(
-                base_url="https://openrouter.ai/api/v1",
-                api_key=openrouter_key if isinstance(openrouter_key, str) else None,
-            )
+            openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+            # Left as None, not an SDK client, when no OpenRouter key is set.
+            self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            if openrouter_key is not None:
+                self.llm_client = OpenAI(
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key=openrouter_key,
+                )
+                self.llm_client_async = AsyncOpenAI(
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key=openrouter_key,
+                )
         elif self.provider == "xai":
-            xai_key = self.provider_api_keys.get("xai")
-            self.llm_client = OpenAI(
-                base_url="https://api.x.ai/v1",
-                api_key=xai_key if isinstance(xai_key, str) else None,
-            )
-            self.llm_client_async = AsyncOpenAI(
-                base_url="https://api.x.ai/v1",
-                api_key=xai_key if isinstance(xai_key, str) else None,
-            )
+            xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
+            # Left as None, not an SDK client, when no xAI key is set; direct
+            # requests check for it with _require_direct_client.
+            self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            if xai_key is not None:
+                self.llm_client = OpenAI(
+                    base_url="https://api.x.ai/v1",
+                    api_key=xai_key,
+                )
+                self.llm_client_async = AsyncOpenAI(
+                    base_url="https://api.x.ai/v1",
+                    api_key=xai_key,
+                )
         elif self.provider == "vllm":
             vllm_config = self.provider_api_keys.get("vllm", {})
             if isinstance(vllm_config, dict):
@@ -412,6 +430,26 @@ class LLM:
         except Exception:
             if self._requires_managed_transport():
                 raise
+
+    def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
+        """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
+
+        A string key from the caller wins, then ``env_var``. A dict credential
+        (a custom model's JSON, sent through litellm with its own api_base) is
+        never used for this endpoint: with no env key, ``None`` is returned and
+        no direct client is built. Any other missing key raises ``ValueError``.
+        """
+        if isinstance(api_key, dict):
+            return optional_provider_key(None, env_var)
+        return required_provider_key(self.provider, api_key, env_var)
+
+    def _require_direct_client(self, attr: str) -> None:
+        """Raise before a direct-client request when no client was built."""
+        if getattr(self, attr, None) is None:
+            raise ValueError(
+                f"No API key configured for provider '{self.provider}'; "
+                "cannot call its endpoint directly."
+            )
 
     GATEWAY_MAX_ATTEMPTS = 3
     GATEWAY_RETRY_BACKOFF = (0.5, 1.0, 2.0)
@@ -690,6 +728,8 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
+        if self.provider == "xai":
+            self._require_direct_client("llm_client")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -1018,6 +1058,8 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
+        if self.provider == "xai":
+            self._require_direct_client("llm_client_async")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -2155,13 +2197,13 @@ class LLM:
 
     def _try_openai_transcription(self, audio_bytes: bytes) -> str:
         """Attempt transcription using OpenAI."""
-        openai_api_key = os.environ.get("OPENAI_API_KEY") or getattr(
-            self, "provider_api_keys", {}
-        ).get("openai")
-        if not openai_api_key:
-            raise ValueError(
-                "OPENAI_API_KEY not found in environment or provider_api_keys"
-            )
+        # The "openai" slot holds the caller's key only when this instance is
+        # for OpenAI; otherwise it is the platform env key.
+        openai_api_key = required_provider_key(
+            "openai",
+            getattr(self, "provider_api_keys", {}).get("openai"),
+            "OPENAI_API_KEY",
+        )
 
         openai_client = OpenAI(api_key=openai_api_key)
         response = openai_client.audio.transcriptions.create(
