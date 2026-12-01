@@ -64,6 +64,7 @@ from .hosted_harness import (
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .readiness_fix import ReadinessFixRun
 from .rl_session import RlSession
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
@@ -155,4 +156,5 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "ReadinessFixRun",
 ]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import reprlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -145,24 +145,24 @@ class LiveEvals(dict[str, LiveEval]):
                 warn_invalid_eval_threshold(live.config, live.spec)
 
 
-def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[str, LiveEvals]:
-    by_test = {str(test_id): LiveEvals() for test_id in run_test_ids}
+def _live_evals(run_test_ids: list[Any]) -> Iterator[LiveEval]:
     for config in SimulateEvalConfig.objects.filter(
-        run_test_id__in=by_test, deleted=False
+        run_test_id__in=run_test_ids, deleted=False
     ).select_related("eval_template"):
-        by_test[str(config.run_test_id)][str(config.id)] = LiveEval(
-            config, resolve_eval_scoring_spec(config)
-        )
-    return by_test
+        yield LiveEval(config, resolve_eval_scoring_spec(config))
 
 
 def live_eval_specs(run_test_id: Any) -> LiveEvals:
-    return LiveEvals(
-        (str(config.id), LiveEval(config, resolve_eval_scoring_spec(config)))
-        for config in SimulateEvalConfig.objects.filter(
-            run_test_id=run_test_id, deleted=False
-        ).select_related("eval_template")
-    )
+    return LiveEvals((str(live.config.id), live) for live in _live_evals([run_test_id]))
+
+
+def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEvals]:
+    """Each run test's live eval configs, read in one query, keyed by the ids as given."""
+    specs = {run_test_id: LiveEvals() for run_test_id in run_test_ids}
+    by_text = {str(run_test_id): evals for run_test_id, evals in specs.items()}
+    for live in _live_evals(list(specs)):
+        by_text[str(live.config.run_test_id)][str(live.config.id)] = live
+    return specs
 
 
 def _number(value: Any) -> float | None:

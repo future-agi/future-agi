@@ -1059,9 +1059,48 @@ class TestHoldBack:
         assert "issue_refund reaches production" in chosen["reasons"]["tool_routing"]
         sent = [entry["scenario_key"] for entry in metadata["execution_manifest"]]
         assert sent == LOOKUP_KEYS
-        assert metadata["selected_scenario_keys"] == REFUND_KEYS + LOOKUP_KEYS
+        assert metadata["selected_scenario_keys"] == LOOKUP_KEYS
+        assert metadata["requested_scenario_keys"] == REFUND_KEYS + LOOKUP_KEYS
         assert run.test_execution.total_scenarios == 6
         assert run.test_execution.total_calls == 6
+
+    def test_a_held_back_case_is_not_recorded_as_run(self, user, workspace, storage):
+        """Run metadata, execution metadata and the frozen release manifest list only the
+        cases the run sends; a repeat of the request still gets the same run."""
+        from unittest.mock import patch
+
+        from simulate.services.hosted_harness import create_selected_harness_run
+
+        environment = _ten_certified(user, workspace, storage, "hb-recorded")
+        _built(environment, contract=PRODUCTION_ONLY)
+        payload = dict(environment.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "release_composition": {"release": "r1"},
+        }
+        environment.payload = payload
+        environment.save(update_fields=["payload"])
+
+        with patch(
+            "simulate.services.harness_releases.freeze_run_manifest", return_value={}
+        ) as frozen:
+            run = _run(environment, REFUND_KEYS + LOOKUP_KEYS, key="recorded")
+
+        metadata = _run_metadata(run)
+        assert metadata["selected_scenario_keys"] == LOOKUP_KEYS
+        assert (
+            run.test_execution.execution_metadata["selected_scenario_keys"]
+            == LOOKUP_KEYS
+        )
+        assert frozen.call_args.kwargs["scenario_keys"] == LOOKUP_KEYS
+
+        again, created = create_selected_harness_run(
+            environment,
+            scenario_keys=REFUND_KEYS + LOOKUP_KEYS,
+            trials=1,
+            idempotency_key="recorded",
+        )
+        assert (again.id, created) == (run.id, False)
 
     def test_every_case_blocked_is_refused_and_no_run_is_made(
         self, user, workspace, storage
@@ -1598,6 +1637,7 @@ def test_a_production_only_tool_holds_its_cases_for_another_agent_version_too(
         "action": f"Upload a new agent version that serves {REFUND} from its tools service, or remove it",
         "would": f"{REFUND} runs in the test world instead of reaching production",
         "recheck": None,
+        "message": None,
     }
     assert not set(REFUND_KEYS) & set(sent)
     assert set(LOOKUP_KEYS) <= set(sent)

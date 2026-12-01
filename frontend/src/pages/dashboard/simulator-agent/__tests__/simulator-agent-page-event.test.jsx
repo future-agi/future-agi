@@ -16,24 +16,18 @@ const markers = {
 };
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      get_property: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     get: vi.fn(),
     post: vi.fn(),
     put: vi.fn(),
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post, put: mocks.put },
   endpoints: {
@@ -225,12 +219,12 @@ const eventFields = {
 };
 
 function expectTracked(event, properties) {
-  const calls = mocks.mixpanel.track.mock.calls.filter(
+  const calls = mocks.posthog.capture.mock.calls.filter(
     ([name]) => name === event,
   );
   expect(calls).toHaveLength(1);
   expect(calls[0][1]).toEqual(properties);
-  const allCalls = JSON.stringify(mocks.mixpanel.track.mock.calls);
+  const allCalls = JSON.stringify(mocks.posthog.capture.mock.calls);
   Object.values(markers).forEach((value) =>
     expect(allCalls).not.toContain(value),
   );
@@ -238,7 +232,7 @@ function expectTracked(event, properties) {
 
 describe("simulator agent page events", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.get
       .mockReset()
       .mockResolvedValue({ data: { results: [oldAgent], count: 1 } });
