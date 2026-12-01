@@ -34,6 +34,7 @@ from simulate.models.harness_versioning import (
 )
 from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.selectors.environment_documents import registration_key
+from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
 from simulate.services.harness_versioning.versions import (
@@ -490,6 +491,17 @@ def locked_version_splits(locked_version: HarnessLockedVersion) -> LockedVersion
     )
 
 
+def _require_not_composition(job: HostedHarnessJob) -> None:
+    """An environment started from a prebuilt one runs its sealed releases, which have
+    no version pair to lock yet."""
+    if composition_of(job) is not None:
+        raise HostedHarnessError(
+            "lock_not_ready",
+            "Locking isn't available yet for an environment started from a prebuilt one.",
+            status_code=409,
+        )
+
+
 def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
     """What locking the default pair would give, or the reason it can't be locked. The
     lock and its preview both plan here, so a lock never disagrees with its preview."""
@@ -497,6 +509,7 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
     from simulate.services.harness_versioning.read import _label, require_versioning
 
     require_versioning()
+    _require_not_composition(job)
     if job.environment_version_id is None or job.suite_version_id is None:
         raise HostedHarnessError(
             "lock_not_ready",
@@ -568,6 +581,8 @@ def lock_version(
     """Lock the default pair the caller saw. A newer default refuses the lock."""
     with transaction.atomic():
         locked = lock_environment(environment)
+        # Before the pair check: a copy of a prebuilt environment has no pair to match.
+        _require_not_composition(locked)
         for piece, seen in (
             ("environment", environment_version_id),
             ("suite", suite_version_id),
