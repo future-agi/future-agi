@@ -2,7 +2,14 @@
 
 import pytest
 
-from simulate.models import AgentVersion, CallExecution, HostedHarnessJob
+from simulate.models import (
+    AgentVersion,
+    CallExecution,
+    HarnessAssembledBundle,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+)
+from simulate.models import TestExecution as Execution
 from simulate.services.hosted_harness import create_selected_harness_run
 from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_harness_agent_versions import (
@@ -16,6 +23,7 @@ from simulate.tests.test_harness_agent_versions import (
     scheduled as scheduled,  # noqa: F401 - fixture
 )
 from simulate.tests.test_harness_amend_archive import NAMES, _key
+from simulate.tests.test_harness_run_compare import _trials
 from simulate.tests.test_harness_versioning_assembly import _sealed_authoring
 from simulate.tests.test_harness_versioning_backfill import (
     storage as storage,  # noqa: F401 - fixture
@@ -70,11 +78,11 @@ UPLOAD_AFTER = {
 }
 
 
-def _columns(row, *left_out):
+def _columns(row):
     return {
         field.attname: getattr(row, field.attname)
         for field in row._meta.concrete_fields
-        if field.attname not in {"updated_at", *left_out}
+        if field.attname != "updated_at"
     }
 
 
@@ -83,7 +91,8 @@ class TestOldRunsAfterASourceChange:
     the source, agent and result it ran with."""
 
     def _stored(self, run):
-        """Everything stored about a run and the agent version it ran."""
+        """A run, its calls with their results, its bundle and the agent version it
+        ran, as they are stored."""
         run.refresh_from_db()
         execution = run.test_execution
         execution.refresh_from_db()
@@ -97,15 +106,30 @@ class TestOldRunsAfterASourceChange:
                     test_execution=execution
                 ).order_by("id")
             ],
-            # Its status says whether it is still the one in use, not what it is.
-            "version": _columns(version, "status"),
+            "allocations": [
+                _columns(one)
+                for one in HostedHarnessExecution._base_manager.filter(
+                    job=run
+                ).order_by("id")
+            ],
+            "bundle": _columns(
+                HarnessAssembledBundle._base_manager.get(id=run.assembled_bundle_id)
+            ),
+            "version": _columns(version),
             "agent": _columns(_side(version)),
         }
 
     def _shown(self, client, run):
-        """The run and its version as the API shows them."""
+        """The run, its results page and its version as the API shows them."""
         read = client.get(f"/simulate/api/harness-jobs/{run.id}/")
         assert read.status_code == 200, read.content
+        job = read.json()
+        # When the row was last written, not what is in it.
+        job["status"].pop("updated_at")
+        results = client.get(
+            f"/simulate/v3/test-executions/{run.test_execution_id}/calls/"
+        )
+        assert results.status_code == 200, results.content
         versions = client.get(
             f"/simulate/api/harness-environments/{run.environment_id}/versions/"
         )
@@ -118,7 +142,7 @@ class TestOldRunsAfterASourceChange:
         # Whether it is still the one in use, not what it is.
         for moved in ("is_default", "discardable"):
             version.pop(moved)
-        return read.json(), version
+        return job, results.json(), version
 
     @pytest.mark.parametrize("own_set", [False, True], ids=["first", "own_set"])
     @pytest.mark.parametrize(
@@ -167,12 +191,13 @@ class TestOldRunsAfterASourceChange:
         HostedHarnessJob.no_workspace_objects.filter(id=old.id).update(
             state=HostedHarnessJob.State.COMPLETED
         )
-        CallExecution.no_workspace_objects.filter(
-            test_execution_id=old.test_execution_id
-        ).update(status=CallExecution.CallStatus.COMPLETED)
+        Execution.objects.filter(id=old.test_execution_id).update(
+            status=Execution.ExecutionStatus.COMPLETED
+        )
+        _trials(old, [(_key(NAMES[0]), True)])
         stored = self._stored(old)
-        shown, version_shown = self._shown(auth_client, old)
-        assert shown["job"]["source"] == before
+        shown = self._shown(auth_client, old)
+        assert shown[0]["job"]["source"] == before
 
         second = _create(first, environment, source=after, trigger=trigger)
         assert _preflight(second).status == "passed"
@@ -187,4 +212,4 @@ class TestOldRunsAfterASourceChange:
         assert new.payload["source"] == after
 
         assert self._stored(old) == stored
-        assert self._shown(auth_client, old) == (shown, version_shown)
+        assert self._shown(auth_client, old) == shown
