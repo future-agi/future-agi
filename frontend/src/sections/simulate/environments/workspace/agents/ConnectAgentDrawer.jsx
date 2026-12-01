@@ -20,7 +20,9 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
-import { AgentRow, useWorldAgents } from "../../buildDrawer/starts/AgentPicker";
+import { AgentRow } from "../../buildDrawer/starts/AgentPicker";
+import { useConnectedAgents } from "src/api/agents/connectedAgents";
+import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
 import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
@@ -155,23 +157,35 @@ function VersionField({ agent }) {
 }
 VersionField.propTypes = { agent: PropTypes.object.isRequired };
 
+// How many agents of the type the list shows; search finds the rest.
+const PAGE_SIZE = 25;
+
 /* First a way to connect a new agent of the environment's type, then the ones
    already connected to pick from, with the version to test. Mounted only
-   while the drawer is open, so the lists load then. */
+   while the drawer is open, so the list loads then. The server filters by type
+   and searches by name. */
 function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const word = TYPE_WORD[modality];
   const reduce = usePrefersReducedMotion();
   const [query, setQuery] = useState("");
-  const { agents: listed, isLoading } = useWorldAgents(modality);
-  const { agents: all } = useWorldAgents();
+  const search = useDebounce(query.trim(), 300);
+  const { data, isLoading } = useConnectedAgents({
+    page: 0,
+    pageSize: PAGE_SIZE,
+    search,
+    filters: { agent_type: [modality] },
+  });
+  const listed = data?.items ?? [];
+  const total = data?.total ?? 0;
+  // Agents connected here are in this browser only, so they're matched here.
+  const local = samples.filter(
+    (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),
+  );
   const agents = [
-    ...samples,
-    ...listed.filter((a) => !samples.some((s) => s.id === a.id)),
+    ...local,
+    ...listed.filter((a) => !local.some((s) => s.id === a.id)),
   ];
-  const other = all.length - listed.length;
-  const shown = query
-    ? agents.filter((a) => a.name.toLowerCase().includes(query.toLowerCase()))
-    : agents;
+  const shown = agents;
   return (
     <Stack spacing={2.5}>
       <Box>
@@ -196,7 +210,7 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
         <Typography sx={{ ...T13, fontWeight: 600, mb: 0.75 }}>
           Or pick one you&apos;ve connected
         </Typography>
-        {agents.length > SEARCH_FROM && (
+        {(query || total > SEARCH_FROM) && (
           <FormSearchField
             size="small"
             placeholder={`Search ${word} agents`}
@@ -245,9 +259,9 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
             {query ? "No agents match." : `No ${word} agents connected yet.`}
           </Typography>
         )}
-        {other > 0 && (
+        {total > listed.length && (
           <Typography sx={{ ...T12, color: "text.secondary", mt: 1 }}>
-            {`${other} agent${other === 1 ? "" : "s"} of other types ${other === 1 ? "isn't" : "aren't"} shown. Build another environment to test ${other === 1 ? "it" : "them"}.`}
+            {`Showing ${listed.length} of ${total}. Search to find the rest.`}
           </Typography>
         )}
         <Collapse in={!!picked} timeout={reduce ? 0 : "auto"} unmountOnExit>
