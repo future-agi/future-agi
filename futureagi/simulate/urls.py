@@ -137,9 +137,11 @@ from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
+    HarnessDesignViewSet,
     HarnessHostedAgentViewSet,
     HarnessReleaseViewSet,
 )
+from .views.harness_source_review import HarnessSourceReviewViewSet
 from .views.hosted_harness import (
     HostedHarnessAttemptViewSet,
     HostedHarnessIngressProxyView,
@@ -199,6 +201,14 @@ router.register(
 )
 router.register(
     r"harness-hosted-agents", HarnessHostedAgentViewSet, basename="harness-hosted-agent"
+)
+router.register(
+    r"harness-environment-designs", HarnessDesignViewSet, basename="harness-design"
+)
+router.register(
+    r"harness-source-reviews",
+    HarnessSourceReviewViewSet,
+    basename="harness-source-review",
 )
 router.register(
     r"harness/attempts",

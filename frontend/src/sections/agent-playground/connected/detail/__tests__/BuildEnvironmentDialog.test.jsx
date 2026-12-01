@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -109,11 +115,18 @@ describe("BuildEnvironmentDialog", () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
     const onClose = renderDialog();
-
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: "What should this environment test?",
+      }),
+      { target: { value: "Check refund eligibility." } },
+    );
+    expect(screen.getByText("Select Knowledge Base")).toBeInTheDocument();
     fireEvent.click(buildButton());
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     const [payload, key] = mockCreateJob.mock.calls[0];
+    expect(payload.test_focus).toBe("Check refund eligibility.");
     expect(payload.metadata).toMatchObject({
       agent_definition_id: "a1",
       agent_version_id: "v1",
@@ -188,20 +201,20 @@ describe("BuildEnvironmentDialog", () => {
     expect(buildButton()).toBeEnabled();
   });
 
-  it("says why a build was refused and stays open", async () => {
+  it("a refused build shows the backend message in the dialog", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockRejectedValue({
-      response: { data: { detail: "Usage limit reached" } },
+      statusCode: 409,
+      message: "This agent version can't be built from here",
     });
     const onClose = renderDialog();
 
     fireEvent.click(buildButton());
 
-    await waitFor(() =>
-      expect(mockSnackbar).toHaveBeenCalledWith("Usage limit reached", {
-        variant: "error",
-      }),
-    );
+    expect(
+      await within(screen.getByRole("dialog")).findByRole("alert"),
+    ).toHaveTextContent("This agent version can't be built from here");
+    expect(mockSnackbar).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });

@@ -1,10 +1,11 @@
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
+  Collapse,
   MenuItem,
   Stack,
   TextField,
@@ -27,8 +28,12 @@ import {
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MAX_SCENARIO_COUNT } from "src/pages/dashboard/harness/requestMapper";
+import BuildTestField from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildTestField";
+import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
+import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import ParallelismField from "src/sections/simulate/environments/panels/ParallelismField";
 import { clampParallelism } from "src/sections/simulate/environments/parallelism.constants";
+import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -73,7 +78,7 @@ const LOAD_OLDER = "load-older-versions";
 
 export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const navigate = useNavigate();
-  const { enqueueSnackbar } = useSnackbar();
+  const reduceMotion = usePrefersReducedMotion();
   const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
   const versions = useMemo(
     () =>
@@ -91,7 +96,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const scenarioCount = scenarioCountOf(scenarioText);
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
+  const sources = useBuildSources();
+  const [testFocus, setTestFocus] = useState("");
   const [building, setBuilding] = useState(false);
+  // The text outlives `errorOpen` so the alert keeps it while it collapses.
+  const [error, setError] = useState("");
+  const [errorOpen, setErrorOpen] = useState(false);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -131,6 +141,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
 
   const build = async () => {
     setBuilding(true);
+    setErrorOpen(false);
     try {
       const dto = await createHarnessJob(
         buildFromAgentPayload({
@@ -139,6 +150,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           name: name.trim(),
           scenarioCount,
           parallelism,
+          testFocus,
+          sourceSelection: sources.selection,
         }),
         harnessIdempotencyKey(),
       );
@@ -146,7 +159,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
       setBuilding(false);
-      enqueueSnackbar(errorMessage(e), { variant: "error" });
+      setError(errorMessage(e));
+      setErrorOpen(true);
     }
   };
 
@@ -158,7 +172,13 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       title="Build environment"
       subTitle={`We read ${agent.name} and build its environment: simulated tools, seeded data, rules and scenarios.`}
       actionBtnTitle={warned ? "Build anyway" : "Build environment"}
-      isValid={!!version && !!name.trim() && !!scenarioCount && !blocked}
+      isValid={
+        !!version &&
+        !!name.trim() &&
+        !!scenarioCount &&
+        !blocked &&
+        !sources.blocked
+      }
       onSubmit={build}
       modalWidth="560px"
     >
@@ -251,6 +271,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             switch versions afterwards.
           </Typography>
         </Stack>
+        <BuildTestField value={testFocus} onChange={setTestFocus} />
+        <BuildSourceFields sources={sources} disabled={building} />
         <ParallelismField
           value={parallelism}
           input={parallelismInput}
@@ -313,6 +335,17 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             channel, market, language or product line. Not one per version.
           </Typography>
         </Stack>
+        <Collapse
+          in={errorOpen}
+          timeout={reduceMotion ? 0 : "auto"}
+          unmountOnExit
+          // The gap lives inside, so the closed alert adds no Stack gap.
+          sx={{ mt: -2 }}
+        >
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {error}
+          </Alert>
+        </Collapse>
       </Stack>
     </ModalWrapper>
   );

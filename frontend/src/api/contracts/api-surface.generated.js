@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1374,
+  endpointCount: 1388,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1129,6 +1129,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-adaptations/": ["post"],
       "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
       "/simulate/api/harness-adaptations/{id}/design/": ["get"],
+      "/simulate/api/harness-environment-designs/": ["post"],
+      "/simulate/api/harness-environment-designs/documents/": ["post"],
+      "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
       "/simulate/api/harness-environments/": ["get"],
       "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
       "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
@@ -1218,6 +1221,17 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/sources/": ["get"],
+      "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
+      "/simulate/api/harness-environments/{id}/sources/imports/accept/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/sources/imports/prepare/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": [
+        "post",
+      ],
       "/simulate/api/harness-environments/{id}/verify/": ["post"],
       "/simulate/api/harness-environments/{id}/verify/{verify_id}/": ["get"],
       "/simulate/api/harness-environments/{id}/versions/": ["get"],
@@ -1258,6 +1272,15 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-releases/customize/": ["post"],
       "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
       "/simulate/api/harness-releases/fit/": ["post"],
+      "/simulate/api/harness-source-reviews/": ["post"],
+      "/simulate/api/harness-source-reviews/{id}/": ["get"],
+      "/simulate/api/harness-source-reviews/{id}/accept/": ["post"],
+      "/simulate/api/harness-source-reviews/{id}/cancel/": ["post"],
+      "/simulate/api/harness-source-reviews/{id}/reprepare/": ["post"],
+      "/simulate/api/harness-source-reviews/{id}/scenario-generation/": [
+        "get",
+        "post",
+      ],
       "/simulate/api/harness/attempts/{id}/artifacts/manifest/": ["post"],
       "/simulate/api/harness/attempts/{id}/artifacts/{artifact_digest}/": [
         "put",
@@ -2822,6 +2845,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-adaptations/": ["post"],
   "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
   "/simulate/api/harness-adaptations/{id}/design/": ["get"],
+  "/simulate/api/harness-environment-designs/": ["post"],
+  "/simulate/api/harness-environment-designs/documents/": ["post"],
+  "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
   "/simulate/api/harness-environments/": ["get"],
   "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
   "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
@@ -2891,6 +2917,11 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/sources/": ["get"],
+  "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
+  "/simulate/api/harness-environments/{id}/sources/imports/accept/": ["post"],
+  "/simulate/api/harness-environments/{id}/sources/imports/prepare/": ["post"],
+  "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": ["post"],
   "/simulate/api/harness-environments/{id}/verify/": ["post"],
   "/simulate/api/harness-environments/{id}/verify/{verify_id}/": ["get"],
   "/simulate/api/harness-environments/{id}/versions/": ["get"],
@@ -2931,6 +2962,15 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-releases/customize/": ["post"],
   "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
   "/simulate/api/harness-releases/fit/": ["post"],
+  "/simulate/api/harness-source-reviews/": ["post"],
+  "/simulate/api/harness-source-reviews/{id}/": ["get"],
+  "/simulate/api/harness-source-reviews/{id}/accept/": ["post"],
+  "/simulate/api/harness-source-reviews/{id}/cancel/": ["post"],
+  "/simulate/api/harness-source-reviews/{id}/reprepare/": ["post"],
+  "/simulate/api/harness-source-reviews/{id}/scenario-generation/": [
+    "get",
+    "post",
+  ],
   "/simulate/api/harness/attempts/{id}/artifacts/manifest/": ["post"],
   "/simulate/api/harness/attempts/{id}/artifacts/{artifact_digest}/": ["put"],
   "/simulate/api/harness/attempts/{id}/events/": ["post"],
