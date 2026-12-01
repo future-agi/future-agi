@@ -230,12 +230,14 @@ func (h *Handlers) resultNetworkAdmission(r *http.Request, caller *asyncCallerIn
 	return ipaclplugin.New(h.resultIPACL, h.tenantStore).ProcessRequest(r.Context(), rc).Error
 }
 
-// queuedOrgProvider resolves the provider for a queued chat job whose key may
-// use only its org's own providers, by the rules the queuing request passed:
-// the org's own instance of an accepted provider lock, or else the org's
-// provider for the model. It returns the provider and the model name to send
-// it, and never a provider from the gateway config. rc carries the job's
-// metadata, which the server wrote when the job was queued.
+// queuedOrgProvider resolves the provider for a queued chat job whose key is
+// limited to its org's own providers, by the rules the queuing request passed:
+// the provider resolveLockedProvider gives an accepted provider lock, or else
+// the org's provider for the model. It returns the provider and the model name
+// to send it. Only a managed key's lock may resolve to a provider from the
+// gateway config; the job's credits are checked when the worker runs it
+// through the pipeline. rc carries the job's metadata, which the server wrote
+// when the job was queued.
 func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if rc.Metadata["provider_locked"] == "true" {

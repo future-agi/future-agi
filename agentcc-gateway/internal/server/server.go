@@ -338,8 +338,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {
-			// The queuing key may use only its org's own providers, so the job
-			// is resolved by the same rules, never from the gateway config.
+			// The queuing key is limited to its org's own providers, so the job
+			// is resolved by the same rules as the request that queued it. A
+			// managed key's accepted lock may name a configured provider; the
+			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
 				rc.Release()
