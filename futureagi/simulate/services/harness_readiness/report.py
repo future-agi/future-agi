@@ -49,6 +49,7 @@ from simulate.services.harness_readiness.release import current_harness_version
 from simulate.services.harness_readiness.rules import (
     answer,
     failed_actions,
+    pair_failed_fix,
     rows,
     worst,
 )
@@ -196,6 +197,8 @@ def _validation(
             shown["excerpt"] = error["excerpt"]
         if "failed_actions" in error:
             shown["failed_actions"] = error["failed_actions"]
+        if not failed_actions(bundle):
+            shown["fix"] = pair_failed_fix(pairing)
     elif state == "check_unavailable":
         shown = {
             "code": validation.CHECK_UNAVAILABLE,
