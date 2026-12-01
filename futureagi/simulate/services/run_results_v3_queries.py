@@ -1860,9 +1860,6 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         **_aggregate_expressions(),
         **evaluation_expressions,
         **cost_expressions,
-        environment_errors=Count(
-            "id", filter=Q(result_outcome="error", result_environment_error=True)
-        ),
     )
     summary = _summary_from_values(evaluation_values)
     evaluations = []
