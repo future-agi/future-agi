@@ -467,8 +467,8 @@ describe("ScenariosStep — adapted environment", () => {
     expect(screen.queryAllByRole("checkbox").length).toBeGreaterThan(0);
     for (const name of [
       "Add scenarios",
-      "Edit scenario",
-      "Remove from this environment",
+      /^Edit (?!tags$)/,
+      /^Remove .* from this environment$/,
     ])
       expect(screen.getAllByRole("button", { name })[0]).toBeDisabled();
   });
