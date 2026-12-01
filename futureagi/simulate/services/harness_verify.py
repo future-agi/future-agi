@@ -1,5 +1,6 @@
-"""Hold back a third of an environment's scenarios from a coding agent, and verify an
-agent version on them in a run the user's reads never show."""
+"""Hold back a third of an environment's scenarios from a coding agent, or its lock's
+test split on a locked default pair, and verify an agent version on them in a run the
+user's reads never show."""
 
 from collections.abc import Sequence
 from hashlib import sha256
@@ -15,12 +16,17 @@ from simulate.models import HarnessSuiteMember, HostedHarnessJob, TestExecution
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_SHARE
 from simulate.selectors.held_back import (
     HELD_BACK_METADATA_KEY,
+    VERIFY_LOCKED_VERSION_KEY,
     HeldBack,
     held_back,
     version_verify,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_usage import require_harness_call_usage
+from simulate.services.harness_versioning.locked_versions import (
+    LockedVersionSplits,
+    pair_locked_version,
+)
 from simulate.services.harness_versioning.read import version_not_found
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -45,23 +51,31 @@ def _pick(seed: str, keys: Sequence[str], count: int) -> list[str]:
 
 def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     """The environment's held-back cases, chosen from its default suite the first time
-    they are needed and carried to each new default suite after that. ``None`` for an
-    environment without a suite version, which has nothing to choose from."""
+    they are needed and carried to each new default suite after that. On a locked
+    default pair they are the lock's test split instead, chosen again whenever the
+    pair's lock changes. ``None`` for an environment without a suite version, which
+    has nothing to choose from."""
     chosen = held_back(environment)
-    if not _behind(chosen, environment.suite_version_id):
+    if not _behind(chosen, environment.suite_version_id, _pair_lock(environment)):
         return chosen
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=environment.id
         )
         chosen = held_back(locked)
-        if _behind(chosen, locked.suite_version_id):
-            chosen = _carried(locked, chosen)
+        lock = _pair_lock(locked)
+        if _behind(chosen, locked.suite_version_id, lock):
+            chosen = (
+                _carried(locked, chosen) if lock is None else _test_split(chosen, lock)
+            )
             metadata = dict(locked.payload.get("metadata") or {})
             metadata[HELD_BACK_METADATA_KEY] = {
                 "suite_version_id": str(chosen.suite_version_id),
                 "scenario_keys": list(chosen.scenario_keys),
                 "seen_keys": list(chosen.seen_keys),
+                "locked_version_id": (
+                    str(chosen.locked_version_id) if chosen.locked_version_id else None
+                ),
             }
             locked.payload = {**locked.payload, "metadata": metadata}
             locked.save(update_fields=["payload", "updated_at"])
@@ -69,10 +83,29 @@ def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     return chosen
 
 
-def _behind(chosen: HeldBack | None, suite_version_id: UUID | None) -> bool:
-    """Whether the set is still to be chosen from, or carried to, the default suite."""
+def _pair_lock(environment: HostedHarnessJob) -> LockedVersionSplits | None:
+    """The locked version of the environment's default pair, if it has one."""
+    if (
+        environment.environment_version_id is None
+        or environment.suite_version_id is None
+    ):
+        return None
+    return pair_locked_version(
+        environment.environment_version_id, environment.suite_version_id
+    )
+
+
+def _behind(
+    chosen: HeldBack | None,
+    suite_version_id: UUID | None,
+    lock: LockedVersionSplits | None,
+) -> bool:
+    """Whether the set is still to be chosen from, or carried to, the default suite,
+    or the default pair's lock changed since it was chosen."""
     return suite_version_id is not None and (
-        chosen is None or chosen.suite_version_id != suite_version_id
+        chosen is None
+        or chosen.suite_version_id != suite_version_id
+        or chosen.locked_version_id != (lock.id if lock is not None else None)
     )
 
 
@@ -99,6 +132,25 @@ def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack
         suite_version_id=environment.suite_version_id,
         scenario_keys=tuple(sorted(held)),
         seen_keys=tuple(sorted(seen.union(keys) - held)),
+    )
+
+
+def _test_split(chosen: HeldBack | None, lock: LockedVersionSplits) -> HeldBack:
+    """The held-back cases on a locked default pair: the lock's test split, so a verify
+    proves a version only on cases its lock keeps out of training. Only a case the lock
+    puts in train is released: one held back that the lock gives no split, or that the
+    suite dropped, stays held back, since a later lock may test it. Every case seen so
+    far stays seen unless the lock tests it. The lock is the default pair's, so its
+    suite is the default suite."""
+    before = set(chosen.scenario_keys) if chosen is not None else set()
+    seen = set(chosen.seen_keys) if chosen is not None else set()
+    keys = set(_suite_keys(lock.suite_version_id))
+    held = set(lock.test_keys) | (before - lock.train_keys)
+    return HeldBack(
+        suite_version_id=lock.suite_version_id,
+        scenario_keys=tuple(sorted(held)),
+        seen_keys=tuple(sorted(seen.union(keys) - held)),
+        locked_version_id=lock.id,
     )
 
 
@@ -148,7 +200,8 @@ def start_verify(
     chosen = ensure_held_back(environment)
     if (existing := version_verify(environment, agent_version_id)) is not None:
         return existing
-    # A case its suite dropped stays held back but can no longer run.
+    # A case its suite dropped stays held back but can no longer run. Without a suite
+    # version nothing was held back, so there is nothing to run either.
     cases = (
         sorted(
             set(chosen.scenario_keys).intersection(_suite_keys(chosen.suite_version_id))
@@ -156,7 +209,7 @@ def start_verify(
         if chosen is not None
         else []
     )
-    if not cases:
+    if chosen is None or not cases:
         raise HostedHarnessError(
             "held_back_empty",
             "this environment's scenarios include no held-back case to verify on",
@@ -185,6 +238,14 @@ def start_verify(
             verify=True,
         )
         if created:
+            if chosen.locked_version_id is not None:
+                # The verify result says the cases were the lock's test split.
+                metadata = {
+                    **run.payload["metadata"],
+                    VERIFY_LOCKED_VERSION_KEY: str(chosen.locked_version_id),
+                }
+                run.payload = {**run.payload, "metadata": metadata}
+                run.save(update_fields=["payload", "updated_at"])
             transaction.on_commit(lambda: _dispatch(run))
     return run
 

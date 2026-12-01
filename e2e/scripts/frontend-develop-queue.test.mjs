@@ -41,6 +41,7 @@ test('only frontend quality, build, selection and verdict can run on a merge gro
   assert.deepEqual(queuePaths, workflow.on.push.paths);
   assert.equal(landed.if, "github.event_name == 'merge_group'");
   assert.equal(landed.with['result-encoding'], 'string');
+  assert.equal(landed.with.retries, 3);
   assert.equal(filter.env.BASE_SHA, '${{ steps.landed.outputs.result }}');
   assert.equal(filter.env.HEAD_SHA, '${{ github.event.merge_group.head_sha }}');
   assert.equal(jobs.changes.outputs.frontend, '${{ steps.filter.outputs.frontend }}');
@@ -67,9 +68,9 @@ test('relevance follows the whole unlanded diff, not just the last queue entry',
   const combined = commit('futureagi/backend.py');
   const output = path.join(dir, 'output');
   const selectBase = Object.getPrototypeOf(async function () {}).constructor('github', 'context', landed.with.script);
-  async function expectPlan(ref, head_sha, base_sha, expected) {
+  function resolveBase(head_sha, base_sha) {
     const repo = { owner: 'org', repo: 'repo' };
-    const landedSha = await selectBase({ async request(route, params) {
+    return selectBase({ async request(route, params) {
       assert.equal(route, 'GET /repos/{owner}/{repo}/compare/{basehead}');
       assert.deepEqual(params, { ...repo, basehead: `dev...${head_sha}` });
       return { data: {
@@ -77,6 +78,9 @@ test('relevance follows the whole unlanded diff, not just the last queue entry',
         merge_base_commit: { sha: git('merge-base', 'dev', head_sha) },
       } };
     } }, { repo, payload: { merge_group: { head_sha, base_sha, base_ref: 'refs/heads/dev' } } });
+  }
+  async function expectPlan(ref, head_sha, base_sha, expected) {
+    const landedSha = await resolveBase(head_sha, base_sha);
     const checkout = mkdtempSync(path.join(dir, 'candidate-'));
     execFileSync('git', ['clone', '--quiet', '--branch', ref, '--depth=1', `file://${origin}`, checkout]);
     writeFileSync(output, '');
@@ -93,6 +97,7 @@ test('relevance follows the whole unlanded diff, not just the last queue entry',
   git('switch', '-q', 'dev');
   commit('frontend/landed-only.jsx');                  // Target tip moved beyond its merge base with the group.
   await expectPlan('queue', combined, earlier, false);  // Only the backend change is still unlanded.
+  await assert.rejects(resolveBase(earlier, base), /Empty merge group: head already landed/);
   for (const event of ['push', 'pull_request', 'schedule', 'workflow_dispatch']) {
     writeFileSync(output, '');
     execFileSync('bash', ['-c', filter.run], { env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output } });
@@ -111,6 +116,8 @@ test('relevance follows the whole unlanded diff, not just the last queue entry',
   const guardCheckout = mkdtempSync(path.join(dir, 'guard-candidate-'));
   execFileSync('git', ['clone', '--quiet', '--branch', 'queue', '--depth=1', `file://${origin}`, guardCheckout]);
   for (const env of [
+    { BASE_SHA: '', GITHUB_SHA: combined },
+    { BASE_SHA: 'HEAD', GITHUB_SHA: combined },
     { BASE_SHA: '0'.repeat(40), GITHUB_SHA: combined },
     { BASE_SHA: base, GITHUB_SHA: earlier },
   ]) {
@@ -119,6 +126,7 @@ test('relevance follows the whole unlanded diff, not just the last queue entry',
       ...process.env, GITHUB_EVENT_NAME: 'merge_group', HEAD_SHA: combined, GITHUB_OUTPUT: output, ...env,
     } });
     assert.notEqual(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), '');
   }
 });
 
