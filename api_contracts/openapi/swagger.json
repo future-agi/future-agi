@@ -74432,7 +74432,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74508,7 +74508,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74540,7 +74540,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -78217,6 +78217,121 @@
                 ]
             },
             "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize",
+                "description": "Build a private copy of a ready environment with the person's change. The builder\nstarts from the ready world; the copy is sealed as this organization's own release and\nthe original stays as it was. The job is followed like any harness job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseCustomizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize_continue_customization",
+                "description": "Continue a copy whose design paused on an unanswered question: it starts again from\nthe workspace it paused in and asks that question again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/simulate/api/harness-releases/fit/": {
             "post": {
@@ -194232,6 +194347,150 @@
                 }
             }
         },
+        "HarnessActorWritten": {
+            "required": [
+                "actors",
+                "source",
+                "revision",
+                "record_schemas",
+                "actions",
+                "channels",
+                "loudness",
+                "reserved_ids",
+                "knowledge_sources",
+                "has_caller",
+                "record_max_chars",
+                "channel_options",
+                "id_hint",
+                "limit_fields",
+                "side_defaults",
+                "field_options",
+                "upload",
+                "trigger_fields",
+                "new_actor",
+                "role_note"
+            ],
+            "type": "object",
+            "properties": {
+                "actors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActor"
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "saved"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "record_schemas": {
+                    "title": "Record schemas",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessWorldAction"
+                    }
+                },
+                "channels": {
+                    "title": "Channels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "loudness": {
+                    "$ref": "#/definitions/HarnessActorLoudness"
+                },
+                "reserved_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "knowledge_sources": {
+                    "$ref": "#/definitions/HarnessActorKnowledgeSources"
+                },
+                "limits": {
+                    "$ref": "#/definitions/HarnessActorLimits"
+                },
+                "actor_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unresolved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorUnresolved"
+                    }
+                },
+                "has_caller": {
+                    "title": "Has caller",
+                    "type": "boolean"
+                },
+                "record_max_chars": {
+                    "title": "Record max chars",
+                    "type": "integer"
+                },
+                "channel_options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorChannelOption"
+                    }
+                },
+                "id_hint": {
+                    "title": "Id hint",
+                    "type": "string"
+                },
+                "limit_fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorLimitField"
+                    }
+                },
+                "side_defaults": {
+                    "$ref": "#/definitions/HarnessActorSideDefaults"
+                },
+                "field_options": {
+                    "$ref": "#/definitions/HarnessActorFieldOptions"
+                },
+                "upload": {
+                    "$ref": "#/definitions/HarnessActorUpload"
+                },
+                "trigger_fields": {
+                    "title": "Trigger fields",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "new_actor": {
+                    "$ref": "#/definitions/HarnessActor"
+                },
+                "role_note": {
+                    "title": "Role note",
+                    "description": "Set when the typed role took another actor's spelling of it; empty otherwise.",
+                    "type": "string"
+                }
+            }
+        },
         "HarnessActorSeen": {
             "required": [
                 "input",
@@ -197478,6 +197737,31 @@
                 }
             }
         },
+        "HarnessCompareRunComparability": {
+            "description": "Against the baseline; the baseline's own is always comparable.",
+            "required": [
+                "comparable",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "comparable": {
+                    "title": "Comparable",
+                    "description": "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "different_versions",
+                            "different_split"
+                        ]
+                    }
+                }
+            }
+        },
         "SimulateRunV3ScoringCounts": {
             "required": [
                 "not_applicable",
@@ -197566,6 +197850,7 @@
             "required": [
                 "execution",
                 "is_baseline",
+                "comparability",
                 "summary",
                 "status_counts",
                 "histograms"
@@ -197578,6 +197863,9 @@
                 "is_baseline": {
                     "title": "Is baseline",
                     "type": "boolean"
+                },
+                "comparability": {
+                    "$ref": "#/definitions/HarnessCompareRunComparability"
                 },
                 "summary": {
                     "$ref": "#/definitions/SimulateRunV3CallsSummary"
@@ -202599,6 +202887,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -202633,6 +202922,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -205222,6 +205512,34 @@
             },
             "x-nullable": true
         },
+        "HarnessReleaseSource": {
+            "description": "For a private copy, the ready environment it was customized from.",
+            "required": [
+                "digest",
+                "name",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessRelease": {
             "required": [
                 "id",
@@ -205232,7 +205550,8 @@
                 "tools",
                 "policy",
                 "suites",
-                "catalogue"
+                "catalogue",
+                "derived_from"
             ],
             "type": "object",
             "properties": {
@@ -205275,6 +205594,9 @@
                 },
                 "catalogue": {
                     "$ref": "#/definitions/HarnessReleaseCatalogue"
+                },
+                "derived_from": {
+                    "$ref": "#/definitions/HarnessReleaseSource"
                 }
             }
         },
@@ -205289,6 +205611,41 @@
                     "items": {
                         "$ref": "#/definitions/HarnessRelease"
                     }
+                }
+            }
+        },
+        "HarnessReleaseCustomizeRequest": {
+            "required": [
+                "suite_id",
+                "name",
+                "change",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "suite_id": {
+                    "title": "Suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "change": {
+                    "title": "Change",
+                    "description": "What should change in the copy, in the person's words.",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
