@@ -178,4 +178,26 @@ export const TRIAL_ROUTES_COPY = {
     unreadable: "Not compared: its record couldn't be read",
     no_evidence: "Not compared: nothing was recorded for its participants",
   },
+  compare: (a, b) => `Compare ${a} with ${b}`,
+};
+
+export const TRIAL_COMPARE_COPY = {
+  comparing: (a) => `Comparing trial ${a} `,
+  with: "with",
+  other: (b) => ` trial ${b}`,
+  legend: (a, b, hidden) =>
+    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · "earlier/later" = the same step at another moment${hidden ? ` · ${hidden} matching rows hidden` : ""}`,
+  onlyDifferences: "Only differences",
+  stop: "Stop comparing",
+  trialLabel: (n) => `TRIAL ${n}`,
+  step: (n) => `Step ${n}`,
+  replyTo: (n) => `reply to ${n}`,
+  notAsked: "not asked",
+  earlier: "earlier",
+  later: "later",
+  aria: (a, b) => `Trial ${a} compared with trial ${b}`,
+  footer: (a) =>
+    `Click a row to open that step in trial ${a}. Rows are matched by who asked whom, in order, never by what was said.`,
+  loading: "Reading the other trial's record…",
+  unreadable: "The other trial's record couldn't be read.",
 };

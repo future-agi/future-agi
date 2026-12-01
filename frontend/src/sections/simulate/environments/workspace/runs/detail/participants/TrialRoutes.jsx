@@ -80,6 +80,8 @@ Cell.propTypes = {
   kind: PropTypes.string.isRequired,
   trialNumber: PropTypes.number.isRequired,
   onOpen: PropTypes.func.isRequired,
+  // (callExecutionId, openTrialNumber, otherTrialNumber) → the two trials side by side.
+  onCompare: PropTypes.func,
 };
 
 /**
@@ -91,6 +93,7 @@ export default function TrialRoutes({
   scenarioKey,
   currentId,
   onOpen,
+  onCompare,
 }) {
   const { open, setOpen, showTools, setShowTools } = useShallowTrialRoutesView(
     (view) => view,
@@ -119,6 +122,12 @@ export default function TrialRoutes({
         .join(" · ")
     : "";
   const compared = trials.filter((one) => one.cells).length;
+  // Who to compare the open trial with: a compared trial that ended differently, else any other compared one.
+  const current = trials.find((one) => one.call_execution_id === currentId);
+  const others = trials.filter((one) => one.cells && one !== current);
+  const other =
+    others.find((one) => one.result !== current?.result) ?? others[0];
+  const canCompare = !!(onCompare && split && current?.cells && other);
   const sameRoute =
     compared < 2
       ? C.tooFewCompared
@@ -165,6 +174,18 @@ export default function TrialRoutes({
             sameRoute
           )}
         </Typography>
+        {canCompare ? (
+          <Typography
+            component="button"
+            type="button"
+            onClick={() =>
+              onCompare(other.call_execution_id, current.number, other.number)
+            }
+            sx={linkSx}
+          >
+            {C.compare(current.number, other.number)}
+          </Typography>
+        ) : null}
         <Typography
           component="button"
           type="button"
@@ -321,4 +342,6 @@ TrialRoutes.propTypes = {
   currentId: PropTypes.string,
   // (callExecutionId, stepKey | null) → that trial, on that step of its record.
   onOpen: PropTypes.func.isRequired,
+  // (callExecutionId, openTrialNumber, otherTrialNumber) → the two trials side by side.
+  onCompare: PropTypes.func,
 };

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 
 const asked = [];
 let routes;
@@ -222,5 +222,24 @@ describe("TrialRoutes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show trials" }));
     fireEvent.click(screen.getByRole("button", { name: "Show tool calls" }));
     expect(asked.at(-1)).toEqual(["ex1", "refund", true]);
+  });
+  it("offers to compare the open trial with one that ended differently, only where the trials split", () => {
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(onCompare).toHaveBeenCalledWith("c2", 1, 2);
+    cleanup();
+    routes = { ...SPLIT, split: null, same_route: true };
+    draw({ onCompare });
+    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
+  });
+
+  it("never offers to compare a trial the server didn't compare", () => {
+    routes = {
+      ...SPLIT,
+      trials: [trial(1, "passed", null, "partial"), ...SPLIT.trials.slice(1)],
+    };
+    draw({ onCompare: vi.fn() });
+    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
   });
 });

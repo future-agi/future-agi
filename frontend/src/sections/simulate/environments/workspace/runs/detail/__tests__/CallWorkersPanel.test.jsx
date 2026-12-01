@@ -14,7 +14,8 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useCallWorkers: (...args) => {
     asked.push(args);
-    return result;
+    // Another trial's record, when a test gives one per call.
+    return typeof result === "function" ? result(...args) : result;
   },
   useTrialRoutes: () => ({ data: routes }),
 }));
@@ -581,6 +582,99 @@ describe("CallWorkersPanel, the scenario's trials", () => {
       screen.getByRole("button", { name: "Open trial 2 at this step" }),
     );
     expect(onOpenTrial).toHaveBeenCalledWith("c2", 1);
+    routes = undefined;
+  });
+
+  it("draws two trials side by side where they split, and a row opens that step in the open trial", () => {
+    // Trial 2's order-lookup worker never answered.
+    const records = {
+      c1: timeline(),
+      c2: timeline({ returned: null, end: "no_return" }),
+    };
+    result = (id) => ({
+      data: id ? records[id] : undefined,
+      isLoading: false,
+      isError: false,
+    });
+    routes = {
+      ...twoTrials,
+      split: {
+        column: 0,
+        key: twoTrials.columns[0].key,
+        groups: [
+          { state: "step", count: 1, trials: [1] },
+          { state: "no_answer", count: 1, trials: [2] },
+        ],
+      },
+      same_route: false,
+    };
+    render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(asked).toContainEqual(["c2"]);
+    const compare = screen.getByTestId("compare-sequence");
+    expect(compare).toHaveTextContent("Comparing trial 1 with trial 2");
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Stop comparing" }),
+    );
+    expect(screen.queryByTestId("compare-sequence")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    const rows = within(screen.getByTestId("compare-sequence")).getAllByTestId(
+      "compare-row",
+    );
+    expect(rows.filter((one) => one.dataset.same === "false")).not.toHaveLength(
+      0,
+    );
+    fireEvent.click(rows[0]);
+    expect(screen.queryByTestId("compare-sequence")).toBeNull();
+    expect(screen.getByTestId("step-detail")).toBeInTheDocument();
+    routes = undefined;
+  });
+
+  it("says when the other trial's record can't be read", () => {
+    result = (id) =>
+      id === "c2"
+        ? { data: undefined, isLoading: false, isError: true }
+        : {
+            data: id ? timeline() : undefined,
+            isLoading: false,
+            isError: false,
+          };
+    routes = {
+      ...twoTrials,
+      trials: [
+        twoTrials.trials[0],
+        {
+          ...twoTrials.trials[1],
+          cells: [{ state: "absent", step: null, steps: [], count: 0 }],
+        },
+      ],
+      split: {
+        column: 0,
+        key: twoTrials.columns[0].key,
+        groups: [
+          { state: "step", count: 1, trials: [1] },
+          { state: "absent", count: 1, trials: [2] },
+        ],
+      },
+      same_route: false,
+    };
+    render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(
+      screen.getByText("The other trial's record couldn't be read."),
+    ).toBeInTheDocument();
     routes = undefined;
   });
 });
