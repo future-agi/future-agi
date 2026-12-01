@@ -1,0 +1,196 @@
+package adapter
+
+import (
+	"encoding/json"
+	"io"
+	"strconv"
+	"strings"
+)
+
+// Typed metadata derivation.
+//
+// traceAI's using_metadata / setMetadata send one JSON string under the
+// `metadata` attribute, so a numeric or boolean metadata value is stored only
+// as text and cannot be compared numerically. deriveMetadataScalars copies
+// each top-level finite number and boolean of that JSON object into the typed
+// maps as `metadata.<key>`, so the existing span-attribute number and boolean
+// filters work on it. Nothing else changes: the JSON string stays as stored,
+// and the derived value is exactly what that already-stored string holds.
+//
+// Must match derive_metadata_scalars in
+// futureagi/tracer/services/clickhouse/v2/adapter.py.
+const (
+	metadataAttribute      = "metadata"
+	metadataDerivedPrefix  = "metadata."
+	maxMetadataJSONBytes   = 64 * 1024
+	maxMetadataJSONDepth   = 64
+	maxDerivedMetadataKeys = 32
+	maxMetadataKeyLength   = 128
+)
+
+type derivedMetadata struct {
+	key    string
+	number float64
+	isBool bool
+	flag   bool
+}
+
+// deriveMetadataScalars runs after every explicit attribute has been routed:
+// an explicit attribute with the derived name, in any map, always wins.
+// Anything unexpected derives nothing rather than part of the object.
+func deriveMetadataScalars(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	attrsBool map[string]uint8,
+	overflow map[string]any,
+) {
+	raw, ok := attrsString[metadataAttribute]
+	if !ok || raw == "" || len(raw) > maxMetadataJSONBytes || !withinMetadataDepth(raw) {
+		return
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return
+	}
+	var picked []derivedMetadata
+	seen := make(map[string]struct{}, 8)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return
+		}
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return
+		}
+		if !eligibleMetadataKey(key) {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			// A repeated key has no single value; derive nothing.
+			return
+		}
+		seen[key] = struct{}{}
+		if len(picked) >= maxDerivedMetadataKeys {
+			continue
+		}
+		switch v := value.(type) {
+		case bool:
+			picked = append(picked, derivedMetadata{key: key, isBool: true, flag: v})
+		case json.Number:
+			if n, ok := metadataNumber(string(v)); ok {
+				picked = append(picked, derivedMetadata{key: key, number: n})
+			}
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return
+	}
+	for _, d := range picked {
+		name := metadataDerivedPrefix + d.key
+		if metadataNameTaken(name, attrsString, attrsNumber, attrsBool, overflow) {
+			continue
+		}
+		if d.isBool {
+			if d.flag {
+				attrsBool[name] = 1
+			} else {
+				attrsBool[name] = 0
+			}
+		} else {
+			attrsNumber[name] = d.number
+		}
+	}
+}
+
+// metadataNumber accepts an integer literal within ±2^53 or a finite float.
+func metadataNumber(literal string) (float64, bool) {
+	if !strings.ContainsAny(literal, ".eE") {
+		n, err := strconv.ParseInt(literal, 10, 64)
+		if err != nil || n < minSafeInt || n > maxSafeInt {
+			return 0, false
+		}
+		return float64(n), true
+	}
+	f, err := strconv.ParseFloat(literal, 64)
+	if err != nil {
+		// Out of range parses to ±Inf with an error: not finite.
+		return 0, false
+	}
+	return f, true
+}
+
+func eligibleMetadataKey(key string) bool {
+	if key == "" || len(key) > maxMetadataKeyLength {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '_' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func metadataNameTaken(
+	name string,
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	attrsBool map[string]uint8,
+	overflow map[string]any,
+) bool {
+	if _, ok := attrsString[name]; ok {
+		return true
+	}
+	if _, ok := attrsNumber[name]; ok {
+		return true
+	}
+	if _, ok := attrsBool[name]; ok {
+		return true
+	}
+	_, ok := overflow[name]
+	return ok
+}
+
+// withinMetadataDepth bounds container nesting with the same byte scan as the
+// Python side, whose decoder would otherwise hit its recursion limit on
+// input this decoder accepts.
+func withinMetadataDepth(raw string) bool {
+	depth, inString, escaped := 0, false, false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maxMetadataJSONDepth {
+				return false
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return true
+}
