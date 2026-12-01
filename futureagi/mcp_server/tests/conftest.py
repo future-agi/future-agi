@@ -1,6 +1,6 @@
 import pytest
+from django.core.cache import cache
 
-from ai_tools.base import ToolContext
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
@@ -10,13 +10,13 @@ from tfc.middleware.workspace_context import (
 )
 
 
-@pytest.fixture
-def tool_context(user, workspace):
-    """Create a ToolContext from test fixtures."""
-    org = user.organization
-    set_workspace_context(workspace=workspace, organization=org, user=user)
-    yield ToolContext(user=user, organization=org, workspace=workspace)
-    clear_workspace_context()
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    """Each test starts with empty limiter and throttle counters, so the
+    registration and token limits only trip where a test sets them up."""
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture

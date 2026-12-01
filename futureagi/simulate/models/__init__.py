@@ -1,16 +1,70 @@
 from .agent_definition import AgentDefinition, ProviderCredentials
+from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
 from .agent_prompt_optimiser_run_step import AgentPromptOptimiserRunStep
+from .agent_scan import AgentScan
+from .agent_setup import (
+    AgentBehaviourUnit,
+    AgentTelephony,
+    AgentTool,
+    AgentVersionSetup,
+)
 from .agent_version import AgentVersion
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
 from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
-from .eval_config import SimulateEvalConfig
+from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
+from .evidence_import import EvidenceImport, EvidenceImportCase
+from .harness_environment_credentials import (
+    HarnessCredentialFile,
+    HarnessEnvironmentCredentials,
+)
+from .harness_release import (
+    HarnessAgentBinding,
+    HarnessEnvironmentRelease,
+    HarnessRunManifest,
+    HarnessSuiteRelease,
+    HostedAgentSpec,
+)
+from .harness_versioning import (
+    HarnessAgentVersionRuntime,
+    HarnessAssembledBundle,
+    HarnessEnvironmentVersion,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    HarnessNudge,
+    HarnessSuiteMember,
+    HarnessSuiteValidation,
+    HarnessSuiteVersion,
+    HarnessTaskSplit,
+    TaskSplit,
+)
+from .hosted_harness import (
+    HostedHarnessArtifact,
+    HostedHarnessAttempt,
+    HostedHarnessBuilderTurnUsage,
+    HostedHarnessCleanupReceipt,
+    HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationLease,
+    HostedHarnessConversationMessage,
+    HostedHarnessConversationTranscript,
+    HostedHarnessEvent,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessManifest,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+    HostedHarnessSecret,
+    HostedHarnessStageOutput,
+)
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .readiness_fix import ReadinessFixRun
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -20,11 +74,17 @@ from .test_execution import (
     CallExecution,
     CallExecutionSnapshot,
     CallTranscript,
+    CallTranscriptActor,
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
 
 __all__ = [
+    "AgentFixCandidate",
+    "AgentFixIssueJob",
+    "AgentFixRun",
+    "EvidenceImport",
+    "EvidenceImportCase",
     "Scenarios",
     "AgentDefinition",
     "ProviderCredentials",
@@ -32,17 +92,43 @@ __all__ = [
     "AgentOptimiserRun",
     "AgentPromptOptimiserRun",
     "AgentPromptOptimiserRunStep",
+    "AgentScan",
     "AgentVersion",
+    "AgentVersionSetup",
+    "AgentBehaviourUnit",
+    "AgentTool",
+    "AgentTelephony",
     "ComponentEvaluation",
+    "HarnessCredentialFile",
+    "HarnessEnvironmentCredentials",
+    "HarnessAgentVersionRuntime",
+    "HarnessAssembledBundle",
+    "HarnessEnvironmentVersion",
+    "HarnessLockedVersion",
+    "HarnessLockedVersionMember",
+    "HarnessNudge",
+    "HarnessSuiteMember",
+    "HarnessSuiteValidation",
+    "HarnessSuiteVersion",
+    "HarnessTaskSplit",
+    "TaskSplit",
+    "HarnessAgentBinding",
+    "HarnessEnvironmentRelease",
+    "HarnessRunManifest",
+    "HarnessSuiteRelease",
+    "HostedAgentSpec",
     "PromptTrial",
     "SimulatorAgent",
     "RunTest",
     "SimulateEvalConfig",
+    "SimulateEvalConfigRemovedKeys",
     "TestExecution",
     "CallExecution",
     "CallTranscript",
+    "CallTranscriptActor",
     "CallExecutionSnapshot",
     "CallLogEntry",
+    "CodeArchive",
     "ScenarioGraph",
     "NodeType",
     "SimulationPhoneNumber",
@@ -51,4 +137,22 @@ __all__ = [
     "ChatSimulatorAssistant",
     "ChatSimulatorSession",
     "TrialItemResult",
+    "HostedHarnessArtifact",
+    "HostedHarnessAttempt",
+    "HostedHarnessBuilderTurnUsage",
+    "HostedHarnessCleanupReceipt",
+    "HostedHarnessConversation",
+    "HostedHarnessConversationEvent",
+    "HostedHarnessConversationLease",
+    "HostedHarnessConversationMessage",
+    "HostedHarnessConversationTranscript",
+    "HostedHarnessEvent",
+    "HostedHarnessJob",
+    "HostedHarnessExecution",
+    "HostedHarnessManifest",
+    "HostedHarnessReceipt",
+    "HostedHarnessSecret",
+    "HostedHarnessScenario",
+    "HostedHarnessStageOutput",
+    "ReadinessFixRun",
 ]

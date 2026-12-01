@@ -27,8 +27,10 @@ const MIN_GROUP_PATHS = {
   "model-hub": 360,
   simulate: 100,
   // OTLP trace ingestion routes migrated to fi-collector; Django no longer serves them.
-  tracer: 154,
-  usage: 55,
+  // Retell webhook route removed in favour of polling.
+  tracer: 153,
+  // Unused internal support admin routes (subscription tiers, pricing, limits, organizations) removed.
+  usage: 48,
 };
 const MUTATION_METHODS = new Set(["post", "put", "patch"]);
 const NON_RESPONSE_OPTIONAL_METHODS = new Set(["delete"]);

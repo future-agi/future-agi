@@ -654,7 +654,18 @@ def create_optimiser_run_for_test_execution(
 
     Returns:
         AgentOptimiserRun instance or None if input data couldn't be prepared
+
+    Raises:
+        SimulationInvestigationConflict: Debug failures' rule refuses the run.
     """
+    # Imported here: the rule's run-results queries import simulate.tasks, which
+    # imports this module.
+    from tracer.services.simulation_investigation import debug_failures_refusal
+
+    refusal = debug_failures_refusal(test_execution)
+    if refusal is not None:
+        raise refusal
+
     input_data = prepare_simulation_analysis_input(str(test_execution.id))
 
     if not input_data:
@@ -1099,9 +1110,7 @@ def get_full_test_execution_data(test_execution_id: str) -> dict | None:
             test_execution.agent_definition_id, test_execution.agent_version_id
         )
         if agent_prompt is None:
-            agent_prompt = _get_prompt_from_run_test(
-                test_execution.run_test
-            )
+            agent_prompt = _get_prompt_from_run_test(test_execution.run_test)
         call_executions = get_call_executions_with_details(test_execution_id)
 
         return {

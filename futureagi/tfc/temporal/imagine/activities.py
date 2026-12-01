@@ -46,7 +46,11 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 
     def _fetch_spans():
         try:
-            return reader.list_by_trace(str(input.trace_id))[:20]
+            # Scoped to the verified trace's project: the same trace id can
+            # exist in another project or organization.
+            return reader.list_by_trace(
+                str(input.trace_id), project_id=str(trace.project_id)
+            )[:20]
         finally:
             reader.close()
 
@@ -92,24 +96,19 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 @activity.defn
 async def run_llm_analysis(input: RunAnalysisInput) -> str:
     """Run LLM analysis using Falcon's LLM client. Returns markdown."""
-    # Falcon is gated on deployment mode (EE / Cloud) AND code presence.
-    try:
-        from ee.usage.deployment import DeploymentMode
+    from tfc.ee_gating import EEFeature, check_ee_feature
 
-        _is_oss = DeploymentMode.is_oss()
-    except ImportError:
-        _is_oss = True
-
-    if _is_oss:
-        raise RuntimeError(
-            "Imagine requires Falcon AI (EE). Not available on OSS."
-        )
+    check_ee_feature(EEFeature.FALCON_AI, org_id=input.org_id, activity=True)
 
     try:
         from ee.falcon_ai.llm_client import FalconLLMClient
     except ImportError:
-        raise RuntimeError(
-            "Imagine requires Falcon AI (EE). Not available on OSS."
+        from temporalio.exceptions import ApplicationError
+
+        raise ApplicationError(
+            "Falcon AI module not available.",
+            type="FeatureUnavailable",
+            non_retryable=True,
         )
 
     client = FalconLLMClient()

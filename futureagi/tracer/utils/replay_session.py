@@ -22,6 +22,7 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.span_attribute_lookups import (
     trace_ids_with_simulator_call_execution_id,
 )
+from tracer.utils.attribute_accessor import span_raw_log, vapi_customer
 from tracer.utils.otel import ConversationAttributes
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -635,16 +636,21 @@ def _is_voice_trace_query(trace_query: QuerySet) -> bool:
     """
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_ids = list(trace_query.values_list("id", flat=True)[:10])
-    if not trace_ids:
+    sampled = list(trace_query.values_list("id", "project_id")[:10])
+    if not sampled:
         return False
 
     # Single bulk read across all sampled trace_ids, then short-circuit on
     # the first conversation-typed span. CH-side observation_type filtering
     # is not exposed on the reader yet (D-027 review queue), so we filter
-    # in Python — sampled set is bounded at 10 traces.
+    # in Python — sampled set is bounded at 10 traces. Pinned to the traces'
+    # own projects: the same trace id can exist in another project or
+    # organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace_ids([str(t) for t in trace_ids])
+        spans = reader.list_by_trace_ids(
+            [str(t) for t, _ in sampled],
+            project_ids=sorted({str(p) for _, p in sampled}),
+        )
     return any(s.observation_type == "conversation" for s in spans)
 
 
@@ -652,12 +658,15 @@ def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
     """Fetch the raw_log from the first conversation span in the trace query."""
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_id = trace_query.values_list("id", flat=True).first()
-    if not trace_id:
+    first = trace_query.values_list("id", "project_id").first()
+    if not first:
         return None
+    trace_id, project_id = first
 
+    # Pinned to the trace's own project: the same trace id can exist in
+    # another project or organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace(str(trace_id))
+        spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
 
     conversation_span = next(
         (s for s in spans if s.observation_type == "conversation"), None
@@ -666,8 +675,7 @@ def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
         return None
 
     attrs = merge_span_attrs(_chspan_to_legacy_dict(conversation_span))
-    raw_log = attrs.get("raw_log")
-    return raw_log if isinstance(raw_log, dict) else None
+    return span_raw_log(attrs, span_id=str(conversation_span.id)) or None
 
 
 def _find_message_by_role(messages: list, role: str) -> str:
@@ -703,7 +711,7 @@ def _extract_phone_number_from_raw_log(raw_log: dict) -> str:
     phone = raw_log.get("phoneNumber") or {}
     number = phone.get("twilioPhoneNumber") or phone.get("number") or ""
     if not number:
-        number = (raw_log.get("customer") or {}).get("number", "")
+        number = vapi_customer(raw_log).get("number", "")
     return number
 
 
@@ -784,17 +792,20 @@ def _load_voice_conversation_spans(trace_query: QuerySet) -> list[dict]:
     """
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_ids = list(trace_query.values_list("id", flat=True))
-    if not trace_ids:
+    traces = list(trace_query.values_list("id", "project_id"))
+    if not traces:
         return []
 
+    # Pinned to the traces' own projects: the same trace id can exist in
+    # another project or organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace_ids([str(t) for t in trace_ids])
+        spans = reader.list_by_trace_ids(
+            [str(t) for t, _ in traces],
+            project_ids=sorted({str(p) for _, p in traces}),
+        )
 
     return [
-        _chspan_to_legacy_dict(s)
-        for s in spans
-        if s.observation_type == "conversation"
+        _chspan_to_legacy_dict(s) for s in spans if s.observation_type == "conversation"
     ]
 
 

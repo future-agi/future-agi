@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
@@ -10,13 +11,17 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "src/components/iconify";
 import {
-  useAnnotationLabelsList,
+  useInfiniteAnnotationLabelsList,
   annotationLabelKeys,
 } from "src/api/annotation-labels/annotation-labels";
 import {
+  extractErrorMessage,
   useGetOrCreateDefaultQueue,
+  annotationQueueKeys,
+  useEditableQueueLabels,
   useAddLabelToQueue,
   useRemoveLabelFromQueue,
 } from "src/api/annotation-queues/annotation-queues";
@@ -24,8 +29,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import CreateLabelDrawer from "src/sections/annotations/labels/create-label-drawer";
 import LabelTypeChip from "src/components/label-type-chip/LabelTypeChip";
-
-
+import { useDebounce } from "src/hooks/use-debounce";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const AddLabelDrawerContent = ({
   projectId,
@@ -36,18 +41,29 @@ const AddLabelDrawerContent = ({
 }) => {
   const [search, setSearch] = useState("");
   const [defaultQueue, setDefaultQueue] = useState(null);
-  const [queueLabelIds, setQueueLabelIds] = useState(new Set());
-  const [saving, setSaving] = useState(false);
   const [createLabelOpen, setCreateLabelOpen] = useState(false);
+  const [queueError, setQueueError] = useState("");
   const queryClient = useQueryClient();
+  const debouncedSearch = useDebounce(search.trim(), 300);
 
-  const { data: labelsData } = useAnnotationLabelsList({
-    search: "",
-    limit: 100,
-  });
-  const allLabels = labelsData?.results || [];
+  const {
+    data: labelsData,
+    isLoading: isLabelsLoading,
+    isError: isLabelsError,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch: retryLabels,
+  } = useInfiniteAnnotationLabelsList(
+    { search: debouncedSearch, limit: 50 },
+    { staleTime: 0 },
+  );
+  const labels = labelsData?.results || [];
 
-  const getOrCreateDefault = useGetOrCreateDefaultQueue();
+  const { mutate: getOrCreateDefault, isPending: isDefaultQueuePending } =
+    useGetOrCreateDefaultQueue({
+      notifyOnError: false,
+    });
   const addLabelMutation = useAddLabelToQueue();
   const removeLabelMutation = useRemoveLabelFromQueue();
 
@@ -58,58 +74,72 @@ const AddLabelDrawerContent = ({
   useEffect(() => {
     if (scopeId && !defaultQueue && !hasFetchedRef.current) {
       hasFetchedRef.current = true;
-      getOrCreateDefault.mutate(
+      getOrCreateDefault(
         { projectId, datasetId, agentDefinitionId },
         {
           onSuccess: (response) => {
+            setQueueError("");
             const result = response.data?.result || response.data;
-            const queue = result?.queue;
-            if (queue) setDefaultQueue(queue);
-            const existingIds = new Set(
-              (result?.labels || []).map((l) => l.id),
+            if (result?.queue) {
+              queryClient.setQueryData(
+                annotationQueueKeys.editableLabels(result.queue.id),
+                result.labels || [],
+              );
+              setDefaultQueue(result.queue);
+            }
+          },
+          onError: (error) => {
+            setDefaultQueue(null);
+            setQueueError(
+              extractErrorMessage(error, "Failed to get default queue"),
             );
-            setQueueLabelIds(existingIds);
           },
         },
       );
     }
-  }, [scopeId, defaultQueue, projectId, datasetId, agentDefinitionId]);
+  }, [
+    scopeId,
+    defaultQueue,
+    projectId,
+    datasetId,
+    agentDefinitionId,
+    getOrCreateDefault,
+    queryClient,
+  ]);
 
-  const filteredLabels = search
-    ? allLabels.filter((l) =>
-        l.name?.toLowerCase().includes(search.toLowerCase()),
-      )
-    : allLabels;
+  // Queue membership is independent of the current catalog search and page.
+  const queueId = defaultQueue?.id;
+  const { data: selectedLabels = [] } = useEditableQueueLabels(queueId);
+  const queueLabelIds = new Set(selectedLabels.map((label) => label.id));
+  const saving = addLabelMutation.isPending || removeLabelMutation.isPending;
 
   const handleToggle = async (labelId) => {
-    if (!defaultQueue?.id) return;
-
-    setSaving(true);
+    if (!queueId || saving) return;
+    const mutation = queueLabelIds.has(labelId)
+      ? removeLabelMutation
+      : addLabelMutation;
     try {
-      if (queueLabelIds.has(labelId)) {
-        await removeLabelMutation.mutateAsync({
-          queueId: defaultQueue.id,
-          labelId,
-        });
-        setQueueLabelIds((prev) => {
-          const next = new Set(prev);
-          next.delete(labelId);
-          return next;
-        });
-      } else {
-        await addLabelMutation.mutateAsync({
-          queueId: defaultQueue.id,
-          labelId,
-        });
-        setQueueLabelIds((prev) => new Set([...prev, labelId]));
-      }
-      onLabelsChanged?.();
-    } finally {
-      setSaving(false);
+      await mutation.mutateAsync({ queueId, labelId });
+    } catch {
+      // The mutation hook already reports the error.
+      return;
     }
+    // Next can unmount this drawer before the save finishes. The parent still
+    // needs to reload its labels, even when the mutation observer is gone.
+    onLabelsChanged?.();
   };
 
-  const selectedLabels = allLabels.filter((l) => queueLabelIds.has(l.id));
+  const isInitialLoading =
+    isDefaultQueuePending || (isLabelsLoading && labels.length === 0);
+
+  const handleLabelsScroll = (event) => {
+    const element = event.currentTarget;
+    const isNearBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight < 32;
+    if (isNearBottom && hasNextPage && !isFetchingNextPage) {
+      fetchNextPage();
+    }
+  };
 
   return (
     <Box
@@ -134,7 +164,7 @@ const AddLabelDrawerContent = ({
           Add Labels
         </Typography>
         <IconButton onClick={onClose} size="small">
-          <Iconify icon="akar-icons:cross" width={18} />
+          <Iconify icon="solar:close-linear" width={20} />
         </IconButton>
       </Box>
 
@@ -146,13 +176,16 @@ const AddLabelDrawerContent = ({
           flexDirection: "column",
           gap: 2,
           flex: 1,
-          overflow: "auto",
+          minHeight: 0,
+          overflow: "hidden",
         }}
       >
         <Typography variant="body2" color="text.secondary">
           Select labels to add to the default annotation queue. All team members
           can annotate using these labels.
         </Typography>
+
+        {queueError && <Alert severity="error">{queueError}</Alert>}
 
         {/* Selected labels */}
         {selectedLabels.length > 0 && (
@@ -163,7 +196,6 @@ const AddLabelDrawerContent = ({
                 label={label.name}
                 size="small"
                 onDelete={() => handleToggle(label.id)}
-                sx={{ borderRadius: 1 }}
               />
             ))}
           </Box>
@@ -180,7 +212,7 @@ const AddLabelDrawerContent = ({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="eva:search-fill"
+                  icon="solar:magnifier-linear"
                   sx={{ color: "text.disabled", width: 16, height: 16 }}
                 />
               </InputAdornment>
@@ -190,34 +222,56 @@ const AddLabelDrawerContent = ({
 
         {/* Label list */}
         <Box
+          data-testid="annotation-labels-scroll-region"
+          onScroll={handleLabelsScroll}
           sx={{
-            flex: 1,
-            overflow: "auto",
+            flex: "1 1 0",
+            minHeight: 120,
+            overflowY: "auto",
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 1,
           }}
         >
-          {getOrCreateDefault.isPending ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ p: 2, textAlign: "center" }}
+          {isInitialLoading ? (
+            <Box sx={{ p: 2, display: "flex", justifyContent: "center" }}>
+              <ContentSkeleton variant="panel" />
+            </Box>
+          ) : isLabelsError && labels.length === 0 ? (
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => retryLabels()}
+                >
+                  Retry
+                </Button>
+              }
+              sx={{ m: 1 }}
             >
-              Loading...
-            </Typography>
+              We couldn&apos;t load labels. Please retry.
+            </Alert>
           ) : (
-            filteredLabels.map((label) => (
+            labels.map((label) => (
               <Box
                 key={label.id}
-                onClick={() => !saving && handleToggle(label.id)}
+                onClick={() =>
+                  !saving && defaultQueue?.id && handleToggle(label.id)
+                }
                 sx={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
                   px: 1,
                   py: 0.5,
-                  cursor: saving ? "wait" : "pointer",
+                  cursor: saving
+                    ? "wait"
+                    : defaultQueue?.id
+                      ? "pointer"
+                      : "not-allowed",
+                  opacity: defaultQueue?.id ? 1 : 0.6,
                   borderBottom: "1px solid",
                   borderColor: "divider",
                   "&:last-child": { borderBottom: 0 },
@@ -234,6 +288,7 @@ const AddLabelDrawerContent = ({
                 >
                   <Checkbox
                     checked={queueLabelIds.has(label.id)}
+                    disabled={!defaultQueue?.id || saving}
                     size="small"
                     sx={{ p: 0.5 }}
                   />
@@ -245,7 +300,7 @@ const AddLabelDrawerContent = ({
               </Box>
             ))
           )}
-          {!getOrCreateDefault.isPending && filteredLabels.length === 0 && (
+          {!isInitialLoading && !isLabelsError && labels.length === 0 && (
             <Typography
               variant="body2"
               color="text.secondary"
@@ -254,14 +309,25 @@ const AddLabelDrawerContent = ({
               No labels found
             </Typography>
           )}
+          {!isInitialLoading && hasNextPage && (
+            <Button
+              fullWidth
+              size="small"
+              disabled={isFetchingNextPage}
+              onClick={() => fetchNextPage()}
+            >
+              {isFetchingNextPage ? "Loading more..." : "Load more labels"}
+            </Button>
+          )}
         </Box>
 
         {/* Create new label */}
         <Button
           size="small"
-          startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() => setCreateLabelOpen(true)}
-          sx={{ alignSelf: "flex-start", fontSize: 12 }}
+          disabled={!defaultQueue?.id}
+          sx={{ alignSelf: "flex-start" }}
         >
           Create new label
         </Button>
@@ -312,13 +378,15 @@ const AddLabelDrawer = ({
   agentDefinitionId,
   onLabelsChanged,
 }) => {
+  const covered = useDrawerCovered(open);
   return (
     <Drawer
       anchor="right"
       open={open}
       onClose={onClose}
+      sx={coveredDrawerSx(covered)}
       PaperProps={{
-        sx: { width: 400, zIndex: 20 },
+        sx: { width: 480, zIndex: 20 },
       }}
       ModalProps={{
         BackdropProps: {

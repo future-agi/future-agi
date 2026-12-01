@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
-from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES
+from sockets.targets import PROMPT_JOB_PREFIXES, TARGET_PATTERN, normalize_socket_target
+from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES, ApiErrorCode
 from tfc.utils.serializer_fields import JsonValueField
 
 
@@ -164,9 +165,33 @@ TOO_LARGE_ERROR_CODES = ("export_too_large", "items_too_large")
 class ApiTooLargeErrorSerializer(ApiTextErrorResponseSerializer):
     """413 cap-exceeded envelope with ``code`` narrowed to the contracted set."""
 
-    code = serializers.ChoiceField(
+    code = serializers.ChoiceField(  # type: ignore[assignment]  # DRF field narrows the base serializer's code field
         choices=TOO_LARGE_ERROR_CODES, required=False, allow_blank=True
     )
+
+
+class DatasetLimitCheckFailedErrorSerializer(ApiTextErrorResponseSerializer):
+    """503 of a dataset create whose plan limit could not be verified.
+
+    The code tells the client this 5xx carries a message for the user.
+    """
+
+    code = serializers.ChoiceField(  # type: ignore[assignment]  # DRF field narrows the base serializer's code field
+        choices=(ApiErrorCode.DATASET_LIMIT_CHECK_FAILED.value,),
+        required=False,
+        allow_blank=True,
+    )
+
+
+class ViewerReadOnlyErrorSerializer(ApiDetailErrorResponseSerializer):
+    """403 of a simulation write a Viewer can't make, naming what they tried."""
+
+    code = serializers.ChoiceField(  # type: ignore[assignment]  # DRF field narrows the base serializer's code field
+        choices=(ApiErrorCode.VIEWER_READ_ONLY.value,),
+        required=False,
+        allow_blank=True,
+    )
+    action = serializers.CharField(required=False, allow_blank=True)
 
 
 class ApiSelectionTooLargeDetailSerializer(serializers.Serializer):
@@ -207,6 +232,7 @@ class HealthCheckResponseSerializer(serializers.Serializer):
 
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
+    host_update_status = serializers.BooleanField()
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):
@@ -220,11 +246,16 @@ class SetupCheckSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=("passed", "warning", "failed", "skipped"))
     required = serializers.BooleanField()
     detail = serializers.CharField(allow_blank=True)
+    fix = serializers.CharField(allow_blank=True)
+    docs_url = serializers.CharField(allow_blank=True)
 
 
 class SetupChecksResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=("ok", "issues"))
     mode = serializers.ChoiceField(choices=("live", "experiment"))
+    setup = serializers.ChoiceField(choices=("standalone", "distributed", "helm"))
+    collector_http_url = serializers.CharField()
+    account_exists = serializers.BooleanField()
     checks = SetupCheckSerializer(many=True)
 
 
@@ -250,10 +281,63 @@ class LangfuseTracesResponseSerializer(serializers.Serializer):
     meta = LangfuseTracesMetaSerializer()
 
 
+class RelayMessageField(serializers.DictField):
+    """Normalize legacy text without interpreting its contents as structured data."""
+
+    class Meta:
+        swagger_schema_fields = {"x-string-or-object": True}
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            return {"message": data}
+        message = super().to_internal_value(data)
+        for field, fallback in (
+            ("alert_title", "Notification"),
+            ("alert_description", ""),
+        ):
+            if field in message and not isinstance(message[field], str):
+                message[field] = fallback
+        return message
+
+
 class CallWebsocketRequestSerializer(serializers.Serializer):
-    message = serializers.CharField()
+    # Notification and streaming producers have different, open message shapes.
+    message = RelayMessageField(child=JsonValueField(allow_null=True))
     send_to_uuid = serializers.BooleanField(required=False, default=False)
-    uuid = serializers.CharField(required=False, allow_blank=True)
+    uuid = serializers.RegexField(
+        TARGET_PATTERN,
+        required=False,
+        allow_null=True,
+        trim_whitespace=False,
+        help_text=(
+            "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted "
+            "delivery; omit or use null for broadcasts."
+        ),
+    )
+
+    def validate_uuid(self, value):
+        return normalize_socket_target(value) if value is not None else None
+
+    class Meta:
+        swagger_schema_fields = {
+            "x-required-when": {"send_to_uuid": {"value": True, "fields": ["uuid"]}}
+        }
+
+    def validate(self, attrs):
+        if attrs.get("send_to_uuid"):
+            target = attrs.get("uuid")
+            if target is None:
+                raise serializers.ValidationError(
+                    {"uuid": "A UUID is required for targeted delivery."}
+                )
+            # RelayMessageField also wraps legacy strings in a dict. Check the
+            # wire value so prompt jobs retain the original CharField contract.
+            if target.startswith(PROMPT_JOB_PREFIXES) and isinstance(
+                self.initial_data["message"], dict
+            ):
+                invalid = serializers.CharField.default_error_messages["invalid"]
+                raise serializers.ValidationError({"message": invalid}, code="invalid")
+        return attrs
 
 
 class CallWebsocketResponseSerializer(serializers.Serializer):

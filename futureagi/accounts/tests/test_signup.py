@@ -7,7 +7,9 @@ Tests for user registration, logout, password reset, and account management.
 import os
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 from unittest.mock import patch
@@ -110,9 +112,7 @@ class TestSignupAPI:
 
     @patch.dict("os.environ", {"ENV_TYPE": "local"})
     @patch("tfc.temporal.drop_in.start_activity")
-    def test_signup_with_valid_data(
-        self, mock_start_activity, api_client, db
-    ):
+    def test_signup_with_valid_data(self, mock_start_activity, api_client, db):
         """User can register with valid data."""
         from accounts.models import User
 
@@ -242,6 +242,46 @@ class TestPasswordResetAPI:
         )
         # Should return success even if email doesn't exist (security)
         assert response.status_code == status.HTTP_200_OK
+
+    def test_reset_link_not_logged(self, api_client, user):
+        """Issuing a reset link logs no part of the link, even under DEBUG."""
+        with (
+            override_settings(DEBUG=True),
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch(
+                "accounts.views.signup.oss_reset_link_in_response",
+                return_value=False,
+            ),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.views.signup.logger") as logger,
+        ):
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mail.assert_called_once()
+        context = mail.call_args[0][2]
+        logged = str(logger.mock_calls)
+        assert context["token"] not in logged
+        assert context["uid"] not in logged
+        assert "/auth/jwt/verify/" not in logged
+        # The issuance is still recorded, by row id only.
+        from accounts.authentication import decrypt_message
+
+        issued = [
+            call
+            for call in logger.info.call_args_list
+            if call.args and call.args[0] == "password_reset_link_issued"
+        ]
+        assert len(issued) == 1
+        assert issued[0].kwargs == {
+            "user_id": str(user.id),
+            "reset_token_id": decrypt_message(context["token"])["id"],
+        }
 
     def test_initiate_password_reset_nonexistent_email(self, api_client, db):
         """Password reset for nonexistent email still returns success (security)."""
@@ -993,6 +1033,18 @@ class TestActivateAccountAPI:
         user.refresh_from_db()
         assert user.is_active is False
 
+    @pytest.mark.parametrize("bad_uid", ["a", "_w", "bm90LWEtdXVpZA", "4piD", "bnVsbA"])
+    def test_activate_account_malformed_uid_returns_bad_request(
+        self, api_client, db, bad_uid
+    ):
+        """Malformed base64, UTF-8 or UUID identifiers return 400, not 500."""
+        from django.core.cache import cache
+
+        cache.clear()
+        response = api_client.get(f"/accounts/activate/{bad_uid}/any-token/")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Activation link is invalid or has expired." in response.json()["result"]
+
     def test_activate_account_unknown_user(self, api_client, db):
         """Unknown uid returns bad request."""
         from django.core.cache import cache
@@ -1049,6 +1101,14 @@ class TestPasswordResetConfirmHappyPath:
 @pytest.mark.api
 class TestActivateAccountRateLimit:
     """Rate-limit boundary tests for GET /accounts/activate/<uidb64>/<token>/."""
+
+    @pytest.fixture(autouse=True)
+    def _non_oss(self):
+        # The IP rate limit is skipped entirely in OSS mode (TH-7179), and
+        # this repo's test environment defaults to OSS — pin non-OSS so the
+        # blocking behavior stays exercised.
+        with patch("accounts.views.signup.is_oss", return_value=False):
+            yield
 
     @pytest.fixture(autouse=True)
     def _clear_rate_limit_cache(self):
@@ -1137,6 +1197,24 @@ class TestActivateAccountRateLimit:
         # First IP in X-Forwarded-For is used for rate limiting
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
+    def test_rate_limit_skipped_in_oss_mode(self, api_client, db):
+        """OSS mode skips IP rate limiting — all traffic shares one IP (TH-7179)."""
+        from django.core.cache import cache
+
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        ip = "10.20.30.1"
+        cache.set(f"activate_account_rate:{ip}", 10, timeout=60)
+
+        with patch("accounts.views.signup.is_oss", return_value=True):
+            response = api_client.get(url, REMOTE_ADDR=ip)
+
+        assert response.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.is_active is True
+        # OSS mode must not touch the rate-limit counter either
+        assert cache.get(f"activate_account_rate:{ip}") == 10
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1218,6 +1296,19 @@ class TestActivateAccountReplay:
 @pytest.mark.api
 class TestPasswordResetConfirmEdgeCases:
     """Edge-case tests for POST /accounts/password-reset-confirm/<uidb64>/<token>/."""
+
+    @pytest.mark.parametrize("bad_uid", ["a", "_w", "bm90LWEtdXVpZA", "4piD", "bnVsbA"])
+    def test_password_reset_confirm_malformed_uid_returns_bad_request(
+        self, api_client, db, bad_uid
+    ):
+        """Malformed base64, UTF-8 or UUID identifiers return 400, not 500."""
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{bad_uid}/any-token/",
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid reset link." in response.json()["result"]
 
     def test_inactive_auth_token_rejected(self, api_client, user):
         """Reset confirm rejects when the AuthToken is inactive."""
@@ -1365,6 +1456,74 @@ class TestPasswordResetConfirmEdgeCases:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "same as the old" in response.json()["message"].lower()
+
+    def _mint_reset_link(self, user):
+        from django.utils import timezone
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        from accounts.authentication import generate_encrypted_message
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        reset_row = AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+        token = generate_encrypted_message(
+            {"user_id": str(user.id), "id": str(reset_row.id)}
+        )
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        return reset_row, f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+    def test_inactive_user_reset_refused(self, api_client, user):
+        """A link issued before the account was deactivated sets nothing."""
+        from django.contrib.auth.hashers import check_password
+
+        reset_row, url = self._mint_reset_link(user)
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+        response = api_client.post(
+            url,
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert "invalid token" in response.json()["message"].lower()
+        user.refresh_from_db()
+        assert check_password("testpassword123", user.password)
+        assert user.is_active is False
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
+
+    def test_sso_user_reset_refused_at_confirm(self, api_client, user):
+        """A link issued before the organization turned on SSO sets nothing."""
+        from django.contrib.auth.hashers import check_password
+
+        from saml2_auth.models import SAMLMetadataModel
+
+        reset_row, url = self._mint_reset_link(user)
+        SAMLMetadataModel.objects.create(
+            organization=user.organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state="reset-confirm-sso-relay",
+            is_enabled=True,
+        )
+
+        response = api_client.post(
+            url,
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        user.refresh_from_db()
+        assert check_password("testpassword123", user.password)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
 
     def test_nonexistent_user_rejected(self, api_client, db):
         """Reset confirm rejects when uidb64 decodes to a non-existent user."""
@@ -1558,26 +1717,39 @@ class TestAcceptInvitationEdgeCases:
 @pytest.mark.integration
 @pytest.mark.api
 class TestInitiatePasswordResetSSO:
-    """SSO guard for POST /accounts/password-reset-initiate/."""
+    """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
-    def test_sso_user_rejected(self, api_client, user, db):
-        """Password reset is rejected for SSO-enabled organization users."""
+    def test_sso_user_gets_the_standard_response(self, api_client, user, db):
+        """No reset for an SSO organization's user, but no distinct answer
+        either: the standard response, and no email."""
         from saml2_auth.models import SAMLMetadataModel
 
         SAMLMetadataModel.objects.create(
             organization=user.organization,
             identity_type=SAMLMetadataModel.IDENTITY_OKTA,
             relay_state="test-saml-relay",
+            is_enabled=True,
         )
 
-        response = api_client.post(
-            "/accounts/password-reset-initiate/",
-            {"email": user.email},
-            format="json",
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "sso" in response.json()["message"].lower()
-
+        unknown = "reset-nobody@futureagi.com"
+        with patch("accounts.views.signup.email_helper") as mail:
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+            nobody = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": unknown},
+                format="json",
+            )
+        # Whatever the install's reset mode, the answer matches an address
+        # with no account.
+        assert response.status_code == nobody.status_code
+        assert str(response.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(unknown, "<address>")
+        mail.assert_not_called()
 
 
 OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
@@ -1787,8 +1959,9 @@ class TestCloudSignupUnchanged:
     def test_cloud_returns_the_check_your_email_message(
         self, db, api_client, no_outbound_email
     ):
-        with _oss(False), patch(
-            "accounts.views.signup.verify_recaptcha", return_value=True
+        with (
+            _oss(False),
+            patch("accounts.views.signup.verify_recaptcha", return_value=True),
         ):
             response = api_client.post(
                 "/accounts/signup/",
@@ -1801,8 +1974,9 @@ class TestCloudSignupUnchanged:
 
     def test_cloud_never_returns_a_session(self, db, api_client, no_outbound_email):
         """Tokens before verification would skip the verification entirely."""
-        with _oss(False), patch(
-            "accounts.views.signup.verify_recaptcha", return_value=True
+        with (
+            _oss(False),
+            patch("accounts.views.signup.verify_recaptcha", return_value=True),
         ):
             response = api_client.post(
                 "/accounts/signup/",
@@ -1814,13 +1988,12 @@ class TestCloudSignupUnchanged:
         assert "access" not in result
         assert "refresh" not in result
 
-    def test_cloud_ignores_a_posted_password(
-        self, db, api_client, no_outbound_email
-    ):
+    def test_cloud_ignores_a_posted_password(self, db, api_client, no_outbound_email):
         """password is allowlisted on OSS only, so a cloud caller cannot set one."""
         email = "cloud-c@futureagi.com"
-        with _oss(False), patch(
-            "accounts.views.signup.verify_recaptcha", return_value=True
+        with (
+            _oss(False),
+            patch("accounts.views.signup.verify_recaptcha", return_value=True),
         ):
             api_client.post(
                 "/accounts/signup/", _oss_signup_payload(email), format="json"
@@ -1866,9 +2039,7 @@ class TestOssPasswordResetLink:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["reset_link"]
 
-    def test_link_points_at_the_verify_route(
-        self, api_client, user, no_outbound_email
-    ):
+    def test_link_points_at_the_verify_route(self, api_client, user, no_outbound_email):
         """Same URL the email would have carried, so the existing confirm screen
         handles it unchanged."""
         with _oss():
@@ -1973,6 +2144,107 @@ class TestCloudPasswordResetUnchanged:
         assert set(known["result"]) == set(unknown["result"]) == {"message"}
 
 
+CONSOLE_EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
+
+@pytest.mark.unit
+class TestOssResetUnavailableMessage:
+    @pytest.mark.parametrize(
+        "setup, command",
+        [
+            ("standalone", "docker compose exec app python manage.py"),
+            ("distributed", "docker compose exec backend python manage.py"),
+            (
+                "helm",
+                "kubectl -n <namespace> exec -it deploy/<release>-futureagi-backend "
+                "-c backend -- python manage.py",
+            ),
+        ],
+    )
+    def test_names_the_recovery_command_of_the_setup(self, setup, command):
+        """There is no container called futureagi-backend-1 in any setup."""
+        from accounts.views.signup import oss_reset_unavailable_message
+
+        with patch("tfc.utils.install_setup.current_setup", return_value=setup):
+            message = oss_reset_unavailable_message()
+
+        assert f"`{command} reset_password --email <address>`" in message
+        assert "MAILGUN_API_KEY" in message
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOssPasswordResetByEmail:
+    """A self-hosted install with email delivery configured mails the reset
+    link like Cloud does; without it, the answer names the recovery command."""
+
+    @pytest.fixture(autouse=True)
+    def _link_withheld(self):
+        with patch.dict(
+            os.environ,
+            {"OSS_RETURN_PASSWORD_RESET_LINK": "false", "MAILGUN_API_KEY": "key-test"},
+        ):
+            yield
+
+    def test_the_link_is_mailed_once_email_is_configured(
+        self, api_client, user, no_outbound_email
+    ):
+        # The test settings' locmem backend stands in for Mailgun.
+        with _oss():
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "reset_link" not in response.json()["result"]
+        no_outbound_email.assert_called_once()
+        assert no_outbound_email.call_args.args[1] == "reset_password.html"
+        assert no_outbound_email.call_args.args[3] == [user.email]
+
+    def test_unknown_address_gets_the_same_answer(
+        self, api_client, user, db, no_outbound_email
+    ):
+        """With the link mailed, naming the address would make the endpoint
+        an account-existence oracle, as it would on Cloud."""
+        with _oss():
+            known = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()
+            unknown = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": "nobody-oss@futureagi.com"},
+                format="json",
+            ).json()
+
+        assert set(known["result"]) == set(unknown["result"]) == {"message"}
+        no_outbound_email.assert_called_once()
+
+    @override_settings(EMAIL_BACKEND=CONSOLE_EMAIL_BACKEND)
+    def test_without_delivery_the_answer_names_the_recovery_command(
+        self, api_client, user, no_outbound_email, monkeypatch
+    ):
+        monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "true")
+        monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+        with _oss():
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        message = response.json()["result"]["message"]
+        assert (
+            "docker compose exec app python manage.py reset_password "
+            "--email <address>" in message
+        )
+        no_outbound_email.assert_not_called()
+
+
 def _oss_gate(enabled=True):
     return patch("tfc.ee_gating.is_oss", return_value=enabled)
 
@@ -1986,10 +2258,78 @@ def _first_signup_payload(email):
     }
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("supplied_password", [True, False])
+def test_every_signup_dispatches_demo_seeding_after_commit(
+    supplied_password, no_outbound_email, django_capture_on_commit_callbacks
+):
+    from accounts.utils import first_signup
+
+    payload = _first_signup_payload("demo-seed@futureagi.com")
+    if not supplied_password:
+        payload.pop("password")
+    with (
+        patch("accounts.utils.process_post_registration") as dispatch,
+        patch("accounts.utils.is_cloud_env", return_value=False),
+        patch("accounts.utils._fire_deployment_telemetry_registration"),
+        patch("accounts.utils._record_signup_api_key_event"),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            user = first_signup(payload)
+            dispatch.assert_not_called()
+        dispatch.assert_called_once()
+        user_id, generated_password = dispatch.call_args.args
+        assert user_id == user.id
+        if supplied_password:
+            assert generated_password is None
+        else:
+            assert generated_password
+
+
+@pytest.mark.django_db
+def test_signup_survives_unavailable_post_registration_worker(
+    no_outbound_email, django_capture_on_commit_callbacks, caplog
+):
+    from accounts.utils import first_signup
+
+    payload = _first_signup_payload("demo-seed-worker-down@futureagi.com")
+    with (
+        patch(
+            "accounts.utils.process_post_registration",
+            side_effect=RuntimeError("Temporal unavailable"),
+        ) as dispatch,
+        patch("accounts.utils.is_cloud_env", return_value=False),
+        patch("accounts.utils._fire_deployment_telemetry_registration") as telemetry,
+        patch("accounts.utils._record_signup_api_key_event"),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            user = first_signup(payload)
+            dispatch.assert_not_called()
+        dispatch.assert_called_once_with(user.id, None)
+        telemetry.assert_called_once()
+
+    user.refresh_from_db()
+    assert user.check_password(payload["password"])
+    assert "Temporal unavailable" in caplog.text
+
+
+def _deployment(monkeypatch, *, cloud=False, ee=False):
+    """Set the deployment identity the signup gate actually reads.
+
+    The gate keys on CLOUD_DEPLOYMENT, not on is_oss(), so an EE licence must
+    be able to sit on a self-hosted install without turning the gate on.
+    Both are read off `settings`, which parses the env once at import — setting
+    the env var here would not reach the gate.
+    """
+    monkeypatch.setattr(settings, "CLOUD_DEPLOYMENT", "US" if cloud else "")
+    monkeypatch.setattr(settings, "EE_LICENSE_KEY", "test-licence" if ee else "")
+
+
 @pytest.mark.integration
 class TestWorkEmailGate:
-    """Self-hosters run on personal addresses, so OSS accepts any domain.
-    Cloud still requires a work email unless an operator opts out."""
+    """Self-hosters run on personal addresses, so every self-hosted install —
+    licensed or not — accepts any domain. Only managed cloud requires a work
+    email, and an operator can opt out of that."""
 
     def test_oss_accepts_a_free_provider_address(
         self, db, no_outbound_email, monkeypatch
@@ -1997,9 +2337,23 @@ class TestWorkEmailGate:
         from accounts.utils import first_signup
 
         monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        _deployment(monkeypatch)
 
-        with _oss_gate(True):
-            user = first_signup(_first_signup_payload("solo.dev@gmail.com"))
+        user = first_signup(_first_signup_payload("solo.dev@gmail.com"))
+
+        assert user.email == "solo.dev@gmail.com"
+
+    def test_ee_accepts_a_free_provider_address(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """An EE licence buys features, not a different signup policy — the
+        install is still self-hosted."""
+        from accounts.utils import first_signup
+
+        monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        _deployment(monkeypatch, ee=True)
+
+        user = first_signup(_first_signup_payload("solo.dev@gmail.com"))
 
         assert user.email == "solo.dev@gmail.com"
 
@@ -2009,22 +2363,48 @@ class TestWorkEmailGate:
         from accounts.utils import first_signup
 
         monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        _deployment(monkeypatch, cloud=True)
 
-        with _oss_gate(False):
-            with pytest.raises(Exception, match="not work email"):
-                first_signup(_first_signup_payload("solo.dev@gmail.com"))
+        with pytest.raises(Exception, match="work email address"):
+            first_signup(_first_signup_payload("solo.dev@gmail.com"))
 
-    def test_explicit_false_still_overrides_the_oss_default(
+    @pytest.mark.parametrize("region", ["us", " EU "])
+    def test_any_spelling_of_a_cloud_region_rejects_a_free_provider_address(
+        self, db, no_outbound_email, monkeypatch, region
+    ):
+        from accounts.utils import first_signup
+
+        monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        monkeypatch.setattr(settings, "CLOUD_DEPLOYMENT", region)
+
+        with pytest.raises(Exception, match="work email address"):
+            first_signup(_first_signup_payload("solo.dev@gmail.com"))
+
+    def test_cloud_rejects_every_domain_on_the_list(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """The list is mirrored in frontend/src/utils/workEmail.js — a domain
+        added to one and not the other puts the form and the server at odds."""
+        from accounts.utils import first_signup
+
+        monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        _deployment(monkeypatch, cloud=True)
+
+        for domain in ("zoho.com", "icloud.com", "proton.me", "rediffmail.com"):
+            with pytest.raises(Exception, match="work email address"):
+                first_signup(_first_signup_payload(f"solo.dev@{domain}"))
+
+    def test_explicit_false_still_overrides_the_self_hosted_default(
         self, db, no_outbound_email, monkeypatch
     ):
         """An operator who sets it explicitly outranks the deployment default."""
         from accounts.utils import first_signup
 
         monkeypatch.setenv("ALLOW_ANY_EMAIL", "false")
+        _deployment(monkeypatch)
 
-        with _oss_gate(True):
-            with pytest.raises(Exception, match="not work email"):
-                first_signup(_first_signup_payload("solo.dev@gmail.com"))
+        with pytest.raises(Exception, match="work email address"):
+            first_signup(_first_signup_payload("solo.dev@gmail.com"))
 
     def test_explicit_true_still_opens_cloud_up(
         self, db, no_outbound_email, monkeypatch
@@ -2032,23 +2412,108 @@ class TestWorkEmailGate:
         from accounts.utils import first_signup
 
         monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        _deployment(monkeypatch, cloud=True)
 
-        with _oss_gate(False):
-            user = first_signup(_first_signup_payload("solo.dev@gmail.com"))
+        user = first_signup(_first_signup_payload("solo.dev@gmail.com"))
 
         assert user.email == "solo.dev@gmail.com"
 
-    def test_work_email_is_accepted_on_either_deployment(
+    def test_work_email_is_accepted_on_every_deployment(
         self, db, no_outbound_email, monkeypatch
     ):
         from accounts.utils import first_signup
 
         monkeypatch.delenv("ALLOW_ANY_EMAIL", raising=False)
+        _deployment(monkeypatch, cloud=True)
 
-        with _oss_gate(False):
-            user = first_signup(_first_signup_payload("owner@acmecorp.dev"))
+        user = first_signup(_first_signup_payload("owner@acmecorp.dev"))
 
         assert user.email == "owner@acmecorp.dev"
+
+
+@pytest.mark.unit
+class TestDisposableEmailDomains:
+    """The packaged blocklist and the hand-maintained free-provider set cover
+    different things, so the gate has to consult both."""
+
+    def test_a_listed_throwaway_provider_is_disposable(self):
+        from accounts.utils import is_disposable_email_domain
+
+        assert is_disposable_email_domain("mailinator.com")
+
+    def test_subdomains_of_a_listed_provider_are_disposable(self):
+        """Mailinator hands out `anything.mailinator.com`; matching the exact
+        domain alone would let every one of those through."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert is_disposable_email_domain("inbox.mailinator.com")
+        assert is_disposable_email_domain("deep.nested.mailinator.com")
+
+    def test_a_company_domain_is_not_disposable(self):
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("futureagi.com")
+        assert not is_disposable_email_domain("mail.futureagi.com")
+
+    def test_a_never_disposable_provider_wins_over_the_refreshed_list(self):
+        """A weekly refresh that lists a real provider must not start
+        rejecting its users; the exemption covers its subdomains too."""
+        from accounts import utils
+
+        listed = {"agent.qq.com", "throwaway.agent.qq.com"}
+        refreshed = utils.DISPOSABLE_EMAIL_DOMAINS | listed
+        with patch.object(utils, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
+            assert not utils.is_disposable_email_domain("agent.qq.com")
+            assert not utils.is_disposable_email_domain("team.agent.qq.com")
+            # A more specific listed subdomain is still caught first.
+            assert utils.is_disposable_email_domain("throwaway.agent.qq.com")
+            assert utils.is_disposable_email_domain("mailinator.com")
+
+    def test_the_bare_tld_is_never_matched(self):
+        """The walk stops before the last label, so a stray `.com` in the
+        blocklist could not take out every commercial domain."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("com")
+
+    def test_locally_added_providers_are_disposable(self):
+        """Domains we saw at signup before upstream listed them. The packaged
+        list is regenerated wholesale, so these live in a separate set that the
+        weekly refresh cannot clobber."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert is_disposable_email_domain("insight-travel.my.id")
+        assert is_disposable_email_domain("uberip.com")
+        assert is_disposable_email_domain("mail.uberip.com")
+
+    @pytest.mark.parametrize(
+        "domain",
+        ["acme-corp.io", "euploading.com", "futureagi-probe.com", "securitytest.net"],
+    )
+    def test_bulk_signup_domains_are_refused(self, db, domain):
+        """Domains seen only on bulk throwaway sign-ups are refused, and so is
+        any subdomain of them."""
+        from accounts.utils import is_disposable_email_domain, is_work_email
+
+        assert is_disposable_email_domain(domain)
+        assert is_disposable_email_domain(f"mail.{domain}")
+        assert not is_work_email(f"someone@{domain}")
+
+    def test_the_local_set_does_not_swallow_its_parent_domain(self):
+        """`insight-travel.my.id` is one host under the `my.id` public suffix,
+        not the whole namespace -- listing it must not block every `.my.id`."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("acme.my.id")
+
+    def test_free_providers_are_absent_from_the_package_list(self):
+        """gmail and friends are permanent mailboxes, not throwaways, so the
+        package does not list them. Dropping the hand-maintained set in favour
+        of the package alone would silently reopen the gate to them."""
+        from accounts.utils import DISPOSABLE_EMAIL_DOMAINS
+
+        assert "gmail.com" not in DISPOSABLE_EMAIL_DOMAINS
+        assert "yahoo.com" not in DISPOSABLE_EMAIL_DOMAINS
 
 
 @pytest.mark.unit
@@ -2067,6 +2532,22 @@ class TestAuthLinkBuilders:
 
         assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(user)
         assert "/auth/jwt/verify/" in build_password_reset_link("u", "t")
+
+    @override_settings(APP_URL="localhost:3000", APP_BASE_URL="http://localhost:3000")
+    def test_links_carry_a_scheme(self):
+        """APP_URL is a bare host; a link built from it alone
+        (``localhost:3000/auth/...``) does not open from a copied invite."""
+        from accounts.models import User
+        from accounts.utils import build_invite_accept_link, build_password_reset_link
+
+        invitee = User(email="invitee-oss@futureagi.com")
+
+        assert build_invite_accept_link(invitee).startswith(
+            "http://localhost:3000/auth/jwt/invitation/accept/"
+        )
+        assert build_password_reset_link("UID123", "TOKEN456") == (
+            "http://localhost:3000/auth/jwt/verify/UID123/TOKEN456"
+        )
 
 
 @pytest.fixture
@@ -2107,9 +2588,7 @@ def _member_rows(client):
 class TestInviteLinkOnMemberList:
     """Without SMTP the invite mail never lands, so an admin needs the link."""
 
-    def test_oss_exposes_the_link_on_pending_invites(
-        self, auth_client, pending_invite
-    ):
+    def test_oss_exposes_the_link_on_pending_invites(self, auth_client, pending_invite):
         with _oss_gate(True):
             rows = _member_rows(auth_client)
 

@@ -9,19 +9,28 @@ import { HOST_API } from "src/config-global";
 import { AuthContext } from "./auth-context";
 import {
   clearTokens,
+  getRefreshToken,
   setRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
-import { identifyUser, resetUser } from "src/utils/Mixpanel";
 import { identifyPostHogUser, resetPostHogUser } from "src/utils/PostHog";
 import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
 import logger from "src/utils/logger";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
-
-// Session storage key for per-tab user tracking
-const SESSION_USER_ID_KEY = "currentUserId";
+import { resetAllUserStores } from "src/utils/auth/clearStores";
+import {
+  SS_KEY_ORG_DISPLAY_NAME,
+  SS_KEY_ORG_ID,
+  SS_KEY_ORG_LEVEL,
+  SS_KEY_ORG_NAME,
+  SS_KEY_ORG_ROLE,
+  SS_KEY_USER_ID,
+} from "src/utils/sessionKeys";
+import {
+  SAML_AUTH_GENERATION_KEY,
+  SESSION_KEYS_TO_CLEAR,
+} from "src/auth/saml-bootstrap";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -41,6 +50,30 @@ function decodeTokenUserId(token) {
   } catch {
     return null;
   }
+}
+
+// Pin the backend-resolved org before `user` reaches the tree, so no consumer
+// can fire an org-scoped request before the org is known.
+export function pinResolvedOrganization(user) {
+  const org = user?.organization;
+  const orgId = org?.id || sessionStorage.getItem(SS_KEY_ORG_ID);
+  if (!orgId) return null;
+
+  const previousOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
+  sessionStorage.setItem(SS_KEY_ORG_ID, orgId);
+  if (org?.id) {
+    const orgChanged = previousOrgId !== org.id;
+    const put = (key, value) => {
+      if (value != null && value !== "")
+        sessionStorage.setItem(key, String(value));
+      else if (orgChanged) sessionStorage.removeItem(key);
+    };
+    put(SS_KEY_ORG_NAME, org.name);
+    put(SS_KEY_ORG_DISPLAY_NAME, org.display_name);
+    put(SS_KEY_ORG_ROLE, user?.organization_role);
+    put(SS_KEY_ORG_LEVEL, user?.org_level);
+  }
+  return orgId;
 }
 
 const initialState = {
@@ -77,9 +110,13 @@ export function AuthProvider({ children }) {
       const accessToken = localStorage.getItem(STORAGE_KEY);
 
       if (accessToken) {
+        // Without this the backend answers for whichever org was last switched
+        // to in any tab.
+        const storedOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
         const response = await axios.get(endpoints.auth.me, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
+            ...(storedOrgId ? { "X-Organization-Id": storedOrgId } : {}),
           },
         });
 
@@ -98,13 +135,12 @@ export function AuthProvider({ children }) {
         }
 
         // Store user ID in sessionStorage for cross-tab user detection
-        sessionStorage.setItem(SESSION_USER_ID_KEY, user?.id);
+        sessionStorage.setItem(SS_KEY_USER_ID, user?.id);
 
-        setSession(accessToken, sessionStorage.getItem("organizationId"));
+        setSession(accessToken, pinResolvedOrganization(user));
         if (user?.remember_me) {
           setRememberMe(user.remember_me);
         }
-        identifyUser(user);
         identifyPostHogUser(user);
         setUser({
           id: user?.id,
@@ -157,17 +193,25 @@ export function AuthProvider({ children }) {
   // When another tab logs in as a different user, force logout this tab
   useEffect(() => {
     const handleStorageChange = (event) => {
+      if (event.key === SAML_AUTH_GENERATION_KEY) {
+        queryClient.clear();
+        SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
+        dispatch({ type: "LOGOUT" });
+        window.location.replace("/dashboard/develop");
+        return;
+      }
+
       // Only handle accessToken changes from other tabs
       if (event.key !== STORAGE_KEY) return;
 
       const newToken = event.newValue;
-      const currentUserId = sessionStorage.getItem(SESSION_USER_ID_KEY);
+      const currentUserId = sessionStorage.getItem(SS_KEY_USER_ID);
 
       // Token was cleared (logout in another tab)
       if (!newToken) {
         logger.info("Token cleared in another tab, logging out this tab");
         queryClient.clear();
-        sessionStorage.removeItem(SESSION_USER_ID_KEY);
+        sessionStorage.removeItem(SS_KEY_USER_ID);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
         return;
@@ -182,7 +226,7 @@ export function AuthProvider({ children }) {
           "Different user detected in another tab. Forcing logout to prevent data leakage.",
         );
         queryClient.clear();
-        sessionStorage.removeItem(SESSION_USER_ID_KEY);
+        sessionStorage.removeItem(SS_KEY_USER_ID);
         sessionStorage.setItem(
           "auth_error",
           "Another user logged in from a different tab. Please log in again.",
@@ -212,17 +256,16 @@ export function AuthProvider({ children }) {
       },
     );
 
-    setSession(accessToken, sessionStorage.getItem("organizationId"));
+    const user = userResponse.data;
+
+    setSession(accessToken, pinResolvedOrganization(user));
     if (refreshToken) {
       setRefreshToken(refreshToken);
     }
 
-    const user = userResponse.data;
-
     // Store user ID in sessionStorage for cross-tab user detection
-    sessionStorage.setItem(SESSION_USER_ID_KEY, user.id);
+    sessionStorage.setItem(SS_KEY_USER_ID, user.id);
 
-    identifyUser(user);
     identifyPostHogUser(user);
     setUser({
       id: user.id,
@@ -263,11 +306,11 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const awsRegister = useCallback(async (payload) => {
+  const marketplaceRegister = useCallback(async (endpoint, payload) => {
     try {
       const data = { ...payload };
 
-      const response = await axios.post(endpoints.auth.awsSignUp, data);
+      const response = await axios.post(endpoint, data);
 
       return response.data; // Return response so calling function can use it
     } catch (error) {
@@ -287,30 +330,36 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
+      // Sent with the logout so the server retires this session's refresh
+      // token too; read it before the local tokens are cleared.
+      const refreshToken = getRefreshToken();
       setSession(null);
       clearTokens();
-      resetUser();
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
-      sessionStorage.removeItem(SESSION_USER_ID_KEY);
+      sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
-      useFalconStore.getState().resetAll();
+      resetAllUserStores();
       dispatch({
         type: "LOGOUT",
       });
       await axios.post(
         endpoints.auth.logout,
-        {},
+        refreshToken ? { refresh: refreshToken } : {},
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
         },
       );
-      queryClient.clear();
     } catch (error) {
       logger.error("Logout Error:", error);
       throw error; // Ensure errors are caught by caller
+    } finally {
+      // Also when the logout request fails (expired token, network error):
+      // the tab is signed out either way, and the next account signed in on
+      // it must not get the previous account's cached responses.
+      queryClient.clear();
     }
   }, [queryClient]);
 
@@ -353,7 +402,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
-      awsRegister,
+      marketplaceRegister,
     }),
     [
       user,
@@ -363,7 +412,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
-      awsRegister,
+      marketplaceRegister,
     ],
   );
 

@@ -386,6 +386,199 @@ class TestCreateScore:
 
 
 @pytest.mark.django_db
+class TestArchivedQueueLabels:
+    @pytest.mark.parametrize("read", ["default", "detail", "for-source"])
+    def test_drawer_returns_only_active_labels(
+        self, read, auth_client, observation_span, star_label, thumbs_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        scope = {"project_id": str(observation_span.project_id)}
+        default_url = f"{queues_url}get-or-create-default/"
+        created = auth_client.post(default_url, scope, format="json")
+        assert created.status_code == status.HTTP_200_OK, created.data
+        queue = created.data["result"]["queue"]
+        for label in (star_label, thumbs_label):
+            AnnotationQueueLabel.objects.create(queue_id=queue["id"], label=label)
+        thumbs_label.delete()
+
+        if read == "default":
+            response = auth_client.post(default_url, scope, format="json")
+            entry = response.data["result"]
+        elif read == "detail":
+            response = auth_client.get(f"{queues_url}{queue['id']}/")
+            entry = response.data
+        else:
+            response = auth_client.get(
+                f"{queues_url}for-source/",
+                {"source_type": "observation_span", "source_id": observation_span.id},
+            )
+            (entry,) = response.data["result"]
+        assert response.status_code == status.HTTP_200_OK, response.data
+        key = "label_id" if read == "detail" else "id"
+        assert [str(label[key]) for label in entry["labels"]] == [str(star_label.id)]
+
+    def test_settings_round_trip_preserves_archived_membership(
+        self, auth_client, observe_project, star_label, thumbs_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        created = auth_client.post(
+            f"{queues_url}get-or-create-default/",
+            {"project_id": str(observe_project.pk)},
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.data
+        queue_id = created.data["result"]["queue"]["id"]
+        detail_url = f"{queues_url}{queue_id}/"
+        AnnotationQueueLabel.objects.create(queue_id=queue_id, label=star_label)
+        membership = AnnotationQueueLabel.objects.create(
+            queue_id=queue_id, label=thumbs_label, required=True, order=7
+        )
+        thumbs_label.delete()
+
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        label_ids = [str(label["label_id"]) for label in detail.data["labels"]]
+        assert label_ids == [str(star_label.pk)]
+        updated = auth_client.patch(
+            detail_url,
+            {"description": "New description", "label_ids": label_ids},
+            format="json",
+        )
+        assert updated.status_code == status.HTTP_200_OK, updated.data
+        assert updated.data["description"] == "New description"
+
+        restored = auth_client.post(f"{LABEL_URL}{thumbs_label.pk}/restore/")
+        assert restored.status_code == status.HTTP_200_OK, restored.data
+        detail = auth_client.get(detail_url)
+        assert detail.status_code == status.HTTP_200_OK, detail.data
+        labels = {str(label["label_id"]): label for label in detail.data["labels"]}
+        assert set(labels) == {str(star_label.pk), str(thumbs_label.pk)}
+        restored_label = labels[str(thumbs_label.pk)]
+        assert restored_label["id"] == str(membership.pk)
+        assert restored_label["required"] is True
+        assert restored_label["order"] == 7
+
+    def test_stale_save_skips_archived_but_reports_unknown_labels(
+        self, auth_client, observation_span, star_label, thumbs_label
+    ):
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        stale = {"label_id": str(thumbs_label.id), "value": {"value": "up"}}
+        previous = auth_client.post(SCORE_URL, {**source, **stale}, format="json")
+        assert previous.status_code == status.HTTP_200_OK, previous.data
+        thumbs_label.delete()
+        unknown = str(uuid.uuid4())
+        scores = [
+            {**stale, "value": {"value": "down"}},
+            {"label_id": unknown, "value": {"rating": 1}},
+            {"label_id": str(star_label.id), "value": {"rating": 4}},
+        ]
+        response = auth_client.post(
+            f"{SCORE_URL}bulk/", {**source, "scores": scores}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == [f"Label not found: {unknown}"]
+        assert [score["label_id"] for score in result["scores"]] == [str(star_label.id)]
+        assert Score.objects.get(label=star_label).value == {"rating": 4}
+        assert Score.objects.get(label=thumbs_label).value == stale["value"]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("revisions_enabled", [False, True])
+    def test_bulk_save_overlapping_archive_preserves_score_history(
+        self,
+        auth_client,
+        observation_span,
+        star_label,
+        thumbs_label,
+        settings,
+        revisions_enabled,
+    ):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from django.db import connection, connections, transaction
+
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        source = {"source_type": "observation_span", "source_id": observation_span.id}
+        original = {"label_id": str(thumbs_label.pk), "value": {"value": "up"}}
+        previous = auth_client.post(SCORE_URL, {**source, **original}, format="json")
+        assert previous.status_code == status.HTTP_200_OK, previous.data
+        score = Score.objects.get(label=thumbs_label)
+        history = score.value_history
+        active = {"label_id": str(star_label.pk), "value": {"rating": 4}}
+
+        def save_both():
+            try:
+                return auth_client.post(
+                    f"{SCORE_URL}bulk/",
+                    {
+                        **source,
+                        "queue_item_id": str(score.queue_item_id),
+                        "scores": [active, {**original, "value": {"value": "down"}}],
+                    },
+                    format="json",
+                )
+            finally:
+                connections.close_all()
+
+        settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # Without revisions the row is the first lock. With revisions,
+                # pause the archive between taking the writer and taking the row.
+                if not revisions_enabled:
+                    thumbs_label.delete()
+                saving = pool.submit(save_both)
+                deadline = time.monotonic() + 15
+                with connection.cursor() as cursor:
+                    while not saving.done():
+                        cursor.execute(
+                            "SELECT 1 FROM pg_locks WHERE NOT granted "
+                            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                        )
+                        if cursor.fetchone():
+                            break
+                        assert time.monotonic() < deadline, "save did not reach archive"
+                        time.sleep(0.02)
+                    if revisions_enabled:
+                        assert not saving.done(), "save bypassed the revision writer"
+                        # Fail promptly if the waiting save already holds this row.
+                        cursor.execute("SET LOCAL lock_timeout = '2s'")
+                        thumbs_label.delete()
+            response = saving.result(timeout=15)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["errors"] == []
+        assert [entry["label_id"] for entry in result["scores"]] == [active["label_id"]]
+        assert Score.objects.get(label=star_label).value == active["value"]
+        score.refresh_from_db()
+        assert score.value == original["value"]
+        assert score.value_history == history
+
+    def test_only_archived_labels_do_not_start_a_review(
+        self, auth_client, observation_span, star_label
+    ):
+        star_label.delete()
+        response = auth_client.post(
+            f"{SCORE_URL}bulk/",
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "scores": [{"label_id": str(star_label.id), "value": {"rating": 4}}],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"] == {"scores": [], "errors": []}
+        assert not Score.objects.filter(label=star_label).exists()
+        assert not QueueItem.objects.filter(observation_span=observation_span).exists()
+
+
+@pytest.mark.django_db
 class TestBulkCreateScores:
     def test_bulk_create(self, auth_client, observation_span, star_label, thumbs_label):
         """Bulk create multiple scores on one source."""
@@ -1478,7 +1671,9 @@ class TestScoreOnCollectorOnlySpan:
             def __exit__(self, *exc):
                 return False
 
-            def get(self, sid):
+            def get(self, sid, *, project_id=None, project_ids=None):
+                if project_ids is not None and fake.project_id not in project_ids:
+                    return None
                 return fake if str(sid) == ch_span_id else None
 
             def close(self):
@@ -1505,7 +1700,9 @@ class TestScoreOnCollectorOnlySpan:
             def __exit__(self, *exc):
                 return False
 
-            def get(self, sid):
+            def get(self, sid, *, project_id=None, project_ids=None):
+                if project_ids is not None and fake.project_id not in project_ids:
+                    return None
                 return fake if str(sid) == ch_span_id else None
 
             def close(self):

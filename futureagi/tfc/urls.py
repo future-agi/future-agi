@@ -15,6 +15,9 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from functools import wraps
+
+from django.apps import apps
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
@@ -24,13 +27,16 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
-from tfc.ee_loader import ee_feature_enabled, has_ee
+from tfc.capabilities.views import CapabilitiesView
+from tfc.ee_loader import has_ee
+from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
+from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
 from tracer.views.clickhouse_health import ClickHouseHealthView
@@ -53,7 +59,30 @@ info_api = openapi.Info(
     ),
 )
 SWAGGER_URL = "http://localhost:8000"
-schema_view = get_schema_view(info_api, public=True, url=SWAGGER_URL)
+schema_view = get_schema_view(
+    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+)
+
+
+def _cache_public_schema(view_factory, *args):
+    view = view_factory(*args)
+    cached = view_factory(
+        *args, cache_timeout=24 * 60 * 60, cache_kwargs={"cache": "openapi"}
+    )
+
+    @wraps(view)
+    def serve_schema(request, *args, **kwargs):
+        # A page-cache hit runs before DRF authentication. Requests supplying
+        # credentials must still have them checked on every call.
+        if "Authorization" in request.headers or "X-Api-Key" in request.headers:
+            return view(request, *args, **kwargs)
+        # Settings without the schema cache (e.g. tests) serve uncached.
+        if "openapi" not in settings.CACHES:
+            return view(request, *args, **kwargs)
+        return cached(request, *args, **kwargs)
+
+    return serve_schema
+
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
@@ -74,10 +103,10 @@ urlpatterns = [
     path("agent-playground/", include("agent_playground.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
-        schema_view.without_ui(cache_timeout=0),
+        _cache_public_schema(schema_view.without_ui),
         name="schema-json",
     ),
-    path("docs/", schema_view.with_ui("swagger", cache_timeout=0), name="swagger"),
+    path("docs/", _cache_public_schema(schema_view.with_ui, "swagger"), name="swagger"),
     path("sdk/", include("sdk.urls")),
     path("tracer/", include("tracer.urls")),
     # Langfuse SDK compat: the SDK defaults to /api/public/otel/v1/traces
@@ -103,8 +132,13 @@ urlpatterns = [
     path(
         "falcon-ai/",
         include(
+            # Gate on the app registry, not the environment: env vars can be
+            # mutated after settings load (e.g. a stray load_dotenv() during
+            # app-ready), and re-deriving the mode here would let the URLconf
+            # disagree with INSTALLED_APPS and import models of an
+            # uninstalled app.
             "ee.falcon_ai.urls"
-            if ee_feature_enabled("ee.falcon_ai")
+            if apps.is_installed("ee.falcon_ai")
             else "tfc.ee_stub_urls"
         ),
     ),
@@ -133,9 +167,19 @@ urlpatterns = [
         name="span-attribute-detail",
     ),
     path(
+        "api/host-update-status/",
+        HostUpdateStatusView.as_view(),
+        name="host-update-status",
+    ),
+    path(
         "api/deployment-info/",
         DeploymentInfoView.as_view(),
         name="deployment-info",
+    ),
+    path(
+        "api/capabilities/",
+        CapabilitiesView.as_view(),
+        name="capabilities",
     ),
     path(
         "api/setup-checks/",
@@ -149,21 +193,35 @@ if has_ee("ee.usage"):
     from tfc.deployment_telemetry.config import is_cloud_deployment
 
     if is_cloud_deployment():
-        try:
+        # Same registry-not-environment rule as the falcon-ai mount above:
+        # the control-plane app is only registered when settings saw a cloud
+        # deployment, so mounting must follow the registry.
+        if apps.is_installed("ee.cloud.control_plane"):
             urlpatterns += [
-                path(
-                    "telemetry/",
-                    include("ee.usage.deployment_telemetry_urls"),
-                )
+                path("", include("ee.cloud.control_plane.urls")),
             ]
+
+        try:
+            if apps.is_installed("ee.cloud.control_plane"):
+                urlpatterns += [
+                    path("usage/", include("ee.cloud.urls")),
+                    path(
+                        "telemetry/",
+                        include("ee.cloud.telemetry.urls"),
+                    ),
+                ]
+            else:
+                urlpatterns += [
+                    path(
+                        "telemetry/",
+                        include("ee.usage.deployment_telemetry_urls"),
+                    )
+                ]
         except ImportError:
-            # The deployment_telemetry URLconf is missing on a cloud install.
-            # Silently passing here previously left an operator with no
-            # signal that ``/telemetry/`` would 404; warn instead.
             import structlog
 
             structlog.get_logger(__name__).warning(
-                "deployment_telemetry_url_mount_skipped", exc_info=True
+                "cloud_url_mount_skipped", exc_info=True
             )
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
