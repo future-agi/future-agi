@@ -5,12 +5,15 @@ const DRAFT_KEYS = {
   [UPLOAD_SOURCE]: "agents.connect.upload.draft",
 };
 
-const keyOf = (source = GITHUB_SOURCE) =>
-  DRAFT_KEYS[source] || DRAFT_KEYS[GITHUB_SOURCE];
+// Only GitHub and the upload keep a draft. Any other source (Vapi, Retell,
+// LiveKit, phone) has none, so it never reads or clears GitHub's.
+const keyOf = (source = GITHUB_SOURCE) => DRAFT_KEYS[source] || null;
 
 export function readConnectDraft(source, key) {
+  const storageKey = key || keyOf(source);
+  if (!storageKey) return null;
   try {
-    const raw = sessionStorage.getItem(key || keyOf(source));
+    const raw = sessionStorage.getItem(storageKey);
     const draft = raw ? JSON.parse(raw) : null;
     return draft && typeof draft === "object" ? draft : null;
   } catch {
@@ -19,8 +22,10 @@ export function readConnectDraft(source, key) {
 }
 
 export function saveConnectDraft(draft, source, key) {
+  const storageKey = key || keyOf(source);
+  if (!storageKey) return false;
   try {
-    sessionStorage.setItem(key || keyOf(source), JSON.stringify(draft));
+    sessionStorage.setItem(storageKey, JSON.stringify(draft));
     return true;
   } catch {
     return false;
@@ -28,8 +33,10 @@ export function saveConnectDraft(draft, source, key) {
 }
 
 export function clearConnectDraft(source, key) {
+  const storageKey = key || keyOf(source);
+  if (!storageKey) return false;
   try {
-    sessionStorage.removeItem(key || keyOf(source));
+    sessionStorage.removeItem(storageKey);
     return true;
   } catch {
     return false;
