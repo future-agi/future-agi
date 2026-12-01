@@ -332,6 +332,56 @@ def runnable_cases(evidence_import: EvidenceImport) -> QuerySet[EvidenceImportCa
     )
 
 
+# A case an Epoch kept that can run again: it joined the suite, or it repeats a scenario
+# the suite holds. Not part of RUNNABLE_CASES: a kept case never puts a job in review.
+_STILL_KEPT = Q(status=EvidenceImportCase.Status.ADDED) | Q(
+    status=EvidenceImportCase.Status.DUPLICATE,
+    duplicate_of__status=EvidenceImportCase.Status.ADDED,
+)
+
+
+def kept_cases(evidence_import: EvidenceImport) -> QuerySet[EvidenceImportCase]:
+    """The import's cases its earlier Epochs kept, which Run Epoch again runs again.
+    Read from every job of the import: one still open holds the import, and Run
+    Epoch is refused for that before it reads these (import_open_job)."""
+    ids = {
+        one
+        for kept in AgentFixIssueJob.no_workspace_objects.filter(
+            evidence_import=evidence_import
+        ).values_list("kept_case_ids", flat=True)
+        for one in kept or ()
+    }
+    return EvidenceImportCase.no_workspace_objects.filter(
+        _STILL_KEPT, evidence_import=evidence_import, id__in=ids
+    )
+
+
+def case_scenario_key(case: EvidenceImportCase) -> str:
+    """The scenario a kept case runs as: its own once drafted or added, its
+    original's when it repeats one."""
+    if case.status == EvidenceImportCase.Status.DUPLICATE and case.duplicate_of:
+        return case.duplicate_of.scenario_key
+    return case.scenario_key
+
+
+def kept_in_suite(
+    environment: HostedHarnessJob, cases: Iterable[EvidenceImportCase]
+) -> list[EvidenceImportCase]:
+    """The kept ``cases`` whose scenario the environment's suite still holds; a
+    person may have removed one since the Epoch that kept it. The suite is read
+    from the database, as an Epoch's add moves it to a new version."""
+    cases = list(cases)
+    held = set(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id__in=HostedHarnessJob.no_workspace_objects.filter(
+                id=environment.id
+            ).values("suite_version_id"),
+            scenario_key__in={case_scenario_key(case) for case in cases},
+        ).values_list("scenario_key", flat=True)
+    )
+    return [case for case in cases if case_scenario_key(case) in held]
+
+
 def issue_job_phase(job: AgentFixIssueJob) -> IssueJobPhase:
     """Where the job is, from what it holds. Before Run Epoch the import says: the
     builder drafts while it has a drafting job, and with none left the job waits for

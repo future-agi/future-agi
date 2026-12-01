@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
@@ -44,13 +44,17 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.agent_fix_issue import (
     OPEN_ELSEWHERE,
+    RUNNABLE_CASES,
     can_open,
+    case_scenario_key,
     environment_blocker,
     import_open_job,
     issue_job_phase,
     issue_scenarios,
     issue_scenarios_max,
     jobs_of_epochs,
+    kept_cases,
+    kept_in_suite,
     live_issue,
     measuring_job,
     member_units,
@@ -436,17 +440,30 @@ def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError 
 
 
 def _nothing_to_run(evidence_import: EvidenceImport) -> HostedHarnessError | None:
-    """Run Epoch's refusal when the import holds no case it can run and none still
-    to draft or review: an Epoch added the cases it kept and discarded the rest,
-    or every case was left out. The next step is more evidence."""
+    """Run Epoch's refusal when the import holds no case it can run, none still to
+    draft or review, and no case an earlier Epoch kept that the suite still holds:
+    every case was left out, or each kept scenario was removed from the suite since.
+    The next step is more evidence."""
     if (
         runnable_cases(evidence_import).exists()
         or evidence_import.cases.filter(status__in=OPEN_CASE_STATUSES).exists()
+        or _can_run_again(evidence_import)
     ):
         return None
     return _refused(
         "evidence_nothing_to_run",
         f"Nothing in this import is left to run. {_next_step(evidence_import)}",
+    )
+
+
+def _can_run_again(evidence_import: EvidenceImport) -> bool:
+    """Whether a case an earlier Epoch of the import kept can run again: the suite
+    still holds its scenario."""
+    return bool(
+        kept_in_suite(
+            evidence_import.environment,
+            kept_cases(evidence_import).select_related("duplicate_of"),
+        )
     )
 
 
@@ -460,7 +477,9 @@ def run_import_epoch(
     """Run Epoch from any import's review, as from an Error Feed issue's: a job of
     the import adds the kept drafts, discards every other case and runs the
     current version on the kept scenarios, and the epoch starts from that run.
-    Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
+    Once that job is over, Run Epoch again may keep the cases an earlier Epoch of
+    the import kept, and runs them again. Refused while a batch drafts or waits,
+    and while the import's job is open. A refusal keeps no job, so Run Epoch
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
     try:
@@ -516,14 +535,24 @@ def _run(
             .select_related("environment_version", "suite_version")
             .get(id=job.environment_id)
         )
-        if issue_job_phase(locked) != IssueJobPhase.REVIEW:
+        # Cases an earlier Epoch of the import kept can run again. They never put
+        # a job in review, so with none left to review the job is blocked, and
+        # goes on from them alone.
+        kept = set(kept_cases(locked.evidence_import).values_list("id", flat=True))
+        phase = issue_job_phase(locked)
+        if phase != IssueJobPhase.REVIEW and not (
+            phase == IssueJobPhase.BLOCKED and kept
+        ):
             raise _refused(
                 "issue_epoch_not_in_review",
                 "Run Epoch goes on from drafted scenarios that wait for review.",
             )
         cases = list(
-            runnable_cases(locked.evidence_import)
-            .filter(id__in=wanted)
+            EvidenceImportCase.no_workspace_objects.filter(
+                RUNNABLE_CASES | Q(id__in=kept),
+                evidence_import=locked.evidence_import,
+                id__in=wanted,
+            )
             .select_related("duplicate_of")
             .order_by("position")
         )
@@ -535,15 +564,20 @@ def _run(
         added = [
             case for case in cases if case.status == EvidenceImportCase.Status.DRAFTED
         ]
-        # A kept repeat runs as the scenario its original was added as.
-        keys = list(
-            dict.fromkeys(
-                case.scenario_key
-                if case.status == EvidenceImportCase.Status.DRAFTED
-                else (case.duplicate_of or case).scenario_key
-                for case in cases
+        # Every other case runs as a scenario the suite should hold already: one an
+        # earlier Epoch added, or a kept repeat's original. Someone may have removed
+        # it from the suite since.
+        held = [case for case in cases if case not in added]
+        still = kept_in_suite(environment, held)
+        if gone := [case for case in held if case not in still]:
+            raise _refused(
+                "evidence_kept_scenario_removed",
+                "Some scenarios you kept were removed from this environment since"
+                f" an earlier Epoch: {_names(gone)}. Leave them out, then Run Epoch.",
+                case_ids=[str(case.id) for case in gone],
             )
-        )
+        # A kept repeat runs as the scenario its original was added as.
+        keys = list(dict.fromkeys(case_scenario_key(case) for case in cases))
         _require_launchable(
             environment,
             launch,
@@ -584,7 +618,10 @@ def _run(
             )
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
-        locked.save(update_fields=["launch", "baseline_run", "updated_at"])
+        locked.kept_case_ids = [str(case.id) for case in cases]
+        locked.save(
+            update_fields=["launch", "baseline_run", "kept_case_ids", "updated_at"]
+        )
         job_id = str(locked.id)
         transaction.on_commit(lambda: dispatch_run(run))
         transaction.on_commit(lambda: _start_workflow(job_id))
@@ -600,14 +637,33 @@ def _run(
 
 def _again(job: AgentFixIssueJob) -> str:
     """What to do once the job ended after Run Epoch discarded the drafts it did not
-    keep: an import has none left to run, so it needs more; an issue starts again."""
+    keep: run what it kept again, or for an import whose suite holds none of it any
+    more, import more."""
     return _next_step(job.evidence_import)
 
 
 def _next_step(evidence_import: EvidenceImport) -> str:
-    if evidence_import.source_issue_id:
+    """An issue starts again from its traces, and an import runs again what its
+    Epochs kept while the suite still holds it; else the import needs more."""
+    if evidence_import.source_issue_id or _can_run_again(evidence_import):
         return "Run Epoch again."
     return "Import more evidence, then run Epoch."
+
+
+def _names(cases: list[EvidenceImportCase]) -> str:
+    """The scenarios ``cases`` run as, by the names the review shows."""
+    return ", ".join(
+        dict.fromkeys(
+            (
+                case.duplicate_of
+                if case.status == EvidenceImportCase.Status.DUPLICATE
+                and case.duplicate_of
+                else case
+            ).scenario_name
+            or case_scenario_key(case)
+            for case in cases
+        )
+    )
 
 
 def _start_workflow(job_id: str) -> None:

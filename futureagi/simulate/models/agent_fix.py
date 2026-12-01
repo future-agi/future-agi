@@ -223,6 +223,10 @@ class AgentFixIssueJob(BaseModel):
     sample = models.JSONField(default=list)
     # What the person asked for at Run Epoch (pydantic_schemas.agent_fix_issue.IssueLaunch).
     launch = models.JSONField(null=True, blank=True)
+    # The import's cases the person kept at Run Epoch. Once the job is over, Run Epoch
+    # again on the same import runs them again (selectors.agent_fix_issue.kept_cases).
+    # A database default too, so a build from before it can still insert jobs.
+    kept_case_ids = models.JSONField(blank=True, db_default=[], default=list)
     # The current version's run on the kept scenarios; the epoch starts from it.
     baseline_run = models.OneToOneField(
         "simulate.HostedHarnessJob",

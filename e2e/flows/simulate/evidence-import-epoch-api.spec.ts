@@ -18,11 +18,13 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 // The environment saves an agent version (seedEnvironment's agentVersion), which Epoch changes.
 // Everything else is the product: create, draft, Stop, the review, Run Epoch and its refusals.
 // On this stack the baseline cannot pass (no sandbox: the gateway workflow fails it
-// hosted_launch_failed), so this flow covers an Epoch that ended by its baseline failing. Coverage it
-// does not claim, pinned in pytest instead: Run Epoch after a COMPLETED Epoch
-// (test_after_a_completed_epoch_the_review_says_to_import_more_evidence), a second Epoch from a kept
-// repeat (test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one), both in
-// simulate/tests/test_evidence_run_epoch.py, and the cap on sources (test_evidence_review_api.py).
+// hosted_launch_failed), so this flow covers Run Epoch again after an Epoch that ended by its
+// baseline failing. Coverage it does not claim, pinned in pytest instead, all in
+// simulate/tests/test_evidence_run_epoch.py: Run Epoch again after a COMPLETED Epoch
+// (test_run_epoch_again_after_a_completed_epoch_reruns_its_kept_cases), a second Epoch from a kept
+// repeat (test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one), a kept scenario
+// removed from the suite (test_a_kept_scenario_removed_from_the_suite_is_refused_in_product_words);
+// and the cap on sources (test_evidence_review_api.py).
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. import six transcripts: the import holds 18 cases.
@@ -33,18 +35,17 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 // 6. compare the baseline's scenarios with the first three drafted cases' keys plus one more: they differ.
 // 7. read the dispatch of a run id that was never dispatched (the import's environment): no workflow.
 // 8. compare the review's baseline with another test execution id: the link differs.
-// 9. end the baseline before the repeat: the repeat is refused for nothing left, not the open job.
+// 9. end the baseline before the repeat: the repeat starts a second job instead of being refused.
 // 10. skip the runner stand-in: the review's epoch still measures.
-// 11. send the third Run Epoch with no case_ids: the serializer refuses it (400), not the next step.
-// 12. (product side) the running backend's nothing-to-run message replaced by its code: the review's
-//     blocker no longer reads in product words.
+// 11. (product side) the backend without TH-11442 (no kept cases): Run Epoch again is refused
+//     evidence_nothing_to_run and no second job is made.
+// 12. compare the second baseline's scenarios with the kept keys plus one more: they differ.
 
 // Routes, pinned from simulate/views/harness_environment.py.
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
 const route = (env: string, id: string, tail: string) => `${imports(env)}${id}/${tail}`;
-// Copy, pinned from simulate/services/agent_fix_issue.py (_nothing_to_run, _next_step).
-const NEXT_STEP = 'Import more evidence, then run Epoch.';
-const NOTHING_TO_RUN = `Nothing in this import is left to run. ${NEXT_STEP}`;
+// Copy, pinned from simulate/services/agent_fix_issue.py (_next_step: the import's kept cases still run).
+const NEXT_STEP = 'Run Epoch again.';
 // simulate/selectors/agent_fix.py fewest_failing_cases(): ceil(AGENT_FIX_MIN_FAILING_CASES 12 / 4).
 const FEWEST_SCENARIOS = 3;
 
@@ -76,14 +77,14 @@ async function refused(sent: Promise<unknown>): Promise<{ status: number; error:
 }
 
 test(
-  'SIM-E2E-054: a person drafts an import in batches, stops it, runs an Epoch from its review and gets the next step once it ends',
+  'SIM-E2E-054: a person drafts an import in batches, stops it, runs an Epoch from its review and runs it again on the kept cases once it ends',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-054',
       area: 'simulate',
       userGoal:
-        'A person imports seven transcripts as variants, drafts them in batches, stops drafting, runs an Epoch from the import\'s review, is refused a second one while it is open, and once it ends the review gives the next step',
+        'A person imports seven transcripts as variants, drafts them in batches, stops drafting, runs an Epoch from the import\'s review, is refused a second one while it is open, and once it ends runs Epoch again on the same kept cases',
       steps: [
         'seed a built, versioned environment whose agent has a saved version (lib/environment-seed.ts)',
         'import seven transcripts with the variants goal',
@@ -94,7 +95,7 @@ test(
         'run Epoch from the review, keeping three drafted cases',
         'run Epoch again',
         'the runner stand-in ends the baseline',
-        'read the review and run Epoch a third time',
+        'read the review and run Epoch again with the same kept cases',
       ],
       backendChecks: [
         'the import holds 21 cases, seven sources and two variants of each, in simulate_evidence_import_case',
@@ -106,14 +107,14 @@ test(
         "the baseline run is dispatched: its gateway workflow hosted-harness-<run id> exists in Temporal, read in the backend",
         "the job's baseline is that run, and the review's epoch shows its test execution and run test",
         'a second Run Epoch while that job is open is refused with evidence_import_in_epoch, and no second job is made',
-        'once the baseline fails the review shows the epoch ended with issue_epoch_baseline_failed and "Import more evidence, then run Epoch.", and its epoch blocker is evidence_nothing_to_run with that next step',
-        'a third Run Epoch is refused with evidence_nothing_to_run and the same next step, and no second job is made',
+        'once the baseline fails the review shows the epoch ended with issue_epoch_baseline_failed and "Run Epoch again.", and no epoch blocker',
+        'Run Epoch again with the same kept cases starts: a measuring epoch of a second job (two simulate_agent_fix_issue_job rows), and a new baseline run frozen with exactly the kept cases\' scenarios',
       ],
     }),
   },
   async ({ actor, probe }, testInfo) => {
     // Environment seed (~30 s), the builder stand-in (up to 150 s while the forget activity settles the batch),
-    // the runner stand-in (~10 s) and twelve API calls.
+    // the runner stand-in (~10 s) and a dozen API calls.
     test.setTimeout(360_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
     const environment = seedEnvironment({
@@ -212,12 +213,23 @@ test(
     expect([after.epoch?.state, after.epoch?.job_id, after.epoch?.ending?.code])
       .toEqual(['ended', jobId, 'issue_epoch_baseline_failed']);
     expect(after.epoch?.ending?.message.endsWith(NEXT_STEP)).toBe(true);
-    expect(after.epoch_blocker).toEqual({ code: 'evidence_nothing_to_run', message: NOTHING_TO_RUN });
+    expect(after.epoch_blocker).toBeNull();
 
-    // Check 11: the refusal says the same next step as the review, in the same words.
-    const third = await refused(actor.api.post(route(env, importId, 'run-epoch/'), runBody));
-    expect(third).toEqual({ status: 409, error: 'evidence_nothing_to_run', message: NOTHING_TO_RUN });
-    expect(third.message).toBe(after.epoch_blocker?.message);
-    expect(await jobs()).toBe(1);
+    // Check 11: Run Epoch again on the same kept cases starts a second job.
+    const again = await actor.api.post<Review>(route(env, importId, 'run-epoch/'), runBody);
+    expect(again.epoch?.state).toBe('measuring');
+    const secondJobId = again.epoch!.job_id;
+    await testInfo.attach('second job', { contentType: 'application/json', body: JSON.stringify({ secondJobId }) });
+    expect(secondJobId).not.toBe(jobId);
+    expect(await jobs()).toBe(2);
+    expect(await statuses()).toEqual({ added: 3, discarded: 18 });
+
+    // Check 12: its baseline is a new run of exactly the kept scenarios.
+    const [secondRow] = await probe.pg<{ id: string; selected: string }>(
+      `SELECT r.id::text, r.payload->'metadata'->>'selected_scenario_keys' AS selected
+         FROM simulate_agent_fix_issue_job j JOIN simulate_hosted_harness_job r ON r.id = j.baseline_run_id
+        WHERE j.id = $1`, [secondJobId]);
+    expect(secondRow.id).not.toBe(baselineRow.id);
+    expect([...JSON.parse(secondRow.selected)].sort()).toEqual(keys);
   },
 );
