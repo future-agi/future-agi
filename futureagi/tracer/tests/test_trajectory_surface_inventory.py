@@ -53,7 +53,9 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
-        "still lists stored keys (gap: sentinels shown, promoted key absent)"
+        "and exact-key discovery read payload_encoding and the sentinels: on "
+        "items_v1 rows the four sentinels are not listed and the key each "
+        "names is, typed from its JSON sentinel and template"
     ),
     "tracer/services/clickhouse/exact_attribute_detail.py": (
         "a promoted key or sentinel refuses (503)"
@@ -104,7 +106,9 @@ READY_HANDLING: dict[str, str] = {
         "only for fi.context.linked_skill_version_ids, never a promoted key"
     ),
     "tracer/services/clickhouse/v2/query_builders/voice_call_list.py": (
-        "the four sentinels are dropped on items_v1 rows"
+        "the four sentinels are dropped on items_v1 rows; the promoted "
+        "attribute is rebuilt in Python from the hydrated side, or the row is "
+        "marked content_unavailable"
     ),
     "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
     "tracer/services/clickhouse/v2/trajectory_sql.py": (

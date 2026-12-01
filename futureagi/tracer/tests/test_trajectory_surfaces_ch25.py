@@ -46,6 +46,7 @@ pytestmark = pytest.mark.integration
 
 READY = TrajectoryReadState.READY
 NOT_READY = TrajectoryReadState.NOT_READY
+KILLED = TrajectoryReadState.KILLED
 
 CONTRACT_DIR = Path(__file__).parent / "fixtures" / "trajectory_contract"
 with (CONTRACT_DIR / "spans.jsonl").open(encoding="utf-8") as _fh:
@@ -512,6 +513,144 @@ def test_trace_list_page_returns_hydrated_root_content_and_first_llm_fallback(ch
 
 
 # --------------------------------------------------------------------------- #
+# Voice call list and attribute-key discovery: the promoted root attribute
+# --------------------------------------------------------------------------- #
+def _voice_root_row(ch, project, state, items_query=None):
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        VoiceCallListQueryBuilderV2,
+        restore_voice_promoted_attributes,
+    )
+
+    identity = _root_identity(project, T1, "r1", 0, "llm")
+    with pinned_read_state(state):
+        builder = VoiceCallListQueryBuilderV2(
+            project_id=project, filters=[_time_filter()]
+        )
+        sql, params = builder.build_content_query(
+            [identity[2]], root_identities=[identity]
+        )
+        rows = ch.analytics.execute_ch_query(sql, params).data
+        if state is not NOT_READY:
+            restore_voice_promoted_attributes(
+                rows,
+                items_query or _items_query(ch),
+                state=state,
+                surface="test",
+            )
+    (row,) = rows
+    return row
+
+
+def test_voice_list_root_attributes_items_v1_equal_inline(ch):
+    compact = _voice_root_row(ch, COMPACT, READY)
+    inline = _voice_root_row(ch, INLINE, NOT_READY)
+
+    attrs = json.loads(compact["span_attributes"])
+    assert attrs == json.loads(inline["span_attributes"])
+    assert attrs["input.value"] == CONV1[0]
+    assert not set(attrs) & set(trajectory_sql.SENTINEL_KEYS)
+    assert trajectory_hydration.CONTENT_UNAVAILABLE_KEY not in compact
+
+
+def test_voice_list_root_attribute_unavailable_is_marked_never_a_preview(ch):
+    def no_items(_sql, _params):
+        return []
+
+    def never(_sql, _params):
+        raise AssertionError("the kill switch fetches no item")
+
+    for state, items_query in ((READY, no_items), (KILLED, never)):
+        row = _voice_root_row(ch, COMPACT, state, items_query=items_query)
+        attrs = json.loads(row["span_attributes"])
+        assert "input.value" not in attrs, state
+        assert PREVIEW not in json.dumps(attrs), state
+        assert not set(attrs) & set(trajectory_sql.SENTINEL_KEYS), state
+        assert row[trajectory_hydration.CONTENT_UNAVAILABLE_KEY] == ["input"], state
+
+
+class _AttributeExecutor:
+    """``AttributeReadSelector`` executor over the private database."""
+
+    def __init__(self, native):
+        self.native = native
+        self.statements: list[str] = []
+
+    def execute(self, query, params, *, timeout_ms, settings, retained_until=None):
+        from tracer.services.clickhouse.attribute_reads import AttributeQueryPage
+
+        self.statements.append(query)
+        rows, columns = self.native.execute(
+            query,
+            params,
+            with_column_types=True,
+            settings={**settings, "max_execution_time": max(timeout_ms / 1000, 5.0)},
+        )
+        names = [name for name, _type in columns]
+        return AttributeQueryPage(
+            data=[dict(zip(names, row, strict=True)) for row in rows],
+            query_time_ms=0.0,
+        )
+
+
+def _attribute_selector(native, *, mode="all"):
+    from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
+
+    return AttributeReadSelector(
+        _AttributeExecutor(native),
+        now=T0 + timedelta(days=1),
+        json_attribute_mode=mode,
+    )
+
+
+def _key_types(read):
+    return {(row.key, row.type) for row in read.rows}
+
+
+@pytest.mark.parametrize("exact_key", [None, "input.value"])
+@pytest.mark.parametrize("mode", ["all", "scalars"])
+def test_attribute_key_discovery_items_v1_equals_inline(ch, exact_key, mode):
+    seen = {}
+    for project, state in (*_each(ch), (COMPACT, KILLED)):
+        with pinned_read_state(state):
+            read = _attribute_selector(ch.native, mode=mode).discover_keys(
+                [project], exact_key=exact_key
+            )
+        seen[(project, state)] = _key_types(read)
+    compact = seen[(COMPACT, READY)]
+    assert compact == seen[(INLINE, NOT_READY)]
+    # Key discovery needs no item: the kill switch lists the same keys.
+    assert compact == seen[(COMPACT, KILLED)]
+    assert ("input.value", "string") in compact
+    assert not {key for key, _type in compact} & set(trajectory_sql.SENTINEL_KEYS)
+
+
+def test_attribute_key_discovery_never_lists_a_sentinel_of_a_compacted_span(ch):
+    with pinned_read_state(READY):
+        read = _attribute_selector(ch.native).discover_keys(
+            [COMPACT], exact_key=trajectory_hydration.SENTINEL_PROMOTED_INPUT_KEY
+        )
+    assert read.rows == ()
+
+
+@pytest.mark.parametrize("exact_key", [None, "input.value"])
+def test_attribute_key_cursor_page_items_v1_equals_inline(ch, exact_key):
+    seen = {}
+    for project, state in _each(ch):
+        with pinned_read_state(state):
+            page = _attribute_selector(ch.native).read_key_cursor_page(
+                [project],
+                page_size=50,
+                window_start=T0 - timedelta(hours=1),
+                window_end=T0 + timedelta(hours=1),
+                exact_key=exact_key,
+            )
+        seen[project] = {row.key for row in page.rows}
+    assert seen[COMPACT] == seen[INLINE]
+    assert "input.value" in seen[COMPACT]
+    assert not seen[COMPACT] & set(trajectory_sql.SENTINEL_KEYS)
+
+
+# --------------------------------------------------------------------------- #
 # RD-10: cluster RCA text search
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
@@ -747,6 +886,9 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
     from tracer.services.clickhouse.v2.query_builders.trace_list import (
         TraceListQueryBuilderV2,
     )
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        VoiceCallListQueryBuilderV2,
+    )
 
     run = pre040.analytics.execute_ch_query
 
@@ -794,4 +936,23 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
         reader.activity_by_trace_ids(
             [T4], project_id=INLINE, media_patterns=(IMAGE_PART, AUDIO_PART)
         )
+        voice_root = _root_identity(INLINE, T1, "r1", 0, "llm")
+        run(
+            *VoiceCallListQueryBuilderV2(
+                project_id=INLINE, filters=[_time_filter()]
+            ).build_content_query([voice_root[2]], root_identities=[voice_root])
+        )
+        selector = _attribute_selector(pre040.native)
+        selector.discover_keys([INLINE])
+        selector.discover_keys([INLINE], exact_key="input.value")
+        selector.read_key_cursor_page(
+            [INLINE],
+            page_size=50,
+            window_start=T0 - timedelta(hours=1),
+            window_end=T0 + timedelta(hours=1),
+            exact_key="input.value",
+        )
     assert not any("payload_envelope" in s for s in pre040.analytics.statements)
+    assert not any(
+        "payload_encoding" in s for s in selector.executor.statements
+    ), "attribute discovery must keep the dev statement without 040"
