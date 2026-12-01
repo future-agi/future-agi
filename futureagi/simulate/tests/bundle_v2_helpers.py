@@ -32,5 +32,15 @@ def bundle_files():
     return files
 
 
+def authoring_files():
+    return {
+        "contract.json": b'{"name":"minimal"}',
+        "scenarios/example.json": b'{}',
+        "handlers/example.py": b'# handler',
+        "schema.sql": b'SELECT 1;',
+        **{f"environment-bundle/{path}": data for path, data in bundle_files().items()},
+    }
+
+
 def bundle_archive():
-    return pack_archive(bundle_files())
+    return pack_archive(authoring_files())

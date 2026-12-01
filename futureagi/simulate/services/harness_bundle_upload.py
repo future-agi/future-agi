@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import tarfile
 import json
 import re
 from dataclasses import dataclass
@@ -30,8 +32,17 @@ def _read(archive):
     if len(archive) > getattr(settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024):
         raise _error("bundle_too_large")
     try:
-        return archives.read_archive(archive)
+        files = archives.read_archive(archive)
+        # Include empty directory entries, which read_archive intentionally omits.
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+            for member in tar:
+                path = archives._member_path(member.name)
+                if path.split("/", 1)[0] in {"runs", "generic-harness"}:
+                    raise _error("bundle_unexpected_path")
+        return files
     except HostedHarnessError as exc:
+        if exc.code == "bundle_unexpected_path":
+            raise
         raise _error("bundle_too_large" if exc.code == "archive_too_large" else "bundle_unsafe_path") from None
 
 
@@ -40,7 +51,12 @@ def _canonical(value):
 
 
 def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
-    files = _read(archive)
+    tree = _read(archive)
+    if "contract.json" not in tree:
+        raise _error("bundle_authoring_missing")
+    files = {path.removeprefix("environment-bundle/"): data for path, data in tree.items()
+             if path.startswith("environment-bundle/")
+             and path.rsplit("/", 1)[-1] != "runtime-validation.json"}
     try:
         manifest = json.loads(files.get("manifest.json", b""))
     except (ValueError, UnicodeDecodeError):
@@ -57,7 +73,7 @@ def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
         or not isinstance(provenance.get("generator_version"), str)
         or not provenance["generator_version"]):
         raise _error("bundle_file_mismatch")
-    actual = archives.member_digests(archive)
+    actual = {path: (hashlib.sha256(data).hexdigest(), len(data)) for path, data in files.items()}
     listed = set()
     core = {key: value for key, value in manifest.items() if key not in {"digest", "files"}}
     sealed = hashlib.sha256(_canonical(core))
@@ -89,7 +105,8 @@ def _index_key(organization_id, workspace_id, artifact_id):
 def store_uploaded_bundle(organization_id, workspace_id, archive: bytes) -> dict:
     bundle = check_uploaded_bundle(archive)
     files = _read(archive)
-    files.pop("runtime-validation.json", None)
+    files = {path: data for path, data in files.items()
+             if path.rsplit("/", 1)[-1] != "runtime-validation.json"}
     body = archives.pack_archive(files)
     artifact_id = str(uuid4())
     key = archives.sealed_key(organization_id, workspace_id or "none", body)
