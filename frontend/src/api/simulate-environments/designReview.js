@@ -41,6 +41,13 @@ const CLOSED_CODES = new Set([
 export const isDesignClosed = (error) =>
   error?.statusCode === 409 && CLOSED_CODES.has(error?.error);
 
+const readAgainOnConflict = (queryClient, envId, error) => {
+  if (error?.statusCode !== 409) return;
+  queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
+  queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+  queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+};
+
 export const getDesignReview = async (envId) =>
   (await axios.get(reviewPath(envId))).data;
 
@@ -84,10 +91,7 @@ export function useApproveDesign(envId) {
     meta: { errorHandled: true },
     mutationFn: async (revision) =>
       (await axios.post(approvePath(envId), { revision })).data,
-    onError: (error) => {
-      if (error?.statusCode === 409)
-        queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
-    },
+    onError: (error) => readAgainOnConflict(queryClient, envId, error),
     onSuccess: (review) => {
       queryClient.setQueryData(designReviewKey(envId), review);
       queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });

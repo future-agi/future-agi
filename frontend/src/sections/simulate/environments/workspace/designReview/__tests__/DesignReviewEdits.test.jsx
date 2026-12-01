@@ -262,4 +262,21 @@ describe("DesignReviewStage approve", () => {
     expect(await screen.findByText(REVIEW_COPY.approved)).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
+
+  it("says the design was discarded, never approved, when another tab discarded it", async () => {
+    const closed = "This design was already discarded";
+    axios.post.mockImplementation(async () => {
+      review = { ...review, status: REVIEW_STATUS.DISCARDED };
+      throw { statusCode: 409, error: "design_review_closed", message: closed };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(approveButton());
+
+    expect(await screen.findByText(REVIEW_COPY.discarded)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.approved)).toBeNull();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
+  });
 });

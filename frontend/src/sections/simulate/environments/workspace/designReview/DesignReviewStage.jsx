@@ -549,7 +549,9 @@ export default function DesignReviewStage({ envId }) {
                   rules: rules.length,
                   useCases: useCases.length,
                 })
-              : REVIEW_COPY.approved}
+              : review.status === REVIEW_STATUS.DISCARDED
+                ? REVIEW_COPY.discarded
+                : REVIEW_COPY.approved}
           </Typography>
           {waiting && !emptyWorld && scenarioTotal > 0 && (
             <Typography
