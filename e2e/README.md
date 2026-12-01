@@ -1155,7 +1155,9 @@ checks job outcomes, downloads the same-run package pair and verifies it against
 the independent receipt digest and all three expected commits before reconciling
 passes against the verified SDK wheel. A skipped or cancelled applicable worker
 cannot pass.
-Private browser output, raw attachments and actor inputs are not uploaded.
+Private browser output, raw attachments and actor inputs are not uploaded. A failed
+cohort case with a captured page has a masked PNG in `skills-failure-screenshots-*`
+for three days. A passing case contributes no screenshot to that artifact.
 On the host, R7 executes and inspects each client's copied plan with the plain
 interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend
