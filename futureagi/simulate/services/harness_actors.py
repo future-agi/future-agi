@@ -19,10 +19,12 @@ from simulate.services.harness_actor_merge import (
     id_from,
     merged_record,
     replaced_record,
+    role_as_written,
+    role_note,
     touched_fields,
 )
 from simulate.services.harness_actor_options import option_problems
-from simulate.services.harness_actor_reads import Cast
+from simulate.services.harness_actor_reads import ActorWritten, Cast
 from simulate.services.harness_actor_rules import (
     LIMIT_FIELDS,
     ActorLimits,
@@ -224,6 +226,7 @@ class _Verdict(TypedDict):
     problems: list[Problem]
     conflicts: list[PermissionConflict]
     over_by: int
+    role_note: str
 
 
 def _verdict(
@@ -287,6 +290,11 @@ def _verdict(
         )
         record.pop("id", None)
     actor_id = str(given or "")
+    role = record.get("role")
+    note = ""
+    if isinstance(role, str) and role != (stored_one or {}).get("role"):
+        record["role"] = role_as_written(role, before, actor_id)
+        note = role_note(role, record["role"])
     over_by = (
         record_over_by(cast(ActorRecord, {**record, "id": actor_id}))
         if op != "delete"
@@ -302,6 +310,7 @@ def _verdict(
         "problems": [],
         "conflicts": [],
         "over_by": over_by,
+        "role_note": note,
     }
     confirmed = set(share_actions or [])
     edited = cast(ActorRecord, {**record, "id": actor_id})
@@ -445,8 +454,9 @@ def write_actor_edit(
     share_actions: list[str] | None = None,
     changes: ActorChanges | None = None,
     new_id: str | None = None,
-) -> Cast:
-    """Create, replace or delete one actor in the environment draft and return the cast after it.
+) -> ActorWritten:
+    """Create, replace or delete one actor in the environment draft and return the cast after it, with a note when
+    the typed role took another actor's spelling.
 
     A stale `expected_revision` is refused `draft_changed`; an unconfirmed shared action `permission_conflict`."""
     verdict = _verdict(
@@ -466,7 +476,7 @@ def write_actor_edit(
         raise actor_invalid(verdict["problems"])
     if verdict["conflicts"]:
         raise conflict_error(verdict["conflicts"])
-    return written_cast(
+    written = written_cast(
         environment,
         with_cast(
             verdict["environment_files"],
@@ -477,6 +487,7 @@ def write_actor_edit(
         verdict["refs"],
         user,
     )
+    return {**written, "role_note": verdict["role_note"]}
 
 
 def _stamped(
