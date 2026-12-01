@@ -93,7 +93,11 @@ import {
   tabWaits,
 } from "./buildSteps";
 import DesignWorkspace from "../design/DesignWorkspace";
-import { designApproved, designQuestion } from "../design/designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
 
@@ -671,7 +675,9 @@ export default function EnvironmentWorkspace() {
     const designState = Object.values(DESIGN_STATE).includes(stage)
       ? stage
       : null;
-    const question = metadata.design && designQuestion(designJob?.conversation);
+    const question =
+      metadata.design && designQuestion(designJob?.conversation);
+    const askingType = metadata.design && typeQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -743,6 +749,7 @@ export default function EnvironmentWorkspace() {
             canEdit={canEdit}
             question={question}
             drafting={drafting}
+            typeQuestion={askingType || null}
             progress={designPanel}
             requirements={metadata.design?.requirements}
             modality={metadata.design?.modality}

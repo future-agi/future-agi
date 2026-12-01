@@ -26,6 +26,7 @@ import { ROLES } from "../workspace/sources/sources.constants";
 import AddFilesPanel from "./AddFilesPanel";
 import { STOPPED_BUILD } from "src/api/simulate-environments/designBuild";
 import DesignBuildView from "./DesignBuildView";
+import AgentTypeField from "./AgentTypeField";
 import { PlanLine, PlanRow, Quiet } from "./planParts";
 
 // What the page says under its title once the design is approved; the
@@ -168,6 +169,13 @@ FilePreview.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
+// What a proposed scenario tests, as the builder tags it.
+const SCENARIO_KINDS = {
+  described: "Flow as described",
+  tool_failure: "Tool failure",
+  edge_case: "Edge case",
+};
+
 /**
  * The proposed design: the brief, then the records, tools, rules, people and
  * scenarios, each line citing where it came from. Parts fill in as the files
@@ -256,7 +264,16 @@ export default function DesignReview({
           ],
         ]
       : []),
-    ["Channel", brief.channel],
+    brief.agentType
+      ? [
+          "Agent type",
+          <AgentTypeField
+            key={brief.agentType.askId}
+            {...brief.agentType}
+            disabled={!editable}
+          />,
+        ]
+      : ["Channel", brief.channel],
     ["Agent", brief.agent || "None yet. Connect one after you save."],
   ];
 
@@ -614,6 +631,9 @@ export default function DesignReview({
                   actions={rowActions?.("use_cases", s)}
                 >
                   {s.text}
+                  {SCENARIO_KINDS[s.kind] && (
+                    <Quiet>{SCENARIO_KINDS[s.kind]}</Quiet>
+                  )}
                 </PlanLine>
               )),
               scenarios.length > 6 && (
@@ -625,6 +645,9 @@ export default function DesignReview({
                       actions={rowActions?.("use_cases", s)}
                     >
                       {s.text}
+                      {SCENARIO_KINDS[s.kind] && (
+                        <Quiet>{SCENARIO_KINDS[s.kind]}</Quiet>
+                      )}
                     </PlanLine>
                   ))}
                 </Collapse>

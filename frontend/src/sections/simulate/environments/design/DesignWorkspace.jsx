@@ -52,8 +52,24 @@ function withApproveRoutedTo(turns, question, approve) {
   );
 }
 
+// The builder's answer choices as {id, label}; it sends them as words or cards.
+const typeOptions = (options) =>
+  (options || [])
+    .map((o) =>
+      typeof o === "string"
+        ? { id: o, label: o, available: true }
+        : {
+            id: o.id ?? o.label,
+            label: o.label ?? o.id,
+            available: o.available !== false,
+            note: o.unavailable_reason,
+          },
+    )
+    .filter((o) => o.id);
+
 function ProposedPlan({
   question,
+  typeQuestion,
   canEdit,
   send,
   busy,
@@ -121,6 +137,26 @@ function ProposedPlan({
         ? [proposal.one_liner, proposal.summary].filter(Boolean).join("\n\n")
         : question?.prompt || requirements,
       channel: modality,
+      agentType: proposal?.agent_type
+        ? {
+            askId: question.message_id,
+            value: proposal.agent_type.value,
+            reason: proposal.agent_type.reason,
+            options: typeOptions(proposal.agent_type.options),
+            fixed: proposal.agent_type.from === "agent",
+            onPick: (option) =>
+              send(`Revise the design. Agent type: ${option.label}`),
+          }
+        : typeQuestion
+          ? {
+              askId: typeQuestion.message_id,
+              value: typeQuestion.answer ?? null,
+              reason: typeQuestion.answer ? null : typeQuestion.prompt,
+              options: typeOptions(typeQuestion.options),
+              fixed: typeQuestion.answer != null,
+              onPick: (option) => send(option.label),
+            }
+          : null,
       sourcesLine: sourceReviewId
         ? "Reviewed source material"
         : "None selected",
@@ -128,8 +164,11 @@ function ProposedPlan({
     records: names(proposal?.records, "records"),
     tools: names(proposal?.tools, "tools"),
     rules,
-    people: names(proposal?.people, "people"),
-    scenarios: texts(proposal?.use_cases, "use_cases"),
+    people: names(proposal?.people),
+    // Plain text, or {text, kind} once the builder tags what each one tests.
+    scenarios: (proposal?.use_cases || []).map((item) =>
+      typeof item === "string" ? { text: item } : item,
+    ),
     deps: (proposal?.dependencies || []).map((request) => ({
       id: request,
       request,
@@ -233,6 +272,7 @@ function ProposedPlan({
 }
 ProposedPlan.propTypes = {
   question: PropTypes.object,
+  typeQuestion: PropTypes.object,
   canEdit: PropTypes.bool,
   send: PropTypes.func.isRequired,
   busy: PropTypes.bool,
@@ -247,6 +287,7 @@ export default function DesignWorkspace({
   chat,
   canEdit,
   question,
+  typeQuestion = null,
   drafting,
   review,
   progress,
@@ -317,6 +358,7 @@ export default function DesignWorkspace({
             // One page from drafting to the proposal, so the parts fade in as they arrive.
             <ProposedPlan
               question={question}
+              typeQuestion={typeQuestion}
               requirements={requirements}
               modality={modality}
               sourceReviewId={sourceReviewId}
@@ -346,6 +388,8 @@ DesignWorkspace.propTypes = {
   chat: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
   question: PropTypes.object,
+  // The builder asking which kind of agent the environment tests.
+  typeQuestion: PropTypes.object,
   drafting: PropTypes.bool,
   review: PropTypes.node,
   progress: PropTypes.node,
