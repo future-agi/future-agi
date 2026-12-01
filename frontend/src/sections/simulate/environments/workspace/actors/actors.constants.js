@@ -63,10 +63,9 @@ export const ACTORS_COPY = {
     groupTitle: (title, n) => (n ? `${title} (${n})` : title),
     intro:
       "Everyone simulated in this world, the customer included. Your agent's own workers aren't actors.",
-    callerTask: (personas, scenarios) =>
-      `Has the scenario's task · plays ${personas} persona${personas === 1 ? "" : "s"} across ${scenarios} scenario${scenarios === 1 ? "" : "s"}`,
-    callerScenarios: (scenarios) =>
-      `Has the scenario's task · in ${scenarios} scenario${scenarios === 1 ? "" : "s"}`,
+    callerTask: (personas) =>
+      `Has the scenario's task · plays ${personas} persona${personas === 1 ? "" : "s"}`,
+    callerTaskOnly: "Has the scenario's task",
     notSet: "Not set",
     removeTitle: (name) => `Remove ${name}?`,
     removeBody: "They leave the draft. Saved versions keep them.",

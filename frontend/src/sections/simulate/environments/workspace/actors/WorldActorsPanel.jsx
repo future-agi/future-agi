@@ -47,7 +47,6 @@ export default function WorldActorsPanel({
   const { data, isPending, isError, refetch } = useActors(envId);
   const { data: detail } = useQuery(harnessEnvironmentQuery(envId));
   const personas = detail?.overview?.personas_count;
-  const scenarioTotal = detail?.overview?.scenario_count;
   const edit = useEditActor(envId);
   const limits = useSetActorLimits(envId);
   const accept = useAcceptUnresolved(envId);
@@ -158,11 +157,7 @@ export default function WorldActorsPanel({
       ? edit.variables.actorId
       : null;
   const callerLine =
-    personas != null && scenarioTotal != null
-      ? C.callerTask(personas, scenarioTotal)
-      : C.callerScenarios(
-          cast.find((one) => one.id === CALLER_ID)?.scenarios ?? 0,
-        );
+    personas != null ? C.callerTask(personas) : C.callerTaskOnly;
   const rows = (group, byName = false) =>
     group.map((actor) => (
       <ActorRow

@@ -659,7 +659,7 @@ describe("WorldActorsPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("gives the caller the scenario's task with how many personas it plays across how many scenarios, from the environment", () => {
+  it("gives the caller the scenario's task with how many personas it plays, from the environment", () => {
     envDetail = { overview: { personas_count: 3, scenario_count: 1 } };
     actorsData = cast([
       typedActor({
@@ -681,7 +681,7 @@ describe("WorldActorsPanel", () => {
     expect(detailAsked).toBe("env-1");
     expect(
       screen.getByText(
-        "Has the scenario's task · plays 3 personas across 1 scenario",
+        "Has the scenario's task · plays 3 personas",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Get a refund/)).toBeNull();
@@ -692,7 +692,7 @@ describe("WorldActorsPanel", () => {
     ["has not come back", undefined],
     ["has no persona count", { overview: { scenario_count: 2 } }],
   ])(
-    "gives the caller the scenarios it is in when the environment %s",
+    "gives the caller the scenario's task and counts its scenarios once when the environment %s",
     (_, detail) => {
       envDetail = detail;
       actorsData = cast([
@@ -705,8 +705,9 @@ describe("WorldActorsPanel", () => {
       ]);
       render(<WorldActorsPanel envId="env-1" />);
       expect(
-        screen.getByText("Has the scenario's task · in 2 scenarios"),
+        screen.getByText("Has the scenario's task"),
       ).toBeInTheDocument();
+      expect(screen.getAllByText(/2 scenarios/i)).toHaveLength(1);
     },
   );
 

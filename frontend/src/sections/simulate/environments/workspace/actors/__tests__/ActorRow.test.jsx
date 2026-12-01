@@ -58,12 +58,12 @@ describe("ActorRow", () => {
           goal: "Get a refund",
           scenarios: 2,
         })}
-        callerLine="Has the scenario's task · in 2 scenarios"
+        callerLine="Has the scenario's task"
         loudChannels={[]}
       />,
     );
     expect(
-      screen.getByText("Has the scenario's task · in 2 scenarios"),
+      screen.getByText("Has the scenario's task"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Get a refund/)).toBeNull();
   });
