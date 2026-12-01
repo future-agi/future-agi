@@ -38706,10 +38706,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {
           environment_id: {
-            required: true,
+            required: false,
             schema: {
               type: "string",
               format: "uuid",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
             },
           },
           page: {
@@ -64199,6 +64207,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "total_pages",
         "current_page",
         "results",
+        "environment_counts",
+        "environments",
       ],
       type: "object",
       properties: {
@@ -64230,6 +64240,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/AgentFixRun",
+          },
+        },
+        environment_counts: {
+          title: "Environment counts",
+          description:
+            "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        environments: {
+          description:
+            "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixListEnvironment",
           },
         },
       },
@@ -70754,7 +70781,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cdc_lag: {
           title: "Cdc lag",
           description:
-            "Per-table lag in seconds; -1 means unverified, including empty tables.",
+            "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
           type: "object",
           additionalProperties: {
             type: "number",
@@ -70763,7 +70790,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cdc_lag_verified: {
           title: "Cdc lag verified",
           description:
-            "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+            "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
           type: "object",
           additionalProperties: {
             type: "boolean",
@@ -85448,6 +85475,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials",
         "held_back_pass_rate",
         "limited_validation",
+        "held_back_by",
+        "locked_version",
       ],
       type: "object",
       properties: {
@@ -85507,6 +85536,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Too few cases were held back to call a version verified.",
           type: "boolean",
+        },
+        held_back_by: {
+          title: "Held back by",
+          description:
+            "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+          type: "string",
+          enum: ["sample", "lock"],
+        },
+        locked_version: {
+          $ref: "#/definitions/RunLockedVersionLabel",
         },
       },
     },
@@ -116822,6 +116861,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixListEnvironment: {
+      description:
+        "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+      required: ["id", "name", "agent_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        agent_type: {
+          title: "Agent type",
+          description: "``voice`` or ``chat``.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     AgentPromptOptimiserGraphSeries: {
       type: "object",
       properties: {
@@ -134405,6 +134468,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RunLockedVersionLabel: {
+      description:
+        "The locked version the run of a split ran under; null without a split.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        locked: {
+          title: "Locked",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessLockedVersion: {
       required: [
@@ -166227,31 +166315,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 255,
           minLength: 1,
-        },
-      },
-      "x-nullable": true,
-    },
-    RunLockedVersionLabel: {
-      description:
-        "The locked version the run of a split ran under; null without a split.",
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-        },
-        label: {
-          title: "Label",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        locked: {
-          title: "Locked",
-          type: "boolean",
-          readOnly: true,
         },
       },
       "x-nullable": true,

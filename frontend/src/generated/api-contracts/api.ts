@@ -19161,10 +19161,14 @@ export const getApiHealthClickhouseListUrl = () => {
  * Returns JSON with:
 - status: healthy | degraded | unhealthy | disabled
 - clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty
-- cdc_lag_verified: optional per-table boolean; true only for complete coverage
-  with an observed sync timestamp on every relevant destination. Incomplete
-  coverage alone does not degrade health; metadata-denial failures still do.
+- cdc_lag: per-table replication lag in seconds; -1 means unverified
+- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
+  outbox, every ready mirror reports lag 0 and verified true, even if the
+  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
+  In PeerDB mode or with a non-empty outbox, verification requires complete
+  coverage and an observed sync timestamp on every relevant destination.
+  Incomplete coverage alone does not degrade health; metadata denial during
+  sampling does.
 - routing: per-query-type routing configuration
 
 No authentication required (intended for infrastructure monitoring).
@@ -80816,7 +80820,7 @@ export type simulateApiAgentFixRunsListResponse =
   | simulateApiAgentFixRunsListResponseError;
 
 export const getSimulateApiAgentFixRunsListUrl = (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -80838,11 +80842,11 @@ export const getSimulateApiAgentFixRunsListUrl = (
 };
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsList = async (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
   options?: RequestInit,
 ): Promise<simulateApiAgentFixRunsListResponse> => {
   return apiMutator<simulateApiAgentFixRunsListResponse>(
