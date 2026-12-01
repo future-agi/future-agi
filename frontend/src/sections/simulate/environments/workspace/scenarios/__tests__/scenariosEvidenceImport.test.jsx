@@ -35,7 +35,8 @@ vi.mock(
     },
   }),
 );
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
 }));
 vi.mock("src/api/simulate-environments/scenarios", async () => {

@@ -43,7 +43,7 @@ const contracted = (url: string, data: unknown, method = "get") => {
     data,
     config: { method, url },
   });
-  expect(result.skipped).toBeFalsy();
+  expect(result).not.toHaveProperty("skipped", true);
   expect(result.ok).toBe(true);
 };
 

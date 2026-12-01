@@ -1,19 +1,8 @@
 import { Alert, Link, Stack, Typography } from "@mui/material";
 import { paths } from "src/routes/paths";
 import type { EvidenceReview } from "src/api/simulate-environments/evidenceReview";
+import { baselineHref } from "./draftGroups";
 import { REVIEW_COPY } from "./reviewCopy";
-
-// The baseline run's page, once the run has one: null until both ids arrive.
-export const baselineHref = (envId: string, review: EvidenceReview) => {
-  const epoch = review.epoch;
-  return epoch?.baseline_run_test_id && epoch.baseline_run_id
-    ? paths.dashboard.simulate.environments.execution(
-        envId,
-        epoch.baseline_run_test_id,
-        epoch.baseline_run_id,
-      )
-    : null;
-};
 
 function NewTab({ href, label }: { href: string; label: string }) {
   return (

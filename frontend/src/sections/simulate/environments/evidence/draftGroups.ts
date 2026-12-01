@@ -1,4 +1,8 @@
-import type { ReviewCase } from "src/api/simulate-environments/evidenceReview";
+import { paths } from "src/routes/paths";
+import type {
+  EvidenceReview,
+  ReviewCase,
+} from "src/api/simulate-environments/evidenceReview";
 
 export const caseTitle = (one: ReviewCase) =>
   one.scenario_name || one.name || one.source_ref || one.source_id;
@@ -14,3 +18,15 @@ export function mergeSets(drafted: ReviewCase[]): ReviewCase[][] {
   });
   return [...groups.values()].filter((set) => set.length > 1);
 }
+
+// The baseline run's page, once the run has one: null until both ids arrive.
+export const baselineHref = (envId: string, review: EvidenceReview) => {
+  const epoch = review.epoch;
+  return epoch?.baseline_run_test_id && epoch.baseline_run_id
+    ? paths.dashboard.simulate.environments.execution(
+        envId,
+        epoch.baseline_run_test_id,
+        epoch.baseline_run_id,
+      )
+    : null;
+};

@@ -259,11 +259,12 @@ export function serve(axios: object, routes: Routes) {
         ? Promise.reject(value)
         : Promise.resolve({ data: value });
     };
-  const target = axios as Record<"get" | "post" | "put", unknown>;
+  type Call = (url: string, ...rest: unknown[]) => Promise<unknown>;
+  const target = axios as unknown as Record<"get" | "post" | "put", Call>;
   return {
-    get: vi.spyOn(target, "get").mockImplementation(answer("GET") as never),
-    post: vi.spyOn(target, "post").mockImplementation(answer("POST") as never),
-    put: vi.spyOn(target, "put").mockImplementation(answer("PUT") as never),
+    get: vi.spyOn(target, "get").mockImplementation(answer("GET")),
+    post: vi.spyOn(target, "post").mockImplementation(answer("POST")),
+    put: vi.spyOn(target, "put").mockImplementation(answer("PUT")),
   };
 }
 
