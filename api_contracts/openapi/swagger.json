@@ -72304,14 +72304,24 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "A user's epochs: start one from a finished run, follow it, stop it,\nand ship its winner: the environment's default, or a GitHub pull request.",
+                "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",
                         "in": "query",
-                        "required": true,
+                        "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only the epochs whose environment's name or agent's name holds it.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
                     },
                     {
                         "name": "page",
@@ -185858,6 +185868,33 @@
                 }
             }
         },
+        "AgentFixListEnvironment": {
+            "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+            "required": [
+                "id",
+                "name",
+                "agent_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "description": "``voice`` or ``chat``.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentFixRunList": {
             "required": [
                 "count",
@@ -185865,7 +185902,9 @@
                 "previous",
                 "total_pages",
                 "current_page",
-                "results"
+                "results",
+                "environment_counts",
+                "environments"
             ],
             "type": "object",
             "properties": {
@@ -185897,6 +185936,21 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixRun"
+                    }
+                },
+                "environment_counts": {
+                    "title": "Environment counts",
+                    "description": "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "environments": {
+                    "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixListEnvironment"
                     }
                 }
             }
@@ -204052,7 +204106,9 @@
                 "total",
                 "trials",
                 "held_back_pass_rate",
-                "limited_validation"
+                "limited_validation",
+                "held_back_by",
+                "locked_version"
             ],
             "type": "object",
             "properties": {
@@ -204110,6 +204166,18 @@
                     "title": "Limited validation",
                     "description": "Too few cases were held back to call a version verified.",
                     "type": "boolean"
+                },
+                "held_back_by": {
+                    "title": "Held back by",
+                    "description": "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+                    "type": "string",
+                    "enum": [
+                        "sample",
+                        "lock"
+                    ]
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
                 }
             }
         },

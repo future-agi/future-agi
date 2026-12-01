@@ -76,11 +76,11 @@ async function refused(sent: Promise<unknown>): Promise<{ status: number; error:
 }
 
 test(
-  'SIM-E2E-052: a person drafts an import in batches, stops it, runs an Epoch from its review and gets the next step once it ends',
+  'SIM-E2E-054: a person drafts an import in batches, stops it, runs an Epoch from its review and gets the next step once it ends',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-052',
+      id: 'SIM-E2E-054',
       area: 'simulate',
       userGoal:
         'A person imports seven transcripts as variants, drafts them in batches, stops drafting, runs an Epoch from the import\'s review, is refused a second one while it is open, and once it ends the review gives the next step',
