@@ -126,7 +126,7 @@ def load_uploaded_bundle(organization_id, workspace_id, artifact_id) -> bytes:
 
 
 def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> UploadedBundle:
-    """Resolve only this workspace's upload and pack the existing authoring layout."""
+    """Resolve this workspace's upload and preserve its authoring archive unchanged."""
     body = load_uploaded_bundle(organization_id, workspace_id, payload["source"]["bundle_artifact_id"])
     bundle = check_uploaded_bundle(body)
     expected = str(getattr(settings, "ALK_SANDBOX_VERSION", "") or "")
@@ -135,11 +135,8 @@ def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> Uploaded
     if bundle.generator_version != expected:
         raise HostedHarnessError("bundle_version_mismatch", "Rebuild the bundle with the sandbox ALK version", status_code=409,
                                  details={"expected": expected, "got": bundle.generator_version})
-    tree = {f"environment-bundle/{path}": data for path, data in archives.read_archive(body).items()
-            if path != "runtime-validation.json"}
-    authoring = archives.pack_archive(tree)
-    key = archives.pair_key(organization_id, workspace_id or "none", authoring)
-    archives.put_archive(key, authoring)
+    key = archives.pair_key(organization_id, workspace_id or "none", body)
+    archives.put_archive(key, body)
     payload["metadata"] = {**(payload.get("metadata") or {}), "authoring_object_key": key,
                            "provided_bundle": True, "bundle_digest": bundle.digest,
                            "generator_version": bundle.generator_version,

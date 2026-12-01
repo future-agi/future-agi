@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from simulate.models import HostedHarnessJob
 from simulate.services.harness_versioning import archives
 from simulate.services import harness_bundle_upload as bundles
-from simulate.tests.bundle_v2_helpers import bundle_archive
+from simulate.tests.bundle_v2_helpers import authoring_files, bundle_archive
 from simulate.tests.test_harness_provider import _v1_payload
 
 
@@ -49,7 +49,10 @@ def test_bundle_job_sets_provided_bundle_and_authoring_key(submit, storage):
     job = HostedHarnessJob.no_workspace_objects.get(id=response.data["id"])
     metadata = job.payload["metadata"]
     assert metadata["provided_bundle"] is True
+    uploaded_body = bundles.load_uploaded_bundle(job.organization_id, job.workspace_id, uploaded["bundle_artifact_id"])
+    assert storage[metadata["authoring_object_key"]] == uploaded_body
     packed = archives.read_archive(storage[metadata["authoring_object_key"]])
+    assert packed == authoring_files()
     assert json.loads(packed["environment-bundle/manifest.json"])["digest"] == uploaded["digest"]
 
 
