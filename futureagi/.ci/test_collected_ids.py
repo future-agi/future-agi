@@ -1592,6 +1592,31 @@ class PluginProtocolTest(unittest.TestCase):
             text=True,
         )
 
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_marker_only_selects_tests_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            for path in (suite / "test_inside.py", root / "test_outside.py"):
+                path.write_text("def test_example(): pass")
+            for marker, selected in (
+                ("agentic_eval", "agentic_eval/test_inside.py"),
+                ("not metrics and not agentic_eval", "test_outside.py"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "::test_example" in line
+                ]
+                self.assertEqual(nodes, [f"{selected}::test_example"])
+
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -1711,11 +1736,16 @@ class PluginProtocolTest(unittest.TestCase):
 
 class WorkflowTest(unittest.TestCase):
     def test_agentic_eval_is_a_disjoint_suite_and_oss_empty_is_deliberate(self):
-        self.assertIn('not metrics and not agentic_eval', WORKFLOW)
+        self.assertIn("not metrics and not agentic_eval", WORKFLOW)
         self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
-        self.assertIn('AGENTIC_EVAL_SPLITS', WORKFLOW)
-        self.assertIn('SUITE == agentic_eval && $status == 5 && ! -d ee/tests/agentic_eval', WORKFLOW)
-        self.assertIn('suite == "agentic_eval" and not expected[suite] and not rows', CHECKER)
+        self.assertIn("AGENTIC_EVAL_SPLITS", WORKFLOW)
+        self.assertIn(
+            "SUITE == agentic_eval && $status == 5 && ! -d ee/tests/agentic_eval",
+            WORKFLOW,
+        )
+        self.assertIn(
+            'suite == "agentic_eval" and not expected[suite] and not rows', CHECKER
+        )
 
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
