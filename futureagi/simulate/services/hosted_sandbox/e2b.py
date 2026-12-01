@@ -23,6 +23,7 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
+from .command_env import hosted_command_env
 
 logger = structlog.get_logger(__name__)
 
@@ -112,7 +113,7 @@ class E2BProcess:
             self._sandbox.commands.run,
             wrapped,
             timeout=timeout or 60,
-            envs=env,
+            envs=hosted_command_env(env),
             user=self._os_user,
         )
         stdout = str(getattr(result, "stdout", "") or "")
@@ -177,7 +178,7 @@ class E2BProcess:
             wrapped,
             background=True,
             timeout=0,
-            envs=request.env,
+            envs=hosted_command_env(request.env),
             user=user,
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
@@ -428,6 +429,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ln -sfn /opt/alk-venv/bin/uvx /usr/local/bin/uvx; fi && "
                 "test -x /usr/local/bin/uv && test -x /usr/local/bin/uvx",
                 timeout=min(timeout, 60),
+                envs=hosted_command_env(),
                 user="root",
             )
             if getattr(initialized, "exit_code", None) != 0:

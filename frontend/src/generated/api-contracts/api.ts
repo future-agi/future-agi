@@ -654,6 +654,7 @@ import type {
   HarnessActorValidationApi,
   HarnessActorViewApi,
   HarnessActorWriteApi,
+  HarnessActorWrittenApi,
   HarnessAdaptationApprovedApi,
   HarnessAdaptationDesignApi,
   HarnessAgentCredentialsResponseApi,
@@ -83501,7 +83502,7 @@ export const simulateApiHarnessEnvironmentsActors = async (
 };
 
 export type simulateApiHarnessEnvironmentsCreateActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83612,7 +83613,7 @@ export const simulateApiHarnessEnvironmentsActorView = async (
 };
 
 export type simulateApiHarnessEnvironmentsReplaceActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83662,7 +83663,7 @@ export const simulateApiHarnessEnvironmentsReplaceActor = async (
 };
 
 export type simulateApiHarnessEnvironmentsDeleteActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
