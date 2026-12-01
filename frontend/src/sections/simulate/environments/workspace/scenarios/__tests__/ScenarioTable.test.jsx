@@ -236,6 +236,21 @@ describe("ScenarioTable batch row", () => {
     ).toBeVisible();
   });
 
+  it("counts archived and draft scenarios as ones that cannot run", () => {
+    renderTable({
+      rows: [
+        { ...rows[0], lifecycle: { state: "archived" } },
+        { ...rows[1], lifecycle: { state: "draft" } },
+        { ...rows[2], lifecycle: { state: "active" } },
+      ],
+      total: rows.length,
+      batch: { version, latest: true, only: true },
+    });
+    expect(
+      screen.getByText(`1 of ${rows.length} can run`, { exact: false }),
+    ).toBeVisible();
+  });
+
   it("hides and shows its rows", () => {
     renderTable({
       groups,
