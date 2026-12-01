@@ -109,6 +109,11 @@ CACHES = {
     }
 }
 
+# The signup caps count in this process-wide cache, so leave them off; the
+# tests that exercise them turn them on explicitly.
+SIGNUP_MAX_PER_IP_PER_DAY = 0
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+
 # Test Celery configuration
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True
