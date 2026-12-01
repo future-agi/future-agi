@@ -1,7 +1,9 @@
 """The fingerprint of an upload: the kit's, kept with the upload and on its versions."""
 
+import hashlib
 import io
 import tarfile
+import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -199,11 +201,32 @@ class TestTheUploadsFingerprint:
             {"a": b"1", "a/b": b"2"},
             {"a/b/c": b"1", "a/b": b"2", "a/b-c": b"3"},
             {"a": b"1", "a/b/c": b"2"},
+            {"a": b"1", "a-b": b"2", "a/b": b"3", "a/c": b"4", "a0": b"5"},
+            {".git": b"1", ".git/config": b"2"},
         ],
-        ids=["parent", "nested", "grandparent"],
+        ids=["parent", "nested", "grandparent", "among_others", "left_out"],
     )
     def test_a_path_that_is_a_file_and_a_folder_has_none(self, files):
         assert _fingerprint_of(files) is None
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {"a": b"1", "ab": b"2", "a-b/c": b"3", "a.py": b"4"},
+            {"a/b": b"1", "a/bc": b"2", "ab/c": b"3"},
+            {"a/b": b"1", "a-b": b"2", "a\x01b": b"3", "A/b": b"4"},
+        ],
+    )
+    def test_names_that_only_begin_alike_are_hashed_in_folder_order(self, files):
+        digest = hashlib.sha256()
+        for path in sorted(files, key=lambda one: one.split("/")):
+            digest.update(len(path).to_bytes(8, "big") + path.encode() + files[path])
+        assert _fingerprint_of(files) == digest.hexdigest()
+
+    def test_a_very_deep_name_is_hashed_as_fast_as_it_is_long(self):
+        started = time.process_time()
+        assert _fingerprint_of({"a/" * 100_000 + "z": b"x"})
+        assert time.process_time() - started < 5
 
     def test_a_name_that_is_not_text_has_none(self):
         assert _fingerprint_of({"bad\udc80.py": b"x"}) is None

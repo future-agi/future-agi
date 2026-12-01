@@ -24,9 +24,9 @@ _IGNORED = frozenset(
 _APPLEDOUBLE_MAGIC = b"\x00\x05\x16\x07"
 
 
-def path_order(relative: str) -> list[str]:
+def path_order(relative: str) -> str:
     """The order the files are hashed in: by folder, then name."""
-    return relative.split("/")
+    return relative.replace("/", "\0")
 
 
 class SourceFingerprint:
@@ -34,19 +34,20 @@ class SourceFingerprint:
 
     def __init__(self) -> None:
         self._digest = hashlib.sha256()
-        self._paths: set[str] = set()
+        self._last: str | None = None
         self._readable = True
 
     def add(self, relative: str, data: bytes) -> None:
-        parts = path_order(relative)
-        self._paths.add(relative)
-        if any("/".join(parts[:end]) in self._paths for end in range(1, len(parts))):
-            # A file and a folder of one name cannot both be unpacked.
+        if self._last is not None and relative.startswith(f"{self._last}/"):
+            # A file and a folder of one name cannot both be unpacked: in this order,
+            # what is in the folder comes right after the file.
             self._readable = False
+        self._last = relative
         try:
             name = relative.encode()
         except UnicodeEncodeError:
             self._readable = False
+        parts = relative.split("/")
         if not self._readable or not _IGNORED.isdisjoint(parts):
             return
         if parts[-1].startswith("._") and data.startswith(_APPLEDOUBLE_MAGIC):
