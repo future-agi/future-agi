@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -92,6 +92,7 @@ export default function PlatformConnectFlow({ platform }) {
     inboundCalls: true,
     agentSpeaksFirst: false,
   });
+  const submitting = useRef(false);
   const set = (field) => (value) =>
     setForm((prev) => ({ ...prev, [field]: value }));
 
@@ -167,6 +168,16 @@ export default function PlatformConnectFlow({ platform }) {
     onError: (error) =>
       enqueueSnackbar(refusalText(error), { variant: "error" }),
   });
+
+  const submit = () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    save.mutate(undefined, {
+      onSettled: () => {
+        submitting.current = false;
+      },
+    });
+  };
 
   const hint = !canConnect
     ? "You don't have permission to connect agents"
@@ -270,7 +281,7 @@ export default function PlatformConnectFlow({ platform }) {
           variant="contained"
           color="primary"
           disabled={!canConnect || missing.length > 0 || save.isPending}
-          onClick={() => save.mutate()}
+          onClick={submit}
           endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           sx={ACTION_SX}
         >

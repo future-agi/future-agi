@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import PlatformConnectFlow from "../PlatformConnectFlow";
 
 const mockNavigate = vi.fn();
@@ -74,6 +80,24 @@ describe("PlatformConnectFlow", () => {
     expect(mockNavigate).toHaveBeenCalledWith(
       expect.stringMatching(/agent-7\/overview$/),
     );
+  });
+
+  it("sends one request for two clicks in the same tick", async () => {
+    mockPost.mockReturnValue(new Promise(() => {}));
+    renderFlow("vapi");
+    type("Agent name", "Returns line");
+    type("Assistant ID", "asst_123");
+    typeSecret("Vapi API key", "sk-test");
+    const button = connect();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    await act(async () => {});
+    expect(mockPost).toHaveBeenCalledTimes(1);
   });
 
   it("asks a LiveKit project for its URL and secret too", () => {
