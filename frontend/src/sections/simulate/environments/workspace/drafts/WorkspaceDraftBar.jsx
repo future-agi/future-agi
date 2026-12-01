@@ -24,6 +24,7 @@ export default function WorkspaceDraftBar({
   rebuilding,
   canEdit,
   onOpenTab,
+  onReview,
 }) {
   const [params, setParams] = useSearchParams();
   const open = params.has("reviewChanges");
@@ -89,7 +90,7 @@ export default function WorkspaceDraftBar({
         compact
         busy={busy}
         rebuilding={rebuilding}
-        onReview={() => changeOpen(true)}
+        onReview={onReview || (() => changeOpen(true))}
       />
       <ReviewChangesDrawer
         open={open}
@@ -127,4 +128,6 @@ WorkspaceDraftBar.propTypes = {
   rebuilding: PropTypes.bool,
   canEdit: PropTypes.bool,
   onOpenTab: PropTypes.func,
+  // Opens the review (default: just sets ?reviewChanges).
+  onReview: PropTypes.func,
 };
