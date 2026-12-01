@@ -28,6 +28,8 @@ from simulate.services.harness_design_review import (
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.provider_profile import (
     _MAX_BODY_BYTES,
+    CONNECT_SDK_VERSION,
+    PLATFORM_SDK_VERSION,
     _safe,
     _secret_key,
     connect_document,
@@ -520,6 +522,93 @@ class TestProfileForVersion:
             profile = profile_for_version(version)
 
         assert profile == _safe(VAPI)
+
+    def _connected(self, classic_agent):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            version,
+            profile_document("vapi", "asst-1", _safe(VAPI), modality="voice"),
+            at_connect=True,
+        )
+        return version
+
+    def _changed(self):
+        changed = copy.deepcopy(VAPI)
+        changed["model"]["messages"][0]["content"] = "Book rooms and upsell."
+        return _safe(changed)
+
+    def _sdk(self, version):
+        return AgentVersionSetup.no_workspace_objects.get(
+            agent_version=version
+        ).sdk_version
+
+    def test_a_document_only_connect_stored_is_read_again(self, classic_agent):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=self._changed()) as read:
+            profile = profile_for_version(version)
+
+        assert read.call_count == 1
+        assert profile == self._changed()
+        assert stored_agent(version.id, with_raw_setup=True)["extension"][
+            "profile"
+        ] == _safe(VAPI)
+        assert self._sdk(version) == CONNECT_SDK_VERSION
+
+    def test_a_build_replaces_a_document_only_connect_stored(self, classic_agent):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=self._changed()):
+            profile_for_version(version, at_build=True)
+        with patch(READ, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+
+        assert profile == self._changed()
+        assert (
+            stored_agent(version.id, with_raw_setup=True)["extension"]["profile"]
+            == self._changed()
+        )
+        assert self._sdk(version) == PLATFORM_SDK_VERSION
+
+    def test_a_build_that_finds_no_change_keeps_the_connect_document(
+        self, classic_agent
+    ):
+        version = self._connected(classic_agent)
+
+        with patch(READ, return_value=_safe(VAPI)):
+            profile_for_version(version, at_build=True)
+        with patch(READ, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+
+        assert profile == _safe(VAPI)
+        assert self._sdk(version) == PLATFORM_SDK_VERSION
+
+    def test_a_connect_document_stands_when_the_provider_cant_be_read(
+        self, classic_agent
+    ):
+        version = self._connected(classic_agent)
+        down = HostedHarnessError("provider_unreachable", "down", status_code=503)
+
+        with patch(READ, side_effect=down):
+            profile = profile_for_version(version, at_build=True)
+
+        assert profile == _safe(VAPI)
+        assert self._sdk(version) == CONNECT_SDK_VERSION
+
+    def test_a_document_of_another_assistant_is_not_used(self, classic_agent):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            version, profile_document("vapi", "asst-1", _safe(VAPI), modality="voice")
+        )
+        AgentDefinition.objects.filter(id=classic_agent.id).update(
+            assistant_id="asst-2"
+        )
+
+        with patch(READ, return_value=self._changed()) as read:
+            profile = profile_for_version(version)
+
+        assert profile == self._changed()
+        assert read.call_args.kwargs["assistant_id"] == "asst-2"
 
 
 class TestConnectDocument:

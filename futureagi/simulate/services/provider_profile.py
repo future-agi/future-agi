@@ -57,6 +57,7 @@ _KEY_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 MAIN_UNIT = "main"
 SETUP_HASH_PREFIX = "sh1:"
 PLATFORM_SDK_VERSION = "platform"
+CONNECT_SDK_VERSION = "platform-connect"
 _NAME_MAX = 255
 
 
@@ -413,17 +414,29 @@ def connect_document(
     return profile_document(provider, assistant_id, profile, modality=modality)
 
 
-def profile_for_version(version) -> dict[str, Any] | None:
+def profile_for_version(version, *, at_build: bool = False) -> dict[str, Any] | None:
     """The provider's definition of the agent as a version holds it: the profile its
-    stored document carries, else one read now with the version's key. None for a
-    version of anything but a Vapi or Retell agent, or when it can't be read."""
+    stored document carries, else one read now with the version's key. A document
+    only connect stored is read again, and at a build the new read takes its place.
+    None for a version of anything but a Vapi or Retell agent, or when it can't be
+    read."""
     from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+    from simulate.models.agent_setup import AgentVersionSetup
     from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.agent_setup import stored_agent
 
-    document = stored_agent(version.id, with_raw_setup=True, include_stale=True) or {}
+    document = stored_agent(version.id, with_raw_setup=True) or {}
     stored = (document.get("extension") or {}).get("profile")
-    if isinstance(stored, dict) and stored:
+    stored = stored if isinstance(stored, dict) and stored else None
+    connect_only = (
+        stored is not None
+        and AgentVersionSetup.no_workspace_objects.filter(
+            agent_version_id=version.id,
+            status=AgentVersionSetup.Status.STORED,
+            sdk_version=CONNECT_SDK_VERSION,
+        ).exists()
+    )
+    if stored is not None and not connect_only:
         return stored
     runtime = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version)
@@ -431,7 +444,7 @@ def profile_for_version(version) -> dict[str, Any] | None:
         .first()
     )
     if runtime is not None and runtime.source_kind != "provider":
-        return None
+        return stored
     definition = AgentDefinition.no_workspace_objects.filter(
         id=version.agent_definition_id
     ).first()
@@ -439,14 +452,13 @@ def profile_for_version(version) -> dict[str, Any] | None:
     connector = str(source.get("provider") or getattr(definition, "provider", "") or "")
     provider = CONNECTOR_PROVIDERS.get(connector)
     if provider is None or definition is None:
-        return None
+        return stored
     modality = _modality(connector, definition.agent_type)
+    assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
     try:
-        return read_profile(
+        profile = read_profile(
             provider,
-            assistant_id=str(
-                source.get("assistant_id") or definition.assistant_id or ""
-            ),
+            assistant_id=assistant_id,
             api_key=resolve_api_key_for_version(version) or "",
             modality=modality,
         )
@@ -456,7 +468,38 @@ def profile_for_version(version) -> dict[str, Any] | None:
             agent_version_id=str(version.id),
             code=exc.code,
         )
-        return None
+        return stored
+    if connect_only and at_build:
+        _replace_connect_document(
+            version,
+            profile_document(provider, assistant_id, profile, modality=modality),
+        )
+    return profile
+
+
+def _replace_connect_document(version, document: dict[str, Any]) -> None:
+    from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.agent_setup import AgentStoreError, store_agent
+
+    try:
+        outcome = store_agent(
+            agent_version_id=version.id,
+            agent=document,
+            sdk_version=PLATFORM_SDK_VERSION,
+            origin=AgentVersionSetup.Origin.READING,
+            replace_reading=True,
+        )
+    except AgentStoreError as exc:
+        logger.warning(
+            "provider_profile_not_replaced",
+            agent_version_id=str(version.id),
+            code=exc.code,
+        )
+        return
+    if outcome == "unchanged":
+        AgentVersionSetup.no_workspace_objects.filter(
+            agent_version_id=version.id, sdk_version=CONNECT_SDK_VERSION
+        ).update(sdk_version=PLATFORM_SDK_VERSION)
 
 
 def profile_bytes_for_version(version) -> bytes | None:

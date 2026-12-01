@@ -3162,6 +3162,8 @@ class HostedHarnessGateway:
                 **(payload.get("metadata") or {}),
                 "seeded_contract": True,
             }
+        if authoring_archive is None:
+            _read_connected_profile(job)
         seed_profile = _seed_profile_for(job) if seed_contract is not None else None
         if payload != job.payload:
             job.payload = payload
@@ -7441,6 +7443,17 @@ def _provider_profile_bytes(agent_version: Any) -> bytes | None:
     from simulate.services.provider_profile import profile_bytes_for_version
 
     return profile_bytes_for_version(agent_version)
+
+
+def _read_connected_profile(job: HostedHarnessJob) -> None:
+    from simulate.services.hosted_harness import frozen_build_pin
+    from simulate.services.provider_profile import profile_for_version
+
+    if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
+        return
+    version = frozen_build_pin(job) or job.agent_version
+    if version is not None:
+        profile_for_version(version, at_build=True)
 
 
 def _seed_profile_for(job: HostedHarnessJob) -> bytes | None:
