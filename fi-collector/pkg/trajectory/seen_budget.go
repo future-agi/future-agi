@@ -230,7 +230,7 @@ func (s *SeenStore) writeShared(ctx context.Context, capBytes int64, epoch strin
 		for j := range fs {
 			i := base + j
 			c := cs[i]
-			fs[j] = budgetField{key: SeenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i]), field: c.item.ItemHash, value: winners[i], expiry: seenExpireAt(gens[i], s.genLen(c.item.ScopeID))}
+			fs[j] = budgetField{key: seenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i], s.genLen(c.item.ScopeID)), field: c.item.ItemHash, value: winners[i], expiry: seenExpireAt(gens[i], s.genLen(c.item.ScopeID))}
 		}
 		if err := s.writeChunk(ctx, capBytes, fs); err != nil {
 			s.redisErr.Add(1)

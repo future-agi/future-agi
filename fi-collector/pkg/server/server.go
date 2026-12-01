@@ -1289,7 +1289,9 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		return true, false
 	}
 	if s.trajSeen != nil {
-		s.trajSeen.MarkCommitted(ctx, traj.Items())
+		// The generation is determined by the persisted_at value used for
+		// this durable ClickHouse insert, not by drain completion time.
+		s.trajSeen.MarkCommittedAt(ctx, traj.Items(), stamp)
 	}
 	return false, true
 }

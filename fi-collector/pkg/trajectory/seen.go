@@ -79,7 +79,7 @@ func (it Item) ToRow(now time.Time) map[string]any {
 //
 // Redis layout (one format for reuse age, committer and store epoch):
 //
-//	traj:seen:v2:{project}:{storeEpoch}:{scope}:{gen}   HASH item_hash -> value
+//	traj:seen:v2:{project}:{storeEpoch}:{scope}[:r{generationSeconds}]:{gen} HASH item_hash -> value
 //
 // gen = floor(unix(persisted_at) / R) with R = max_reuse_age / 2, so a key
 // holds the items committed during one R-long generation. value is the
@@ -341,6 +341,9 @@ type lruEntry struct {
 	value      string // committer value of that commit
 	storeEpoch string
 	projEpoch  uint32
+	// confirmed is false when the shared Redis admission was denied. Such an
+	// entry remains a local, unconfirmed hint, but Redis must win if it has state.
+	confirmed  bool
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
@@ -519,9 +522,23 @@ func (s *SeenStore) MaxReuseAge() time.Duration {
 	return 2 * max(s.rSession, s.rProject)
 }
 
-// SeenKey returns the Redis key for one generation of a scope.
+// SeenKey returns the Redis key for one generation of the default (12-hour)
+// generation length. It remains exported for diagnostics and compatibility;
+// store operations use seenKey so different configuration epochs cannot alias.
 func SeenKey(projectID, storeEpoch, scopeID string, gen int64) string {
-	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+	return seenKey(projectID, storeEpoch, scopeID, gen, 12*time.Hour)
+}
+
+// seenKey includes the generation length in the namespace. A numeric generation
+// is not portable across collectors configured with different reuse windows.
+func seenKey(projectID, storeEpoch, scopeID string, gen int64, r time.Duration) string {
+	// Preserve the established namespace for the default generation length;
+	// non-default configurations get an explicit length component so their
+	// numeric generations cannot alias.
+	if r == 12*time.Hour {
+		return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+	}
+	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
 }
 
 func seenExpireAt(gen int64, r time.Duration) time.Time {
@@ -726,6 +743,12 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		}
 		if elem, ent := s.liveEntryLocked(k, epoch); ent != nil {
 			g := seenGen(now, s.genLen(k.ScopeID))
+			// A denied shared admission is only a local fallback hint.
+			// Read Redis before using it so a remote winner always wins.
+			if !ent.confirmed && s.rdb != nil {
+				misses = append(misses, i)
+				continue
+			}
 			switch {
 			case ent.gen >= g-1:
 				s.ll.MoveToFront(elem)
@@ -774,7 +797,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		g := seenGen(now, s.genLen(sk.scopeID))
 		gens[gi] = g
 		for back := 0; back < 4; back++ {
-			cmds[gi][back] = pipe.HMGet(rctx, SeenKey(sk.projectID, epoch, sk.scopeID, g-int64(back)), fields...)
+			cmds[gi][back] = pipe.HMGet(rctx, seenKey(sk.projectID, epoch, sk.scopeID, g-int64(back), s.genLen(sk.scopeID)), fields...)
 		}
 	}
 	_, pipeErr := pipe.Exec(rctx)
@@ -826,6 +849,19 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 				}
 			}
 			d := &res.Decisions[i]
+			if !hit {
+				// Redis had no state: a denied local entry may classify the
+				// item, but it is never promoted without fresh admission.
+				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
+					s.ll.MoveToFront(elem)
+					if ent.gen >= gens[gi]-1 {
+						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
+					} else {
+						d.Class, d.Write = classifySeen(caller, nil, []string{ent.value})
+					}
+					continue
+				}
+			}
 			d.Class, d.Write = classifySeen(caller, recent, older)
 			if hit {
 				// Warm the LRU with the generation the hit was committed in, never now.
@@ -935,7 +971,7 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 			if ent.projEpoch != pe {
 				s.projCount[k.ProjectID]++
 			}
-			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch = gen, value, storeEpoch, pe
+			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch, ent.confirmed = gen, value, storeEpoch, pe, s.rdb == nil || authoritative
 			s.ll.MoveToFront(elem)
 			return
 		}
@@ -953,7 +989,7 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 			s.removeLocked(oldest)
 		}
 	}
-	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe})
+	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe, confirmed: s.rdb == nil || authoritative})
 	s.projCount[k.ProjectID]++
 }
 
@@ -1122,7 +1158,7 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	for _, sk := range order {
 		g := seenGen(now, s.genLen(sk.scopeID))
 		for back := int64(0); back < 4; back++ {
-			pipe.HDel(rctx, SeenKey(sk.projectID, epoch, sk.scopeID, g-back), groups[sk]...)
+			pipe.HDel(rctx, seenKey(sk.projectID, epoch, sk.scopeID, g-back, s.genLen(sk.scopeID)), groups[sk]...)
 		}
 	}
 	if _, err := pipe.Exec(rctx); err != nil {
@@ -1141,7 +1177,7 @@ func (s *SeenStore) StartupCheck(ctx context.Context) error {
 	defer cancel()
 	err := s.rdb.Ping(rctx).Err()
 	if err == nil {
-		err = s.rdb.HMGet(rctx, SeenKey(seenProbeProjectID, seenLocalEpoch, ProjectScopeID, 0), "probe").Err()
+		err = s.rdb.HMGet(rctx, seenKey(seenProbeProjectID, seenLocalEpoch, ProjectScopeID, 0, s.genLen(ProjectScopeID)), "probe").Err()
 	}
 	if err != nil {
 		s.log.Warn("trajectory seen store Redis check failed; nothing is reused until Redis answers",
