@@ -110,10 +110,13 @@ def test_status_filter_matches_the_status_each_row_reports(
             )
         )
     }
-    reading = _set(
-        _environment(agent, 9),
-        state=State.RECEIVED,
-        current_stage="understanding_agent",
+    reading = _payload(
+        _set(
+            _environment(agent, 9),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
     )
     awaiting = _set(
         _environment(agent, 10), state=State.RECEIVED, current_stage="awaiting_approval"
@@ -184,6 +187,55 @@ def test_an_adaptation_and_a_design_review_both_wait_for_approval(
         assert count == _get(auth_client, workspace, status=wanted)["count"]
     assert body["status_counts"]["awaiting_approval"] == 2
     assert body["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
+def test_only_a_design_review_reading_the_agent_lists_as_reading(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    reading = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    hosted = _set(
+        _environment(agent, 2),
+        state=State.PROVISIONING,
+        current_stage="understanding_agent",
+    )
+    adaptation = _payload(
+        _set(
+            _environment(agent, 3),
+            state=State.PROVISIONING,
+            current_stage="understanding_agent",
+        ),
+        metadata={"adaptation": {"mode": "review"}},
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": "Should cancel take a reason?"},
+    )
+
+    listed = _get(auth_client, workspace)
+    building = _get(auth_client, workspace, status="building")
+
+    assert {row["id"]: row["status"] for row in listed["results"]} == {
+        str(reading.id): "reading",
+        str(hosted.id): "building",
+        str(adaptation.id): "building",
+    }
+    assert _ids(_get(auth_client, workspace, status="reading")) == {str(reading.id)}
+    assert _ids(building) == {str(hosted.id), str(adaptation.id)}
+    for wanted, count in listed["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert listed["status_counts"]["reading"] == 1
+    assert listed["status_counts"]["building"] == 2
 
 
 @pytest.mark.django_db

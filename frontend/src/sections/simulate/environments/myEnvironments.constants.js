@@ -1,5 +1,5 @@
 export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
-export const READING_STAGE = "understanding_agent";
+export const DESIGN_READING = "reading";
 
 export const ENV_STATUS = {
   // A design, waiting for the person to approve it.

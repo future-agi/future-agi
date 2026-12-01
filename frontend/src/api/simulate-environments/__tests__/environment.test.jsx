@@ -386,6 +386,19 @@ describe("harnessJobToEnvironment", () => {
     expect(env.buildProgress.total).toBeGreaterThan(0);
   });
 
+  it("reads a job as Reading only while its design review reads the agent", () => {
+    const at = (metadata) =>
+      harnessJobToEnvironment({
+        ...BUILDING_JOB,
+        job: { ...BUILDING_JOB.job, metadata },
+        status: { ...BUILDING_JOB.status, stage: "understanding_agent" },
+      }).env.status;
+    expect(at({ design_review: { status: "reading" } })).toBe(
+      ENV_STATUS.READING,
+    );
+    expect(at({ name: "Building Environment" })).toBe(ENV_STATUS.BUILDING);
+  });
+
   it("reads a running job as still building, through the release checks", () => {
     expect(harnessJobToEnvironment(RUNNING_JOB).env.buildStatus).toBe(
       "building",

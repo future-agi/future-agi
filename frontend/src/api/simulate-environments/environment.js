@@ -268,7 +268,7 @@ export function harnessJobToEnvironment(item) {
     id: job.job_id,
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status),
+    status: jobStatusFor(status, job),
     buildStatus: buildStatusFor(status.stage),
     awaitingApproval: status.stage === AWAITING_APPROVAL_STAGE,
     designApproved: job.metadata?.design_review?.status === "approved",

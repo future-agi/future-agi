@@ -287,7 +287,7 @@ def _status_q(status: str) -> Q:
         Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
         payload__metadata__adaptation__mode="review",
     )
-    from simulate.services.harness_design_review import AWAITING_STAGE, READING_STAGE
+    from simulate.services.harness_design_review import AWAITING_STAGE, READING
 
     if status == STATUS_AWAITING_APPROVAL:
         return ~Q(state__in=known) & (awaiting | Q(current_stage=AWAITING_STAGE))
@@ -298,10 +298,20 @@ def _status_q(status: str) -> Q:
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
     # CASE maps a missing JSON key to false before negation.
-    unasked = ~Q(state__in=known) & ~Q(Case(When(awaiting, then=True), default=False))
+    unasked = (
+        ~Q(state__in=known)
+        & ~Q(Case(When(awaiting, then=True), default=False))
+        & ~Q(current_stage=AWAITING_STAGE)
+    )
+    reading = Q(
+        Case(
+            When(payload__metadata__design_review__status=READING, then=True),
+            default=False,
+        )
+    )
     if status == STATUS_READING:
-        return unasked & Q(current_stage=READING_STAGE)
-    return unasked & ~Q(current_stage__in=(READING_STAGE, AWAITING_STAGE))
+        return unasked & reading
+    return unasked & ~reading
 
 
 def _voice_q() -> Q:
@@ -590,12 +600,16 @@ def status_for(job: HostedHarnessJob) -> str:
             asked = _asked_to_approve().filter(job=job).exists()
         if asked:
             return STATUS_AWAITING_APPROVAL
-    from simulate.services.harness_design_review import AWAITING_STAGE, READING_STAGE
+    from simulate.services.harness_design_review import (
+        AWAITING_STAGE,
+        READING,
+        stored_review,
+    )
 
-    if job.current_stage == READING_STAGE:
-        return STATUS_READING
     if job.current_stage == AWAITING_STAGE:
         return STATUS_AWAITING_APPROVAL
+    if (stored_review(job) or {}).get("status") == READING:
+        return STATUS_READING
     return STATUS_BUILDING
 
 

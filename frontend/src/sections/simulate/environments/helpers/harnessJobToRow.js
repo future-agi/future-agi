@@ -8,8 +8,8 @@ import {
   AWAITING_APPROVAL_STAGE,
   ENV_STATUS,
   BUILD_STATUS,
+  DESIGN_READING,
   NOT_PROVIDED,
-  READING_STAGE,
 } from "../myEnvironments.constants";
 
 // ALK reports the transports it detected in the source under
@@ -32,7 +32,6 @@ const STAGE_LED_STAGES = new Set([
   ...FINALIZING_STAGES,
   HARNESS_STAGE.CANCELED,
   AWAITING_APPROVAL_STAGE,
-  READING_STAGE,
 ]);
 
 // The harness pipeline reports fine-grained stages; the table only needs the
@@ -47,7 +46,6 @@ export const stageToStatus = (stage) => {
   if (stage === HARNESS_STAGE.CANCELED) return ENV_STATUS.CANCELLED;
   if (FINALIZING_STAGES.has(stage)) return ENV_STATUS.FINALIZING;
   if (stage === HARNESS_STAGE.RUNNING) return ENV_STATUS.RUNNING;
-  if (stage === READING_STAGE) return ENV_STATUS.READING;
   return ENV_STATUS.BUILDING;
 };
 
@@ -62,10 +60,17 @@ export const envStatusFor = (stage, status) => {
   return status === LIST_STATUS_COMPLETED ? ENV_STATUS.READY : status;
 };
 
-export const jobStatusFor = (status) =>
-  status?.cancel_requested_at && !terminalStages.has(status?.stage)
-    ? ENV_STATUS.CANCELLING
-    : stageToStatus(status?.stage);
+const readsDesign = (job) =>
+  job?.metadata?.design_review?.status === DESIGN_READING;
+
+export const jobStatusFor = (status, job) => {
+  if (status?.cancel_requested_at && !terminalStages.has(status?.stage))
+    return ENV_STATUS.CANCELLING;
+  const byStage = stageToStatus(status?.stage);
+  return byStage === ENV_STATUS.BUILDING && readsDesign(job)
+    ? ENV_STATUS.READING
+    : byStage;
+};
 
 // The environment's build lifecycle from a job stage. Three-way, unlike the old
 // inline `stage === "completed" ? "ready" : "building"` which mislabelled a
@@ -96,7 +101,7 @@ export function harnessJobToRow(item) {
   return {
     id: item?.job?.job_id,
     name: environmentName(item?.job),
-    status: jobStatusFor(item?.status),
+    status: jobStatusFor(item?.status, item?.job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
     updatedAt: item?.status?.updated_at ?? null,
     description: null,

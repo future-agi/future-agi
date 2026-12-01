@@ -1,6 +1,5 @@
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
-  stageToStatus,
   buildStatusFor,
   envStatusFor,
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
@@ -187,7 +186,7 @@ export function harnessDetailToEnvironment(detail) {
     // UI's channel list doesn't know.
     surface: overview.agent_type || undefined,
     status: overview.status
-      ? envStatusFor(overview.stage, stageToStatus(overview.status))
+      ? envStatusFor(overview.stage, overview.status)
       : undefined,
     buildStatus: overview.status
       ? buildStatusFor(overview.status)
