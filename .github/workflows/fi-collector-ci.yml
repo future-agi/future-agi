@@ -191,6 +191,7 @@ jobs:
               TestRoutingColumnCheckSeesBothColumns \
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \
+              TestPostgresColdBillingModeWaitsForAuthoritativeResult \
               TestClickHouseTrajectoryByteExactRoundTrip \
               TestClickHouseTrajectoryRefreshWritesFreshCopy \
               TestClickHouseTrajectoryAttrsMatchDedupOff \

@@ -457,7 +457,10 @@ class CampaignJourney {
     const created = await this.action('configuration_edit', () => this.rollout.createContext({ name: this.name, description: 'Synthetic campaign driver.',
       files: [{ path: 'AGENTS.md', content: 'Reviewed managed release 1. Preserve all local instructions.\n' }] }));
     this.contextId = created.context_id; this.contextRoot = `${ROOT}${this.contextId}/`;
-    assert.equal(created.review?.context_id, this.contextId, 'candidate_review_missing');
+    // The review must be of the context and draft revision just created (subject_id is the
+    // review's own identity; context_id is set client-side by ContextRollout).
+    assert.equal(created.review?.subject_id, created.context_id, 'candidate_review_subject_mismatch');
+    assert.equal(created.review?.draft_revision, created.revision, 'candidate_review_revision_mismatch');
     this.first = this.version = await this.publish(created.review, null);
     const rows = [];
     for (const repo of this.repos) {
