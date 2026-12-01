@@ -607,6 +607,34 @@ class TestAgentccGatewayAPI:
         assert new_active.budgets  # not empty
         assert new_active.version == 2
 
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_stores_alert_threshold_as_the_warn_threshold(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "warn_threshold": 0.9},
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {"limit": 100, "alert_threshold": 85, "on_exceed": "warn"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        new_active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        # The Settings tab shows and edits this same stored value.
+        assert new_active.budgets["warn_threshold"] == 0.85
+        assert new_active.budgets["org_limit"]["alert_threshold"] == 85
+
     def test_set_budget_rejects_missing_fields(
         self, auth_client, gateway_id, organization
     ):

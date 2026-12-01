@@ -4,6 +4,7 @@ import pytest
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import _build_payload
+from agentcc.views.gateway import _set_budget_level_config
 
 
 @pytest.mark.integration
@@ -133,3 +134,48 @@ class TestGatewayBudgetActionModes:
         assert budgets["org_period"] == "monthly"
         assert budgets["action"] == "block"
         assert budgets["hard_limit"] is True
+
+    @patch("agentcc.services.config_push._assemble_providers", return_value={})
+    def test_build_payload_keeps_the_stored_warn_threshold(self, _mock_providers):
+        # The Settings tab edits warn_threshold after a dialog save; the
+        # level's alert_threshold does not override it at push time.
+        config = AgentccOrgConfig(
+            budgets={
+                "enabled": True,
+                "warn_threshold": 0.9,
+                "org_limit": {
+                    "limit": 100,
+                    "alert_threshold": 85,
+                    "on_exceed": "warn",
+                },
+            }
+        )
+
+        payload = _build_payload("org-123", config)
+
+        budgets = payload["budgets"]
+        assert budgets["org_limit"] == 100
+        assert budgets["warn_threshold"] == 0.9
+        assert budgets["hard_limit"] is False
+
+    def test_set_budget_level_sets_warn_threshold_from_alert_threshold(self):
+        budgets = _set_budget_level_config(
+            {"warn_threshold": 0.9},
+            "hardLimit",
+            {"limit": 100, "alert_threshold": 95, "on_exceed": "block"},
+        )
+
+        assert budgets["warn_threshold"] == 0.95
+        assert budgets["hard_limit"]["alert_threshold"] == 95
+
+    @pytest.mark.parametrize("alert_threshold", [0, 100, 150, -5, None, "x", True])
+    def test_set_budget_level_ignores_alert_threshold_outside_the_range(
+        self, alert_threshold
+    ):
+        budgets = _set_budget_level_config(
+            {"warn_threshold": 0.9},
+            "org_limit",
+            {"limit": 100, "alert_threshold": alert_threshold, "on_exceed": "warn"},
+        )
+
+        assert budgets["warn_threshold"] == 0.9

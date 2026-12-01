@@ -13,7 +13,12 @@ logger = logging.getLogger(__name__)
 
 
 def send_alert_email(
-    alert, event_type, context=None, recipient_override=None, check_cooldown=True
+    alert,
+    event_type,
+    context=None,
+    recipient_override=None,
+    check_cooldown=True,
+    start_cooldown=True,
 ):
     """Send an alert email using the configured provider.
 
@@ -23,6 +28,8 @@ def send_alert_email(
         context: Optional dict with event-specific details.
         recipient_override: Optional single email address for test sends.
         check_cooldown: False when the caller has already started the cooldown.
+        start_cooldown: False for an email that must not hold back the alert's
+            other events.
 
     Returns:
         dict with success status and any error message.
@@ -59,7 +66,7 @@ def send_alert_email(
             return {"success": False, "error": f"Unknown provider: {alert.provider}"}
 
         # Update last_triggered_at on success (skip for test sends)
-        if result.get("success") and not recipient_override:
+        if result.get("success") and not recipient_override and start_cooldown:
             alert.last_triggered_at = datetime.now(timezone.utc)
             alert.save(update_fields=["last_triggered_at"])
 
@@ -212,6 +219,10 @@ def send_alert_email_activity(alert_id, event_type, context):
     Log ingestion started the alert's cooldown when it fired, so this sends
     without checking it again, and a provider that fails is not retried until
     the cooldown ends.
+
+    A budget.warning is sent outside the cooldown, so sending one does not
+    start it: it must not hold back the alert's other events, such as a
+    budget.exceeded soon after.
     """
     from agentcc.models import AgentccEmailAlert
 
@@ -220,7 +231,13 @@ def send_alert_email_activity(alert_id, event_type, context):
     ).first()
     if alert is None:
         return
-    result = send_alert_email(alert, event_type, context, check_cooldown=False)
+    result = send_alert_email(
+        alert,
+        event_type,
+        context,
+        check_cooldown=False,
+        start_cooldown=event_type != "budget.warning",
+    )
     if not result.get("success"):
         logger.warning(
             "Alert email %s for %s not sent: %s",

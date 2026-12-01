@@ -718,6 +718,9 @@ const BudgetRBACSection = () => {
         open={budgetDialogOpen}
         onClose={() => setBudgetDialogOpen(false)}
         gatewayId={gatewayId}
+        warnThreshold={
+          config?.budgets?.warn_threshold ?? config?.budgets?.warnThreshold
+        }
       />
     </Box>
   );

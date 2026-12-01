@@ -28,6 +28,7 @@ import {
 
 const EVENT_OPTIONS = [
   { value: "budget.exceeded", label: "Budget Exceeded" },
+  { value: "budget.warning", label: "Budget Warning" },
   { value: "error.occurred", label: "Error Occurred" },
   { value: "error.rate_spike", label: "Error Rate Spike" },
   { value: "guardrail.triggered", label: "Guardrail Triggered" },

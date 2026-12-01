@@ -466,10 +466,91 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 // recordOrgHierarchicalSpend records cost against all applicable per-org hierarchy levels.
 func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64) {
+	p.recordOrgHierarchicalSpendAt(budgets, orgID, rc, cost, time.Now().UTC())
+}
+
+// thresholdCrossing is one warning threshold a request's spend passed. It is
+// set as JSON in the "budget_threshold_crossings" metadata, which the control
+// plane turns into one budget.warning event per crossing.
+type thresholdCrossing struct {
+	Level     string  `json:"level"`
+	Key       string  `json:"key,omitempty"`
+	Period    string  `json:"period"`
+	Threshold float64 `json:"threshold"`
+	Limit     float64 `json:"limit"`
+	Spend     float64 `json:"spend"`
+}
+
+// metadataKeyThresholdCrossings holds the JSON list of crossings.
+const metadataKeyThresholdCrossings = "budget_threshold_crossings"
+
+// warnThresholds returns the fractions of a limit at which a per-org budget
+// warns, in ascending order.
+func warnThresholds(budgets *tenant.BudgetsConfig) []float64 {
+	t := budgets.WarnThreshold
+	if t <= 0 || t >= 1 {
+		t = 0.8
+	}
+	return []float64{t}
+}
+
+// thresholdsCrossed returns the thresholds that spend passed on its way from
+// before to after. Spend only grows within a period, so each threshold is
+// passed by exactly one recording per period; a new period starts at zero and
+// arms every threshold again.
+func thresholdsCrossed(limit, before, after float64, thresholds []float64) []float64 {
+	if limit <= 0 || after <= before {
+		return nil
+	}
+	var crossed []float64
+	for _, t := range thresholds {
+		line := limit * t
+		if before < line && after >= line {
+			crossed = append(crossed, t)
+		}
+	}
+	return crossed
+}
+
+// scopeLimit is the configured limit of a hierarchy scope. HierarchyScopes
+// zeroes the limit of a soft budget, which still warns.
+func scopeLimit(budgets *tenant.BudgetsConfig, level, key string) float64 {
+	var levels map[string]*tenant.BudgetLevelConfig
+	switch level {
+	case "org":
+		return budgets.OrgLimit
+	case "team":
+		levels = budgets.Teams
+	case "user":
+		levels = budgets.Users
+	case "key":
+		levels = budgets.Keys
+	case "tag":
+		levels = budgets.Tags
+	}
+	if lc := levels[key]; lc != nil {
+		return lc.Limit
+	}
+	return 0
+}
+
+func (p *Plugin) recordOrgHierarchicalSpendAt(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64, now time.Time) {
 	hc := p.getOrgHierarchy(orgID)
-	now := time.Now().UTC()
+	thresholds := warnThresholds(budgets)
+	var crossings []thresholdCrossing
 	for _, scope := range HierarchyScopes(budgets, rc) {
-		p.recordToCounterWithRedis(hc.getOrCreateCounter(scope.Level, scope.Key), orgID, scope.Level, scope.Key, rc.Model, cost, scope.Period, now)
+		after := p.recordToCounterWithRedis(hc.getOrCreateCounter(scope.Level, scope.Key), orgID, scope.Level, scope.Key, rc.Model, cost, scope.Period, now)
+		limit := scopeLimit(budgets, scope.Level, scope.Key)
+		for _, t := range thresholdsCrossed(limit, after-models.SpendUSD(cost), after, thresholds) {
+			crossings = append(crossings, thresholdCrossing{
+				Level:     scope.Level,
+				Key:       scope.Key,
+				Period:    scope.Period,
+				Threshold: t,
+				Limit:     limit,
+				Spend:     after,
+			})
+		}
 		if scope.Level == "org" {
 			bc := hc.getOrCreateCounter("org", "")
 			bc.mu.Lock()
@@ -481,14 +562,18 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 			rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", remaining)
 		}
 	}
-
+	if len(crossings) > 0 {
+		if data, err := json.Marshal(crossings); err == nil {
+			rc.Metadata[metadataKeyThresholdCrossings] = string(data)
+		}
+	}
 }
 
-// recordToCounter adds cost to a counter, resetting if period expired.
-// When a Redis backend is available, it writes through to Redis as well.
-func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float64, period string, now time.Time) {
+// recordToCounter adds cost to a counter, resetting if period expired, and
+// returns the counter's new total.
+func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float64, period string, now time.Time) float64 {
 	if bc == nil {
-		return
+		return 0
 	}
 	bc.mu.Lock()
 	defer bc.mu.Unlock()
@@ -505,17 +590,22 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	if model != "" {
 		bc.modelSpend[model] += cost
 	}
+	return bc.totalSpend
 }
 
-// recordToCounterWithRedis writes spend to both local and Redis.
-func (p *Plugin) recordToCounterWithRedis(bc *orgBudgetCounter, orgID, level, key, model string, cost float64, period string, now time.Time) {
+// recordToCounterWithRedis writes spend to both local and Redis, and returns
+// the new total: Redis's when it recorded the spend, otherwise the local one.
+func (p *Plugin) recordToCounterWithRedis(bc *orgBudgetCounter, orgID, level, key, model string, cost float64, period string, now time.Time) float64 {
 	// Always write to local counter.
-	p.recordToCounter(bc, model, cost, period, now)
+	total := p.recordToCounter(bc, model, cost, period, now)
 
 	// Write-through to Redis if available.
 	if p.redisBudget != nil {
-		p.redisBudget.RecordSpend(orgID, level, key, period, model, cost)
+		if shared, ok := p.redisBudget.RecordSpend(orgID, level, key, period, model, cost); ok {
+			total = shared
+		}
 	}
+	return total
 }
 
 // getCounterSpendWithRedis tries Redis first, falls back to local counter.

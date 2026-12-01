@@ -20,6 +20,7 @@ const EVENT_TYPES = [
   { value: "request.completed", label: "Request Completed" },
   { value: "guardrail.triggered", label: "Guardrail Triggered" },
   { value: "budget.exceeded", label: "Budget Exceeded" },
+  { value: "budget.warning", label: "Budget Warning" },
   { value: "error.occurred", label: "Error Occurred" },
   { value: "batch.completed", label: "Batch Completed" },
 ];

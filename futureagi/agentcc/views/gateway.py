@@ -173,6 +173,24 @@ def _normalize_budget_level_key(level):
     return _BUDGET_LEVEL_KEY_ALIASES.get(level, level)
 
 
+def _warn_threshold_from_alert(budget_config):
+    """The budget dialog's alert threshold (a percentage) as the gateway's
+    warn_threshold (a fraction of the limit), or None when unset or not
+    strictly between 0 and 100."""
+    if not isinstance(budget_config, dict):
+        return None
+    value = budget_config.get("alert_threshold", budget_config.get("alertThreshold"))
+    if isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < value < 100:
+        return None
+    return value / 100
+
+
 def _set_budget_level_config(budgets, level, budget_config):
     if not isinstance(budgets, dict):
         budgets = {}
@@ -183,6 +201,13 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+
+    # The gateway warns at one org-wide warn_threshold, the value the Settings
+    # tab shows and edits and the budget dialog starts from. Saving the
+    # dialog's alert threshold sets it, so both screens share one stored value.
+    warn_threshold = _warn_threshold_from_alert(budget_config)
+    if warn_threshold is not None:
+        budgets["warn_threshold"] = warn_threshold
     return budgets
 
 

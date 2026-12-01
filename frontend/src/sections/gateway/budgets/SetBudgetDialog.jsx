@@ -46,11 +46,26 @@ const ACTIONS = [
   },
 ];
 
-const SetBudgetDialog = ({ open, onClose, gatewayId, budget }) => {
+// The org-wide warn_threshold (a fraction) as the dialog's percentage, so an
+// untouched field keeps the threshold the Settings tab set.
+function alertThresholdFromWarn(warnThreshold) {
+  const percent = Math.round(Number(warnThreshold) * 100);
+  return percent >= 1 && percent <= 99 ? String(percent) : "80";
+}
+
+const SetBudgetDialog = ({
+  open,
+  onClose,
+  gatewayId,
+  budget,
+  warnThreshold,
+}) => {
   const isEditMode = Boolean(budget);
   const [level, setLevel] = useState("");
   const [limit, setLimit] = useState("");
-  const [alertThreshold, setAlertThreshold] = useState("80");
+  const [alertThreshold, setAlertThreshold] = useState(
+    alertThresholdFromWarn(warnThreshold),
+  );
   const [onExceed, setOnExceed] = useState("warn");
 
   const setBudgetMutation = useSetBudget();
@@ -60,7 +75,9 @@ const SetBudgetDialog = ({ open, onClose, gatewayId, budget }) => {
       setLevel(budget.level || budget.name || "");
       setLimit(budget.limit || budget.max || budget.hard_cap || "");
       setAlertThreshold(
-        budget.alert_threshold ?? budget.alertThreshold ?? "80",
+        budget.alert_threshold ??
+          budget.alertThreshold ??
+          alertThresholdFromWarn(warnThreshold),
       );
       setOnExceed(
         budget.on_exceed || budget.onExceed || budget.action || "warn",
@@ -68,13 +85,20 @@ const SetBudgetDialog = ({ open, onClose, gatewayId, budget }) => {
     } else if (open && !budget) {
       setLevel("");
       setLimit("");
-      setAlertThreshold("80");
+      setAlertThreshold(alertThresholdFromWarn(warnThreshold));
       setOnExceed("warn");
     }
-  }, [budget, open]);
+  }, [budget, open, warnThreshold]);
+
+  const alertThresholdNumber = Number(alertThreshold);
+  const alertThresholdValid =
+    String(alertThreshold).trim() !== "" &&
+    Number.isInteger(alertThresholdNumber) &&
+    alertThresholdNumber >= 1 &&
+    alertThresholdNumber <= 99;
 
   const handleSave = () => {
-    if (!level || !limit) return;
+    if (!level || !limit || !alertThresholdValid) return;
 
     const config = {
       limit: Number(limit),
@@ -151,8 +175,9 @@ const SetBudgetDialog = ({ open, onClose, gatewayId, budget }) => {
             fullWidth
             value={alertThreshold}
             onChange={(e) => setAlertThreshold(e.target.value)}
-            helperText="Get notified when usage reaches this percentage of the limit"
-            inputProps={{ min: 0, max: 100, step: 5 }}
+            helperText="One threshold applies to all of the organization's budgets, and saving here sets it. With budgets enabled in gateway settings, when a budget's spend first reaches this percentage of its limit in a period, email alerts and webhooks subscribed to Budget Warning are sent once (whole number, 1-99)"
+            error={!alertThresholdValid}
+            inputProps={{ min: 1, max: 99, step: 1 }}
           />
 
           <TextField
@@ -186,7 +211,12 @@ const SetBudgetDialog = ({ open, onClose, gatewayId, budget }) => {
         <Button
           variant="contained"
           onClick={handleSave}
-          disabled={!level || !limit || setBudgetMutation.isPending}
+          disabled={
+            !level ||
+            !limit ||
+            !alertThresholdValid ||
+            setBudgetMutation.isPending
+          }
         >
           {setBudgetMutation.isPending ? "Saving..." : "Save"}
         </Button>
@@ -200,6 +230,7 @@ SetBudgetDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
   budget: PropTypes.object,
+  warnThreshold: PropTypes.number,
 };
 
 export default SetBudgetDialog;

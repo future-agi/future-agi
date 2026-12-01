@@ -36,7 +36,9 @@ def _guardrail_enforced(entry):
 
 
 def _event_types(entry):
-    """The events a log entry raises, for webhooks and email alerts alike."""
+    """The per-request events a log entry raises, for webhooks and email
+    alerts alike. budget.warning is raised per threshold crossing instead; see
+    _budget_warnings."""
     events = ["request.completed"]
     if bool(entry.get("is_error", False)) or int(entry.get("status_code", 0)) >= 400:
         events.append("error.occurred")
@@ -45,6 +47,59 @@ def _event_types(entry):
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         events.append("budget.exceeded")
     return events
+
+
+BUDGET_WARNING_EVENT = "budget.warning"
+# The metadata the gateway sets on the one request whose spend passed a
+# budget's warning threshold: a JSON list with one object per threshold.
+BUDGET_THRESHOLD_CROSSINGS_KEY = "budget_threshold_crossings"
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _budget_warnings(entry):
+    """The budget thresholds a log entry's spend crossed, one dict each.
+
+    The gateway reports a crossing once, on the request that passed the
+    threshold, and again only in a new budget period. So each crossing raises
+    exactly one budget.warning, and later requests above the threshold raise
+    none. A gateway that does not report crossings sends no such metadata.
+    """
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get(BUDGET_THRESHOLD_CROSSINGS_KEY)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+
+    warnings = []
+    for crossing in raw:
+        if not isinstance(crossing, dict):
+            continue
+        level = crossing.get("level")
+        threshold = _finite_number(crossing.get("threshold"))
+        if not isinstance(level, str) or not level or threshold is None:
+            continue
+        warnings.append(
+            {
+                "level": level,
+                "key": str(crossing.get("key") or ""),
+                "period": str(crossing.get("period") or ""),
+                "threshold": threshold,
+                "limit": _finite_number(crossing.get("limit")),
+                "spend": _finite_number(crossing.get("spend")),
+            }
+        )
+    return warnings
 
 
 def _dispatch_webhook_events(org, logs):
@@ -116,6 +171,22 @@ def _dispatch_webhook_events(org, logs):
                     )
                 )
 
+        for warning in _budget_warnings(entry):
+            for webhook in webhooks_by_event.get(BUDGET_WARNING_EVENT, []):
+                events_to_create.append(
+                    AgentccWebhookEvent(
+                        organization=org,
+                        webhook=webhook,
+                        event_type=BUDGET_WARNING_EVENT,
+                        payload={
+                            **base_payload,
+                            "event": BUDGET_WARNING_EVENT,
+                            "budget": warning,
+                        },
+                        status=AgentccWebhookEvent.PENDING,
+                    )
+                )
+
     if events_to_create:
         AgentccWebhookEvent.no_workspace_objects.bulk_create(
             events_to_create, ignore_conflicts=True
@@ -145,18 +216,37 @@ def _send_email_alerts(org, logs):
 
     The events that need a threshold (error.rate_spike, latency.spike,
     cost.threshold) are not sent: an alert has no threshold to compare with.
+
+    budget.warning is sent once per budget threshold crossing, outside the
+    cooldown: the gateway reports each crossing once per budget period, so a
+    crossing is never repeated, and one held back by the cooldown (say the
+    95% warning a few minutes after the 85% one) would be lost. A sent
+    warning does not start the cooldown either, so it never holds back the
+    alert's other events.
     """
     from django.db.models import Q
 
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import send_alert_email_activity
 
     now = datetime.now(timezone.utc)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
+    budget_warnings = [
+        (entry, warning)
+        for entry in logs
+        if isinstance(entry, dict)
+        for warning in _budget_warnings(entry)
+    ]
     for alert in alerts:
         wanted = set(alert.events or [])
+        if BUDGET_WARNING_EVENT in wanted:
+            for entry, warning in budget_warnings:
+                _start_alert_email(
+                    alert,
+                    BUDGET_WARNING_EVENT,
+                    _budget_warning_context(entry, warning),
+                )
         fired = next(
             (
                 (event_type, entry)
@@ -180,28 +270,49 @@ def _send_email_alerts(org, logs):
         )
         if not claimed:
             continue
-        try:
-            send_alert_email_activity.apply_async(
-                args=(
-                    str(alert.id),
-                    event_type,
-                    {
-                        "request_id": entry.get("request_id", ""),
-                        "model": entry.get("model", ""),
-                        "provider": entry.get("provider", ""),
-                        "status_code": entry.get("status_code", ""),
-                        "error_code": entry.get("error_code", ""),
-                        "error_message": entry.get("error_message", ""),
-                    },
-                ),
-                dispatch_timeout_seconds=5,
-            )
-        except Exception:
-            logger.exception(
-                "email_alert_dispatch_failed",
-                alert_id=str(alert.id),
-                event_type=event_type,
-            )
+        _start_alert_email(
+            alert,
+            event_type,
+            {
+                "request_id": entry.get("request_id", ""),
+                "model": entry.get("model", ""),
+                "provider": entry.get("provider", ""),
+                "status_code": entry.get("status_code", ""),
+                "error_code": entry.get("error_code", ""),
+                "error_message": entry.get("error_message", ""),
+            },
+        )
+
+
+def _budget_warning_context(entry, warning):
+    """The details of a budget.warning email."""
+    return {
+        "request_id": entry.get("request_id", ""),
+        "model": entry.get("model", ""),
+        "budget_level": warning["level"],
+        "budget_key": warning["key"],
+        "budget_period": warning["period"],
+        "threshold": f"{round(warning['threshold'] * 100, 2):g}%",
+        "budget_limit": warning["limit"],
+        "budget_spend": warning["spend"],
+    }
+
+
+def _start_alert_email(alert, event_type, context):
+    """Start an alert email as a background activity."""
+    from agentcc.services.email_sender import send_alert_email_activity
+
+    try:
+        send_alert_email_activity.apply_async(
+            args=(str(alert.id), event_type, context),
+            dispatch_timeout_seconds=5,
+        )
+    except Exception:
+        logger.exception(
+            "email_alert_dispatch_failed",
+            alert_id=str(alert.id),
+            event_type=event_type,
+        )
 
 
 MAX_BODY_SIZE = 65536  # 64KB

@@ -28,7 +28,7 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
     resolve_gateway_internal_url,
 )
-from agentcc.services.log_ingestion import ingest_request_logs
+from agentcc.services.log_ingestion import _budget_warnings, ingest_request_logs
 from agentcc.services.webhook_delivery import deliver_webhook_events
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -919,6 +919,172 @@ class TestLogIngestion:
         ingest_request_logs([{**failed, "request_id": "email-failed-4"}])
         assert mock_start.call_count == 2
 
+    @staticmethod
+    def _crossed(threshold, spend):
+        """The metadata the gateway sets on the request that crossed a
+        threshold of a $100 org budget."""
+        crossing = {
+            "level": "org",
+            "period": "monthly",
+            "threshold": threshold,
+            "limit": 100,
+            "spend": spend,
+        }
+        return {"budget_threshold_crossings": json.dumps([crossing])}
+
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_budget_threshold_crossing_raises_one_budget_warning_webhook(
+        self, mock_deliver_webhook_events, organization
+    ):
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-budget-warning",
+            name="budget-warning-key",
+            organization=organization,
+        )
+        webhook = AgentccWebhook.objects.create(
+            organization=organization,
+            name="budget-warning",
+            url="https://example.com/budget-warning",
+            events=["budget.warning"],
+            is_active=True,
+        )
+        entry = {
+            "model": "gpt-5.5",
+            "status_code": 200,
+            "auth_key_id": "test-key-for-budget-warning",
+        }
+
+        ingest_request_logs(
+            [
+                # Below the threshold, and above an already-crossed one: the
+                # gateway only flags the warning, which raises nothing.
+                {**entry, "request_id": "below"},
+                {
+                    **entry,
+                    "request_id": "over-again",
+                    "metadata": {"org_budget_warning": "true"},
+                },
+                {
+                    **entry,
+                    "request_id": "crossed-85",
+                    "metadata": self._crossed(0.85, 86),
+                },
+                {
+                    **entry,
+                    "request_id": "crossed-95",
+                    "metadata": self._crossed(0.95, 96),
+                },
+            ]
+        )
+        # A resent batch raises nothing again.
+        ingest_request_logs(
+            [
+                {
+                    **entry,
+                    "request_id": "crossed-85",
+                    "metadata": self._crossed(0.85, 86),
+                }
+            ]
+        )
+
+        events = sorted(
+            AgentccWebhookEvent.no_workspace_objects.filter(webhook=webhook),
+            key=lambda e: e.payload["request_id"],
+        )
+        assert [(e.event_type, e.payload["request_id"]) for e in events] == [
+            ("budget.warning", "crossed-85"),
+            ("budget.warning", "crossed-95"),
+        ]
+        assert events[0].payload["budget"] == {
+            "level": "org",
+            "key": "",
+            "period": "monthly",
+            "threshold": 0.85,
+            "limit": 100,
+            "spend": 86,
+        }
+
+    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_budget_warning_email_sends_once_per_crossing_inside_the_cooldown(
+        self, mock_deliver_webhook_events, mock_start, organization
+    ):
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-budget-email",
+            name="budget-email-key",
+            organization=organization,
+        )
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="budget",
+            recipients=["ops@example.com"],
+            events=["error.occurred", "budget.warning"],
+            provider="sendgrid",
+            cooldown_minutes=60,
+        )
+        entry = {"model": "gpt-5.5", "auth_key_id": "test-key-for-budget-email"}
+
+        # An error ahead of the crossing in the same batch does not take its
+        # place: both are sent.
+        ingest_request_logs(
+            [
+                {**entry, "request_id": "failed", "status_code": 500},
+                {
+                    **entry,
+                    "request_id": "crossed-85",
+                    "status_code": 200,
+                    "metadata": self._crossed(0.85, 86),
+                },
+            ]
+        )
+        sent = [call.kwargs["args"][1:] for call in mock_start.call_args_list]
+        assert sorted(event for event, _ in sent) == [
+            "budget.warning",
+            "error.occurred",
+        ]
+        context = next(ctx for event, ctx in sent if event == "budget.warning")
+        assert context["request_id"] == "crossed-85"
+        assert context["budget_level"] == "org"
+        assert context["threshold"] == "85%"
+        assert context["budget_limit"] == 100
+        assert context["budget_spend"] == 86
+
+        # Inside the cooldown, a later request above 85% sends nothing, and the
+        # 95% crossing still sends.
+        ingest_request_logs(
+            [
+                {
+                    **entry,
+                    "request_id": "over-85",
+                    "status_code": 200,
+                    "metadata": {"org_budget_warning": "true"},
+                },
+                {
+                    **entry,
+                    "request_id": "crossed-95",
+                    "status_code": 200,
+                    "metadata": self._crossed(0.95, 96),
+                },
+            ]
+        )
+        assert mock_start.call_count == 3
+        alert_id, event_type, context = mock_start.call_args.kwargs["args"]
+        assert (alert_id, event_type) == (str(alert.id), "budget.warning")
+        assert context["request_id"] == "crossed-95"
+        assert context["threshold"] == "95%"
+
+    def test_malformed_budget_crossing_metadata_raises_nothing(self):
+        for metadata in [
+            None,
+            "not-a-dict",
+            {"budget_threshold_crossings": "not json"},
+            {"budget_threshold_crossings": json.dumps({"level": "org"})},
+            {"budget_threshold_crossings": json.dumps([{"level": "org"}])},
+            {"budget_threshold_crossings": json.dumps([{"threshold": 0.8}])},
+            {"budget_threshold_crossings": json.dumps(["x", 1])},
+        ]:
+            assert _budget_warnings({"metadata": metadata}) == []
+
     @patch(
         "agentcc.services.email_sender._send_via_sendgrid",
         return_value={"success": True},
@@ -948,6 +1114,34 @@ class TestLogIngestion:
         assert recipients == ["ops@example.com"]
         assert "Error Occurred" in subject
         assert "email-failed-1" in body
+
+    @patch(
+        "agentcc.services.email_sender._send_via_sendgrid",
+        return_value={"success": True},
+    )
+    def test_budget_warning_email_does_not_start_the_cooldown(
+        self, mock_send, organization
+    ):
+        from agentcc.services.email_sender import send_alert_email_activity
+
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="budget",
+            recipients=["ops@example.com"],
+            events=["budget.warning", "budget.exceeded"],
+            provider="sendgrid",
+            cooldown_minutes=60,
+        )
+
+        # The function itself: the activity wrapper closes the test's DB connection.
+        send_alert_email_activity._original_func(
+            str(alert.id), "budget.warning", {"request_id": "crossed-85"}
+        )
+
+        assert mock_send.call_count == 1
+        alert.refresh_from_db()
+        # A budget.exceeded soon after is not held back by the warning.
+        assert alert.last_triggered_at is None
 
 
 @pytest.mark.integration
