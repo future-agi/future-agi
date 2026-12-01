@@ -727,7 +727,7 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     const compare = screen.getByTestId("compare-sequence");
     // The caller's lane named by the scenario's persona, labelled as the call's own diagram labels it.
     expect(compare).toHaveTextContent("Lucas Silva");
-    expect(compare).toHaveTextContent("Caller");
+    expect(compare).toHaveTextContent("User");
     const rows = within(compare).getAllByTestId("compare-row");
     expect(rows.map((one) => one.dataset.same)).toEqual([
       "true",
