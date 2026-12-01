@@ -294,6 +294,32 @@ def test_persisted_health_and_grading_agree_for_each_call(
     } == expected
 
 
+def test_run_analytics_excludes_allocated_environment_error_from_grading(
+    auth_client, run, hosted
+):
+    execution, _ = run
+    _seal(run, hosted, "pass", None, sealed="passed")
+    _seal(run, hosted, "agent", "agent")
+    _seal(run, hosted, "environment", "environment", allocated=True)
+
+    response = auth_client.get(
+        f"/simulate/v3/test-executions/{execution.id}/analytics/"
+    )
+
+    assert response.status_code == 200, response.content
+    analytics = response.json()
+    summary = analytics["summary"]
+    assert summary["total"] == 3
+    assert summary["outcomes"]["passed"] == 1
+    assert summary["outcomes"]["failed"] == 1
+    assert summary["outcomes"]["error"] == 1
+    assert summary["measured"] == 2
+    assert summary["pass_rate"] == 50
+    assert analytics["failure_breakdown"] == [
+        {"reason": "Evaluation failure", "failures": 1, "share": 100}
+    ]
+
+
 @pytest.mark.parametrize("mixed", [False, True])
 def test_graded_breakdown_keeps_health_buckets(auth_client, run, hosted, mixed):
     execution, _ = run
