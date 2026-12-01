@@ -264,6 +264,10 @@ func TestSeenF6MultiFieldCommitAlwaysExpires(t *testing.T) {
 				t.Fatalf("key %s survived with TTL %s", key, ttl)
 			}
 		}
+		// Every field's deadline has passed, so nothing may be left at all.
+		if keys := env.seenKeys(); len(keys) != 0 {
+			t.Fatalf("already-expired commit left keys %v", keys)
+		}
 	})
 	t.Run("normal_multi_field", func(t *testing.T) {
 		env := newSeenV2Env(t)
@@ -375,6 +379,14 @@ func TestSeenD2RedisEmptyUsesUnconfirmedLocalClassification(t *testing.T) {
 	if keys := env.seenKeys(); len(keys) != 0 {
 		t.Fatalf("denied admission promoted keys: %v", keys)
 	}
+	env.advance(2 * seenV2Rlen)
+	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenRefresh {
+		t.Fatalf("denied entry two generations old=%s, want %s", got, SeenRefresh)
+	}
+	env.advance(2 * seenV2Rlen)
+	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenNew {
+		t.Fatalf("denied entry outlived the reuse window: %s", got)
+	}
 }
 
 // D3: one store, LRU capacity 2. X is committed while admitted (confirmed),
@@ -457,5 +469,187 @@ func TestSeenD4ResetAndEraseClearDeniedEntries(t *testing.T) {
 	env.advance(2 * seenV2Rlen)
 	if got := local.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenRefresh {
 		t.Fatalf("nil Redis refresh window changed: %s", got)
+	}
+}
+
+// seenR4ParkHook parks the first command or pipeline that contains cmd until
+// release is closed: AFTER Redis executed it, or BEFORE when before is set.
+type seenR4ParkHook struct {
+	cmd     string
+	before  bool
+	once    sync.Once
+	reached chan struct{}
+	release chan struct{}
+}
+
+func newSeenR4ParkHook(cmd string) *seenR4ParkHook {
+	return &seenR4ParkHook{cmd: cmd, reached: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *seenR4ParkHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *seenR4ParkHook) park(cmds []redis.Cmder) {
+	for _, c := range cmds {
+		if strings.ToLower(c.Name()) == h.cmd {
+			parked := false
+			h.once.Do(func() { parked = true })
+			if parked {
+				close(h.reached)
+				<-h.release
+			}
+			return
+		}
+	}
+}
+
+func (h *seenR4ParkHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if h.before {
+			h.park([]redis.Cmder{cmd})
+			return next(ctx, cmd)
+		}
+		err := next(ctx, cmd)
+		h.park([]redis.Cmder{cmd})
+		return err
+	}
+}
+
+func (h *seenR4ParkHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if h.before {
+			h.park(cmds)
+			return next(ctx, cmds)
+		}
+		err := next(ctx, cmds)
+		h.park(cmds)
+		return err
+	}
+}
+
+// F7 (erasure window): a Check that starts while the erasure is between its
+// local invalidation and its Redis removal must not refill the LRU either.
+func TestSeenF7CheckDuringEraseDoesNotRefill(t *testing.T) {
+	cases := map[string]struct {
+		cmd   string
+		erase func(*SeenStore, []Item)
+	}{
+		"erase_project_scan": {"scan", func(s *SeenStore, _ []Item) { _, _ = s.EraseProject(context.Background(), seenV2Pid) }},
+		"forget_hdel":        {"hdel", func(s *SeenStore, items []Item) { s.Forget(context.Background(), items) }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			env := newSeenV2Env(t)
+			ctx := context.Background()
+			items := seenV2Items(seenV2Pid)
+			env.pod().Commit(ctx, items, SeenStamp{At: seenV2T0, Committer: seenV2TokA})
+			hook := newSeenR4ParkHook(tc.cmd)
+			hook.before = tc.cmd == "hdel" // HDEL not yet sent; SCAN done, UNLINK not yet sent
+			s := env.hookedStore(SeenOptions{}, hook)
+			done := make(chan struct{})
+			go func() { tc.erase(s, items); close(done) }()
+			<-hook.reached // local state invalidated, Redis not yet cleared
+			s.Check(ctx, items, seenV2TokB)
+			close(hook.release)
+			<-done
+			if keys := seenR4ProjectKeys(env, seenV2Pid); tc.cmd == "scan" && len(keys) != 0 {
+				t.Fatalf("erased project kept Redis keys %v", keys)
+			}
+			if n := seenR4LiveEntries(s, seenV2Pid); n != 0 {
+				t.Fatalf("check during erasure refilled %d LRU entries", n)
+			}
+			seenV2WantAll(t, "fresh check after erasure", s.Check(ctx, items, seenV2TokB), SeenNew)
+		})
+	}
+}
+
+// F7 (isolation): erasing one project does not discard another project's
+// in-flight read answered in the same Check.
+func TestSeenF7EraseFenceIsPerProject(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	items := seenV2Items(seenV2Pid)
+	neighbor := seenV2Items(seenV2Pid2)
+	env.pod().Commit(ctx, append(append([]Item(nil), items...), neighbor...), SeenStamp{At: seenV2T0, Committer: seenV2TokA})
+	hook := &seenR4HMGetHook{park: seenV2Pid, reached: make(chan struct{}), release: make(chan struct{})}
+	s := env.hookedStore(SeenOptions{}, hook)
+	done := make(chan SeenCheck)
+	go func() { done <- s.Check(ctx, append(append([]Item(nil), items...), neighbor...), seenV2TokB) }()
+	<-hook.reached
+	if _, err := s.EraseProject(ctx, seenV2Pid); err != nil {
+		t.Fatal(err)
+	}
+	close(hook.release)
+	res := <-done
+	for _, d := range res.Decisions {
+		want := SeenNew
+		if d.Item.ProjectID == seenV2Pid2 {
+			want = SeenReuseOther
+		}
+		if d.Class != want {
+			t.Fatalf("%s/%s class=%s, want %s", d.Item.ProjectID, d.Item.ScopeID, d.Class, want)
+		}
+	}
+	if n := seenR4LiveEntries(s, seenV2Pid2); n != len(neighbor) {
+		t.Fatalf("neighbour LRU entries=%d, want %d", n, len(neighbor))
+	}
+}
+
+// F7 (commit): a shared write that completed in Redis but is still in flight
+// when the project is erased must not refill the LRU.
+func TestSeenF7CommitDuringEraseDoesNotRefill(t *testing.T) {
+	for _, mode := range []string{"erase_project", "forget"} {
+		t.Run(mode, func(t *testing.T) {
+			env := newSeenV2Env(t)
+			ctx := context.Background()
+			items := seenV2Items(seenV2Pid)
+			hook := newSeenR4ParkHook("hsetnx")
+			s := env.hookedStore(SeenOptions{}, hook)
+			done := make(chan struct{})
+			go func() { s.Commit(ctx, items, SeenStamp{At: seenV2T0, Committer: seenV2TokA}); close(done) }()
+			<-hook.reached // fields written in Redis, LRU merge pending
+			if mode == "forget" {
+				s.Forget(ctx, items)
+			} else if _, err := s.EraseProject(ctx, seenV2Pid); err != nil {
+				t.Fatal(err)
+			}
+			close(hook.release)
+			<-done
+			if n := seenR4LiveEntries(s, seenV2Pid); n != 0 {
+				t.Fatalf("commit overlapping erasure refilled %d LRU entries", n)
+			}
+			if keys := seenR4ProjectKeys(env, seenV2Pid); len(keys) != 0 {
+				t.Fatalf("erased project kept Redis keys %v", keys)
+			}
+			seenV2WantAll(t, "fresh check after erasure", s.Check(ctx, items, seenV2TokB), SeenNew)
+		})
+	}
+}
+
+// D5: a denied commit that moves a confirmed entry to a newer generation makes
+// it an unconfirmed hint again: Redis still wins and nothing is promoted.
+func TestSeenD5DeniedCommitDoesNotInheritConfirmation(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	item := seenV2Items(seenV2Pid)[:1]
+	var mu sync.Mutex
+	admit := true
+	s := env.store(SeenOptions{MemoryProbe: func(context.Context) (int64, int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if admit {
+			return 1 << 20, 128 << 20, nil
+		}
+		return 1 << 20, 1, nil
+	}})
+	s.Commit(ctx, item, SeenStamp{Committer: seenV2TokA}) // admitted: confirmed at g
+	env.advance(seenV2Rlen)
+	mu.Lock()
+	admit = false
+	mu.Unlock()
+	s.memValid = false
+	s.Commit(ctx, item, SeenStamp{Committer: seenV2TokB})         // denied, generation g+1
+	env.pod().Commit(ctx, item, SeenStamp{Committer: seenV2TokA}) // Redis winner at g+1
+	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenReuseOther {
+		t.Fatalf("denied newer commit answered %s; Redis winner (committer A) means %s", got, SeenReuseOther)
 	}
 }
