@@ -36,7 +36,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
-from simulate.selectors.agent_environments import in_scope
+from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -333,6 +333,15 @@ def request_workspace(request):
 def scope_jobs(queryset, request):
     """Apply the exact tenant scope captured by the submitting request."""
     return queryset.filter(in_scope(request_workspace(request)))
+
+
+def listed_environments(request):
+    """The environments the caller's Environments list shows: what any list of them, or of
+    what belongs to them, reads."""
+    return scope_jobs(
+        listed_environment_jobs().filter(organization=request_organization(request)),
+        request,
+    )
 
 
 def _scoped_job(request, pk):
