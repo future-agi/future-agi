@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 
@@ -15,14 +14,13 @@ import {
   copyPrompt,
   readFailure,
   setupUrl,
+  useCopiedFlash,
 } from "../../../improvements/useCopyForCodingAgent";
 import {
   FIX_WITH_CODING_AGENT,
   attemptsLine,
   codingAgentBriefKey,
 } from "./codingAgentBrief";
-
-const COPIED_MS = 2000;
 
 interface BriefBodyProps {
   sourceRunId: string;
@@ -40,20 +38,14 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
     refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const { copied, flash } = useCopiedFlash();
 
   const blocked = data?.blocked ?? null;
   // What is shown is exactly what is copied.
   const prompt = data && !blocked ? codingAgentPrompt(data, setupUrl()) : null;
 
   const copy = async () => {
-    if (!prompt) return;
-    if (!(await copyPrompt(prompt))) return;
-    setCopied(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+    if (prompt && (await copyPrompt(prompt))) flash();
   };
 
   return (

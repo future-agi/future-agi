@@ -221,16 +221,18 @@ export default function RunDetail({
       : null;
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
-  const canOfferEpoch =
-    fixAllowed &&
-    identity &&
+  // Both fixes start from a finished run's failing cases; a run with none has
+  // nothing to fix, and the server refuses it.
+  const fixable =
+    !!identity &&
     !live &&
     !fixRun &&
-    fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+    !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+  const canOfferEpoch = fixAllowed && fixable;
   // A person's own coding agent fixes a finished run from its brief, gated as the
   // Epoch page's "Copy for coding agent" is. Opening it starts no diagnosis.
   const codingAgentOn = useCodingAgentAttemptsEnabled();
-  const canOfferCodingAgent = codingAgentOn && !!identity && !live && !fixRun;
+  const canOfferCodingAgent = codingAgentOn && fixable;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";

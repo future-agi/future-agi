@@ -2371,6 +2371,46 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
 
 describe("RunDetail Fix with your coding agent", () => {
   const NAME = "Fix with your coding agent";
+  const failing = (yes) => ({
+    options: {
+      scenarios: [
+        { key: "case", name: "case", failing_sub_goals: yes ? ["booked"] : [] },
+      ],
+    },
+  });
+
+  // A finished run with a failing case, unless a test says otherwise.
+  beforeEach(() => fixLaunchOptions.mockReturnValue(failing(true)));
+
+  it.each([
+    ["a run where every case passed", { status: "passed" }],
+    ["a cancelled run where nothing failed", { status: "cancelled" }],
+  ])("is not offered on %s", async (_label, identity) => {
+    codingAgentOn.mockReturnValue(true);
+    fixLaunchOptions.mockReturnValue(failing(false));
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, ...identity },
+      stats: STATS,
+    });
+    const user = userEvent.setup();
+    renderDetail();
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+
+    // Nor in Debug failures.
+    await user.click(screen.getByRole("button", { name: "Debug failures" }));
+    await screen.findByRole("presentation");
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it("is offered on a cancelled run with failing cases", () => {
+    codingAgentOn.mockReturnValue(true);
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, status: "cancelled" },
+      stats: STATS,
+    });
+    renderDetail();
+    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
+  });
 
   it("is not offered while coding-agent attempts are off", () => {
     renderDetail();

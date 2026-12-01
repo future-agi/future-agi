@@ -56,6 +56,19 @@ export async function copyPrompt(text: string): Promise<boolean> {
   return true;
 }
 
+// "Copied" for a moment after a copy that worked.
+export function useCopiedFlash(): { copied: boolean; flash: () => void } {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flash = () => {
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+  };
+  return { copied, flash };
+}
+
 // "Copy for coding agent" on a finished run: reads the brief fresh on each click (an
 // attempt submitted from the CLI changes how many are left), copies the setup and
 // the brief's instructions as one prompt, and says so. A blocked brief copies nothing
@@ -63,10 +76,8 @@ export async function copyPrompt(text: string): Promise<boolean> {
 export default function useCopyForCodingAgent(
   sourceRunId: string | null | undefined,
 ): CopyForCodingAgent {
-  const [copied, setCopied] = useState(false);
+  const { copied, flash } = useCopiedFlash();
   const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const copy = async () => {
     if (!sourceRunId || busy) return;
@@ -77,10 +88,7 @@ export default function useCopyForCodingAgent(
         enqueueSnackbar(brief.blocked.message, { variant: "warning" });
         return;
       }
-      if (!(await copyPrompt(codingAgentPrompt(brief, setupUrl())))) return;
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+      if (await copyPrompt(codingAgentPrompt(brief, setupUrl()))) flash();
     } catch (e) {
       enqueueSnackbar(readFailure(e), { variant: "error" });
     } finally {
