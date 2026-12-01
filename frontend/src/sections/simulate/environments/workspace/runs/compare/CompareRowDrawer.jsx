@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -11,6 +12,8 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useCallDetail } from "src/api/simulate-environments/runDetail";
 import SideDrawer from "../../../components/SideDrawer";
 import ChatTranscriptPane from "../detail/ChatTranscriptPane";
+import { NavArrow } from "../detail/ChatCallDrawer";
+import TrialPicker from "../detail/TrialPicker";
 import { runOutcome } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { RunDot } from "./compareCells";
@@ -110,19 +113,57 @@ CallColumn.propTypes = {
   onOpenCall: PropTypes.func.isRequired,
 };
 
-// A scenario trial's calls across the compared runs, side by side: one column
-// per run, each with its transcript. Open call hands one call to the run
-// detail's call drawer.
-export default function CompareRowDrawer({ row, runs, onClose, onOpenCall }) {
+// A scenario's calls across the compared runs, side by side: one column per
+// run, each with its transcript. The trial picker switches every column to
+// that trial; the arrows step to the scenario above or below. Open call hands
+// one call to the run detail's call drawer.
+export default function CompareRowDrawer({
+  row,
+  runs,
+  trialIndex = null,
+  onPickTrial,
+  hasPrev = false,
+  hasNext = false,
+  onPrev,
+  onNext,
+  onClose,
+  onOpenCall,
+}) {
+  const trials = row?.trials?.length > 1 ? row.trials : null;
+  const trial = trials
+    ? trials.find((one) => one.trialIndex === trialIndex) ?? trials[0]
+    : null;
+  const calls = trial?.calls ?? row?.calls ?? {};
   const columns = runs.map((run) => ({
     run,
-    task: row?.calls[run.id]?.[0] ?? null,
+    task: calls[run.id]?.[0] ?? null,
   }));
+
+  useEffect(() => {
+    if (!row) return undefined;
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
+        return;
+      if (e.key === "ArrowDown" && hasNext) {
+        e.preventDefault();
+        onNext?.();
+      } else if (e.key === "ArrowUp" && hasPrev) {
+        e.preventDefault();
+        onPrev?.();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [row, hasNext, hasPrev, onNext, onPrev]);
   return (
     <SideDrawer open={!!row} onClose={onClose} width="92vw">
       {row && (
         <Stack sx={{ height: "100%", minHeight: 0 }}>
-          <Box
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
             sx={{
               px: 2.5,
               py: 1.5,
@@ -131,17 +172,48 @@ export default function CompareRowDrawer({ row, runs, onClose, onOpenCall }) {
               borderColor: "divider",
             }}
           >
-            <Typography sx={{ typography: "m3" }}>
-              {columns.find(({ task }) => task)?.task.sourceScenario ||
-                row.scenario ||
-                row.scenarioKey}
-            </Typography>
-            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              {[COMPARE_COPY.drawerTitle, row.useCase]
-                .filter(Boolean)
-                .join(" · ")}
-            </Typography>
-          </Box>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography noWrap sx={{ typography: "m3" }}>
+                {columns.find(({ task }) => task)?.task.sourceScenario ||
+                  row.scenario ||
+                  row.scenarioKey}
+              </Typography>
+              <Typography
+                noWrap
+                sx={{ typography: "s3", color: "text.subtitle" }}
+              >
+                {[COMPARE_COPY.drawerTitle, row.useCase]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography>
+            </Box>
+            {trials && (
+              <TrialPicker
+                trials={trials.map((one) => ({
+                  id: String(one.trialIndex),
+                  trialIndex: one.trialIndex,
+                }))}
+                currentId={String(trial.trialIndex)}
+                onPick={(id) => onPickTrial?.(Number(id))}
+              />
+            )}
+            {(onPrev || onNext) && (
+              <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+                <NavArrow
+                  icon="solar:alt-arrow-up-linear"
+                  label={COMPARE_COPY.prevScenario}
+                  onClick={onPrev}
+                  disabled={!hasPrev}
+                />
+                <NavArrow
+                  icon="solar:alt-arrow-down-linear"
+                  label={COMPARE_COPY.nextScenario}
+                  onClick={onNext}
+                  disabled={!hasNext}
+                />
+              </Stack>
+            )}
+          </Stack>
           <Stack
             direction="row"
             sx={{ flex: 1, minHeight: 0, overflowX: "auto" }}
@@ -163,6 +235,12 @@ export default function CompareRowDrawer({ row, runs, onClose, onOpenCall }) {
 CompareRowDrawer.propTypes = {
   row: PropTypes.object,
   runs: PropTypes.array.isRequired,
+  trialIndex: PropTypes.number,
+  onPickTrial: PropTypes.func,
+  hasPrev: PropTypes.bool,
+  hasNext: PropTypes.bool,
+  onPrev: PropTypes.func,
+  onNext: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onOpenCall: PropTypes.func.isRequired,
 };

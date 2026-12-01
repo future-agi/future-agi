@@ -783,6 +783,8 @@ export const COMPARE_COPY = {
   openRow: (name) => `Open calls for ${name}`,
   showTrials: "Show trials",
   hideTrials: "Hide trials",
+  prevScenario: "Previous scenario (↑)",
+  nextScenario: "Next scenario (↓)",
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };

@@ -369,7 +369,7 @@ function CompareTable({
       <TableRow
         key={`${prefix}:${index}`}
         hover
-        onClick={() => onOpenRow?.(row)}
+        onClick={() => onOpenRow?.(row, trialOf)}
         sx={{ cursor: "pointer" }}
         data-run={run.id}
       >
@@ -494,14 +494,19 @@ function CompareTable({
           </TableCell>
         )}
         {index === 0 &&
-          sharedKeys.map((key) => (
-            <TraceCell
-              key={key}
-              columnKey={key}
-              task={rep}
-              rowSpan={lines.length}
-            />
-          ))}
+          sharedKeys.map((key) =>
+            // Every trial shares its scenario's persona; the scenario line shows it once.
+            trialOf != null ? (
+              <TableCell key={key} rowSpan={lines.length} sx={bodyCellSx} />
+            ) : (
+              <TraceCell
+                key={key}
+                columnKey={key}
+                task={rep}
+                rowSpan={lines.length}
+              />
+            ),
+          )}
         {lineKeys.map((key) => {
           // A scenario row's status is its result across the run's trials,
           // even when the run has no call for the trial the line shows.

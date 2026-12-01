@@ -62,7 +62,7 @@ function RemovedChip() {
 // failed-eval banner and the Analytics / Evals / Messages / Attributes tabs.
 // Checklist and Graph are left out until they have a real feed.
 // Prev/next call, the same controls and ↑/↓ keys as the voice drawer header.
-function NavArrow({ icon, label, onClick, disabled }) {
+export function NavArrow({ icon, label, onClick, disabled }) {
   return (
     <Tooltip arrow title={label}>
       <span>

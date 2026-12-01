@@ -87,6 +87,7 @@ export function RunCompare({ env, envState }) {
   const [showDiff, setShowDiff] = useState(false);
   const [chartEvalId, setChartEvalId] = useState(null);
   const [openRowSnapshot, setOpenRowSnapshot] = useState(null);
+  const [openTrial, setOpenTrial] = useState(null);
   const [openCall, setOpenCall] = useState(null);
   // The card is capped at the page's visible height, so the table scrolls in
   // its own box: its head stays pinned and its scrollbar and pager in reach.
@@ -273,7 +274,11 @@ export function RunCompare({ env, envState }) {
     }
   }, [data, isPlaceholderData, page, setPage]);
 
-  const openRowFor = useCallback((row) => setOpenRowSnapshot(row), []);
+  // A trial line opens its scenario on that trial; the scenario line on its first.
+  const openRowFor = useCallback((row, trialIndex = null) => {
+    setOpenRowSnapshot(row);
+    setOpenTrial(trialIndex);
+  }, []);
   const rows = data?.rows ?? [];
   // A poll can move the open row off this page, filter or group; the drawer
   // keeps its last copy until the user closes it.
@@ -284,6 +289,31 @@ export function RunCompare({ env, envState }) {
     if (freshOpenRow) setOpenRowSnapshot(freshOpenRow);
   }, [freshOpenRow]);
   const openRow = freshOpenRow ?? openRowSnapshot;
+  // The drawer's arrows step through this page's scenarios in on-screen order.
+  const screenGroups = groupBy ? data?.groups ?? [] : [];
+  const byRowId = new Map(rows.map((r) => [r.rowId, r]));
+  const screenRows = screenGroups.length
+    ? [...new Set(screenGroups.flatMap((g) => g.rowIds))]
+        .map((id) => byRowId.get(id))
+        .filter(Boolean)
+    : rows;
+  // The open call's run's call for each trial of its scenario, for the call drawer's picker.
+  const callTrials = (openCall?.row?.trials ?? []).flatMap((trial) => {
+    const task = trial.calls[openCall.run.id]?.[0];
+    return task
+      ? [
+          {
+            id: task.id,
+            trialIndex: trial.trialIndex,
+            status: task.status,
+            task,
+          },
+        ]
+      : [];
+  });
+  const openIndex = openRow
+    ? screenRows.findIndex((r) => r.rowId === openRow.rowId)
+    : -1;
   const totalPages = data?.totalPages ?? 1;
 
   if (runIds.length < MIN_COMPARE_RUNS) {
@@ -586,14 +616,25 @@ export function RunCompare({ env, envState }) {
       <CompareRowDrawer
         row={openRow}
         runs={runs}
+        trialIndex={openTrial}
+        onPickTrial={setOpenTrial}
+        hasPrev={openIndex > 0}
+        hasNext={openIndex >= 0 && openIndex < screenRows.length - 1}
+        onPrev={() => openRowFor(screenRows[openIndex - 1])}
+        onNext={() => openRowFor(screenRows[openIndex + 1])}
         onClose={() => setOpenRowSnapshot(null)}
         onOpenCall={(task, run) => {
+          setOpenCall({ task, run, row: openRow });
           setOpenRowSnapshot(null);
-          setOpenCall({ task, run });
         }}
       />
       <CallDrawer
         task={openCall?.task ?? null}
+        trials={callTrials}
+        onPickTrial={(id) => {
+          const pick = callTrials.find((one) => one.id === id);
+          if (pick) setOpenCall({ ...openCall, task: pick.task });
+        }}
         executionId={openCall?.run.id ?? null}
         agentType={openCall?.run.agentType}
         onClose={() => setOpenCall(null)}

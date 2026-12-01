@@ -130,6 +130,7 @@ export const CALL_WORKERS_COPY = {
 export const TRIAL_PICKER_COPY = {
   label: "Trial",
   tooltip: (n, verdict) => `Trial ${n}, ${verdict}`,
+  plain: (n) => `Trial ${n}`,
 };
 
 // A scenario's trials lined up by route, as the trial-routes API serves them.

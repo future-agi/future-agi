@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -46,5 +46,30 @@ describe("CompareRowDrawer", () => {
 
     expect(screen.getByText(/^Run 2 · agent v1/)).toBeInTheDocument();
     expect(screen.getByText(/^Run 5 · agent v1/)).toBeInTheDocument();
+  });
+
+  it("shows the picked trial's call in each run, and asks for the trial clicked", () => {
+    const call = (n) => ({ id: `a-t${n}`, trialIndex: n, status: "passed" });
+    const row = {
+      ...rowOf("a"),
+      trials: [1, 2].map((n) => ({
+        trialIndex: n,
+        calls: { "run-1": [call(n)] },
+      })),
+    };
+    const onPickTrial = vi.fn();
+    render(
+      <CompareRowDrawer
+        row={row}
+        runs={RUNS}
+        trialIndex={2}
+        onPickTrial={onPickTrial}
+        {...props()}
+      />,
+    );
+
+    expect(screen.getByText("Hello from a-t2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Trial 1" }));
+    expect(onPickTrial).toHaveBeenCalledWith(1);
   });
 });
