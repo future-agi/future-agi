@@ -1611,7 +1611,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
 | `backend.trajectoryStore.readMode` | `"auto"` | [FI_TRAJECTORY_STORE_READ_ENABLED] `auto` (unset: hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (honoured only while trajectory_items is empty). |
 | `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
-| `backend.trajectoryStore.gcDeletes` | `false` | [FI_TRAJECTORY_GC_DELETES_ENABLED] let the daily trajectory_items GC delete (rollout step S7). Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed. |
 | `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |

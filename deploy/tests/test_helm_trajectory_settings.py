@@ -140,7 +140,7 @@ class NamesAreRead(unittest.TestCase):
         text = RUNBOOK.read_text()
         section = text.split("## Trajectory store rollout", 1)[1].split("\n## ", 1)[0]
         names = self._check(RUNBOOK, section)
-        self.assertIn("FI_TRAJECTORY_GC_DELETES_ENABLED", names)
+        self.assertIn("FI_TRAJECTORY_CANARY_PROJECTS", names)
 
     def test_the_read_flag_is_spelt_as_settings_reads_it(self):
         self.assertIn("FI_TRAJECTORY_STORE_READ_ENABLED", read_literals())

@@ -1,6 +1,6 @@
 """Shared test doubles for the trajectory operator commands.
 
-- ``FakeRedis``: the subset of redis-py the gate, the GC contract helpers and
+- ``FakeRedis``: the subset of redis-py the gate, its legacy seen-key check and
   the canary report use, with HASH values and WRONGTYPE on a string key.
 - ``owned_schema_database``: a private ClickHouse database with the v2
   schema applied (optionally without 040), through the same sidecar check as

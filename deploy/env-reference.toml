@@ -1781,7 +1781,7 @@ default renders and behaves as before. The enable steps are in
     keys = ["FI_TRAJECTORY_MAX_REUSE_AGE"]
     default = "`24h`"
     setups = ["H"]
-    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Lifecycle GC relies on this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
+    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. The reference audit (`trajectory_audit`) reports reuse past this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_SEEN_REDIS"]
@@ -1806,12 +1806,6 @@ default renders and behaves as before. The enable steps are in
     default = "empty"
     setups = ["H"]
     text = "ClickHouse cluster whose every replica must have the 040 columns before readers turn on; the gate command and the canary report read the same replicas. Helm: `backend.trajectoryStore.probeCluster`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_GC_DELETES_ENABLED"]
-    default = "`false`"
-    setups = ["H"]
-    text = "Lets the daily trajectory_items GC delete. Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed. Helm: `backend.trajectoryStore.gcDeletes`."
 
     [[part.section.row]]
     keys = ["FI_TRAJECTORY_CANARY_PROJECTS"]

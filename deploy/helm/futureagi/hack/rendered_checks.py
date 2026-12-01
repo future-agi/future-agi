@@ -1717,7 +1717,6 @@ TRAJECTORY_VARS = (
     "FI_REDIS_TLS",
     "FI_TRAJECTORY_STORE_READ_ENABLED",
     "FI_TRAJECTORY_READ_PROBE_CLUSTER",
-    "FI_TRAJECTORY_GC_DELETES_ENABLED",
     "FI_TRAJECTORY_CANARY_PROJECTS",
     "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
     "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
@@ -1786,7 +1785,6 @@ def check_trajectory(docs: list[dict]) -> list[str]:
         )
     python_want = {
         "FI_TRAJECTORY_READ_PROBE_CLUSTER": "prod",
-        "FI_TRAJECTORY_GC_DELETES_ENABLED": "true",
         "FI_TRAJECTORY_CANARY_PROJECTS": want["FI_TRAJECTORY_DEDUP_PROJECTS"],
         "FI_TRAJECTORY_COLLECTOR_HEALTHZ": f"{TRAJECTORY_PODS_SERVICE}.futureagi.svc:9464",
         # fiCollector.replicas (examples/external.yaml leaves it at 1).

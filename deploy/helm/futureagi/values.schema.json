@@ -1401,10 +1401,6 @@
               "type": "string",
               "description": "[FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only."
             },
-            "gcDeletes": {
-              "type": "boolean",
-              "description": "[FI_TRAJECTORY_GC_DELETES_ENABLED] let the daily trajectory_items GC delete (rollout step S7). Even then it deletes only while the collectors' reuse contract is in force, the reference audit is clean and the 8-day quiet period has passed."
-            },
             "canaryReportProjects": {
               "type": "string",
               "pattern": "^[0-9A-Fa-f, -]*$",

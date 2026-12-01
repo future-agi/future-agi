@@ -15,7 +15,6 @@ fiCollector:
 backend:
   trajectoryStore:
     probeCluster: prod
-    gcDeletes: true
 redis:
   password: example-only
   external:

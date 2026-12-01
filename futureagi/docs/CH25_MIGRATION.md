@@ -393,7 +393,6 @@ The settings, all off by default (Helm values in brackets):
 | `FI_TRAJECTORY_STORE_READ_ENABLED` (`backend.trajectoryStore.readMode`) | API, workers | unset (auto) |
 | `FI_TRAJECTORY_READ_PROBE_CLUSTER` (`backend.trajectoryStore.probeCluster`) | API, workers, gate | empty |
 | `FI_TRAJECTORY_HYDRATION_KILL` (`backend.extraEnv`) | API, workers | off |
-| `FI_TRAJECTORY_GC_DELETES_ENABLED` (`backend.trajectoryStore.gcDeletes`) | workers (GC) | off |
 | `FI_TRAJECTORY_CANARY_PROJECTS` (`backend.trajectoryStore.canaryReportProjects`) | workers (report) | empty: report off |
 | `FI_TRAJECTORY_COLLECTOR_HEALTHZ` (set by Helm with dedup on) | workers (report) | empty |
 | `FI_TRAJECTORY_CANARY_ALERT_WEBHOOK` (a secret: `secrets.extra`) | workers (report) | empty: `ERROR_LOGS_WEBHOOK` |
@@ -424,8 +423,8 @@ rollback; nothing references 040 yet.
   `system.parts`, `system.mutations`, `system.replicas`, `system.disks` and
   `system.query_log`.
 - The release-N validation run is green.
-- The private retention and hard-delete code has been read and its trajectory
-  change merged; until then GC deletes stay off (S7).
+- The private retention code has been read: it keeps span rows in ClickHouse
+  (soft delete only), so every trajectory item a span points at stays (S7).
 
 Rollback: nothing to undo.
 
@@ -492,14 +491,12 @@ no dedup billing outside the canary organisations. Rollback:
 `billDedupedBytes: false` bills raw bytes at once while dedup keeps storing;
 `trajectory_store_gate --close` stops dedup.
 
-**S7. GC deletes.** Set `backend.trajectoryStore.gcDeletes: true`
-(`FI_TRAJECTORY_GC_DELETES_ENABLED`) once every collector pod runs the bounded
-seen store (the contract key proves it) and the private retention change is
-merged. GC deletes only while the contract key is present, no legacy seen key
-exists, the reference audit is clean, and the quiet period
-(`traj:gc:quiet_since`, 8 days) has passed, so the first delete comes at least
-8 days later. Rollback: `gcDeletes: false`, or pause the `trajectory-items-gc`
-schedule.
+**S7. No item deletion.** Retention is soft delete only: a soft-deleted span
+stays in ClickHouse with `is_deleted = 1` and can be restored, so the
+trajectory items it points at stay as well. No schedule, setting, command or
+Helm value deletes or rewrites `trajectory_items` rows, and this step changes
+nothing. `python manage.py trajectory_audit` reports dangling pointers and
+over-age reuse; it sends SELECT statements only. Rollback: nothing to undo.
 
 **S8. `dedupMode: on`.** Rollback as in S5.
 

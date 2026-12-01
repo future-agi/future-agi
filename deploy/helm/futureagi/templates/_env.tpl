@@ -29,7 +29,6 @@ listener (rendered only while dedup is on). */}}
 {{- $out := dict -}}
 {{- if ne $read "auto" }}{{ $_ := set $out "FI_TRAJECTORY_STORE_READ_ENABLED" $read }}{{ end -}}
 {{- with (dig "probeCluster" "" $store | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_READ_PROBE_CLUSTER" . }}{{ end -}}
-{{- if eq (dig "gcDeletes" false $store | toString) "true" }}{{ $_ := set $out "FI_TRAJECTORY_GC_DELETES_ENABLED" "true" }}{{ end -}}
 {{- $report := dig "canaryReportProjects" "" $store | toString | trim -}}
 {{- if and (not $report) (eq $mode "canary") }}{{ $report = dig "canaryProjects" "" $collector | toString | trim }}{{ end -}}
 {{- with $report }}{{ $_ := set $out "FI_TRAJECTORY_CANARY_PROJECTS" . }}{{ end -}}
