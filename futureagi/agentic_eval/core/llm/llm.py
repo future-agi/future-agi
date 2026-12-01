@@ -249,8 +249,8 @@ class LLM:
         """
 
         def _key_for(name: str, env_var: str) -> str | None:
-            # The caller's key is meant for self.provider only; it takes
-            # precedence over the platform env var for that provider.
+            # The platform env var comes first, as before; the caller's key is
+            # the fallback, and only for self.provider's own slot.
             supplied = api_key if self.provider == name else None
             return optional_provider_key(supplied, env_var)
 
@@ -2197,8 +2197,8 @@ class LLM:
 
     def _try_openai_transcription(self, audio_bytes: bytes) -> str:
         """Attempt transcription using OpenAI."""
-        # The "openai" slot holds the caller's key only when this instance is
-        # for OpenAI; otherwise it is the platform env key.
+        # OPENAI_API_KEY comes first, as before; the "openai" slot is the
+        # fallback (the caller's key only when this instance is for OpenAI).
         openai_api_key = required_provider_key(
             "openai",
             getattr(self, "provider_api_keys", {}).get("openai"),

@@ -9,17 +9,18 @@ import os
 
 
 def optional_provider_key(supplied: object, env_var: str) -> str | None:
-    """Return ``supplied`` when it is a non-empty string, else ``env_var``'s value.
+    """Return ``env_var``'s value when set, else ``supplied`` if it is a
+    non-empty string.
 
-    A key supplied by the caller (request or organisation key) takes
-    precedence over the platform environment variable. Returns ``None`` when
-    neither is set.
+    The platform environment variable comes first, as it always has; a key
+    supplied by the caller for this provider is the fallback. Returns ``None``
+    when neither is set.
     """
-    if isinstance(supplied, str) and supplied.strip():
-        return supplied
     env_value = os.getenv(env_var)
     if env_value and env_value.strip():
         return env_value
+    if isinstance(supplied, str) and supplied.strip():
+        return supplied
     return None
 
 

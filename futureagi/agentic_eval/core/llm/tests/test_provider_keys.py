@@ -53,13 +53,12 @@ def _build(provider, api_key):
 
 
 class TestProviderKeyHelpers:
-    def test_supplied_key_wins_over_env(self, clean_env):
+    def test_env_key_comes_first(self, clean_env):
         clean_env.setenv("XAI_API_KEY", "test-env-key")
-        assert optional_provider_key("test-org-key", "XAI_API_KEY") == "test-org-key"
+        assert optional_provider_key("test-org-key", "XAI_API_KEY") == "test-env-key"
 
-    def test_env_key_is_the_fallback(self, clean_env):
-        clean_env.setenv("XAI_API_KEY", "test-env-key")
-        assert optional_provider_key(None, "XAI_API_KEY") == "test-env-key"
+    def test_supplied_key_is_the_fallback(self, clean_env):
+        assert optional_provider_key("test-org-key", "XAI_API_KEY") == "test-org-key"
 
     @pytest.mark.parametrize("supplied", [None, "", "   ", {"key": "x"}, 123])
     def test_unusable_supplied_values_are_ignored(self, clean_env, supplied):
@@ -87,10 +86,9 @@ class TestEndpointClientKeys:
         async_cls.assert_not_called()
 
     @pytest.mark.parametrize("provider", sorted(ENDPOINTS))
-    def test_supplied_key_wins_over_env(self, clean_env, sdk_clients, provider):
-        env_var, base_url = ENDPOINTS[provider]
+    def test_supplied_key_used_when_env_unset(self, clean_env, sdk_clients, provider):
+        _, base_url = ENDPOINTS[provider]
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
-        clean_env.setenv(env_var, "test-env-provider-key")
         sync_cls, async_cls = sdk_clients
 
         _build(provider, "test-org-provider-key")
@@ -154,17 +152,15 @@ class TestEndpointClientKeys:
         for other in ("openai", "anthropic", "openrouter", "groq"):
             assert llm.provider_api_keys[other] is None
 
-    def test_openai_slot_prefers_caller_key_for_openai(self, clean_env, sdk_clients):
+    def test_openai_slot_keeps_env_key_first(self, clean_env, sdk_clients):
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
 
         llm = _build("openai", "test-org-openai-key")
 
-        assert llm.provider_api_keys["openai"] == "test-org-openai-key"
-        sdk_clients[0].assert_called_once_with(api_key="test-org-openai-key")
+        assert llm.provider_api_keys["openai"] == PLATFORM_OPENAI_KEY
+        sdk_clients[0].assert_called_once_with(api_key=PLATFORM_OPENAI_KEY)
 
-    def test_anthropic_slot_prefers_caller_key_for_anthropic(self, clean_env):
-        clean_env.setenv("ANTHROPIC_API_KEY", "test-env-anthropic-key")
-
+    def test_anthropic_slot_uses_caller_key_when_env_unset(self, clean_env):
         with (
             patch.object(llm_module.anthropic, "Client") as sync_cls,
             patch.object(llm_module, "AsyncAnthropic") as async_cls,
@@ -228,8 +224,15 @@ class TestOpenAITranscriptionKey:
 
         sdk_clients[0].assert_called_once_with(api_key=PLATFORM_OPENAI_KEY)
 
-    def test_slot_key_wins_over_env(self, clean_env, sdk_clients):
+    def test_env_key_comes_before_slot(self, clean_env, sdk_clients):
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
+        llm = self._llm_with_slots("test-org-openai-key")
+
+        llm._try_openai_transcription(b"audio")
+
+        sdk_clients[0].assert_called_once_with(api_key=PLATFORM_OPENAI_KEY)
+
+    def test_slot_key_used_when_env_unset(self, clean_env, sdk_clients):
         llm = self._llm_with_slots("test-org-openai-key")
 
         llm._try_openai_transcription(b"audio")
