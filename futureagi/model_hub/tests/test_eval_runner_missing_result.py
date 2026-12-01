@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
+from ee.usage.models.usage import APICallLog
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -22,6 +24,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.views import eval_runner as eval_runner_module
 from model_hub.views.eval_runner import EvaluationRunner
+from tfc.constants.api_calls import APICallStatusChoices
 
 pytestmark = pytest.mark.django_db
 
@@ -133,6 +136,44 @@ def run_row(organization, user, workspace, monkeypatch):
     return run
 
 
+@pytest.fixture
+def metering(run_row, monkeypatch):
+    """Records the run's API-call row, its refunds and its usage events.
+
+    Replaces only the metering entry points the runner imports, so the
+    runner's own status and refund handling runs unchanged.
+    """
+    recorded = SimpleNamespace(logs=[], refunds=[], usage=[])
+
+    def log_api_call(
+        organization, api_call_type, *, config, source, source_id, workspace
+    ):
+        log = APICallLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.PROCESSING.value,
+            cost=0,
+            config=json.dumps(config, default=str),
+            source=source,
+            source_id=str(source_id),
+        )
+        recorded.logs.append(log)
+        return log
+
+    def refund(api_call_log_row, config=None):
+        recorded.refunds.append(api_call_log_row.id)
+
+    def emit_usage(self, eval_instance, api_call_log_row, row):
+        recorded.usage.append(api_call_log_row.id if api_call_log_row else None)
+
+    monkeypatch.setattr(
+        eval_runner_module, "log_and_deduct_cost_for_api_request", log_api_call
+    )
+    monkeypatch.setattr(eval_runner_module, "refund_cost_for_api_call", refund)
+    monkeypatch.setattr(EvaluationRunner, "_emit_cell_usage", emit_usage)
+    return recorded
+
+
 def test_evaluator_returning_none_stores_an_errored_cell(run_row):
     evaluator = StubEvaluator(None)
 
@@ -163,3 +204,45 @@ def test_evaluator_result_is_stored_as_before(run_row):
     assert cell.status == CellStatus.PASS.value
     assert cell.value == "Passed"
     assert json.loads(cell.value_infos)["reason"] == "Synthetic reason."
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(BatchRunResult(eval_results=[None]), id="none-in-batch"),
+        pytest.param(BatchRunResult(eval_results=[]), id="empty-batch"),
+        pytest.param(None, id="none"),
+    ],
+)
+def test_no_result_errors_the_cell_and_refunds_the_api_call(
+    run_row, metering, result
+):
+    # Evaluators wrap their result; one that could not run (for example
+    # CustomPromptEvaluator without a judge client) leaves None in the batch.
+    evaluator = StubEvaluator(result)
+
+    cell = run_row(evaluator)
+
+    assert evaluator.calls == 1
+    assert cell.status == CellStatus.ERROR.value
+    assert json.loads(cell.value_infos)["reason"] == NO_RESULT_REASON
+    [log] = metering.logs
+    log.refresh_from_db()
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert metering.refunds == [log.id]
+    assert metering.usage == []
+
+
+def test_scored_result_marks_the_api_call_successful(run_row, metering):
+    result = {"data": "Passed", "failure": False, "reason": "Synthetic reason."}
+    evaluator = StubEvaluator(BatchRunResult(eval_results=[result]))
+
+    cell = run_row(evaluator)
+
+    assert cell.status == CellStatus.PASS.value
+    assert cell.value == "Passed"
+    [log] = metering.logs
+    log.refresh_from_db()
+    assert log.status == APICallStatusChoices.SUCCESS.value
+    assert metering.refunds == []
+    assert metering.usage == [log.id]

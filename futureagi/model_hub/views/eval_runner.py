@@ -111,6 +111,25 @@ except ImportError:
     refund_cost_for_api_call = None
 
 
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Shapes
+    other than a list of results are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
+
+
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -2500,7 +2519,7 @@ class EvaluationRunner:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
         eval_result = eval_instance.run(**_mapped)
-        if eval_result is None:
+        if _evaluator_returned_no_result(eval_result):
             raise ValueError(EVAL_NO_RESULT_REASON)
 
         return (
