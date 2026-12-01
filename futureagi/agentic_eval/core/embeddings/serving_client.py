@@ -469,6 +469,18 @@ class ModelServingClient:
 
                 logger.info("Successfully received embeddings.")
                 return response_json["embeddings"]
+            elif response.status_code == 422:
+                # The model server refused the request's model or parameters;
+                # pass its reason on (for example a size limit) instead of a
+                # bare status line.
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                raise ValueError(
+                    f"The model server refused model '{model_name}': "
+                    f"{detail or response.reason}"
+                )
             else:
                 response.raise_for_status()  # Raise an exception for bad status codes
 

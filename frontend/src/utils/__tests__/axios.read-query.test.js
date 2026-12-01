@@ -275,6 +275,16 @@ describe("opt-in query read transport", () => {
       "post",
     ]);
   });
+  it("keeps bracketed picker values within the legacy GET limit", async () => {
+    const path = "/tracer/dashboard/metrics/";
+    const prefix = `${client.getUri({ url: path })}?cursor=`;
+    const cursor = `[${"x".repeat(8192 - prefix.length - 2)}]`;
+    adapter.mockImplementationOnce(rejectHttp(405));
+    await readQuery(path, { params: { cursor } });
+    const get = adapter.mock.calls[1][0];
+    expect(get.method).toBe("get");
+    expect(client.getUri(get)).toBe(prefix + cursor);
+  });
   it("preserves cancellation while the fallback GET is pending", async () => {
     const controller = new AbortController();
     let finish;
