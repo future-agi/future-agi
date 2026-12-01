@@ -920,8 +920,10 @@ export type ${jsonAlias} = JsonValueApi;`,
 
     for (const rowType of [
       "TracePrototypeListResultApiTableItem",
+      "TraceObserveListResultApiTableItem",
       "SpanPrototypeListResultApiTableItem",
       "SpanObserveListResultApiTableItem",
+      "TraceVoiceCallListResponseApiResultsItem",
       "TraceVoiceCallDetailResultApiTranscriptItem",
       "TraceVoiceCallDetailResultApiMessagesItem",
       "TraceVoiceCallDetailResultApiObservationSpanItem",

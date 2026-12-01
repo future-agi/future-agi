@@ -307,13 +307,9 @@ def test_voice_list_response_accepts_mixed_json_rows_and_typed_config():
             "current_page": 1,
             "next": None,
             "previous": None,
-            # A call row is its trace: the list names both.
-            "results": [
-                {**row, "trace_id": row["id"]}
-                for row in _list_payload(
-                    config_key="column_config", config=get_default_trace_config()
-                )["result"]["table"]
-            ],
+            "results": _list_payload(
+                config_key="column_config", config=get_default_trace_config()
+            )["result"]["table"],
             "config": _wire_format(get_default_trace_config()),
             "has_more": False,
             "query_complete": True,
@@ -419,11 +415,7 @@ def test_swagger_list_rows_are_recursive_json_values(response_definition, config
     definitions = _swagger()["definitions"]
     result_ref = definitions[response_definition]["properties"]["result"]["$ref"]
     result = definitions[result_ref.rsplit("/", 1)[-1]]
-    items = result["properties"]["table"]["items"]
-    # Typed rows are their own definition; their other cells stay JSON.
-    if "$ref" in items:
-        items = definitions[items["$ref"].rsplit("/", 1)[-1]]
-    cell = items["additionalProperties"]
+    cell = result["properties"]["table"]["items"]["additionalProperties"]
 
     assert cell["x-json-value"] is True
     assert cell["x-nullable"] is True
