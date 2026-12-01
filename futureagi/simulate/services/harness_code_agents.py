@@ -25,6 +25,9 @@ CODE_SOURCE_KINDS = (
     HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
 )
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Settings the run gives the agent's process itself: the port it serves the conversation on is
+# the run's to choose, so a value the customer saved for running it elsewhere never reaches it.
+RUN_OWNED_SETTINGS = frozenset({"PORT"})
 # The reading's argument types (Python's, or JSON Schema's own) as JSON Schema types.
 _JSON_TYPES = {
     "str": "string",
@@ -224,9 +227,14 @@ def code_agent_connection(
             else {}
         ),
     }
+    values = _version_values(organization.id, agent_version.id) or {}
     return (
         {"connector": MCP_CLIENT, "config": declaration(agent_version)},
-        _version_values(organization.id, agent_version.id) or {},
+        {
+            name: value
+            for name, value in values.items()
+            if name not in RUN_OWNED_SETTINGS
+        },
         source,
         code_agent_metadata(agent_version),
     )

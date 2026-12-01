@@ -89,6 +89,8 @@ VALUES = {
     "ANTHROPIC_API_KEY": "test-anthropic-key",
     "STORE_API_URL": "https://store.test",
 }
+# Saved with the agent for running it elsewhere; the run chooses the port itself.
+SAVED = {**VALUES, "PORT": "8000"}
 
 
 @pytest.fixture
@@ -162,7 +164,7 @@ def northwind(organization, workspace, monkeypatch):
         harness_agent_versions,
         "_version_values",
         lambda organization_id, version_id: (
-            dict(VALUES) if str(version_id) == str(version.id) else None
+            dict(SAVED) if str(version_id) == str(version.id) else None
         ),
     )
     return version
@@ -289,6 +291,7 @@ class TestCodeAgentAdaptation:
         adaptation = job.payload["metadata"]["adaptation"]
         assert adaptation["agent"]["connector"] == MCP_CLIENT
         # The version's keys travel as the job's secrets, never in its payload.
+        # Its saved PORT is not one: the run serves the agent on a port of its own.
         assert sorted(agent["secret_refs"]) == sorted(VALUES)
         assert "test-anthropic-key" not in str(job.payload)
         assert PlatformSecretResolver().resolve(job) == VALUES
