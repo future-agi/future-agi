@@ -3573,6 +3573,72 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         key = _added(user, environment, case)
         assert ensure_held_back(environment).scenario_keys == (key,)
 
+    def test_the_case_its_import_repeats_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        """The sign-in imports a conversation a person's pending case holds: its own
+        case repeats theirs, and the person's case, the one added, is the one read."""
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        persons = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+
+        repeat = _imported_by(user, workspace, environment, _grant())
+
+        assert repeat.duplicate_of_id == persons.id
+        key = _added(user, environment, persons)
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_its_verdict_keeps_a_check_on_it(
+        self, user, workspace, environment, source_run
+    ):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+        attempt = _attempt(source_run, 1, held=[])
+        AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+            request={
+                **attempt.request,
+                "outside_candidate": {
+                    **attempt.request["outside_candidate"],
+                    "reader": "coding_agent_mcp",
+                },
+            }
+        )
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(key),
+        )
+
+        verdict = _tool(
+            user, workspace, "get_epoch_attempt_verdict", _grant(), id=str(attempt.id)
+        )
+
+        # A check on a case it reads is feedback; one on a held-back case is cut.
+        assert f"{key}: refunded" in verdict["must_pass_regressions"]
+
+    def test_an_issue_epoch_read_marks_its_pending_case(
+        self, user, workspace, environment, coding_agent_world
+    ):
+        job = AgentFixIssueJob.no_workspace_objects.get(id=coding_agent_world.job)
+        waiting = job.evidence_import.cases.get(
+            status=EvidenceImportCase.Status.PENDING
+        )
+
+        _tool(user, workspace, "get_issue_epoch", _grant(), id=coding_agent_world.job)
+
+        environment.refresh_from_db()
+        assert scenario_key_for(waiting) in held_back(environment).seen_keys
+
     def test_without_a_suite_version_nothing_is_imported(
         self, user, workspace, storage, settings
     ):

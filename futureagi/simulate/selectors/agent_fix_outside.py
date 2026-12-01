@@ -177,13 +177,21 @@ def import_readable(
     environment shows it (require_held_back) before the read is served: no suite it is
     added to later holds it back, and no verdict claims a check on it. Its scenario key
     is set when the case is made (scenario_key_for), so the first read marks it: the
-    create that made it, or a read of a person's import. With no suite version nothing
-    can be marked, so the read is refused."""
+    create that made it, or a read of a person's import. A case that repeats another
+    import's case holds the same conversation, so that case is marked too. With no
+    suite version nothing can be marked, so the read is refused."""
     if coding_agent_reader(request) is None:
         return None
-    pending = evidence_import.cases.exclude(status=EvidenceImportCase.Status.ADDED)
-    shown = require_held_back(environment, [scenario_key_for(case) for case in pending])
-    return frozenset(shown.seen_keys)
+    pending = evidence_import.cases.exclude(
+        status=EvidenceImportCase.Status.ADDED
+    ).select_related("duplicate_of")
+    keys = [
+        scenario_key_for(one)
+        for case in pending
+        for one in (case, case.duplicate_of)
+        if one is not None
+    ]
+    return frozenset(require_held_back(environment, keys).seen_keys)
 
 
 def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
