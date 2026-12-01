@@ -8,6 +8,7 @@ from simulate.types import (
     HandOffEnd,
     PlacementStatus,
     RouteCellState,
+    RouteColumnKind,
     RouteParty,
     SubGoalUnscored,
     TextFormat,
@@ -286,7 +287,7 @@ class TrialRoutesQuerySerializer(serializers.Serializer):
 
 class RouteColumnSerializer(serializers.Serializer):
     key = serializers.CharField()
-    kind = serializers.ChoiceField(choices=get_args(WorkerStepKind))
+    kind = serializers.ChoiceField(choices=get_args(RouteColumnKind))
     from_kind = serializers.ChoiceField(
         choices=get_args(RouteParty),
         help_text="Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
@@ -359,7 +360,9 @@ class RouteSplitSerializer(serializers.Serializer):
 class RouteComparisonRowSerializer(serializers.Serializer):
     column = serializers.IntegerField(help_text="The column's index in `columns`.")
     same = serializers.BooleanField(
-        help_text="Both trials ended each occurrence the same way, and called a tool with the same input."
+        allow_null=True,
+        help_text="Both trials ended each occurrence the same way and called a tool with the same input; null when "
+        "it can't be told, as a tool input was not kept.",
     )
 
 

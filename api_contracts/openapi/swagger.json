@@ -219629,7 +219629,9 @@
                     "type": "string",
                     "enum": [
                         "handoff",
-                        "tool_call"
+                        "tool_call",
+                        "said",
+                        "reply"
                     ]
                 },
                 "from_kind": {
@@ -219639,7 +219641,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ]
                 },
                 "from_id": {
@@ -219663,7 +219666,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ],
                     "x-nullable": true
                 },
@@ -219779,8 +219783,9 @@
                 },
                 "same": {
                     "title": "Same",
-                    "description": "Both trials ended each occurrence the same way, and called a tool with the same input.",
-                    "type": "boolean"
+                    "description": "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },

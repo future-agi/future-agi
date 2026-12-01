@@ -41819,6 +41819,8 @@ export type RouteColumnApiKind =
 export const RouteColumnApiKind = {
   handoff: "handoff",
   tool_call: "tool_call",
+  said: "said",
+  reply: "reply",
 } as const;
 
 /**
@@ -41831,6 +41833,7 @@ export const RouteColumnApiFromKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 /**
@@ -41843,6 +41846,7 @@ export const RouteColumnApiToKind = {
   worker: "worker",
   coordinator: "coordinator",
   unknown: "unknown",
+  caller: "caller",
 } as const;
 
 export interface RouteColumnApi {
@@ -41921,7 +41925,7 @@ export interface RouteSplitApi {
 export interface RouteComparisonRowApi {
   /** The column's index in `columns`. */
   column: number;
-  /** Both trials ended each occurrence the same way, and called a tool with the same input. */
+  /** Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept. */
   same: boolean;
 }
 

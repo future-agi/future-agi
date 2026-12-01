@@ -482,7 +482,9 @@ TrialRoute = Literal[
     "no_evidence",
 ]
 # Who took a step's part: a worker, the coordinator, or unknown when the record does not say.
-RouteParty = Literal["worker", "coordinator", "unknown"]
+RouteParty = Literal["worker", "coordinator", "unknown", "caller"]
+# A column's step: a hand-off, a tool call, or, when two trials are compared, the caller's message and the reply to it.
+RouteColumnKind = Literal["handoff", "tool_call", "said", "reply"]
 # A trial's step in a column: answered, failed, refused by the world, never answered, cut short with the record, taken
 # more than once, or not taken.
 RouteCellState = Literal[
@@ -494,7 +496,7 @@ class RouteColumn(TypedDict):
     """One who-asked-whom step, matched across trials by who and what: the worker asked, or the tool called."""
 
     key: str
-    kind: WorkerStepKind
+    kind: RouteColumnKind
     from_kind: RouteParty
     # A worker's id within the run; null for the coordinator or an unknown party.
     from_id: str | None
@@ -543,7 +545,8 @@ class RouteSplit(TypedDict):
 
 class RouteComparisonRow(TypedDict):
     column: int
-    same: bool
+    # Null when it can't be told: a tool input was not kept in either trial.
+    same: bool | None
 
 
 class RouteComparison(TypedDict):

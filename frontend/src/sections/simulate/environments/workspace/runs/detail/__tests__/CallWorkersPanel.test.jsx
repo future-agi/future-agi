@@ -662,6 +662,89 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     routes = undefined;
   });
 
+  it("draws the caller's turn and each trial's own arrow, and keeps a row it can't tell apart", () => {
+    const said = {
+      key: "said:caller>coordinator",
+      kind: "said",
+      from_kind: "caller",
+      from_id: null,
+      from_name: null,
+      to_kind: "coordinator",
+      to_id: null,
+      to_name: "Returns coordinator",
+      tool: null,
+    };
+    const lookup = {
+      ...said,
+      key: "tool:worker:order_lookup:get_order",
+      kind: "tool_call",
+      from_kind: "worker",
+      from_id: "order_lookup",
+      from_name: "Order-lookup worker",
+      to_kind: null,
+      to_name: null,
+      tool: "get_order",
+    };
+    const spoke = { ...asked1, step: null, steps: [] };
+    const called = { ...asked1, step: 3, steps: [3], inputs: [null] };
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    compared = {
+      data: {
+        ...splitAtFirst,
+        columns: [said, splitAtFirst.columns[0], lookup],
+        trials: [
+          { ...splitAtFirst.trials[0], cells: [spoke, asked1, called] },
+          {
+            ...splitAtFirst.trials[1],
+            cells: [
+              spoke,
+              { ...asked1, state: "no_answer", states: ["no_answer"] },
+              called,
+            ],
+          },
+        ],
+        comparison: {
+          trials: [1, 2],
+          rows: [
+            { column: 0, same: true },
+            { column: 1, same: false },
+            { column: 2, same: null },
+          ],
+        },
+      },
+      isError: false,
+    };
+    render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    const compare = screen.getByTestId("compare-sequence");
+    expect(compare).toHaveTextContent("Caller");
+    const rows = within(compare).getAllByTestId("compare-row");
+    expect(rows.map((one) => one.dataset.same)).toEqual([
+      "true",
+      "false",
+      "null",
+    ]);
+    // A matching row draws one arrow; a row that went differently draws each trial's own.
+    expect(rows[0].querySelectorAll("line")).toHaveLength(1);
+    expect(rows[1].querySelectorAll("line")).toHaveLength(2);
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Only differences" }),
+    );
+    expect(
+      within(compare)
+        .getAllByTestId("compare-row")
+        .map((one) => one.dataset.same),
+    ).toEqual(["false", "null"]);
+    routes = undefined;
+  });
+
   it("says when the two trials can't be compared", () => {
     result = { data: timeline(), isLoading: false, isError: false };
     routes = splitAtFirst;

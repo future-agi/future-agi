@@ -155481,14 +155481,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["handoff", "tool_call"],
+          enum: ["handoff", "tool_call", "said", "reply"],
         },
         from_kind: {
           title: "From kind",
           description:
             "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
         },
         from_id: {
           title: "From id",
@@ -155508,7 +155508,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "To kind",
           description: "Null on a tool-call column.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
           "x-nullable": true,
         },
         to_id: {
@@ -178920,8 +178920,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         same: {
           title: "Same",
           description:
-            "Both trials ended each occurrence the same way, and called a tool with the same input.",
+            "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
           type: "boolean",
+          "x-nullable": true,
         },
       },
     },

@@ -32,13 +32,15 @@ export const compareRowsOf = (routes) => {
       tool: col.tool,
       from: lane(col.from_kind, col.from_id, col.from_name),
       to:
-        col.kind === "handoff"
-          ? lane(col.to_kind, col.to_id, col.to_name)
-          : null,
+        col.kind === "tool_call"
+          ? null
+          : lane(col.to_kind, col.to_id, col.to_name),
       a: a[column],
       b: b[column],
     };
   });
+  // The caller's lane first, as in the call's own diagram.
+  lanes.sort((x, y) => (y.id === "caller") - (x.id === "caller"));
   return { lanes, rows };
 };
 
