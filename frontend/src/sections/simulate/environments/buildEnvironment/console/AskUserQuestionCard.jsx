@@ -295,6 +295,7 @@ function AskOptionRow({
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
       role={multi ? "checkbox" : "radio"}
+      aria-label={label}
       aria-checked={Boolean(selected)}
       tabIndex={0}
       onClick={(event) => {
@@ -364,6 +365,7 @@ function AskOptionRow({
         </Box>
         {bottomChildren && (
           <Box
+            aria-hidden="true"
             sx={{
               minWidth: 24,
               height: 20,
