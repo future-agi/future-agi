@@ -503,24 +503,8 @@ function CompareTable({
             />
           ))}
         {lineKeys.map((key) => {
-          if (!task)
-            return (
-              <TableCell key={key} sx={bodyCellSx}>
-                {key === firstLineKey ? (
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    {marker}
-                    <Typography
-                      sx={{ typography: "s2", color: "text.disabled" }}
-                    >
-                      {COMPARE_COPY.notRun}
-                    </Typography>
-                  </Stack>
-                ) : (
-                  dash
-                )}
-              </TableCell>
-            );
-          // A scenario row's status is its result across the run's trials.
+          // A scenario row's status is its result across the run's trials,
+          // even when the run has no call for the trial the line shows.
           if (key === STATUS_COLUMN.key && result)
             return (
               <TableCell key={key} sx={bodyCellSx}>
@@ -534,6 +518,24 @@ function CompareTable({
                     showCause
                   />
                 </Stack>
+              </TableCell>
+            );
+          if (!task)
+            return (
+              <TableCell key={key} sx={bodyCellSx}>
+                {key === firstLineKey &&
+                (!result || result.result === "not_run") ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    {marker}
+                    <Typography
+                      sx={{ typography: "s2", color: "text.disabled" }}
+                    >
+                      {COMPARE_COPY.notRun}
+                    </Typography>
+                  </Stack>
+                ) : (
+                  dash
+                )}
               </TableCell>
             );
           if (key === STATUS_COLUMN.key)

@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { keyframes } from "@mui/material/styles";
 
 import { runOutcome } from "./detail/trace/traceTable.constants";
 import { MAX_TRIAL_DOTS } from "./runs.constants";
+
+// A trial still going pulses, as a live status dot does.
+const LIVE = new Set(["queued", "in_progress"]);
+const pulse = keyframes`
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+`;
 
 const trialLine = (trial, currentId) =>
   `Trial ${trial.trialIndex}${trial.callId === currentId ? " (this call)" : ""} · ${runOutcome(trial.outcome).label}`;
@@ -54,6 +62,10 @@ export default function TrialDots({ trials, currentId = null }) {
               height: 7,
               borderRadius: "50%",
               bgcolor: `status.${runOutcome(trial.outcome).role}.solid`,
+              animation: LIVE.has(trial.outcome)
+                ? `${pulse} 1.6s ease-in-out infinite`
+                : "none",
+              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
             }}
           />
         ))}
