@@ -85,6 +85,10 @@ _TERMINAL = (
     RlSession.State.FAILED,
 )
 _SWEEP_BATCH = 100
+_SANDBOX_LOST = {
+    "code": "sandbox_lost",
+    "message": "the session's sandbox stopped answering; open a new session",
+}
 _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
@@ -709,12 +713,42 @@ def _upstream(
         logger.warning(
             "rl relay failed session=%s: %s: %s", session.id, type(exc).__name__, exc
         )
+        if not _sandbox_answers(session):
+            # The episode cannot be recovered on another sandbox: it ends with no reward, and
+            # the trainer drops the sample and opens a new session. The sweep deletes the sandbox.
+            RlSession.no_workspace_objects.filter(
+                id=session.id, state__in=_LIVE
+            ).update(
+                state=RlSession.State.FAILED,
+                failure=_SANDBOX_LOST,
+                ended_at=timezone.now(),
+            )
+            raise _refuse(_SANDBOX_LOST["code"], _SANDBOX_LOST["message"], 410) from exc
         raise HostedHarnessError(
             "sandbox_unavailable",
             "the session's sandbox could not be reached",
             status_code=502,
             retryable=True,
         ) from exc
+
+
+def _sandbox_answers(session: RlSession) -> bool:
+    """Whether the session's sandbox still answers its health check: a failed call to a live
+    sandbox is retryable, one to a sandbox that is gone ends the session."""
+    try:
+        preview = sandbox_preview(
+            session.provider_ref, SANDBOX_PORT, expires_in_seconds=60
+        )
+        return (
+            requests.get(
+                target_url(preview.url, "health", ""),
+                headers=dict(preview.headers),
+                timeout=5,
+            ).status_code
+            == 200
+        )
+    except Exception:  # noqa: BLE001 - any failure to reach it means it does not answer
+        return False
 
 
 def _too_large() -> HostedHarnessError:
