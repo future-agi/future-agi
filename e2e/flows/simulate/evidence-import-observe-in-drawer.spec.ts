@@ -37,11 +37,11 @@ const imports = (env: string) => `/simulate/api/harness-environments/${env}/evid
 interface Peek { turns: { role: string; text: string }[] }
 
 test(
-  'SIM-E2E-050: a person finds production sessions from inside the Add scenarios drawer, peeks at one and drafts two without leaving the environment',
+  'SIM-E2E-051: a person finds production sessions from inside the Add scenarios drawer, peeks at one and drafts two without leaving the environment',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-050',
+      id: 'SIM-E2E-051',
       area: 'simulate',
       userGoal:
         "A person adds production sessions to an environment's scenarios from inside its Add scenarios drawer: they search the agent's Observe traffic, peek at a session, pick two and draft them, and never leave the environment",
@@ -68,14 +68,14 @@ test(
     // review) + seeding.
     test.setTimeout(480_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-    const projectName = `e2e-sim50-${suffix}`;
-    const refund = `e2e-sim50-refund-${suffix}`;
-    const order = `e2e-sim50-order-${suffix}`;
-    const email = `e2e-sim50-${suffix}@example.com`;
+    const projectName = `e2e-sim51-${suffix}`;
+    const refund = `e2e-sim51-refund-${suffix}`;
+    const order = `e2e-sim51-order-${suffix}`;
+    const email = `e2e-sim51-${suffix}@example.com`;
     const seeds = [
-      { session: `e2e-sim50-a-${suffix}`, ask: `${refund}: my refund never arrived, write to ${email}` },
-      { session: `e2e-sim50-b-${suffix}`, ask: `${refund}: the refund was for the wrong amount` },
-      { session: `e2e-sim50-c-${suffix}`, ask: `${order}: where is my order` },
+      { session: `e2e-sim51-a-${suffix}`, ask: `${refund}: my refund never arrived, write to ${email}` },
+      { session: `e2e-sim51-b-${suffix}`, ask: `${refund}: the refund was for the wrong amount` },
+      { session: `e2e-sim51-c-${suffix}`, ask: `${order}: where is my order` },
     ];
 
     // Seed: one trace per session; the root's input/output is one exchange
@@ -86,7 +86,7 @@ test(
         ...cfg,
         traceId: randomUUID(),
         resourceAttributes: { project_type: 'observe' },
-        rootName: `e2e-sim50-turn-${index}`,
+        rootName: `e2e-sim51-turn-${index}`,
         childName: 'llm_call',
         rootAttributes: {
           'session.id': seed.session,
@@ -101,7 +101,7 @@ test(
     expect(projects).toHaveLength(1);
     const projectId = projects[0].id;
     const environment = seedEnvironment({
-      organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim50-env-${suffix}`,
+      organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim51-env-${suffix}`,
       owner: { projectId },
     });
     const env = environment.environmentId;
