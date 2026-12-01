@@ -458,7 +458,7 @@ describe("NewEpochDrawer", () => {
     await pick(user, BOOKING.name);
 
     expect(await screen.findByTestId("new-epoch-running")).toHaveTextContent(
-      "Epoch 15 is already running on Booking agent in Booking line.",
+      "Epoch 15 is already running in Booking line.",
     );
     // Never the setup, blocked, on the way there.
     expect(screen.queryByText("Choose cases")).toBeNull();

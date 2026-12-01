@@ -27,11 +27,11 @@ import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEn
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
 import {
-  modalityIcon,
   modalityLabel,
   sourceLabel,
 } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
+import { MODALITY } from "src/sections/simulate/environments/agentTypes";
 import {
   LaunchFixSetup,
   RunEpochButton,
@@ -176,8 +176,12 @@ const agentLine = (agent: AgentChoice) =>
       : "No environment yet",
   ].join(" · ");
 
+// The type's icon as My environments shows it (voice, chat).
 function AgentIcon({ agent }: { agent: AgentChoice }) {
-  const icon = modalityIcon(agent);
+  const icon = agent.modality
+    ? (MODALITY as Record<string, { icon: string } | undefined>)[agent.modality]
+        ?.icon
+    : undefined;
   return icon ? (
     <Iconify
       icon={icon}
@@ -493,7 +497,7 @@ export default function NewEpochDrawer({
     const name = fixName(running);
     body = (
       <Note testId="new-epoch-running">
-        {`${name} is already running on ${agent.name} in ${environment.name}. One epoch runs in an environment at a time.`}
+        {`${name} is already running in ${environment.name}. One epoch runs in an environment at a time.`}
       </Note>
     );
     action = primary(`Open ${name}`, () =>
