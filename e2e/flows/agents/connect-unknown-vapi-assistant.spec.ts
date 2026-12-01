@@ -87,8 +87,8 @@ test(
       await expect(idField).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
       await expect(idField).toHaveAccessibleDescription(REFUSAL, { timeout: UI_READY });
       const shown = page.getByText(REFUSAL, { exact: true });
-      await expect(shown).toHaveCount(1, { timeout: UI_READY });
-      await expect(shown).toBeVisible({ timeout: UI_READY });
+      await expect(shown.first()).toBeVisible({ timeout: UI_READY });
+      expect(await shown.count()).toBe(1);
       await expect(page).toHaveURL(/\/dashboard\/agents\/connect\?source=vapi$/, { timeout: UI_READY });
       await expect(page.getByLabel(NAME_LABEL, { exact: true })).toHaveValue(agentName, { timeout: UI_READY });
     }, { timeout: UI_READY });
