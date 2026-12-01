@@ -49,7 +49,9 @@ def rebuild_statements(table: str = TABLE) -> list[str]:
     ]
 
 
-def materialize_statements(table: str = TABLE, partition: str | None = None) -> list[str]:
+def materialize_statements(
+    table: str = TABLE, partition: str | None = None
+) -> list[str]:
     """Mutations that rewrite the stored column and rebuild its index."""
     scope = f" IN PARTITION {partition}" if partition is not None else ""
     return [

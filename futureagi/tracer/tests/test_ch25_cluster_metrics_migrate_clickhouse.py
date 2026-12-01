@@ -11,8 +11,8 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from conftest import _ch_test_owned_database, _open_ch_test_http_client
 
+from conftest import _ch_test_owned_database, _open_ch_test_http_client
 from tracer.services.clickhouse import oss_native_bootstrap as native
 from tracer.services.clickhouse.v2 import cluster_migrate as migrate
 from tracer.services.clickhouse.v2 import cluster_schema as schema

@@ -117,7 +117,9 @@ def migration_command(monkeypatch, settings, tmp_path):
     )
     monkeypatch.setattr(migrate, "rollback_plan", execution("rollback_plan", []))
     inventory = tmp_path / "inventory.json"
-    inventory.write_text("{}")  # cutover execution (including endpoint checks) is stubbed here
+    inventory.write_text(
+        "{}"
+    )  # cutover execution (including endpoint checks) is stubbed here
     output = StringIO()
     command = Command(stdout=output)
     checkpoint = tmp_path / "checkpoint.jsonl"
@@ -167,13 +169,22 @@ def migration_command(monkeypatch, settings, tmp_path):
     return state
 
 
-@pytest.mark.parametrize("option,value", [
-    ("--table", "traces"), ("--project-id", "project-a"),
-    ("--since", "2025-01-01"), ("--until", "2025-01-01"),
-])
-def test_global_cutover_refuses_every_scope_before_connection(migration_command, option, value):
+@pytest.mark.parametrize(
+    "option,value",
+    [
+        ("--table", "traces"),
+        ("--project-id", "project-a"),
+        ("--since", "2025-01-01"),
+        ("--until", "2025-01-01"),
+    ],
+)
+def test_global_cutover_refuses_every_scope_before_connection(
+    migration_command, option, value
+):
     case = migration_command
-    with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+    with pytest.raises(
+        CommandError, match="global cutover requires an unfiltered plan"
+    ):
         case.invoke("cutover_check", extra=(option, value))
     assert not case.events and not case.checkpoint.exists()
 
@@ -189,7 +200,9 @@ def test_only_validated_copy_destinations_join_application_rights(
     case.source.tables = set(tables)
     case.session.allowed.update(("destination", name) for name in tables)
     if mode == "cutover_check" and explicit:
-        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        with pytest.raises(
+            CommandError, match="global cutover requires an unfiltered plan"
+        ):
             case.invoke(mode, tables)
         assert not case.events
         return
@@ -245,7 +258,9 @@ def test_missing_actual_or_application_rights_fail_before_execution(
     else:
         case.session.allowed.remove(missing)
     if mode == "cutover_check" and explicit:
-        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        with pytest.raises(
+            CommandError, match="global cutover requires an unfiltered plan"
+        ):
             case.invoke(mode, (*CORE, OPTIONAL))
         assert not case.events
         return
@@ -277,7 +292,9 @@ def test_invalid_source_is_rejected_before_authorization_or_execution(
     else:
         selected = (*CORE, OPTIONAL)
     if selected and mode == "cutover_check":
-        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        with pytest.raises(
+            CommandError, match="global cutover requires an unfiltered plan"
+        ):
             case.invoke(mode, selected)
         assert not case.events
         return
@@ -359,7 +376,9 @@ def test_explicit_selection_does_not_require_present_unselected_optional_table(
     case.source.tables.add(OPTIONAL)
     assert ("destination", OPTIONAL) not in case.session.allowed
     if mode == "cutover_check":
-        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        with pytest.raises(
+            CommandError, match="global cutover requires an unfiltered plan"
+        ):
             case.invoke(mode, selected)
         assert not case.events
         return

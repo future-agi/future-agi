@@ -102,8 +102,20 @@ def test_checkpoint_is_bound_to_one_plan(tmp_path):
 def test_distributed_receipts_bind_every_physical_incarnation_not_the_lb_coordinator():
     # The logical UUID and Keeper-facing table name stay unchanged. Replacing
     # either physical replica changes the receipt's destination identity.
-    physical = [(i, name, name + "-uuid", f"server-{i}") for i in (1, 2) for name in ("spans", "spans_local")]
-    local = [("spans", "Distributed", "Distributed('c', 'dest', 'spans_local', cityHash64(id))", "logical-id", "lb-a")]
+    physical = [
+        (i, name, name + "-uuid", f"server-{i}")
+        for i in (1, 2)
+        for name in ("spans", "spans_local")
+    ]
+    local = [
+        (
+            "spans",
+            "Distributed",
+            "Distributed('c', 'dest', 'spans_local', cityHash64(id))",
+            "logical-id",
+            "lb-a",
+        )
+    ]
 
     def query(sql, **kwargs):
         if "clusterAllReplicas" in sql:
@@ -116,7 +128,9 @@ def test_distributed_receipts_bind_every_physical_incarnation_not_the_lb_coordin
         return SimpleNamespace(result_rows=rows)
 
     def identity():
-        return migrate.storage_incarnation(SimpleNamespace(query=query), "dest", ["spans"])
+        return migrate.storage_incarnation(
+            SimpleNamespace(query=query), "dest", ["spans"]
+        )
 
     original = identity()
     local[0] = (*local[0][:3], "other-logical-id", "lb-b")
@@ -255,24 +269,43 @@ TARGET = dict(host="ch-cluster", http_port=8123, tcp_port=9000, database="new_db
 
 def _inventory():
     return {
-        role: [dict(workload=role + "-deployment", transport=transport, host="ch-cluster",
-                    port=8123 if transport == "http" else 9000,
-                    database="new_catalog" if role in inventory.CATALOG_ROLES else "new_db")]
+        role: [
+            dict(
+                workload=role + "-deployment",
+                transport=transport,
+                host="ch-cluster",
+                port=8123 if transport == "http" else 9000,
+                database="new_catalog" if role in inventory.CATALOG_ROLES else "new_db",
+            )
+        ]
         for role, transport in inventory.ROLES.items()
     }
 
 
-@pytest.mark.parametrize("role,key,value", [
-    ("collector", "port", 8124), ("v2-native", "port", 8123), ("cdc-http", "transport", "native"),
-    ("catalog-reader", "database", "new_db"), ("collector-catalog", "database", "old_catalog"),
-    ("collector", "host", "old"),
-])
-def test_verify_every_deployed_endpoint_including_separate_workloads(monkeypatch, role, key, value):
+@pytest.mark.parametrize(
+    "role,key,value",
+    [
+        ("collector", "port", 8124),
+        ("v2-native", "port", 8123),
+        ("cdc-http", "transport", "native"),
+        ("catalog-reader", "database", "new_db"),
+        ("collector-catalog", "database", "old_catalog"),
+        ("collector", "host", "old"),
+    ],
+)
+def test_verify_every_deployed_endpoint_including_separate_workloads(
+    monkeypatch, role, key, value
+):
     monkeypatch.delenv("FI_CH_URL", raising=False)  # operator isn't the collector
     observed = _inventory()
     assert not inventory.endpoint_problems(observed, TARGET, "new_catalog")
-    observed[role].append({**observed[role][0], "workload": "stale-replica", key: value})
-    assert any(role in issue for issue in inventory.endpoint_problems(observed, TARGET, "new_catalog"))
+    observed[role].append(
+        {**observed[role][0], "workload": "stale-replica", key: value}
+    )
+    assert any(
+        role in issue
+        for issue in inventory.endpoint_problems(observed, TARGET, "new_catalog")
+    )
 
 
 def test_unknown_disabled_and_ambiguous_inventory(tmp_path):
@@ -295,7 +328,9 @@ def test_unknown_disabled_and_ambiguous_inventory(tmp_path):
 def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
     plan = _plan()
     plan.windows = [migrate.Window("spans", None, 0, 5, 1)]
-    monkeypatch.setattr(migrate, "reconcile", lambda *a: [(plan.windows[0].key, (5, 2), (5, 2), True)])
+    monkeypatch.setattr(
+        migrate, "reconcile", lambda *a: [(plan.windows[0].key, (5, 2), (5, 2), True)]
+    )
     monkeypatch.setattr(migrate, "outside_watermark", lambda *a: {})
     chunk = migrate.chunk_id(plan.windows[0], 0)
     checkpoint = SimpleNamespace(done={chunk: {"rows": 5, "source": [5, 2]}})
@@ -312,10 +347,21 @@ def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
         target_endpoint=TARGET,
     )
     assert ok and report[-1].startswith("NO cutover was performed")
-    checkpoint.done[chunk]["source"] = [5, 3]  # same count, both live sides agree, stale receipt
-    ok, report = migrate.cutover_check(object(), target, plan, checkpoint, watermark="2026-10-01",
-                                       endpoints=_inventory(), topology=topology, catalog_database="new_catalog",
-                                       target_endpoint=TARGET)
+    checkpoint.done[chunk]["source"] = [
+        5,
+        3,
+    ]  # same count, both live sides agree, stale receipt
+    ok, report = migrate.cutover_check(
+        object(),
+        target,
+        plan,
+        checkpoint,
+        watermark="2026-10-01",
+        endpoints=_inventory(),
+        topology=topology,
+        catalog_database="new_catalog",
+        target_endpoint=TARGET,
+    )
     assert not ok and "1 mismatched window" in " ".join(report)
     monkeypatch.setattr(
         migrate,
@@ -335,11 +381,7 @@ def test_cutover_check_reports_and_never_switches(monkeypatch, topology):
     )
     assert not ok
     joined = "\n".join(report)
-    assert (
-        "1 pending chunk" in joined
-        and "spans" in joined
-        and "collector" in joined
-    )
+    assert "1 pending chunk" in joined and "spans" in joined and "collector" in joined
 
 
 def test_rollback_plan_is_read_only_and_names_target_only_writes(monkeypatch):
@@ -353,7 +395,10 @@ def test_rollback_plan_is_read_only_and_names_target_only_writes(monkeypatch):
         source_endpoint=("ch-old", "old_db"),
     )
     text = "\n".join(lines)
-    assert "Original migration source: host=ch-old database=old_db" in text and "CH25" in text
+    assert (
+        "Original migration source: host=ch-old database=old_db" in text
+        and "CH25" in text
+    )
     assert "'spans': 7" in text and "NOT a check for target-only writes" in text
     assert "Do not switch" in text and "UNKNOWN / unsafe" in text
     assert "--since" not in text and "no data needs to move back" not in text

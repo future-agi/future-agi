@@ -63,7 +63,9 @@ def test_combined_plan_keeps_full_and_selected_migrations_usable(monkeypatch, se
 def test_combined_inventory_covers_every_base_table_without_hiding_unknown_tables():
     steps = schema.native_plan(TOPOLOGY, schema_dir=FIXTURES)
     copy, excluded = migrate.base_tables(steps)
-    assert set(copy) == ({s.name for s in steps if s.engine == "Distributed"} - set(excluded))
+    assert set(copy) == (
+        {s.name for s in steps if s.engine == "Distributed"} - set(excluded)
+    )
     assert set(copy) <= set(migrate.TABLE_SPECS)
     assert METRIC_TABLES <= set(copy)
     assert not METRIC_TABLES & set(excluded)
@@ -111,5 +113,9 @@ def test_current_packaged_inventory_covers_all_reviewed_base_tables():
     steps = schema.native_plan(TOPOLOGY)
     copy, excluded = migrate.base_tables(steps)
     assert set(copy) == set(migrate.TABLE_SPECS)
-    assert {"derived_metric_snapshot_units", "derived_metric_snapshot_buckets", "trajectory_items"} <= set(copy)
+    assert {
+        "derived_metric_snapshot_units",
+        "derived_metric_snapshot_buckets",
+        "trajectory_items",
+    } <= set(copy)
     assert not METRIC_TABLES.intersection(excluded)

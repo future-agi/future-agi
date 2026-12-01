@@ -51,10 +51,16 @@ def test_native_logical_names_and_engines(plan):
         re.search(r"\b(DROP|TRUNCATE|RENAME|POPULATE)\b", s.sql) for s in plan
     )
     assert all(
-        "ON CLUSTER 'test_cluster'" in s.sql and (
-            "IF NOT EXISTS" in s.sql or s.sql.startswith("CREATE OR REPLACE VIEW ")
-            or (s.key.startswith("028_reconcile_metadata_dictionaries/") and s.sql.startswith("CREATE OR REPLACE DICTIONARY "))
-        ) for s in plan
+        "ON CLUSTER 'test_cluster'" in s.sql
+        and (
+            "IF NOT EXISTS" in s.sql
+            or s.sql.startswith("CREATE OR REPLACE VIEW ")
+            or (
+                s.key.startswith("028_reconcile_metadata_dictionaries/")
+                and s.sql.startswith("CREATE OR REPLACE DICTIONARY ")
+            )
+        )
+        for s in plan
     )
 
 
@@ -666,17 +672,53 @@ def test_catalog_roles_can_read_only_their_distributed_local_sources(
     }
 
 
-def test_packaged_repairs_keep_distinct_receipts_and_named_dictionary_sources(topology, plan):
+def test_packaged_repairs_keep_distinct_receipts_and_named_dictionary_sources(
+    topology, plan
+):
     keys = [s.key for s in plan]
     assert len(keys) == len(set(keys))
-    repaired = [s for s in plan if s.key.startswith("028_reconcile_metadata_dictionaries/")]
-    assert {s.name for s in repaired} == {"trace_dict", "end_users_dict", "trace_sessions_dict"}
-    assert all("SOURCE(CLICKHOUSE(NAME futureagi_dictionary_source " in executed_sql(s, DEFAULT_DICTIONARY_COLLECTION) for s in repaired)
+    repaired = [
+        s for s in plan if s.key.startswith("028_reconcile_metadata_dictionaries/")
+    ]
+    assert {s.name for s in repaired} == {
+        "trace_dict",
+        "end_users_dict",
+        "trace_sessions_dict",
+    }
+    assert all(
+        "SOURCE(CLICKHOUSE(NAME futureagi_dictionary_source "
+        in executed_sql(s, DEFAULT_DICTIONARY_COLLECTION)
+        for s in repaired
+    )
     assert any(key.startswith("028_derived_metrics/") for key in keys)
     for version, name, columns in (
-        ("038_metric_snapshot_sketches", "derived_metric_inputs", ["unit_start", "bucket_start", "status", "value_bool", "value_number", "value_text"]),
-        ("040_trajectory_items", "spans", ["input_item_hashes", "output_item_hashes", "tool_def_hashes", "item_scope_id", "payload_encoding", "payload_envelope"]),
+        (
+            "038_metric_snapshot_sketches",
+            "derived_metric_inputs",
+            [
+                "unit_start",
+                "bucket_start",
+                "status",
+                "value_bool",
+                "value_number",
+                "value_text",
+            ],
+        ),
+        (
+            "040_trajectory_items",
+            "spans",
+            [
+                "input_item_hashes",
+                "output_item_hashes",
+                "tool_def_hashes",
+                "item_scope_id",
+                "payload_encoding",
+                "payload_envelope",
+            ],
+        ),
     ):
         assert [k for k in keys if k.startswith(version + "/add/")] == [
-            f"{version}/add/{table}/COLUMN/{column}" for column in columns for table in (name + "_local", name)
+            f"{version}/add/{table}/COLUMN/{column}"
+            for column in columns
+            for table in (name + "_local", name)
         ]

@@ -96,8 +96,11 @@ class Command(BaseCommand):
 
         if dry_run:
             self._print_dry_run_header(
-                source_db=source_db, target_db=target_db, cluster=cluster,
-                is_clustered=is_clustered, expected_replicas=expected_replicas,
+                source_db=source_db,
+                target_db=target_db,
+                cluster=cluster,
+                is_clustered=is_clustered,
+                expected_replicas=expected_replicas,
                 tables=tables,
             )
         else:
@@ -149,8 +152,11 @@ class Command(BaseCommand):
 
         if dry_run:
             self._print_dry_run_footer(
-                source_db=source_db, target_db=target_db, cluster=cluster,
-                tables=tables, total_estimated_new=total_dry_new,
+                source_db=source_db,
+                target_db=target_db,
+                cluster=cluster,
+                tables=tables,
+                total_estimated_new=total_dry_new,
                 refused=failures,
             )
             return
@@ -165,16 +171,21 @@ class Command(BaseCommand):
             )
         self.stdout.write(
             self.style.SUCCESS(
-                f"Done. Tables processed: {tables}. "
-                f"Total rows copied: {total_copied}."
+                f"Done. Tables processed: {tables}. Total rows copied: {total_copied}."
             )
         )
 
     _BAR = "=" * 68
 
     def _print_dry_run_header(
-        self, *, source_db: str, target_db: str, cluster: str,
-        is_clustered: bool, expected_replicas: int, tables: list[str],
+        self,
+        *,
+        source_db: str,
+        target_db: str,
+        cluster: str,
+        is_clustered: bool,
+        expected_replicas: int,
+        tables: list[str],
     ) -> None:
         mode = (
             f"clustered  (Replicated* engines; CREATE ... ON CLUSTER '{cluster}')"
@@ -201,8 +212,14 @@ class Command(BaseCommand):
         self.stdout.write(self._BAR)
 
     def _print_dry_run_footer(
-        self, *, source_db: str, target_db: str, cluster: str,
-        tables: list[str], total_estimated_new: int, refused: list[str],
+        self,
+        *,
+        source_db: str,
+        target_db: str,
+        cluster: str,
+        tables: list[str],
+        total_estimated_new: int,
+        refused: list[str],
     ) -> None:
         refused_line = (
             "Would refuse:       none"
@@ -313,9 +330,7 @@ class Command(BaseCommand):
             f"'{cluster}', {source_qualified})"
         )[0][0]
 
-        before_counts = per_replica_counts(
-            db_client.client, target_db, table, cluster
-        )
+        before_counts = per_replica_counts(db_client.client, target_db, table, cluster)
         existing_target_count = min(before_counts.values(), default=0)
 
         # Name-aligned copy: explicit shared column list, never SELECT *.

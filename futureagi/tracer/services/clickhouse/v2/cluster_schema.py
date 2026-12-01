@@ -322,7 +322,8 @@ def compile_definitions(
                 and not (
                     version == "028_reconcile_metadata_dictionaries"
                     and match["kind"].upper() == "DICTIONARY"
-                    and match["name"] in {"trace_dict", "end_users_dict", "trace_sessions_dict"}
+                    and match["name"]
+                    in {"trace_dict", "end_users_dict", "trace_sessions_dict"}
                     and match["replace"]
                 )
                 and (match["replace"] or not match["if_missing"])
@@ -492,7 +493,9 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
         for sql in additions:
             for action in _additive_actions(sql):
                 steps.extend(
-                    compile_addition(action, topology, version=path.stem, known_tables=known_tables)
+                    compile_addition(
+                        action, topology, version=path.stem, known_tables=known_tables
+                    )
                 )
         steps.extend(deferred_views)
     return steps
@@ -508,7 +511,7 @@ def _additive_actions(sql):
     head = re.match(r"ALTER TABLE [\w.]+\s+", sql)
     if head is None:
         raise ClusterSchemaError("invalid packaged ALTER TABLE")
-    prefix = sql[:head.end()].rstrip() + " "
+    prefix = sql[: head.end()].rstrip() + " "
     start, depth = head.end(), 0
     for token in _TOKEN.finditer(sql, head.end()):
         if token[0] in ("(", "["):
@@ -518,7 +521,7 @@ def _additive_actions(sql):
             if depth < 0:
                 raise ClusterSchemaError("unbalanced packaged ALTER")
         elif token[0] == "," and not depth:
-            yield prefix + sql[start:token.start()].strip()
+            yield prefix + sql[start : token.start()].strip()
             start = token.end()
     if depth:
         raise ClusterSchemaError("unbalanced packaged ALTER")

@@ -200,14 +200,33 @@ _CLUSTER_COMMAND_OPTIONS = {
     "ch25_cluster_schema": ({"--apply"}, set(), set()),
     "ch25_cluster_health": (
         {"--json", "--no-schema"},
-        {"--fail-on", "--threshold", "--sample-seconds", "--diagnose-skew", "--window-hours", "--top"},
+        {
+            "--fail-on",
+            "--threshold",
+            "--sample-seconds",
+            "--diagnose-skew",
+            "--window-hours",
+            "--top",
+        },
         {"--threshold"},
     ),
     "ch25_cluster_migrate": (
         {"--plan", "--backfill", "--reconcile", "--cutover-check", "--rollback-plan"},
-        {"--source-host", "--source-port", "--source-user", "--source-password-env",
-         "--source-database", "--project-id", "--table", "--since", "--until",
-         "--window-hours", "--batch-rows", "--checkpoint", "--watermark"},
+        {
+            "--source-host",
+            "--source-port",
+            "--source-user",
+            "--source-password-env",
+            "--source-database",
+            "--project-id",
+            "--table",
+            "--since",
+            "--until",
+            "--window-hours",
+            "--batch-rows",
+            "--checkpoint",
+            "--watermark",
+        },
         {"--project-id", "--table"},
     ),
 }
@@ -246,9 +265,15 @@ def _cluster_command_mode(argv: list[str]) -> str | None:
             # Only explicit empty migration timestamps reach argument validation.
             # Missing/flag-shaped values remain unknown; this never masks writes.
             empty_timestamp = command == "ch25_cluster_migrate" and flag in {
-                "--since", "--until", "--watermark",
+                "--since",
+                "--until",
+                "--watermark",
             }
-            if value is None or value.startswith("-") or (not value and not empty_timestamp):
+            if (
+                value is None
+                or value.startswith("-")
+                or (not value and not empty_timestamp)
+            ):
                 return None
         else:
             return None
@@ -265,8 +290,10 @@ def _cluster_discovery_or_help(argv: list[str]) -> bool:
     options = argv[argv.index(command) + 1 :]
     if command in {"--help", "-h"}:
         return not options
-    return not options or options == ["--commands"] or (
-        len(options) == 1 and options[0] in _CLUSTER_COMMAND_OPTIONS
+    return (
+        not options
+        or options == ["--commands"]
+        or (len(options) == 1 and options[0] in _CLUSTER_COMMAND_OPTIONS)
     )
 
 
@@ -374,7 +401,9 @@ class ModelHubConfig(AppConfig):
                 command in _CLUSTER_COMMAND_OPTIONS
                 and _cluster_command_mode(sys.argv) is None
             )
-            if unknown_cluster_mode or not explicit_management_mutation_authorized(sys.argv):
+            if unknown_cluster_mode or not explicit_management_mutation_authorized(
+                sys.argv
+            ):
                 raise RuntimeError(
                     f"{command} is disabled during mutation-free startup. "
                     f"Only {sorted(OPERATOR_STARTUP_MUTATION_COMMANDS)} may run "

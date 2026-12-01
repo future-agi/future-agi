@@ -24,12 +24,12 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
 from dataclasses import asdict, dataclass, field, fields
+from typing import Any
 
 from .cluster_runtime import (
-    ClusterModeError,
     DEFAULT_MAX_REPLICA_DELAY_S,
+    ClusterModeError,
     read_consistency_settings,
     validate_cluster_name,
 )
@@ -415,7 +415,9 @@ class Report:
 
 def unavailable_initiator_report(topology, endpoint, thresholds) -> Report:
     """A failed initiator transport is critical, not an empty successful check."""
-    detail = "initiator unavailable; node inventory and all other checks were NOT checked"
+    detail = (
+        "initiator unavailable; node inventory and all other checks were NOT checked"
+    )
     return Report(
         cluster=topology.cluster,
         database=topology.database,
@@ -423,7 +425,9 @@ def unavailable_initiator_report(topology, endpoint, thresholds) -> Report:
             name: CRITICAL if name == "node_unreachable" else NOT_CHECKED
             for name in CONDITIONS
         },
-        findings=[Finding("node_unreachable", CRITICAL, f"initiator {endpoint}", detail)],
+        findings=[
+            Finding("node_unreachable", CRITICAL, f"initiator {endpoint}", detail)
+        ],
         errors={"initiator": detail},
         thresholds=asdict(thresholds),
     )

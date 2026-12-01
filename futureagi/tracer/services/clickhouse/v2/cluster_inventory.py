@@ -48,14 +48,18 @@ def endpoint_problems(inventory, target, catalog_database):
         return ["client role inventory unknown: expected an object"]
     if inventory.keys() != ROLES.keys():
         missing = ", ".join(sorted(ROLES.keys() - inventory.keys()))
-        return [f"client role inventory incomplete or unknown: {missing or 'unexpected role'}"]
+        return [
+            f"client role inventory incomplete or unknown: {missing or 'unexpected role'}"
+        ]
     problems = []
     for role, transport in ROLES.items():
         entries = inventory[role]
         if entries == "disabled" and role != "v2-http":
             continue
         if not isinstance(entries, list) or not entries:
-            problems.append(f"{role}: no deployed workload endpoints or valid disabled status")
+            problems.append(
+                f"{role}: no deployed workload endpoints or valid disabled status"
+            )
             continue
         database = catalog_database if role in CATALOG_ROLES else target["database"]
         if role in CATALOG_ROLES and (not database or database == target["database"]):
@@ -83,5 +87,7 @@ def endpoint_problems(inventory, target, catalog_database):
                 or entry["port"] != port
                 or entry["database"] != database
             ):
-                problems.append(f"{role} ({workload}): does not match target host, transport, port and database")
+                problems.append(
+                    f"{role} ({workload}): does not match target host, transport, port and database"
+                )
     return problems

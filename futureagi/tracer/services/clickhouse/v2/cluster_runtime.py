@@ -59,7 +59,11 @@ def _env(env: Mapping[str, str] | None) -> Mapping[str, str]:
 
 
 def cluster_enabled(env=None) -> bool:
-    return str(_env(env).get("CH_CLUSTER_ENABLED", "false")).lower() in {"1", "true", "yes"}
+    return str(_env(env).get("CH_CLUSTER_ENABLED", "false")).lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def _positive_int(env, key, default) -> int:
@@ -159,7 +163,13 @@ def write_settings(settings=None, *, env=None) -> dict:
             # A caller can require more copies than the deployment minimum,
             # but cannot lower it or request a quorum larger than the shard.
             quorum = str(merged[key])
-            if quorum.isascii() and quorum.isdecimal() and required[key] <= int(quorum) <= _positive_int(env, "CH_CLUSTER_REPLICAS", 2):
+            if (
+                quorum.isascii()
+                and quorum.isdecimal()
+                and required[key]
+                <= int(quorum)
+                <= _positive_int(env, "CH_CLUSTER_REPLICAS", 2)
+            ):
                 merged[key] = int(quorum)
                 continue
         if key in merged and str(merged[key]) != str(required[key]):
@@ -286,7 +296,9 @@ def reload_dictionary_statement(name, *, database, env=None) -> str:
     )
 
 
-def maintenance_settings(settings: dict | None = None, *, mutation: bool = False, env=None) -> dict | None:
+def maintenance_settings(
+    settings: dict | None = None, *, mutation: bool = False, env=None
+) -> dict | None:
     """DDL-queue settings in cluster mode; the caller's settings otherwise."""
     if not cluster_enabled(env):
         return settings

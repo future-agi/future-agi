@@ -95,17 +95,20 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--table", required=True,
+            "--table",
+            required=True,
             help=f"One of: {', '.join(KNOWN_TABLES)}",
         )
         parser.add_argument("--database", default=os.getenv("CH_DATABASE") or "default")
         parser.add_argument("--cluster", default=get_clickhouse_cluster_name())
         parser.add_argument(
-            "--dry-run", action="store_true",
+            "--dry-run",
+            action="store_true",
             help="Print the plan without changing anything.",
         )
         parser.add_argument(
-            "--write-freeze-confirmed", action="store_true",
+            "--write-freeze-confirmed",
+            action="store_true",
             help="Required to convert, after relevant vector writers are stopped.",
         )
 
@@ -134,7 +137,9 @@ class Command(BaseCommand):
 
         engines = _distinct_engines(client, database, table, cluster)
         if not engines:
-            self.stdout.write(f"{database}.{table}: absent on the cluster. Nothing to do.")
+            self.stdout.write(
+                f"{database}.{table}: absent on the cluster. Nothing to do."
+            )
             return
         if all("Replicated" in e for e in engines):
             self.stdout.write(
@@ -160,7 +165,9 @@ class Command(BaseCommand):
             raise CommandError(
                 f"{database}.{table} is present on {len(live_hosts)} of {expected_replicas} replicas; inspect manually."
             )
-        if _table_hosts(client, database, tmp, cluster) or _table_hosts(client, database, backup, cluster):
+        if _table_hosts(client, database, tmp, cluster) or _table_hosts(
+            client, database, backup, cluster
+        ):
             raise CommandError(
                 f"{database}.{table}: temporary or backup table already exists; inspect and recover it before retrying."
             )
@@ -217,8 +224,12 @@ class Command(BaseCommand):
 
         # 3. Verify parity BEFORE swapping. Do not swap a lagging copy.
         counts, converged = poll_replica_parity(
-            client, database=database, table=tmp, cluster=cluster,
-            expected=union_count, expected_replicas=expected_replicas,
+            client,
+            database=database,
+            table=tmp,
+            cluster=cluster,
+            expected=union_count,
+            expected_replicas=expected_replicas,
         )
         if not converged:
             raise CommandError(
@@ -238,8 +249,12 @@ class Command(BaseCommand):
 
         # Verify the swap reached every node before printing success.
         after, after_converged = poll_replica_parity(
-            client, database=database, table=table, cluster=cluster,
-            expected=union_count, expected_replicas=expected_replicas,
+            client,
+            database=database,
+            table=table,
+            cluster=cluster,
+            expected=union_count,
+            expected_replicas=expected_replicas,
         )
         if not after_converged:
             raise CommandError(
@@ -249,11 +264,15 @@ class Command(BaseCommand):
             )
         logger.info(
             "convert_vector_table_done",
-            table=f"{database}.{table}", union_count=union_count,
-            per_replica_after=after, backup=f"{database}.{backup}",
+            table=f"{database}.{table}",
+            union_count=union_count,
+            per_replica_after=after,
+            backup=f"{database}.{backup}",
         )
-        self.stdout.write(self.style.SUCCESS(
-            f"\nDone. {database}.{table} is now ReplicatedReplacingMergeTree with "
-            f"{union_count} rows; per-replica {after}. Old plain data preserved at "
-            f"{database}.{backup} (drop it once verified)."
-        ))
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"\nDone. {database}.{table} is now ReplicatedReplacingMergeTree with "
+                f"{union_count} rows; per-replica {after}. Old plain data preserved at "
+                f"{database}.{backup} (drop it once verified)."
+            )
+        )

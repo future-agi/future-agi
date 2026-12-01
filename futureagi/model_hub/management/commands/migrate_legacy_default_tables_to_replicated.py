@@ -36,6 +36,7 @@ Safety invariants
 Idempotent for the keyed tables; one-shot (guarded) for the log tables. Run from
 a backend pod that connects to the production CH cluster.
 """
+
 from __future__ import annotations
 
 import os
@@ -172,8 +173,11 @@ class Command(BaseCommand):
 
         if dry_run:
             self._print_dry_run_header(
-                source_db=source_db, target_db=target_db, cluster=cluster,
-                is_clustered=is_clustered, expected_replicas=expected_replicas,
+                source_db=source_db,
+                target_db=target_db,
+                cluster=cluster,
+                is_clustered=is_clustered,
+                expected_replicas=expected_replicas,
                 tables=table_names,
             )
         else:
@@ -223,8 +227,11 @@ class Command(BaseCommand):
 
         if dry_run:
             self._print_dry_run_footer(
-                source_db=source_db, target_db=target_db, cluster=cluster,
-                tables=table_names, total_estimated_new=total_dry_new,
+                source_db=source_db,
+                target_db=target_db,
+                cluster=cluster,
+                tables=table_names,
+                total_estimated_new=total_dry_new,
                 refused=failures,
             )
             return
@@ -247,8 +254,14 @@ class Command(BaseCommand):
     _BAR = "=" * 68
 
     def _print_dry_run_header(
-        self, *, source_db: str, target_db: str, cluster: str,
-        is_clustered: bool, expected_replicas: int, tables: list[str],
+        self,
+        *,
+        source_db: str,
+        target_db: str,
+        cluster: str,
+        is_clustered: bool,
+        expected_replicas: int,
+        tables: list[str],
     ) -> None:
         mode = (
             f"clustered  (Replicated* engines; CREATE ... ON CLUSTER '{cluster}')"
@@ -264,7 +277,9 @@ class Command(BaseCommand):
         self.stdout.write(self._BAR)
         self.stdout.write("CH Migration DRY RUN  (no writes will occur)")
         self.stdout.write(self._BAR)
-        self.stdout.write("Command:            migrate_legacy_default_tables_to_replicated")
+        self.stdout.write(
+            "Command:            migrate_legacy_default_tables_to_replicated"
+        )
         self.stdout.write(f"Source database:    {source_db}")
         self.stdout.write(f"Target database:    {target_db}")
         self.stdout.write(f"Cluster:            {cluster}")
@@ -275,8 +290,14 @@ class Command(BaseCommand):
         self.stdout.write(self._BAR)
 
     def _print_dry_run_footer(
-        self, *, source_db: str, target_db: str, cluster: str,
-        tables: list[str], total_estimated_new: int, refused: list[str],
+        self,
+        *,
+        source_db: str,
+        target_db: str,
+        cluster: str,
+        tables: list[str],
+        total_estimated_new: int,
+        refused: list[str],
     ) -> None:
         refused_line = (
             "Would refuse:       none"
@@ -290,7 +311,9 @@ class Command(BaseCommand):
         self.stdout.write(f"  {refused_line}")
         self.stdout.write("")
         self.stdout.write("Real run:  same command without --dry-run:")
-        self.stdout.write("  python manage.py migrate_legacy_default_tables_to_replicated \\")
+        self.stdout.write(
+            "  python manage.py migrate_legacy_default_tables_to_replicated \\"
+        )
         self.stdout.write(f"    --source-database {source_db} \\")
         self.stdout.write(f"    --target-database {target_db} \\")
         self.stdout.write(f"    --tables {','.join(tables)} \\")
@@ -367,9 +390,7 @@ class Command(BaseCommand):
                 )
                 return new_rows, True
             # One-shot append-only: pad + decide against post-ensure state.
-            sim_counts = simulated_post_ensure_counts(
-                before_counts, expected_replicas
-            )
+            sim_counts = simulated_post_ensure_counts(before_counts, expected_replicas)
             decision = one_shot_decision(sim_counts, expected_replicas, source_count)
             if decision == OneShotDecision.NOOP:
                 self.stdout.write(
@@ -383,9 +404,7 @@ class Command(BaseCommand):
                     f"would_insert={source_count}  [{mode_label}]"
                 )
                 return source_count, True
-            truncate_on_cluster = (
-                f" ON CLUSTER '{cluster}'" if is_clustered else ""
-            )
+            truncate_on_cluster = f" ON CLUSTER '{cluster}'" if is_clustered else ""
             self.stderr.write(
                 self.style.WARNING(
                     f"  {spec.name}:  source={source_count}  target NOT empty "
@@ -400,9 +419,7 @@ class Command(BaseCommand):
                 )
             )
             self.stderr.write(
-                self.style.WARNING(
-                    "    -> to skip this table: omit it from --tables."
-                )
+                self.style.WARNING("    -> to skip this table: omit it from --tables.")
             )
             return 0, False
 
@@ -432,9 +449,7 @@ class Command(BaseCommand):
         if not spec.is_keyed:
             # Append-only log: keyless copy is not idempotent, so refuse
             # unless the target is confirmed empty on every replica.
-            decision = one_shot_decision(
-                before_counts, expected_replicas, source_count
-            )
+            decision = one_shot_decision(before_counts, expected_replicas, source_count)
             if decision == OneShotDecision.NOOP:
                 self.stdout.write(
                     f"  {spec.name}: already populated and converged on all "

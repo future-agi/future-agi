@@ -263,7 +263,9 @@ def test_advisory_turns_an_unexpected_error_into_a_log_line(
         schema_install.main(["--apply"])
 
 
-def test_cluster_uses_cluster_schema_receipts_never_local_ddl(runner, monkeypatch, probe):
+def test_cluster_uses_cluster_schema_receipts_never_local_ddl(
+    runner, monkeypatch, probe
+):
     monkeypatch.setenv("CH_CLUSTER_ENABLED", "true")
     assert schema_install.main(["--apply"]) == 1
     probe["rows"] = list(schema_install.MARKERS)

@@ -69,8 +69,14 @@ class Command(BaseCommand):
         )
         parser.add_argument("--checkpoint", default=None)
         parser.add_argument("--watermark", default=None)
-        parser.add_argument("--client-inventory", help="JSON attestations from all deployed ClickHouse client workloads (cutover only).")
-        parser.add_argument("--target-catalog-database", help="Independently selected target for deployed catalog clients.")
+        parser.add_argument(
+            "--client-inventory",
+            help="JSON attestations from all deployed ClickHouse client workloads (cutover only).",
+        )
+        parser.add_argument(
+            "--target-catalog-database",
+            help="Independently selected target for deployed catalog clients.",
+        )
 
     def handle(self, *args, **opts):
         from tracer.services.clickhouse.v2.cluster_commands import quiet_driver_errors
@@ -81,13 +87,12 @@ class Command(BaseCommand):
     def _handle(self, *args, **opts):
         import clickhouse_connect
 
+        from tracer.services.clickhouse.v2 import cluster_migrate as migrate
+        from tracer.services.clickhouse.v2 import get_v2_config
         from tracer.services.clickhouse.v2.cluster_commands import (
             TRANSPORT_ERRORS,
             close_operator_client,
         )
-
-        from tracer.services.clickhouse.v2 import cluster_migrate as migrate
-        from tracer.services.clickhouse.v2 import get_v2_config
         from tracer.services.clickhouse.v2.cluster_runtime import cluster_enabled
         from tracer.services.clickhouse.v2.cluster_schema import (
             ClusterTopology,
@@ -96,7 +101,9 @@ class Command(BaseCommand):
 
         mode = next((name for name in MODES[1:] if opts[name]), "plan")
         cfg = get_v2_config()
-        target_endpoint = {key: cfg.get(key) for key in ("host", "http_port", "tcp_port", "database")}
+        target_endpoint = {
+            key: cfg.get(key) for key in ("host", "http_port", "tcp_port", "database")
+        }
         source_endpoint = (opts["source_host"], opts["source_database"])
         if (opts["source_host"], int(opts["source_port"]), opts["source_database"]) == (
             cfg["host"],
@@ -143,8 +150,12 @@ class Command(BaseCommand):
             migrate.validate_timestamp(opts["watermark"], "watermark")
             if mode == "cutover_check":
                 if any(opts[key] for key in ("table", "project_id", "since", "until")):
-                    raise ValueError("global cutover requires an unfiltered plan; use --reconcile for scoped copies")
-                from tracer.services.clickhouse.v2.cluster_inventory import load_inventory
+                    raise ValueError(
+                        "global cutover requires an unfiltered plan; use --reconcile for scoped copies"
+                    )
+                from tracer.services.clickhouse.v2.cluster_inventory import (
+                    load_inventory,
+                )
 
                 opts["endpoints"] = load_inventory(opts["client_inventory"])
 

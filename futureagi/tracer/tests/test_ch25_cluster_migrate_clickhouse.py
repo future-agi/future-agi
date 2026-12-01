@@ -229,12 +229,25 @@ def test_copy_reconcile_and_rollups_regenerate_once(databases, tmp_path, monkeyp
     host = os.environ.get("CH25_HOST", "127.0.0.1")
     port = _ch_test_http_port(os.environ).port
     endpoints = dict.fromkeys(ROLES, "disabled")
-    endpoints["v2-http"] = [{"workload": "test-copy", "transport": "http", "host": host,
-                             "port": port, "database": target_db}]
+    endpoints["v2-http"] = [
+        {
+            "workload": "test-copy",
+            "transport": "http",
+            "host": host,
+            "port": port,
+            "database": target_db,
+        }
+    ]
     ok, report = migrate.cutover_check(
-        reader, target, plan, checkpoint, watermark="2030-01-01", endpoints=endpoints,
+        reader,
+        target,
+        plan,
+        checkpoint,
+        watermark="2030-01-01",
+        endpoints=endpoints,
         target_endpoint={"host": host, "http_port": port, "database": target_db},
-        catalog_database=None, topology=None,
+        catalog_database=None,
+        topology=None,
     )
     assert ok, report
 
@@ -287,11 +300,18 @@ def test_copy_reconcile_and_rollups_regenerate_once(databases, tmp_path, monkeyp
     assert _rollup(source, source_db) == source_rollup
 
 
-@pytest.mark.parametrize("scope", [
-    {"tables": ["traces"]}, {"projects": [P1]},
-    {"since": (DAY + timedelta(days=1)).isoformat()}, {"until": (DAY + timedelta(hours=1)).isoformat()},
-])
-def test_completed_scoped_copy_never_authorizes_global_cutover(databases, tmp_path, scope):
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"tables": ["traces"]},
+        {"projects": [P1]},
+        {"since": (DAY + timedelta(days=1)).isoformat()},
+        {"until": (DAY + timedelta(hours=1)).isoformat()},
+    ],
+)
+def test_completed_scoped_copy_never_authorizes_global_cutover(
+    databases, tmp_path, scope
+):
     # _seed puts spans AND traces in two projects across two days.
     source, target, source_db, target_db = databases
     reader = migrate.ReadOnlySource(source)
@@ -299,15 +319,26 @@ def test_completed_scoped_copy_never_authorizes_global_cutover(databases, tmp_pa
     checkpoint = migrate.Checkpoint(tmp_path / "partial.jsonl", plan.identity)
     migrate.backfill(reader, target, plan, checkpoint, log=lambda _: None)
     assert all(equal for *_, equal in migrate.reconcile(reader, target, plan))
-    ok, report = migrate.cutover_check(reader, target, plan, checkpoint, watermark="2030-01-01",
-                                       endpoints={}, topology=None, target_endpoint={}, catalog_database=None)
+    ok, report = migrate.cutover_check(
+        reader,
+        target,
+        plan,
+        checkpoint,
+        watermark="2030-01-01",
+        endpoints={},
+        topology=None,
+        target_endpoint={},
+        catalog_database=None,
+    )
     assert not ok and "unfiltered plan" in report[0]
     full = _plan(source, target, source_db, target_db)
     with pytest.raises(migrate.MigrationError, match="different plan"):
         migrate.Checkpoint(checkpoint.path, full.identity)
 
 
-def test_resume_refuses_recreated_storage_and_modified_completed_chunk(databases, tmp_path):
+def test_resume_refuses_recreated_storage_and_modified_completed_chunk(
+    databases, tmp_path
+):
     source, target, source_db, target_db = databases
     reader = migrate.ReadOnlySource(source)
     name = "end_user_id_remap"
@@ -327,12 +358,20 @@ def test_resume_refuses_recreated_storage_and_modified_completed_chunk(databases
     # changing the row count. A receipt is not permission to skip these bytes.
     target.command(f"EXCHANGE TABLES {target_db}.{name} AND {target_db}.saved_remap")
     old = target.query(f"SELECT old_id FROM {target_db}.{name} LIMIT 1").first_row[0]
-    target.insert(f"{target_db}.{name}", [[old, str(uuid.uuid4()), datetime(2090, 1, 1, tzinfo=UTC)]],
-                  column_names=["old_id", "new_id", "version"])
+    target.insert(
+        f"{target_db}.{name}",
+        [[old, str(uuid.uuid4()), datetime(2090, 1, 1, tzinfo=UTC)]],
+        column_names=["old_id", "new_id", "version"],
+    )
     original = _plan(source, target, source_db, target_db, tables=[name])
     assert original.identity == plan.identity
     with pytest.raises(migrate.MigrationError, match="completed chunk differs"):
-        migrate.backfill(reader, target, original, migrate.Checkpoint(receipt.path, original.identity))
+        migrate.backfill(
+            reader,
+            target,
+            original,
+            migrate.Checkpoint(receipt.path, original.identity),
+        )
 
 
 def test_resume_after_a_failed_chunk_copies_each_row_once(

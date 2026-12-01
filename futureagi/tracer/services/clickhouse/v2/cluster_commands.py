@@ -22,11 +22,14 @@ def quiet_driver_errors():
     Scope suppression to the transport loggers and restore their previous state;
     do not disable application logging or change persistent logging settings.
     """
-    loggers = [logging.getLogger(name) for name in (
-        "clickhouse_connect.driver.httpclient",
-        "clickhouse_connect.driver.client",
-        "urllib3.connectionpool",
-    )]
+    loggers = [
+        logging.getLogger(name)
+        for name in (
+            "clickhouse_connect.driver.httpclient",
+            "clickhouse_connect.driver.client",
+            "urllib3.connectionpool",
+        )
+    ]
     previous = [logger.disabled for logger in loggers]
     try:
         for logger in loggers:

@@ -4411,6 +4411,7 @@ def _write_demo_trace_to_clickhouse(trace, spans):
         adapt,
         row_to_tuple,
     )
+    from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
     from tracer.services.clickhouse.v2.curated_writer import (
         _TRACE_SESSION_COLUMNS,
         trace_session_to_row,
@@ -4420,7 +4421,6 @@ def _write_demo_trace_to_clickhouse(trace, spans):
         _trace_to_row,
         dual_write_enabled,
     )
-    from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
 
     if not dual_write_enabled():
         return
