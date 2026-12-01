@@ -55,6 +55,8 @@ const FILES = {
 
 const sandboxes = new Map();
 const calls = [];
+const journal = [];
+const sessions = new Map();
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -95,6 +97,8 @@ const server = http.createServer(async (req, res) => {
   const path = url.pathname;
   calls.push(`${req.method} ${path}`);
   if (path === '/health') return reply(res, 200, { ok: true });
+  // Published only on loopback by docker-compose.e2e.yml.
+  if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
 
   if (path === '/api/sandbox' && req.method === 'POST') {
@@ -117,13 +121,50 @@ const server = http.createServer(async (req, res) => {
 
   const toolbox = path.match(/^\/toolbox\/([^/]+)(\/.*)$/);
   if (toolbox) {
-    const [, , route] = toolbox;
+    const [, sandboxId, route] = toolbox;
+    const record = (body) => journal.push({
+      sandboxId, jobId: sandboxes.get(sandboxId)?.['futureagi.job'] ?? null,
+      command: body.command, sequence: journal.length,
+    });
+    if (route === '/process/session' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString());
+      sessions.set(`${sandboxId}:${body.sessionId}`, []);
+      return reply(res, 200, { sessionId: body.sessionId });
+    }
+    const session = route.match(/^\/process\/session\/([^/]+)(?:\/(.*))?$/);
+    if (session) {
+      const [, sessionId, action] = session;
+      const key = `${sandboxId}:${sessionId}`;
+      if (!sessions.has(key)) return reply(res, 404, { message: 'session not found' });
+      if (action === 'exec' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)).toString());
+        record(body);
+        const cmdId = randomUUID();
+        sessions.get(key).push({ id: cmdId, command: body.command });
+        // No guest runs in this mock: leave the command pending, never invent certification success.
+        return reply(res, 200, { cmdId, output: '' });
+      }
+      if (req.method === 'GET') {
+        if (action?.endsWith('/logs')) return reply(res, 200, { output: '' });
+        if (action?.startsWith('command/')) {
+          const command = sessions.get(key).find((one) => one.id === action.split('/')[1]);
+          return command ? reply(res, 200, command) : reply(res, 404, { message: 'command not found' });
+        }
+        return reply(res, 200, { sessionId, commands: sessions.get(key) });
+      }
+      if (req.method === 'DELETE') { sessions.delete(key); return reply(res, 200, {}); }
+    }
+    if (route === '/files/upload' && req.method === 'POST') {
+      await readBody(req);
+      return reply(res, 200, {});
+    }
     if (route === '/files/bulk-upload' && req.method === 'POST') {
       await readBody(req);
       return reply(res, 200, {});
     }
     if (route === '/process/execute' && req.method === 'POST') {
-      await readBody(req);
+      const body = JSON.parse((await readBody(req)).toString());
+      record(body);
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {
