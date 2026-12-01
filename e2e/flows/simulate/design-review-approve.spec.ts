@@ -11,6 +11,10 @@ const ENVIRONMENTS = '/simulate/api/harness-environments';
 const APPROVE = 'Approve and build';
 const removeNamed = (name: string) => `Remove ${name}`;
 const removedFromPlan = (name: string) => `${name} was removed from the plan.`;
+const REMOVE = 'Remove';
+const undoRemoving = (label: string) => `Undo removing ${label}`;
+// The third of CONTRACT.real_use_cases in e2e/lib/design-review-seed.ts.
+const USE_CASE = 'Change address';
 // Table from futureagi/simulate/models/hosted_harness.py (HostedHarnessJob.Meta.db_table).
 const JOBS_TABLE = 'simulate_hosted_harness_job';
 
@@ -28,20 +32,25 @@ interface StoredReview {
   reviewed_contract_key: string;
 }
 
-test('SIM-E2E-051: a person reviews a read design, removes a tool and approves exactly what is on screen', {
+test('SIM-E2E-051: a person reviews a read design, removes and restores items, then approves what is on screen', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-051', area: 'simulate',
     userGoal: 'A developer reviews the design read from their agent, takes out a tool the test world should not '
-      + 'have, and approves the design they see so the build starts from it',
+      + 'have, puts back a use case removed by mistake, and approves the design they see so the build starts from it',
     steps: ['seed an environment whose read design waits for approval (e2e/lib/design-review-seed.ts)',
-            'open the environment', 'remove the notify tool from the design',
+            'open the environment', 'remove the Change address use case from the design',
+            'remove the notify tool from the design',
+            'undo removing Change address from the Removed list',
             'read the design again (GET harness-environments/<id>/design-review/)',
             'approve and build'],
-    backendChecks: ['the review is approved with one edit that removes notify',
+    backendChecks: ['after the undo the design holds only the notify removal',
+                    'the review is approved with one edit that removes notify',
                     'the approved design is stored on the environment, apart from the copy the review opened with',
                     'the design read back after approval marks notify removed and is approved'],
     browserChecks: ['notify leaves the design and the page says it was removed',
+                    'the Removed list shows both removals, each with its own Undo',
+                    'undoing the first removal brings Change address back and leaves notify listed with its own Undo',
                     'approve sends the revision the page shows'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -51,16 +60,46 @@ test('SIM-E2E-051: a person reviews a read design, removes a tool and approves e
   await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify(seed) });
   const reviewPath = `${ENVIRONMENTS}/${seed.environmentId}/design-review/`;
 
-  await test.step('browser: remove notify from the design', async () => {
+  const useCaseRemove = page.locator('div')
+    .filter({ has: page.getByText(USE_CASE, { exact: true }) })
+    .filter({ has: page.getByRole('button', { name: REMOVE, exact: true }) })
+    .last()
+    .getByRole('button', { name: REMOVE, exact: true });
+  const removedUndos = page.getByRole('button', { name: /^Undo removing / });
+  const removedListed = () => removedUndos.evaluateAll(
+    (buttons) => buttons.map((button) => button.getAttribute('aria-label')),
+  );
+
+  await test.step('browser: remove the Change address use case', async () => {
     await page.goto(`/dashboard/simulate/environments/${seed.environmentId}`);
+    await useCaseRemove.click({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: undoRemoving(USE_CASE) })).toBeVisible({ timeout: UI_READY });
+    await expect(useCaseRemove).toHaveCount(0);
+  });
+
+  await test.step('browser: remove notify from the design', async () => {
     await page.getByRole('button', { name: removeNamed('notify') }).click({ timeout: UI_READY });
     await expect(page.getByText(removedFromPlan('notify'))).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
     await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first()).toBeVisible();
+    await expect.poll(removedListed, { timeout: UI_READY })
+      .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')]);
+  });
+
+  await test.step('browser: undo the first removal from the Removed list', async () => {
+    await page.getByRole('button', { name: undoRemoving(USE_CASE) }).click({ timeout: UI_READY });
+    await expect.poll(removedListed, { timeout: UI_READY }).toEqual([undoRemoving('notify')]);
+    await expect(useCaseRemove).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
   });
 
   const shown = await actor.api.get<Review>(reviewPath);
   await testInfo.attach('review-before-approve', { contentType: 'application/json', body: JSON.stringify(shown) });
+
+  await test.step('api: after the undo the design holds only the notify removal', async () => {
+    expect(shown.edits.map(({ op, kind, id }) => ({ op, kind, id })))
+      .toEqual([{ op: 'remove', kind: 'tool', id: 'notify' }]);
+  });
 
   await test.step('browser: approve sends the revision on screen', async () => {
     const approved = page.waitForResponse((r) => r.url().endsWith(`${reviewPath}approve/`)
