@@ -86,6 +86,9 @@ class ModelHandlerContext:
     thinking_budget: Optional[int] = None
     show_reasoning_process: Optional[bool] = None
 
+    # Whether api_key is the organization's key saved under AI Providers
+    uses_saved_provider_key: bool = False
+
     @classmethod
     def from_run_prompt(
         cls,

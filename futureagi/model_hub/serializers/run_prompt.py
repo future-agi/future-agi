@@ -25,6 +25,19 @@ class ApiKeyResponseSerializer(serializers.Serializer):
     provider = serializers.CharField(max_length=50)
     organization = serializers.UUIDField(required=False, allow_null=True)
     masked_actual_key = serializers.JSONField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected this key; null once it is "
+            "accepted or replaced."
+        ),
+    )
+    auth_error_class = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="The provider's error class for that rejection.",
+    )
 
 
 class ApiKeyListResponseSerializer(serializers.Serializer):
@@ -66,8 +79,10 @@ class ApiKeySerializer(serializers.ModelSerializer):
             "organization",
             "masked_actual_key",
             "config_json",
+            "auth_failed_at",
+            "auth_error_class",
         ]
-        read_only_fields = ["organization"]
+        read_only_fields = ["organization", "auth_failed_at", "auth_error_class"]
 
 
 class LitellmSerializer(serializers.Serializer):

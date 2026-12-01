@@ -1095,6 +1095,87 @@ class TestProviderApiKeys:
         assert provider_key.config_json == encrypted_config
         assert provider_key.actual_json == updated_config
 
+    @staticmethod
+    def _mark_rejected(provider_key_id):
+        from django.utils import timezone
+
+        ApiKey.no_workspace_objects.filter(id=provider_key_id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=2,
+            auth_failure_notified_at=timezone.now(),
+        )
+
+    @staticmethod
+    def _assert_healthy(provider_key_id):
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.auth_failed_at is None
+        assert provider_key.auth_error_class is None
+        assert provider_key.auth_failure_count is None
+        # Saving the key again does not lift the once-a-day email limit.
+        assert provider_key.auth_failure_notified_at is not None
+
+    def test_list_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+        self._mark_rejected(created["id"])
+
+        list_response = auth_client.get(API_KEYS_URL)
+
+        assert list_response.status_code == status.HTTP_200_OK
+        listed = next(
+            row
+            for row in list_response.data["results"]
+            if str(row["id"]) == created["id"]
+        )
+        assert listed["auth_failed_at"] is not None
+        assert listed["auth_error_class"] == "AuthenticationError"
+        assert "auth_failure_count" not in listed
+        assert "auth_failure_notified_at" not in listed
+        assert_provider_key_response_is_masked(listed, raw_key)
+
+    def test_replacing_key_clears_rejection_and_metadata_patch_keeps_it(
+        self, auth_client
+    ):
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-first-provider-key"},
+            format="json",
+        ).data["result"]
+        provider_key_id = created["id"]
+        self._mark_rejected(provider_key_id)
+
+        patch_response = auth_client.patch(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai"},
+            format="json",
+        )
+        assert patch_response.status_code == status.HTTP_200_OK
+        assert patch_response.data["auth_failed_at"] is not None
+
+        put_response = auth_client.put(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai", "key": "secret-second-provider-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert put_response.data["auth_failed_at"] is None
+        self._assert_healthy(provider_key_id)
+
+        self._mark_rejected(provider_key_id)
+        repost_response = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-third-provider-key"},
+            format="json",
+        )
+        assert repost_response.status_code == status.HTTP_200_OK
+        assert repost_response.data["result"]["id"] == provider_key_id
+        self._assert_healthy(provider_key_id)
+
 
 # ==================== LitellmAPIView Tests ====================
 

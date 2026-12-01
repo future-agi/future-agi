@@ -96,6 +96,10 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import (
+    cleared_auth_state,
+    replaces_saved_key,
+)
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
@@ -403,7 +407,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     .first()
                 )
                 if api_key:
-                    # Update existing key
+                    # Update existing key; a replaced key starts healthy.
+                    for field, value in cleared_auth_state().items():
+                        setattr(api_key, field, value)
                     if config_json:
                         api_key.config_json = config_json
                         api_key.key = None
@@ -465,6 +471,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         context.pop("workspace", None)
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
+        if replaces_saved_key(self.request.data):
+            # A replaced key starts healthy; a metadata-only edit keeps state.
+            context.update(cleared_auth_state())
         serializer.save(**context)
 
     def _update_provider_key(self, request, *, partial):

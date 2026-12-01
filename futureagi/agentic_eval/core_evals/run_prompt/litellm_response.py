@@ -82,8 +82,16 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
+)
+from model_hub.services.provider_key_auth import (
+    ProviderKeyRejectedError,
+    is_short_circuited,
+    record_auth_failure,
+    record_auth_success,
+    tracked_key_entry,
 )
 
 # New handler imports for refactored implementation
@@ -3194,6 +3202,8 @@ class RunPrompt:
 
         Enable via environment variable: USE_NEW_RUNPROMPT_HANDLERS=true
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3212,6 +3222,10 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
             api_key = normalize_saved_key_config(api_key)
@@ -3228,6 +3242,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3246,10 +3261,13 @@ class RunPrompt:
             if handler_response.failure:
                 raise Exception(handler_response.failure)
 
+            if key_entry is not None:
+                record_auth_success(key_entry)
+
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (MissingProviderKeyError, ProviderKeyRejectedError):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3265,6 +3283,12 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                record_auth_failure(key_entry, type(auth_error).__name__)
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     async def _litellm_response_async_new(
@@ -3284,6 +3308,8 @@ class RunPrompt:
 
         NOTE: Uses 'type' parameter (NOT 'run_type') - must preserve this for backward compatibility.
         """
+        provider = None
+        key_entry = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3304,6 +3330,10 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
+            loaded_entry = getattr(model_manager, "api_key_entry", None)
+            key_entry = tracked_key_entry(loaded_entry)
+            if is_short_circuited(key_entry):
+                raise ProviderKeyRejectedError(provider)
 
             # Normalize API key format
             api_key = normalize_saved_key_config(api_key)
@@ -3321,6 +3351,7 @@ class RunPrompt:
                 provider=provider,
                 api_key=api_key,
             )
+            context.uses_saved_provider_key = key_entry is not None
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3339,10 +3370,13 @@ class RunPrompt:
             if handler_response.failure:
                 raise Exception(handler_response.failure)
 
+            if key_entry is not None:
+                await sync_to_async(record_auth_success)(key_entry)
+
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (MissingProviderKeyError, ProviderKeyRejectedError):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3358,6 +3392,14 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
+            auth_error = find_provider_auth_error(e)
+            if key_entry is not None and auth_error is not None:
+                # The org's saved key was rejected: only the org can fix it,
+                # so say that instead of the provider's raw message.
+                await sync_to_async(record_auth_failure)(
+                    key_entry, type(auth_error).__name__
+                )
+                raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
     # =========================================================================
