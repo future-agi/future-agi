@@ -18,7 +18,9 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import tarfile
+import tempfile
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -67,6 +69,9 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+# A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
+WORLD = "world"
+POLICY_TABLE = "environment_policy"
 # What `compose` builds (contract §6); anything else would fail inside the sandbox.
 HOSTED_AGENT = "hosted_agent"
 COMPOSABLE = {
@@ -232,7 +237,7 @@ def _download(object_key: str) -> bytes:
         if exc.code != "NoSuchKey":
             raise
         raise _error(
-            "release_archive_missing", f"release archive {object_key} is missing", 422
+            "release_archive_missing", "The release archive is missing.", 422
         ) from exc
     finally:
         if response is not None:
@@ -329,13 +334,20 @@ def list_releases(organization) -> list[dict[str, Any]]:
     """The environment releases `organization` may compose (contract §7.6): system releases and
     its own, each with the suites it may use. A release sealed again under its name replaces the
     earlier one in the list; what was made from the earlier one still finds it by digest."""
-    newest = {
-        (release.organization_id, release.name): release
-        for release in _usable(HarnessEnvironmentRelease, organization)
+    usable = list(
+        _usable(HarnessEnvironmentRelease, organization)
         .select_related("parent")
         .order_by("name", "created_at", "id")
-    }
-    environments = list(newest.values())
+    )
+    newest = {(release.organization_id, release.name): release for release in usable}
+    # A design published as a prebuilt environment is the same content as the organization's
+    # own release; the prebuilt one is listed in its place.
+    published = {one.digest for one in newest.values() if one.organization_id is None}
+    environments = [
+        one
+        for one in newest.values()
+        if one.organization_id is None or one.digest not in published
+    ]
     suites: dict[Any, list[HarnessSuiteRelease]] = {}
     for suite in (
         _usable(HarnessSuiteRelease, organization)
@@ -346,6 +358,7 @@ def list_releases(organization) -> list[dict[str, Any]]:
     results = []
     for environment in environments:
         rules = (environment.policy or {}).get("rules") or []
+        manifest = environment.manifest or {}
         results.append(
             {
                 "id": str(environment.id),
@@ -359,6 +372,9 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     }
                     if environment.parent_id
                     else None
+                ),
+                "provenance": list(
+                    (manifest.get("metadata") or {}).get("provenance") or []
                 ),
                 "tools": [
                     {
@@ -546,7 +562,7 @@ def scenario_documents(
 
 
 def register_release(
-    environment_dir: Path, suite_dir: Path, *, organization=None
+    environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
@@ -560,6 +576,22 @@ def register_release(
     if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
         raise _error("release_invalid", "release.json is not an environment release")
     suite, personas = _checked_suite(suite_dir, release["digest"])
+    if expected_design is not None:
+        if (release["digest"], suite["digest"]) != expected_design["digests"]:
+            raise _error(
+                "design_result_invalid",
+                "The result identifies different sealed releases.",
+            )
+        if any(
+            (item.get("metadata") or {}).get("reviewed_source")
+            != expected_design["source"]
+            for item in (release, suite)
+        ):
+            raise _error(
+                "source_snapshot_changed",
+                "The sealed releases do not match the approved source review.",
+                409,
+            )
     parent = None
     if release.get("extends"):
         parent = _visible(
@@ -708,8 +740,13 @@ def _check_modality(agent_version: AgentVersion, connector: str) -> None:
 
 
 def _chain(suite: HarnessSuiteRelease) -> list[HarnessEnvironmentRelease]:
-    environment = suite.environment
-    parent = environment.parent
+    return _environment_chain(suite.environment)
+
+
+def _environment_chain(
+    environment: HarnessEnvironmentRelease,
+) -> list[HarnessEnvironmentRelease]:
+    parent = environment.parent if environment.parent_id else None
     return [parent, environment] if parent is not None else [environment]
 
 
@@ -874,13 +911,13 @@ def create_composition(
         )
     except ALKSimulateIngestionError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    dataset = scenarios[0].dataset
+    dataset = scenarios[0].dataset if len(scenarios) == 1 else None
     rows = (
         list(dataset.row_set.filter(deleted=False).order_by("order", "id"))
         if dataset is not None
         else []
     )
-    if len(scenarios) != 1 or len(rows) != len(personas):
+    if dataset is None or len(rows) != len(personas):
         raise _error(
             "scenario_provision_count_mismatch", "scenario rows were not created", 500
         )
@@ -1878,6 +1915,219 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
             reply_to=uuid.UUID(question["message_id"]),
         )
     return locked
+
+
+# A world table shown on an environment's page: its first rows, enough to see what it holds.
+_WORLD_SAMPLE_ROWS = 5
+_INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
+
+
+def template_source_columns(
+    release: HarnessEnvironmentRelease,
+) -> dict[str, list[tuple[str, str, int]]]:
+    """Read only column declarations from the SQLite file pinned by this registered release."""
+    manifest = release.manifest
+    if _release_digest(manifest) != release.digest:
+        raise _error("release_invalid", "The template manifest changed.")
+    name = f"{WORLD}/world.sqlite"
+    record = next((f for f in manifest["files"] if f["path"] == name), None)
+    if record is None:
+        return {}
+    from simulate.services.harness_versioning import archives
+
+    body = archives.read_members(
+        _download(release.object_key), {name}, max_size=record["size"]
+    ).get(name)
+    if (
+        body is None
+        or len(body) != record["size"]
+        or hashlib.sha256(body).hexdigest() != record["sha256"]
+    ):
+        raise _error(
+            "release_invalid",
+            "The template database does not match its sealed release.",
+        )
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(body)
+        file.flush()
+        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
+        try:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            return {
+                table: list(
+                    connection.execute(
+                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
+                        (table,),
+                    )
+                )
+                for (table,) in connection.execute(
+                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
+                )
+                if table not in _INTERNAL_TABLES
+            }
+        finally:
+            connection.close()
+
+
+def _world_tables(world: bytes) -> list[dict[str, Any]]:
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(world)
+        file.flush()
+        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
+        try:
+            tables = []
+            for (name,) in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ):
+                if name in _INTERNAL_TABLES:
+                    continue
+                cursor = connection.execute(
+                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                )
+                types = {
+                    row[1]: row[2] or "TEXT"
+                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                }
+                tables.append(
+                    {
+                        "name": name,
+                        "columns": [column[0] for column in cursor.description],
+                        "types": types,
+                        "rows": connection.execute(
+                            f'SELECT count(*) FROM "{name}"'
+                        ).fetchone()[0],
+                        "sample": [list(row) for row in cursor.fetchall()],
+                    }
+                )
+            return tables
+        finally:
+            connection.close()
+
+
+def _world_outputs(
+    chain: list[HarnessEnvironmentRelease],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A released environment's world as stage outputs (its tables with row counts and first
+    rows, and the workspace's `stores` view of them), and the tables themselves."""
+    environment = chain[-1]
+    rules = (environment.policy or {}).get("rules") or []
+    world: dict[str, Any] = {}
+    for release in reversed(chain):
+        files = archive_files(_download(release.object_key))
+        if f"{WORLD}/world.sqlite" in files:
+            world = files
+            break
+    tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    counts = [{"name": table["name"], "rows": table["rows"]} for table in tables]
+    return [
+        {
+            "id": "release-environment",
+            "kind": "environment",
+            "title": "Environment",
+            "summary": environment.name,
+            "data": {
+                "kind": "world",
+                "project": environment.name,
+                "managed": True,
+                "release": {"digest": environment.digest, "name": environment.name},
+                "tables": tables,
+                # The workspace's World section reads the seeded tables from here.
+                "seed": {"tables": counts},
+                "rules": [
+                    {
+                        "id": rule["id"],
+                        "class": rule.get("class"),
+                        "text": rule.get("text"),
+                    }
+                    for rule in rules
+                ],
+            },
+        },
+        {
+            "id": "release-stores",
+            "kind": "stores",
+            "title": "Stores",
+            "summary": environment.name,
+            "data": [{"capability": "world", "engine": "postgres", "tables": counts}],
+        },
+    ], tables
+
+
+def design_world_outputs(
+    environment: HarnessEnvironmentRelease,
+) -> list[dict[str, Any]]:
+    """What a sealed design adds to its own stage outputs: the world it sealed. Its contract,
+    scenarios and sub-goals are already there from the session's checkpoints."""
+    outputs, _tables = _world_outputs(_environment_chain(environment))
+    return outputs
+
+
+def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
+    """What a composition's Contract and Environment tabs show (contract §7.3). A composition
+    authored nothing, so it has no stage outputs of its own; these describe the agent it runs
+    and the released world it runs in, read from the releases themselves."""
+    composition = ((job.payload or {}).get("metadata") or {}).get("release_composition")
+    if not composition:
+        return []
+    chain = []
+    for entry in composition["environment"]:
+        release = HarnessEnvironmentRelease.no_workspace_objects.filter(
+            digest=entry["digest"], object_key=entry["object_key"]
+        ).first()
+        if release is None:
+            return []
+        chain.append(release)
+    if not chain:
+        return []
+    environment = chain[-1]
+    agent = (job.payload or {}).get("agent") or {}
+    connector = str(agent.get("connector") or "")
+    config = agent.get("config") or {}
+    reference = (composition.get("binding") or {}).get("agent") or {}
+    definition_id = reference.get("agent_definition_id")
+    definition = (
+        AgentDefinition.objects.filter(id=definition_id).first()
+        if definition_id
+        else None
+    )
+    if connector == HOSTED_AGENT:
+        label = f"Our agent ({config.get('model')})"
+    else:
+        label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
+    rules = (environment.policy or {}).get("rules") or []
+    world, tables = _world_outputs(chain)
+    return [
+        {
+            "id": "release-contract",
+            "kind": "contract",
+            "title": "Contract",
+            "summary": label,
+            "data": {
+                "agent": label,
+                "agent_definition_id": str(definition.id) if definition else None,
+                "instructions": config.get("instructions")
+                if connector == HOSTED_AGENT
+                else None,
+                "one_liner": f"{label} on the {environment.name} environment",
+                "modality": MODALITY.get(connector, ""),
+                "runtime": "our hosted agent"
+                if connector == HOSTED_AGENT
+                else f"your {connector} agent",
+                "tools": [
+                    {"name": tool["name"], "description": tool.get("description") or ""}
+                    for tool in environment.tools
+                ],
+                "hard_constraints": [
+                    rule.get("text") or rule["id"]
+                    for rule in rules
+                    if rule.get("class") == "agent_policy"
+                ],
+                "data_schema": {table["name"]: table["types"] for table in tables},
+            },
+        },
+        *world,
+    ]
 
 
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
