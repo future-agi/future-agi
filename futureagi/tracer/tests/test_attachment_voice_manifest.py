@@ -359,6 +359,55 @@ def test_metadata_page_cannot_prove_recording_uniqueness(setup, user, monkeypatc
     assert result["recording_attachment"]["occurrence_id"] == str(first.client_id)
 
 
+def test_second_recording_past_the_display_window_still_rejects(
+    setup, user, monkeypatch
+):
+    """A call longer than the display window plays only while the whole call
+    has one recording; a second one on a span past the window still counts."""
+    from tracer.services.attachments.reads import MAX_PARENTS
+
+    scope, _ = setup
+    scope.record_audio, scope.policy_version = True, scope.policy_version + 1
+    scope.save(update_fields=["record_audio", "policy_version"])
+    spans = components.Spans()
+    reader = components.Reader(components.viewer_for(scope, user), spans)
+    request = SimpleNamespace(
+        organization=scope.organization, workspace=scope.workspace
+    )
+    first = components.occurrence(setup, monkeypatch, purpose="conversation_recording")
+    spans.put(scope.project_id, components.span_for(first, refs=[]))
+    assert control_plane.reconcile_tick(span_reader=spans)["bound"] == 1
+    window = [{"trace_id": str(first.trace_id), "id": first.span_id}] + [
+        {"trace_id": str(first.trace_id), "id": f"{i + 1:016x}"}
+        for i in range(MAX_PARENTS)
+    ]
+
+    def detail():
+        result = {"project_id": str(scope.project_id), "observation_span": window}
+        enrich_voice_detail(request=request, result=result, reader=reader)
+        return result["recording_attachment"]
+
+    assert detail()["state"] == "ready"
+
+    far_span = f"{MAX_PARENTS * 2:016x}"
+    current, _ = core.session(setup)
+    second = components.occurrence(
+        setup,
+        monkeypatch,
+        current=current,
+        association={
+            "capture_session_id": str(current.client_id),
+            "correlation_nonce": str(current.correlation_nonce),
+            "parent": {"trace_id": core.TRACE, "span_id": far_span},
+        },
+        purpose="conversation_recording",
+    )
+    assert second.span_id == far_span and second.trace_id == first.trace_id
+    spans.put(scope.project_id, components.span_for(second, refs=[]))
+    assert control_plane.reconcile_tick(span_reader=spans)["bound"] == 1
+    assert detail() == {"state": "rejected"}
+
+
 def test_long_recording_stays_playable_when_metadata_page_is_short(
     setup, user, monkeypatch
 ):

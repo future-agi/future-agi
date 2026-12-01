@@ -298,9 +298,11 @@ def enrich_voice_detail(*, request, result, reader=None):
     target, item = owned[0]
     parent = target.parent
     recording_id, standalone_id = identity
-    if len(observations) > MAX_PARENTS or (
-        not complete
-        and reader.recording_is_unique(
+    # The display window (MAX_PARENTS) cannot prove the call has one recording;
+    # the reader's trace-wide, bounded alternative query can.
+    windowed = len(observations) > MAX_PARENTS
+    if (windowed or not complete) and (
+        reader.recording_is_unique(
             request,
             tuple(authorized),
             recording_id=recording_id,
@@ -326,7 +328,8 @@ def enrich_voice_detail(*, request, result, reader=None):
         [entry["reference"]["occurrence_id"] for entry in items],
         recording_id,
         status,
-        complete=complete,
+        # Segments on spans past the window are not on this page.
+        complete=complete and not windowed,
         load_manifest=lambda: (
             reader.recording_manifest(request, target, recording_id)
             if same_parent

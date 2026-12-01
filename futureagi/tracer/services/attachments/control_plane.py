@@ -594,14 +594,22 @@ class ControlPlaneReader:
             Q(purpose="conversation_recording", attachment__modality="audio")
             & ~candidate
         )
+        # The whole call's traces, not only the displayed parents: a second
+        # recording may sit on a span beyond the display window.
         rows, complete = self._scan_authorized(
-            viewer, targets, per_parent_limit=MAX_READ_ROWS, match_rows=alternatives
+            viewer,
+            targets,
+            per_parent_limit=MAX_READ_ROWS,
+            match_rows=alternatives,
+            whole_trace=True,
         )
         return complete and not any(
             row.state not in ("expired", "deleted", "rejected") for row in rows
         )
 
-    def _scan_authorized(self, viewer, targets, *, per_parent_limit, match_rows=None):
+    def _scan_authorized(
+        self, viewer, targets, *, per_parent_limit, match_rows=None, whole_trace=False
+    ):
         if not getattr(settings, "FI_ATTACHMENTS_ENABLED", False) or not targets:
             return [], False
         groups: dict[Scope, list[ReadTarget]] = {}
@@ -625,8 +633,11 @@ class ControlPlaneReader:
                 complete = False
                 continue
             match = Q()
-            for trace_id, span_id in parents:
-                match |= Q(trace_id=trace_id, span_id=span_id)
+            if whole_trace:
+                match = Q(trace_id__in={trace_id for trace_id, _ in parents})
+            else:
+                for trace_id, span_id in parents:
+                    match |= Q(trace_id=trace_id, span_id=span_id)
             if match_rows is not None:
                 match &= match_rows
             limit = min(budget, len(parents) * per_parent_limit)
@@ -678,9 +689,12 @@ class ControlPlaneReader:
                     continue
                 expiry = min(row.expires_at, row.source_expires_at, state.expires_at)
                 document = occurrences.metadata(row, scope, expiry)
+                target = parents.get((row.trace_id, row.span_id)) or ReadTarget(
+                    scope_key, Parent(str(row.trace_id), row.span_id)
+                )
                 statuses.append(
                     AuthorizedStatus(
-                        target=parents[(row.trace_id, row.span_id)],
+                        target=target,
                         reference=document["reference"],
                         state=document["state"],
                         bound=True,
