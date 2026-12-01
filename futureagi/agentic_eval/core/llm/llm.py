@@ -27,6 +27,15 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    AWS_CREDENTIALS_REQUIRED,
+    CustomModelCredentialError,
+    has_aws_credentials,
+    is_filled_secret,
+    require_api_key_with_api_base,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.audio_utils import (
@@ -51,15 +60,6 @@ except ImportError:
     AUDIO_AGENT_LLM_SYSTEM_INSTRUCTION = ""
 from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
 from model_hub.utils import call_websocket
-from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
-from model_hub.utils.custom_model_credentials import (
-    API_KEY_REQUIRED,
-    AWS_CREDENTIALS_REQUIRED,
-    CustomModelCredentialError,
-    has_aws_credentials,
-    is_filled_secret,
-    require_api_key_with_api_base,
-)
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
     download_audio_from_url,
