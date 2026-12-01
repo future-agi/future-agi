@@ -139718,6 +139718,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
     "reading",
     "needs_repair",
     "ready",
+    "accepting",
     "accepted",
     "cancelled",
     "expired",
@@ -139728,6 +139729,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
   preview: zod.object({}).passthrough(),
   receipt: zod.object({}).passthrough(),
   expires_at: zod.string().datetime({ offset: true }),
+  acceptance_error: zod.string().min(1).optional(),
   scenario_generation: zod
     .object({
       id: zod.string().uuid(),
@@ -139787,6 +139789,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
     "reading",
     "needs_repair",
     "ready",
+    "accepting",
     "accepted",
     "cancelled",
     "expired",
@@ -139797,6 +139800,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
   preview: zod.object({}).passthrough(),
   receipt: zod.object({}).passthrough(),
   expires_at: zod.string().datetime({ offset: true }),
+  acceptance_error: zod.string().min(1).optional(),
   scenario_generation: zod
     .object({
       id: zod.string().uuid(),
@@ -139843,6 +139847,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
     "reading",
     "needs_repair",
     "ready",
+    "accepting",
     "accepted",
     "cancelled",
     "expired",
@@ -139853,6 +139858,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
   preview: zod.object({}).passthrough(),
   receipt: zod.object({}).passthrough(),
   expires_at: zod.string().datetime({ offset: true }),
+  acceptance_error: zod.string().min(1).optional(),
   scenario_generation: zod
     .object({
       id: zod.string().uuid(),
@@ -140000,6 +140006,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
     "reading",
     "needs_repair",
     "ready",
+    "accepting",
     "accepted",
     "cancelled",
     "expired",
@@ -140010,6 +140017,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
   preview: zod.object({}).passthrough(),
   receipt: zod.object({}).passthrough(),
   expires_at: zod.string().datetime({ offset: true }),
+  acceptance_error: zod.string().min(1).optional(),
   scenario_generation: zod
     .object({
       id: zod.string().uuid(),

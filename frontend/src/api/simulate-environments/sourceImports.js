@@ -78,8 +78,9 @@ export const useEnvironmentSourceReview = (reviewId) =>
       ).data,
     enabled: Boolean(reviewId),
     refetchOnMount: "always",
+    // Reading and accepting run in the background; poll until they finish.
     refetchInterval: (query) =>
-      query.state.data?.state === "reading" ? 1000 : false,
+      ["reading", "accepting"].includes(query.state.data?.state) ? 1000 : false,
   });
 
 export const sourceGenerationPending = (generation) =>

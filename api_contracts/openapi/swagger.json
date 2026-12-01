@@ -109295,6 +109295,12 @@
                             "$ref": "#/definitions/HarnessSourceAcceptResponse"
                         }
                     },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceAcceptPending"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -252621,6 +252627,27 @@
                 }
             }
         },
+        "HarnessSourceAcceptPending": {
+            "required": [
+                "review_id",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "accepting"
+                    ]
+                }
+            }
+        },
         "HarnessSourcePrepare": {
             "required": [
                 "expected_environment_version_id",
@@ -253063,6 +253090,7 @@
                         "reading",
                         "needs_repair",
                         "ready",
+                        "accepting",
                         "accepted",
                         "cancelled",
                         "expired"
@@ -253095,6 +253123,12 @@
                     "title": "Expires at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "acceptance_error": {
+                    "title": "Acceptance error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "scenario_generation": {
                     "$ref": "#/definitions/HarnessSourceScenarioGeneration"

@@ -157,6 +157,7 @@ class HarnessSourceReviewReadSerializer(serializers.Serializer):
     preview = serializers.JSONField()
     receipt = serializers.JSONField(allow_null=True)
     expires_at = serializers.DateTimeField()
+    acceptance_error = serializers.CharField(required=False, allow_null=True)
     scenario_generation = HarnessSourceScenarioGenerationSerializer(
         required=False, allow_null=True
     )

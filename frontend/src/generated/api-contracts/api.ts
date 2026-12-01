@@ -758,6 +758,7 @@ import type {
   HarnessSecretFileUploadResponseApi,
   HarnessSecretValuesApi,
   HarnessSourceAcceptApi,
+  HarnessSourceAcceptPendingApi,
   HarnessSourceAcceptResponseApi,
   HarnessSourceCapabilitiesApi,
   HarnessSourceChangesApi,
@@ -122651,6 +122652,12 @@ export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportRespon
     status: 200;
   };
 
+export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponse202 =
+  {
+    data: HarnessSourceAcceptPendingApi;
+    status: 202;
+  };
+
 export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponse403 =
   {
     data: ViewerReadOnlyErrorApi;
@@ -122660,11 +122667,14 @@ export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportRespon
 export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 403>;
+    status: Exclude<HTTPStatusCodes, 200 | 202 | 403>;
   };
 
 export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponseSuccess =
-  simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponse200 & {
+  (
+    | simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponse200
+    | simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponse202
+  ) & {
     headers: ApiResponseHeaders;
   };
 export type simulateApiHarnessEnvironmentsSourcesImportsAcceptSourceImportResponseError =

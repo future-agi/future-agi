@@ -14,6 +14,7 @@ class HarnessSourceReview(models.Model):
         READING = "reading", "Reading"
         NEEDS_REPAIR = "needs_repair", "Needs repair"
         READY = "ready", "Ready"
+        ACCEPTING = "accepting", "Accepting"
         ACCEPTED = "accepted", "Accepted"
         CANCELLED = "cancelled", "Cancelled"
         EXPIRED = "expired", "Expired"
@@ -41,6 +42,9 @@ class HarnessSourceReview(models.Model):
     accepted_artifact_digest = models.CharField(max_length=64, blank=True)
     snapshot_digest = models.CharField(max_length=71, blank=True)
     receipt = models.JSONField(null=True)
+    # The pending acceptance the background apply reads (decisions, reviewer, state to
+    # return to), and the error of the last one that failed.
+    acceptance = models.JSONField(null=True)
     # Controller-only case projections fixed on the first hosted dispatch.
     build_case_assignment = models.JSONField(null=True, editable=False)
 

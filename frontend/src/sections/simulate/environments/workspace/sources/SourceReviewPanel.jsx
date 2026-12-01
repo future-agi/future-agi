@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import {
@@ -56,7 +56,7 @@ const diagnosticMessages = {
   source_schema_ambiguous: "Choose the table to use for these records.",
   source_schema_needs_repair: "Review the column types and row identifier.",
 };
-const unfinished = ["reading", "needs_repair", "ready"];
+const unfinished = ["reading", "needs_repair", "ready", "accepting"];
 // What each personal data choice sends: a records mode, or a text reprepare field.
 const RECORD_MODES = {
   keep: "keep",
@@ -110,6 +110,7 @@ function SourceReviewEditor({
   canEdit,
   acceptLabel,
   onAccepted,
+  onAccepting,
   onCancelled,
   defaultPersonalDataMode,
   compact,
@@ -124,11 +125,18 @@ function SourceReviewEditor({
   // A page with its own header shows Cancel and Approve there, not at the foot.
   const withActions = (node) =>
     actionsEl ? createPortal(node, actionsEl) : node;
-  const accept = useAcceptSourceReview(onAccepted);
+  // An accept answers "accepting" and finishes in the background; the panel
+  // calls onAccepted once the polled review says "accepted".
+  const accept = useAcceptSourceReview((result, request) =>
+    result.state === "accepted"
+      ? onAccepted?.(result, request)
+      : onAccepting?.(request),
+  );
   const cancel = useCancelSourceReview(onCancelled);
   const reprepare = useReprepareEnvironmentSourceReview();
   const timeout = usePrefersReducedMotion() ? 0 : "auto";
-  const pending = accept.isPending || cancel.isPending || reprepare.isPending;
+  const accepting = accept.isPending || state === "accepting";
+  const pending = accepting || cancel.isPending || reprepare.isPending;
   const editable = canEdit && !pending && !stale && unfinished.includes(state);
   const error = accept.error || cancel.error || reprepare.error;
   const action = useRef();
@@ -546,6 +554,12 @@ function SourceReviewEditor({
       {state === "accepted" && (
         <Alert severity="success">Source review accepted.</Alert>
       )}
+      {review.acceptance_error && ["ready", "needs_repair"].includes(state) && (
+        <Alert severity="error">
+          {diagnosticMessages[review.acceptance_error] ||
+            "The sources could not be added. Try again."}
+        </Alert>
+      )}
       {state === "cancelled" && (
         <Alert severity="info">Source review cancelled.</Alert>
       )}
@@ -765,19 +779,19 @@ function SourceReviewEditor({
                   : "Prepare again"}
               </Button>
             )}
-            {state === "ready" && (
+            {(state === "ready" || state === "accepting") && (
               <Button
                 variant="contained"
                 size="small"
                 disabled={!editable || !canAccept}
                 onClick={doAccept}
                 startIcon={
-                  accept.isPending ? (
+                  accepting ? (
                     <CircularProgress size={14} color="inherit" />
                   ) : undefined
                 }
               >
-                {accept.isPending
+                {accepting
                   ? scope.kind === "environment"
                     ? "Adding…"
                     : "Approving…"
@@ -797,6 +811,8 @@ SourceReviewEditor.propTypes = {
   acceptLabel: PropTypes.string.isRequired,
   canEdit: PropTypes.bool,
   onAccepted: PropTypes.func,
+  // The accept request, when it answered "accepting".
+  onAccepting: PropTypes.func,
   onCancelled: PropTypes.func,
   readingNames: PropTypes.arrayOf(PropTypes.string),
   compact: PropTypes.bool,
@@ -815,11 +831,20 @@ export default function SourceReviewPanel({
   ownerId,
   environmentBasis,
   onDismiss,
+  onAccepted,
   ...editor
 }) {
   const [repairNotice, setRepairNotice] = useState(null);
   const query = useEnvironmentSourceReview(reviewId);
   const review = query.data;
+  // The accept request whose background apply is still running.
+  const waiting = useRef(null);
+  useEffect(() => {
+    if (!waiting.current || review?.state === "accepting") return;
+    const request = waiting.current;
+    waiting.current = null;
+    if (review?.state === "accepted") onAccepted?.(review, request);
+  }, [review, onAccepted]);
   if (query.isError) {
     return (
       <Stack spacing={1}>
@@ -860,6 +885,10 @@ export default function SourceReviewPanel({
         key={`${review.id}:${review.revision}`}
         review={review}
         stale={stale}
+        onAccepted={onAccepted}
+        onAccepting={(request) => {
+          waiting.current = request;
+        }}
         {...editor}
       />
       {review.state === "accepted" && review.scenario_generation ? (

@@ -41115,6 +41115,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/HarnessSourceAcceptResponse",
           },
+          202: {
+            $ref: "#/definitions/HarnessSourceAcceptPending",
+          },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
           },
@@ -85481,6 +85484,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessSourceAcceptPending: {
+      required: ["review_id", "state"],
+      type: "object",
+      properties: {
+        review_id: {
+          title: "Review id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["accepting"],
+        },
+      },
+    },
     HarnessSourceAcceptResponse: {
       required: [
         "review_id",
@@ -85802,6 +85821,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "reading",
             "needs_repair",
             "ready",
+            "accepting",
             "accepted",
             "cancelled",
             "expired",
@@ -85834,6 +85854,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Expires at",
           type: "string",
           format: "date-time",
+        },
+        acceptance_error: {
+          title: "Acceptance error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         scenario_generation: {
           $ref: "#/definitions/HarnessSourceScenarioGeneration",

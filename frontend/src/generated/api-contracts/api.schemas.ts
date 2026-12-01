@@ -55730,6 +55730,18 @@ export interface HarnessSourceAcceptResponseApi {
   validation: HarnessSourceAcceptResponseApiValidation;
 }
 
+export type HarnessSourceAcceptPendingApiState =
+  (typeof HarnessSourceAcceptPendingApiState)[keyof typeof HarnessSourceAcceptPendingApiState];
+
+export const HarnessSourceAcceptPendingApiState = {
+  accepting: "accepting",
+} as const;
+
+export interface HarnessSourceAcceptPendingApi {
+  review_id: string;
+  state: HarnessSourceAcceptPendingApiState;
+}
+
 export interface HarnessSourcePrepareApi {
   import_ref?: string;
   /** @minimum 1 */
@@ -55834,6 +55846,7 @@ export const HarnessSourceReviewReadApiState = {
   reading: "reading",
   needs_repair: "needs_repair",
   ready: "ready",
+  accepting: "accepting",
   accepted: "accepted",
   cancelled: "cancelled",
   expired: "expired",
@@ -55897,6 +55910,8 @@ export interface HarnessSourceReviewReadApi {
   preview: HarnessSourceReviewReadApiPreview;
   receipt: HarnessSourceReviewReadApiReceipt;
   expires_at: string;
+  /** @minLength 1 */
+  acceptance_error?: string;
   scenario_generation?: HarnessSourceScenarioGenerationApi;
 }
 

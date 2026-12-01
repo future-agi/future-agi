@@ -232,14 +232,18 @@ def design_source_basis(job, target_table, captured):
     }, schema
 
 
-def schedule_reviewed_design(job, request):
-    """Persist acceptance before the workflow starts; a repeated accept retries failed dispatch."""
-    if job.current_stage != PENDING_DISPATCH:
-        return
-    base_url = (
+def design_base_url(request) -> str:
+    """Where the gateway workflow reaches the platform, as seen from this request."""
+    return (
         getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
         or request.build_absolute_uri("/")
     ).rstrip("/")
+
+
+def schedule_reviewed_design(job, base_url):
+    """Persist acceptance before the workflow starts; a repeated accept retries failed dispatch."""
+    if job.current_stage != PENDING_DISPATCH:
+        return
     transaction.on_commit(lambda: dispatch_reviewed_design(job.id, base_url))
 
 

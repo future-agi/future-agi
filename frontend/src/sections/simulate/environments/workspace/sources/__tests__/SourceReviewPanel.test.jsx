@@ -300,6 +300,50 @@ describe("Prebuild source review", () => {
     ]);
   });
 
+  it("waits on an accept the server finishes in the background, then reports it once", async () => {
+    const onAccepted = vi.fn();
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    api.post.mockImplementation(async () => {
+      serverReview = { ...serverReview, state: "accepting" };
+      return { data: serverReview };
+    });
+    mount(onAccepted);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Approving…" }),
+    ).toBeDisabled();
+    expect(onAccepted).not.toHaveBeenCalled();
+    // The next poll finds the background apply done.
+    serverReview = { ...serverReview, state: "accepted", revision: 3 };
+    expect(
+      await screen.findByText("Source review accepted.", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(serverReview, {
+      reviewId: serverReview.id,
+      ...api.post.mock.calls[0][1],
+    });
+  });
+
+  it("shows why a background accept failed and lets the reviewer retry", async () => {
+    serverReview = {
+      ...repair,
+      state: "ready",
+      preview: policyPreview,
+      acceptance_error: "source_processor_unavailable",
+    };
+    mount();
+    expect(
+      await screen.findByText("The sources could not be added. Try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Approve sources and start build" }),
+    ).toBeEnabled();
+  });
+
   it("an accepted review ticks only accepted_rule_ids", async () => {
     serverReview = {
       ...repair,

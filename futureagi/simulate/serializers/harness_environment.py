@@ -1576,6 +1576,11 @@ class HarnessSourceAcceptResponseSerializer(serializers.Serializer):
     validation = serializers.JSONField()
 
 
+class HarnessSourceAcceptPendingSerializer(serializers.Serializer):
+    review_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=["accepting"])
+
+
 class HarnessVersionPersonSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField(allow_blank=True)

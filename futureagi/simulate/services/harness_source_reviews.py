@@ -6,12 +6,15 @@ import json
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from minio.error import S3Error
 from rest_framework.exceptions import PermissionDenied
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
 from urllib3.exceptions import HTTPError
 
@@ -34,6 +37,8 @@ from tfc.constants.roles import RolePermissions
 Owner = HarnessSourceReview.Owner
 State = HarnessSourceReview.State
 _REVIEWABLE = {State.READY, State.NEEDS_REPAIR}
+_PREPARE_DISPATCH_ERROR = "source_prepare_dispatch_failed"
+_ACCEPT_DISPATCH_ERROR = "source_accept_dispatch_failed"
 
 
 def _build_selection(owner, kind):
@@ -438,6 +443,7 @@ def _stage(
     redact_text_sources=(),
     synthetic_text_sources=(),
     keep_text_sources=(),
+    previous=None,
 ) -> HarnessSourceReview:
     reading = HarnessSourceReview.objects.filter(
         pk=row.id, state=State.READING, revision=row.revision
@@ -519,63 +525,38 @@ def _stage(
             options["schema_repairs"] = schema_repairs
         if redact_text_sources:
             options["redact_text_sources"] = redact_text_sources
-        draft = sources.prepare_draft(captured, schema, **options)
-        owner = _owner(
-            {"organization_id": row.organization_id, "workspace_id": row.workspace_id},
-            row.owner_id,
-        )
-        _required_basis(row, owner)
-        basis = (
-            row.basis
-            if schema is not None
-            else {
-                **row.basis,
-                "schema_digest": schema_digest(draft["destination_schema"]),
-            }
-        )
-        origins = [item.origin for item in captured]
-        staged = {
-            "draft_payload": draft,
-            "origins": origins,
-            "originals": [
-                {
-                    "source_id": item.source_id,
-                    "content_base64": base64.b64encode(item.original_content).decode(),
-                }
-                for item in captured
-            ],
-            "review_id": str(row.id),
-        }
-        blocking = any(
-            item.get("severity") == "blocking" for item in draft.get("diagnostics", [])
-        )
-        if blocking or choices:
-            staged["retained_inputs"] = _retained_inputs(captured)
-            staged["prepare_options"] = options
         # Kept on its own: clearing the privacy blocker skips prepare_options.
         text_privacy = {
             **dict.fromkeys(redact_text_sources, "redact"),
             **dict.fromkeys(synthetic_text_sources, "synthetic_replace"),
             **dict.fromkeys(keep_text_sources, "keep"),
         }
-        if text_privacy:
-            staged["text_privacy"] = text_privacy
-        if repair_request is not None:
-            staged["repair_request"] = repair_request
-        _store_staging(row, staged)
-        updated = reading.filter(expires_at__gt=timezone.now()).update(
-            basis=basis,
-            state=State.NEEDS_REPAIR if blocking else State.READY,
-            revision=row.revision + 1,
-            staged_digest=row.staged_digest,
-            draft_digest=draft["draft_digest"],
-            preview={
-                **sources.safe_source_preview(draft, origins),
-                **choices,
+        # What a failed preparation puts back: nothing for a new review, the
+        # reviewed draft for a repair.
+        previous = previous or {
+            "staged_digest": row.staged_digest,
+            "preview": row.preview,
+            "basis": row.basis,
+        }
+        # The sandbox runs in prepare_environment_source_review, not this request.
+        _store_staging(
+            row,
+            {
+                "review_id": str(row.id),
+                "retained_inputs": _retained_inputs(captured),
+                "pending": {
+                    "schema": schema,
+                    "options": options,
+                    "choices": choices,
+                    "text_privacy": text_privacy,
+                    "repair_request": repair_request,
+                    "previous": previous,
+                },
             },
         )
-        row.refresh_from_db()
-        if not updated:
+        if not reading.filter(expires_at__gt=timezone.now()).update(
+            staged_digest=row.staged_digest
+        ):
             raise _conflict()
     except Exception as exc:
         code = (
@@ -598,7 +579,150 @@ def _stage(
                 retryable=True,
             ) from exc
         raise
+    _start_after_commit(dispatch_preparation, row.id, row.staged_digest, previous)
+    row.refresh_from_db()
     return row
+
+
+def _start_after_commit(dispatch, *args) -> None:
+    transaction.on_commit(lambda: dispatch(*args))
+
+
+def _blocking(code: str) -> dict:
+    return {"code": code, "severity": "blocking", "span": {}}
+
+
+def _fail_preparation(review_id, digest: str, code: str, previous: dict) -> None:
+    """Leave the review reviewable with the error, its earlier draft (if any) back in place."""
+    preview = previous.get("preview") or {}
+    HarnessSourceReview.objects.filter(
+        pk=review_id, state=State.READING, staged_digest=digest
+    ).update(
+        state=State.NEEDS_REPAIR,
+        revision=F("revision") + 1,
+        staged_digest=previous.get("staged_digest") or "",
+        **({"basis": previous["basis"]} if "basis" in previous else {}),
+        preview={
+            **preview,
+            "diagnostics": [*preview.get("diagnostics", []), _blocking(code)],
+        },
+    )
+
+
+def dispatch_preparation(review_id, digest: str, previous: dict) -> bool:
+    from simulate.tasks.environment_source_imports import (
+        prepare_environment_source_review,
+    )
+
+    try:
+        prepare_environment_source_review.apply_async(
+            args=[str(review_id)],
+            task_id=f"environment-source-prepare-{review_id}-{uuid4().hex}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except (OSError, RuntimeError, TemporalError):
+        _fail_preparation(review_id, digest, _PREPARE_DISPATCH_ERROR, previous)
+        return False
+    return True
+
+
+def _captured(retained_inputs) -> list[CapturedKnowledgeBaseSource]:
+    return [
+        CapturedKnowledgeBaseSource(
+            source_id=item["source_id"],
+            filename=item["filename"],
+            role=item["role"],
+            media_type=item["media_type"],
+            origin=item["origin"],
+            content=base64.b64decode(item["content"]),
+            original_content=base64.b64decode(item.get("original", item["content"])),
+        )
+        for item in retained_inputs
+    ]
+
+
+def process_preparation(review_id, *, retry_available=False) -> None:
+    """Run the sandbox prepare for a review left reading, then stage its draft."""
+    row = HarnessSourceReview.objects.filter(pk=review_id).first()
+    if row is None or row.state != State.READING or not row.staged_digest:
+        return
+    digest = row.staged_digest
+    pending: dict = {}
+    try:
+        staged = _read_staging(row)
+        pending = staged.get("pending") or {}
+        if not pending:
+            return
+        captured = _captured(staged["retained_inputs"])
+        draft = sources.prepare_draft(captured, pending["schema"], **pending["options"])
+        _finish_preparation(row, digest, staged["retained_inputs"], pending, draft)
+    except Exception as exc:
+        code = (
+            exc.code
+            if isinstance(exc, HostedHarnessError)
+            else "source_processor_unavailable"
+        )
+        retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
+        if retryable and retry_available:
+            raise
+        _fail_preparation(row.id, digest, code, pending.get("previous") or {})
+        if retryable:
+            raise
+
+
+def _finish_preparation(row, digest, retained, pending, draft) -> None:
+    owner = _owner(
+        {"organization_id": row.organization_id, "workspace_id": row.workspace_id},
+        row.owner_id,
+    )
+    _required_basis(row, owner)
+    basis = (
+        row.basis
+        if pending["schema"] is not None
+        else {**row.basis, "schema_digest": schema_digest(draft["destination_schema"])}
+    )
+    origins = [item["origin"] for item in retained]
+    staged = {
+        "draft_payload": draft,
+        "origins": origins,
+        "originals": [
+            {
+                "source_id": item["source_id"],
+                "content_base64": item.get("original", item["content"]),
+            }
+            for item in retained
+        ],
+        "review_id": str(row.id),
+    }
+    blocking = any(
+        item.get("severity") == "blocking" for item in draft.get("diagnostics", [])
+    )
+    if blocking or pending["choices"]:
+        staged["retained_inputs"] = retained
+        staged["prepare_options"] = pending["options"]
+    if pending["text_privacy"]:
+        staged["text_privacy"] = pending["text_privacy"]
+    if pending["repair_request"] is not None:
+        staged["repair_request"] = pending["repair_request"]
+    _store_staging(row, staged)
+    if not HarnessSourceReview.objects.filter(
+        pk=row.id,
+        state=State.READING,
+        staged_digest=digest,
+        expires_at__gt=timezone.now(),
+    ).update(
+        basis=basis,
+        state=State.NEEDS_REPAIR if blocking else State.READY,
+        revision=row.revision + 1,
+        staged_digest=row.staged_digest,
+        draft_digest=draft["draft_digest"],
+        preview={
+            **sources.safe_source_preview(draft, origins),
+            **pending["choices"],
+        },
+    ):
+        raise _conflict()
 
 
 def _stage_review(
@@ -781,9 +905,9 @@ def create_review(
                 digest,
                 schema_repairs,
             )
-            if row.state in _REVIEWABLE and metadata.get("source_review_id") != str(
-                row.id
-            ):
+            if row.state in {State.READING, *_REVIEWABLE} and metadata.get(
+                "source_review_id"
+            ) != str(row.id):
                 metadata["source_review_id"] = str(row.id)
                 owner.save(update_fields=["payload", "updated_at"])
             return public_review(row)
@@ -886,6 +1010,8 @@ def public_review(row: HarnessSourceReview) -> dict:
         "preview": public_source_preview(row.preview),
         "receipt": row.receipt,
         "expires_at": row.expires_at,
+        # Why the last acceptance failed; the review is back to ready for a retry.
+        "acceptance_error": (row.acceptance or {}).get("error"),
     }
     if row.owner_kind == Owner.ENVIRONMENT and row.state == State.ACCEPTED:
         from simulate.services.harness_source_generation import summary
@@ -956,6 +1082,12 @@ def reprepare_review(
             or row.basis["draft"] != sources._ref_value(expected_draft)
         ):
             raise _conflict()
+        if row.state == State.READING and row.staged_digest:
+            # The same repair, asked again while it is still being prepared.
+            pending = _read_staging(row).get("pending") or {}
+            if pending.get("repair_request") == repair_request:
+                return public_review(row)
+            raise _conflict()
         if row.state not in _REVIEWABLE or not row.staged_digest:
             raise _conflict()
         staged = _read_staging(row)
@@ -975,25 +1107,11 @@ def reprepare_review(
                 "This source preview changed. Reload it before choosing a repair."
             )
         _required_basis(row, row.owner)
-        captured = []
+        captured = _captured(staged["retained_inputs"])
         kb_files = defaultdict(set)
-        for item in staged["retained_inputs"]:
-            origin = item["origin"]
-            if origin.get("kind") == "knowledge_base":
-                kb_files[origin["kb_id"]].add(origin["file_id"])
-            captured.append(
-                CapturedKnowledgeBaseSource(
-                    source_id=item["source_id"],
-                    filename=item["filename"],
-                    role=item["role"],
-                    media_type=item["media_type"],
-                    origin=origin,
-                    content=base64.b64decode(item["content"]),
-                    original_content=base64.b64decode(
-                        item.get("original", item["content"])
-                    ),
-                )
-            )
+        for item in captured:
+            if item.origin.get("kind") == "knowledge_base":
+                kb_files[item.origin["kb_id"]].add(item.origin["file_id"])
         for kb_id, file_ids in kb_files.items():
             kb = authorized_knowledge_base(request, kb_id)
             if kb.files.filter(pk__in=file_ids).count() != len(file_ids):
@@ -1036,6 +1154,12 @@ def reprepare_review(
             basis, schema = _owner_basis(row.owner, row.owner_kind, row.basis)
         else:
             raise _conflict("This review does not support that repair.")
+        # A failed repair puts this back, so the earlier draft keeps its own basis.
+        previous = {
+            "staged_digest": row.staged_digest,
+            "preview": row.preview,
+            "basis": row.basis,
+        }
         row.basis = basis
         row.state = State.READING
         row.save(update_fields=["state", "basis"])
@@ -1049,6 +1173,7 @@ def reprepare_review(
                     schema_repairs,
                 ),
                 repair_request=repair_request,
+                previous=previous,
                 synthetic_text_sources=sorted(
                     set(synthetic_text_sources)
                     | set(
@@ -1117,6 +1242,9 @@ def _accept(
     decisions,
     idempotency_key,
 ):
+    """Validate and record an acceptance, then hand the sandbox apply to a background task."""
+    from simulate.services.harness_designs import design_base_url
+
     digest = hashlib.sha256(
         sources._canonical(
             {
@@ -1135,9 +1263,13 @@ def _accept(
             if _build_selection(row.owner, row.owner_kind):
                 from simulate.services.harness_designs import schedule_reviewed_design
 
-                schedule_reviewed_design(row.owner, request)
+                schedule_reviewed_design(row.owner, design_base_url(request))
             return row
         raise _conflict("This source review has already been accepted.")
+    if row.state == State.ACCEPTING:
+        if row.acceptance_key == idempotency_key and row.acceptance_digest == digest:
+            return row
+        raise _conflict("This source review is already being accepted.")
     if (
         row.state not in _REVIEWABLE
         or not row.draft_digest
@@ -1158,19 +1290,122 @@ def _accept(
             owner=owner,
             owner_kind=row.owner_kind,
             basis=row.basis,
-            state=State.ACCEPTED,
+            state__in=[State.ACCEPTING, State.ACCEPTED],
         ).exists()
     ):
         raise _conflict("A source review was already accepted for this checkpoint.")
-    staged = _read_staging(row)
+    # Refuse bad decisions and lost Knowledge Base access now, not in the background.
+    sources._checked_review(request, _read_staging(row), decisions)
+    row.acceptance = {
+        "decisions": decisions,
+        "reviewer_id": str(request.user.id),
+        "base_url": design_base_url(request)
+        if _build_selection(owner, row.owner_kind)
+        else None,
+        "return_state": row.state,
+    }
+    row.acceptance_key = idempotency_key
+    row.acceptance_digest = digest
+    row.state = State.ACCEPTING
+    row.save(
+        update_fields=["acceptance", "acceptance_key", "acceptance_digest", "state"]
+    )
+    _start_after_commit(dispatch_acceptance, row.id, digest)
+    row.refresh_from_db()
+    return row
+
+
+def _fail_acceptance(review_id, digest: str, code: str) -> None:
+    """Put the review back where it was accepted from, with the error, ready for a retry."""
+    row = HarnessSourceReview.objects.filter(
+        pk=review_id, state=State.ACCEPTING, acceptance_digest=digest
+    ).first()
+    if row is None:
+        return
+    HarnessSourceReview.objects.filter(
+        pk=row.pk, state=State.ACCEPTING, acceptance_digest=digest
+    ).update(
+        state=(row.acceptance or {}).get("return_state") or State.READY,
+        acceptance_key="",
+        acceptance_digest="",
+        acceptance={"error": code},
+    )
+
+
+def dispatch_acceptance(review_id, digest: str) -> bool:
+    from simulate.tasks.environment_source_imports import (
+        accept_environment_source_review,
+    )
+
+    try:
+        accept_environment_source_review.apply_async(
+            args=[str(review_id)],
+            task_id=f"environment-source-accept-{review_id}-{uuid4().hex}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except (OSError, RuntimeError, TemporalError):
+        _fail_acceptance(review_id, digest, _ACCEPT_DISPATCH_ERROR)
+        return False
+    return True
+
+
+def process_acceptance(review_id, *, retry_available=False) -> None:
+    """Run the sandbox accept outside any transaction, then record it in a short one."""
+    row = (
+        HarnessSourceReview.objects.select_related("owner")
+        .filter(pk=review_id, state=State.ACCEPTING)
+        .first()
+    )
+    if row is None:
+        return
+    digest = row.acceptance_digest
+    try:
+        pending = row.acceptance or {}
+        user = get_user_model().objects.get(pk=pending["reviewer_id"])
+        staged = _read_staging(row)
+        if row.owner_kind == Owner.ENVIRONMENT:
+            applied = sources.apply_environment_review(
+                user, row.owner, staged, pending["decisions"]
+            )
+        else:
+            applied = sources.accept_checkpoint_review(
+                user, row.owner, staged, pending["decisions"]
+            )
+        _record_acceptance(row.id, digest, user, staged, applied)
+    except Exception as exc:
+        code = (
+            exc.code
+            if isinstance(exc, HostedHarnessError)
+            else "source_processor_unavailable"
+        )
+        retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
+        if retryable and retry_available:
+            raise
+        _fail_acceptance(row.id, digest, code)
+        if retryable:
+            raise
+
+
+@transaction.atomic
+def _record_acceptance(review_id, digest, user, staged, applied) -> None:
+    row = (
+        HarnessSourceReview.objects.select_related("owner")
+        .select_for_update()
+        .get(pk=review_id)
+    )
+    if row.state != State.ACCEPTING or row.acceptance_digest != digest:
+        return
+    owner = row.owner
+    _required_basis(row, owner)
+    decisions = row.acceptance["decisions"]
+    base_url = row.acceptance["base_url"]
     if row.owner_kind == Owner.ENVIRONMENT:
-        result, artifact_digest = sources.apply_environment_review(
-            request, owner, staged, row.basis, decisions
+        result, artifact_digest = sources.record_environment_review(
+            user, owner, row.basis, applied
         )
     else:
-        result, artifact_digest = sources.accept_checkpoint_review(
-            request, owner, staged, decisions
-        )
+        result, artifact_digest = applied
     accepted_at = timezone.now().isoformat()
     text_privacy = staged.get("text_privacy", {})
     kept = sorted(
@@ -1192,7 +1427,7 @@ def _accept(
             {
                 "personal_data_kept": {
                     "source_ids": kept,
-                    "accepted_by": str(request.user.id),
+                    "accepted_by": str(user.id),
                     "accepted_at": accepted_at,
                 }
             }
@@ -1244,13 +1479,13 @@ def _accept(
                 for field in decision["fields"]
             ]
     row.snapshot_digest = result["snapshot_digest"]
-    row.acceptance_key = idempotency_key
-    row.acceptance_digest = digest
     row.accepted_artifact_digest = artifact_digest
     row.state = State.ACCEPTED
     row.revision += 1
+    row.acceptance = None
     row.save(
         update_fields=[
+            "acceptance",
             "receipt",
             "snapshot_digest",
             "acceptance_key",
@@ -1264,7 +1499,7 @@ def _accept(
     if row.owner_kind == Owner.ENVIRONMENT:
         from simulate.services.harness_source_generation import reserve
 
-        reserve(row, request.user)
+        reserve(row, user)
     if _build_selection(owner, row.owner_kind):
         from simulate.services.harness_designs import (
             PENDING_DISPATCH,
@@ -1289,8 +1524,7 @@ def _accept(
         }
         owner.current_stage = PENDING_DISPATCH
         owner.save(update_fields=["payload", "current_stage", "updated_at"])
-        schedule_reviewed_design(owner, request)
-    return row
+        schedule_reviewed_design(owner, base_url)
 
 
 def accept_review(
@@ -1358,17 +1592,20 @@ def accept_environment_review(
             if revision is not None
             else row.revision - (row.state == State.ACCEPTED)
         )
-        receipt = _accept(
+        row = _accept(
             request,
             row,
             expected_revision=expected_revision,
             expected_draft_digest=draft_digest,
             decisions=decisions,
             idempotency_key=idempotency_key or str(review_id),
-        ).receipt
-        if not isinstance(receipt, dict):
+        )
+        if row.state == State.ACCEPTING:
+            # Applied in the background: poll the review for its receipt.
+            return {"review_id": str(row.id), "state": row.state}
+        if not isinstance(row.receipt, dict):
             raise _conflict("The accepted source review receipt is missing.")
-        return receipt
+        return row.receipt
 
 
 def accepted_source_snapshot(

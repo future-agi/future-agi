@@ -315,9 +315,13 @@ def test_failed_prepare_retries_same_selection(
             raise OSError("private internal detail")
 
         patch.setattr(harness_sources, name, unavailable)
-        with pytest.raises(HostedHarnessError) as caught:
+        if failure == "parser":
+            # Preparation runs in the background: the request answers before it fails.
             reviews.create_review(req, **args)
-        assert caught.value.status_code == 503 and caught.value.retryable
+        else:
+            with pytest.raises(HostedHarnessError) as caught:
+                reviews.create_review(req, **args)
+            assert caught.value.status_code == 503 and caught.value.retryable
     row = reviews.HarnessSourceReview.objects.get(owner=owner)
     assert row.state == "needs_repair"
     assert "private internal detail" not in json.dumps(row.preview)
@@ -495,3 +499,185 @@ def test_accept_waiting_across_expiry_never_reads_staging(
     assert row.state == reviews.State.EXPIRED
     assert mock_processor == ["prepare"]
     assert removed == ([reviews._staging_key(row)] if cleanup_first else [])
+
+
+def _watch_sandbox(monkeypatch):
+    """Record each sandbox operation with how many transactions are open around it."""
+    inner = harness_sources.execute_source_request
+    seen = []
+
+    def watched(payload):
+        seen.append((payload["operation"], len(connection.atomic_blocks)))
+        return inner(payload)
+
+    monkeypatch.setattr(harness_sources, "execute_source_request", watched)
+    return seen
+
+
+@pytest.mark.django_db
+def test_preparation_and_acceptance_run_after_the_request(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+):
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    sandbox = _watch_sandbox(monkeypatch)
+    queued = []
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(
+            task, "apply_async", lambda args, task=task, **_: queued.append(task)
+        )
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="guide.txt", body=b"safe"
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        created = reviews.create_review(
+            req,
+            scope=scope,
+            document_ids=[document.id],
+            knowledge_base=[],
+            idempotency_key="async",
+        )
+    assert created["state"] == "reading"
+    assert queued == [tasks.prepare_environment_source_review] and sandbox == []
+
+    outside = len(connection.atomic_blocks)
+    reviews.process_preparation(created["id"])
+    ready = reviews.get_review(req, created["id"])
+    assert ready["state"] == "ready" and ready["draft_digest"] == _DIGEST
+    # A second delivery of the same task changes nothing.
+    reviews.process_preparation(created["id"])
+    assert reviews.get_review(req, created["id"]) == ready
+
+    with django_capture_on_commit_callbacks(execute=True):
+        accepting = reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    assert accepting["state"] == "accepting" and accepting["receipt"] is None
+    assert queued[-1] is tasks.accept_environment_source_review
+    # Asked again while it runs: the same answer, nothing queued twice.
+    assert reviews.accept_review(req, ready["id"], **_accept_args(ready)) == accepting
+    assert len(queued) == 2
+
+    reviews.process_acceptance(ready["id"])
+    reviews.process_acceptance(ready["id"])
+    accepted = reviews.get_review(req, ready["id"])
+    assert accepted["state"] == "accepted"
+    assert accepted["receipt"]["snapshot_digest"] == _DIGEST
+    assert accepted["revision"] == ready["revision"] + 1
+    # Neither sandbox call ran inside a transaction (none holds the review's lock).
+    assert sandbox == [("prepare", outside), ("accept", outside)]
+
+
+@pytest.mark.django_db
+def test_preparation_dispatch_failure_leaves_a_retryable_review(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+):
+    from unittest.mock import Mock
+
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    submit = Mock(side_effect=[ConnectionError("temporal down"), None])
+    monkeypatch.setattr(tasks.prepare_environment_source_review, "apply_async", submit)
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="guide.txt", body=b"safe"
+    )
+    args = {
+        "scope": scope,
+        "document_ids": [document.id],
+        "knowledge_base": [],
+        "idempotency_key": "dispatch",
+    }
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.create_review(req, **args)
+    row = reviews.HarnessSourceReview.objects.get(owner=owner)
+    assert (row.state, row.staged_digest) == ("needs_repair", "")
+    assert [d["code"] for d in row.preview["diagnostics"]] == [
+        "source_prepare_dispatch_failed"
+    ]
+    with django_capture_on_commit_callbacks(execute=True):
+        retried = reviews.create_review(req, **args)
+    assert retried["id"] == str(row.pk) and retried["state"] == "reading"
+    assert submit.call_count == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("dispatch_fails", [False, True])
+def test_failed_acceptance_returns_to_ready_with_its_error(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+    dispatch_fails,
+):
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    monkeypatch.setattr(
+        tasks.prepare_environment_source_review, "apply_async", lambda **_: None
+    )
+
+    def submit(**_):
+        if dispatch_fails:
+            raise ConnectionError("temporal down")
+
+    monkeypatch.setattr(tasks.accept_environment_source_review, "apply_async", submit)
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="guide.txt", body=b"safe"
+    )
+    created = reviews.create_review(
+        req,
+        scope=scope,
+        document_ids=[document.id],
+        knowledge_base=[],
+        idempotency_key="fails",
+    )
+    reviews.process_preparation(created["id"])
+    ready = reviews.get_review(req, created["id"])
+    if not dispatch_fails:
+        inner = harness_sources.execute_source_request
+
+        def refuse(payload):
+            if payload["operation"] == "accept":
+                raise HostedHarnessError(
+                    "source_review_invalid", "No.", status_code=422
+                )
+            return inner(payload)
+
+        monkeypatch.setattr(harness_sources, "execute_source_request", refuse)
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    if not dispatch_fails:
+        reviews.process_acceptance(ready["id"])
+    failed = reviews.get_review(req, ready["id"])
+    assert failed["state"] == "ready" and failed["revision"] == ready["revision"]
+    assert failed["acceptance_error"] == (
+        "source_accept_dispatch_failed" if dispatch_fails else "source_review_invalid"
+    )
+    # The same acceptance can be sent again.
+    monkeypatch.setattr(
+        tasks.accept_environment_source_review, "apply_async", lambda **_: None
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        again = reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    assert again["state"] == "accepting" and again["acceptance_error"] is None

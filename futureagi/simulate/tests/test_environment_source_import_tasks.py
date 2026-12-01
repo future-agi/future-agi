@@ -45,3 +45,13 @@ def test_expiry_rejects_keys_outside_its_staging_boundary(monkeypatch, key):
 
 def test_expiry_activity_is_loaded_by_temporal_workers():
     assert "simulate.tasks.environment_source_imports" in TEMPORAL_ACTIVITY_MODULES
+
+
+def test_source_review_activities_run_on_the_sandbox_queue():
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+
+    for task in (
+        environment_source_imports.prepare_environment_source_review,
+        environment_source_imports.accept_environment_source_review,
+    ):
+        assert _ACTIVITY_REGISTRY[task.name]["queue"] == "simulation_runner"

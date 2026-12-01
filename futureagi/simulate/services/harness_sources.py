@@ -659,7 +659,8 @@ def accept_source_import(
 
 
 def _checked_review(request, staged: dict, review: dict) -> dict:
-    for origin in staged["origins"]:
+    """Validate review decisions; with a request, also re-check its Knowledge Base access."""
+    for origin in staged["origins"] if request is not None else ():
         if origin["kind"] == "knowledge_base":
             authorized_knowledge_base_file(request, origin["kb_id"], origin["file_id"])
     checked = dict(review)
@@ -743,9 +744,8 @@ def _policy_decision(decision: dict, proposals: dict, clipped_statements: set) -
     return {**decision, "rules": checked}
 
 
-def apply_environment_review(
-    request, head, staged: dict, basis: dict, review: dict
-) -> tuple[dict, str]:
+def apply_environment_review(user, head, staged: dict, review: dict) -> dict:
+    """Run the sandbox accept for an Environment review; no database writes, so no transaction."""
     environment_version = (
         drafts.fresh_draft(head, "environment") or head.environment_version
     )
@@ -766,8 +766,30 @@ def apply_environment_review(
     if not isinstance(existing_projection, list):
         existing_projection = []
     result, snapshot, pins, private_object_digest = _accept_captured(
-        request, head, staged, review, existing_projection
+        user, head, staged, review, existing_projection
     )
+    return {
+        "environment_files": environment_files,
+        "suite_files": suite_files,
+        "validation": validation,
+        "existing_manifest": existing_manifest,
+        "result": result,
+        "snapshot": snapshot,
+        "pins": pins,
+        "private_object_digest": private_object_digest,
+    }
+
+
+def record_environment_review(
+    user, head, basis: dict, applied: dict
+) -> tuple[dict, str]:
+    """Write what apply_environment_review produced into the Environment draft."""
+    environment_files = applied["environment_files"]
+    suite_files = applied["suite_files"]
+    validation = applied["validation"]
+    existing_manifest = applied["existing_manifest"]
+    result, snapshot, pins = applied["result"], applied["snapshot"], applied["pins"]
+    private_object_digest = applied["private_object_digest"]
     environment = head
     compiled = result["compiled"]
     agent_projection = compiled["agent_environments"]
@@ -833,7 +855,7 @@ def apply_environment_review(
             head,
             body,
             origin="manual",
-            user=request.user,
+            user=user,
             expected={
                 "environment": _ref_from(basis["draft"]),
                 "suite": _ref_from(basis["suite_draft"]),
@@ -867,15 +889,16 @@ def apply_environment_review(
     }, private_object_digest.removeprefix("sha256:")
 
 
-def _accept_captured(request, owner, staged, review, existing_projection):
+def _accept_captured(user, owner, staged, review, existing_projection):
     result = _alk_result(
         execute_source_request(
             {
                 "version": REQUEST_VERSION,
                 "operation": "accept",
                 "draft": staged["draft_payload"],
-                "review": _checked_review(request, staged, review),
-                "reviewer_id": str(request.user.id),
+                # Knowledge Base access was re-checked when the person accepted.
+                "review": _checked_review(None, staged, review),
+                "reviewer_id": str(user.id),
                 "prior_source_projection": existing_projection,
             }
         )
@@ -960,9 +983,9 @@ def _snapshot_key(owner, digest: str) -> str:
 
 
 def accept_checkpoint_review(
-    request, owner, staged: dict, review: dict
+    user, owner, staged: dict, review: dict
 ) -> tuple[dict, str]:
-    _, snapshot, pins, digest = _accept_captured(request, owner, staged, review, [])
+    _, snapshot, pins, digest = _accept_captured(user, owner, staged, review, [])
     return {
         "draft": None,
         "snapshot_id": snapshot["data"]["snapshot_id"],

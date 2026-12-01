@@ -125,6 +125,7 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSourceAcceptPendingSerializer,
     HarnessSourceAcceptResponseSerializer,
     HarnessSourceAcceptSerializer,
     HarnessSourceCapabilitiesSerializer,
@@ -1159,7 +1160,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @viewer_denied("accept environment sources")
     @validated_request(
         request_serializer=HarnessSourceAcceptSerializer,
-        responses={200: HarnessSourceAcceptResponseSerializer},
+        responses={
+            200: HarnessSourceAcceptResponseSerializer,
+            202: HarnessSourceAcceptPendingSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="sources/imports/accept")
@@ -1172,19 +1176,20 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         body = request.validated_data
-        return Response(
-            accept_source_import(
-                request,
-                job,
-                import_ref=body["import_ref"],
-                review=body["review"],
-                expected_environment_version_id=body["expected_environment_version_id"],
-                expected_draft=body["expected_draft"],
-                expected_draft_digest=body["expected_draft_digest"],
-                expected_revision=body.get("expected_revision"),
-                idempotency_key=body.get("idempotency_key"),
-            )
+        result = accept_source_import(
+            request,
+            job,
+            import_ref=body["import_ref"],
+            review=body["review"],
+            expected_environment_version_id=body["expected_environment_version_id"],
+            expected_draft=body["expected_draft"],
+            expected_draft_digest=body["expected_draft_digest"],
+            expected_revision=body.get("expected_revision"),
+            idempotency_key=body.get("idempotency_key"),
         )
+        # Accepting runs in the background; the review carries the receipt once done.
+        pending = result.get("state") == "accepting"
+        return Response(result, status=202 if pending else 200)
 
     @validated_request(responses={200: HarnessDraftReviewSerializer})
     @action(detail=True, methods=["get"], url_path="drafts/review")
