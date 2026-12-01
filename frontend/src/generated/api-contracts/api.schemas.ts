@@ -31357,6 +31357,47 @@ export interface HarnessActorWriteApi {
   share_actions?: string[];
 }
 
+export type HarnessActorWrittenApiSource =
+  (typeof HarnessActorWrittenApiSource)[keyof typeof HarnessActorWrittenApiSource];
+
+export const HarnessActorWrittenApiSource = {
+  draft: "draft",
+  saved: "saved",
+} as const;
+
+export type HarnessActorWrittenApiRecordSchemas = { [key: string]: unknown };
+
+export type HarnessActorWrittenApiChannels = { [key: string]: string };
+
+export type HarnessActorWrittenApiTriggerFields = { [key: string]: string[] };
+
+export interface HarnessActorWrittenApi {
+  actors: HarnessActorApi[];
+  source: HarnessActorWrittenApiSource;
+  revision: number;
+  record_schemas: HarnessActorWrittenApiRecordSchemas;
+  actions: HarnessWorldActionApi[];
+  channels: HarnessActorWrittenApiChannels;
+  loudness: HarnessActorLoudnessApi;
+  reserved_ids: string[];
+  knowledge_sources: HarnessActorKnowledgeSourcesApi;
+  limits?: HarnessActorLimitsApi;
+  actor_models?: string[];
+  unresolved?: HarnessActorUnresolvedApi[];
+  has_caller: boolean;
+  record_max_chars: number;
+  channel_options: HarnessActorChannelOptionApi[];
+  id_hint: string;
+  limit_fields: HarnessActorLimitFieldApi[];
+  side_defaults: HarnessActorSideDefaultsApi;
+  field_options: HarnessActorFieldOptionsApi;
+  upload: HarnessActorUploadApi;
+  trigger_fields: HarnessActorWrittenApiTriggerFields;
+  new_actor: HarnessActorApi;
+  /** Set when the typed role took another actor's spelling of it; empty otherwise. */
+  role_note: string;
+}
+
 export type HarnessActorSeenApiSource =
   (typeof HarnessActorSeenApiSource)[keyof typeof HarnessActorSeenApiSource];
 
