@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -48,9 +48,10 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   useBuildPreflight: () => preflight.current,
 }));
 
+const mintKey = vi.fn(() => "key-1");
 vi.mock("src/api/harness/harness", () => ({
   createHarnessJob: (...args) => mockCreateJob(...args),
-  harnessIdempotencyKey: () => "key-1",
+  harnessIdempotencyKey: () => mintKey(),
 }));
 
 const AGENT = { id: "a1", name: "Support", activeVersionId: "v1" };
@@ -69,6 +70,7 @@ beforeEach(() => {
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   mockCreateJob.mockReset();
+  mintKey.mockClear();
 });
 
 describe("BuildEnvironmentDialog", () => {
@@ -124,6 +126,41 @@ describe("BuildEnvironmentDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("sends one build for two clicks in the same tick", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockReturnValue(new Promise(() => {}));
+    renderDialog();
+    const button = buildButton();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalled());
+    await act(async () => {});
+    expect(mockCreateJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one idempotency key for every try while the dialog is open", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey.mockReturnValueOnce("key-open").mockReturnValue("key-later");
+    mockCreateJob.mockRejectedValue({
+      response: { data: { detail: "Usage limit reached" } },
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+    await waitFor(() => expect(mockSnackbar).toHaveBeenCalledTimes(1));
+    fireEvent.click(buildButton());
+    await waitFor(() => expect(mockSnackbar).toHaveBeenCalledTimes(2));
+
+    expect(mockCreateJob.mock.calls.map(([, key]) => key)).toEqual([
+      "key-open",
+      "key-open",
+    ]);
+  });
+
   it("says why a build was refused and stays open", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockRejectedValue({
@@ -148,7 +185,9 @@ describe("BuildEnvironmentDialog", () => {
     renderDialog();
 
     fireEvent.mouseDown(screen.getByRole("combobox"));
-    fireEvent.click(screen.getByRole("option", { name: "Load older versions" }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Load older versions" }),
+    );
 
     expect(versionsPage.fetchNextPage).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
