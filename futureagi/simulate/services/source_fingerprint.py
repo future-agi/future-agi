@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import tarfile
+import zlib
+from typing import IO
 
 # In step with ``fi.alk.harness.provision.source_fingerprint``: a run's sandbox hashes
 # the unpacked source with it, and the two only compare while they leave out the same.
@@ -54,3 +58,71 @@ class SourceFingerprint:
     def hexdigest(self) -> str | None:
         """None for a source the kit could not hash as these files."""
         return self._digest.hexdigest() if self._readable else None
+
+
+_ROOT = "source/"
+MAX_MEMBERS = 200_000  # As many as the platform reads of any archive.
+# What ends a tar. tarfile also stops, without a word, at a header it can't read.
+_END = bytes(2 * tarfile.BLOCKSIZE)
+_UNREADABLE = (tarfile.TarError, ValueError, OverflowError, RecursionError, MemoryError)
+
+
+class NoFingerprint(Exception):
+    """A stored archive that has none; it says why."""
+
+
+def unpack(packed: IO[bytes], room: IO[bytes], limit: int) -> None:
+    """Write the tar inside ``packed`` to ``room``, and never more than ``limit`` bytes
+    of it, whatever its headers say."""
+    with gzip.GzipFile(fileobj=packed) as source:
+        while True:
+            try:
+                chunk = source.read(1 << 20)
+            except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+                raise NoFingerprint("broken") from exc
+            if not chunk:
+                return
+            if room.tell() + len(chunk) > limit:
+                raise NoFingerprint("too large")
+            room.write(chunk)
+
+
+def archive_fingerprint(room: IO[bytes]) -> str:
+    """The fingerprint of the uploaded files in an unpacked archive, read in place: none
+    is written under its own name."""
+    room.seek(0)
+    digest = SourceFingerprint()
+    files: dict[str, tarfile.TarInfo] = {}
+    try:
+        with tarfile.open(fileobj=room, mode="r:") as tar:
+            for member in tar:
+                if len(files) == MAX_MEMBERS:
+                    raise NoFingerprint("too large")
+                relative = _unpacked_name(member)
+                if relative is None or relative in files or tar.pax_headers:
+                    raise NoFingerprint("cannot be hashed")
+                files[relative] = member
+            room.seek(tar.offset)
+            if room.read(len(_END)) != _END:
+                raise NoFingerprint("broken")
+            for relative in sorted(files, key=path_order):
+                held = tar.extractfile(files[relative])
+                digest.add(relative, held.read() if held is not None else b"")
+    except _UNREADABLE as exc:
+        raise NoFingerprint("broken") from exc
+    if (value := digest.hexdigest()) is None:
+        raise NoFingerprint("cannot be hashed")
+    return value
+
+
+def _unpacked_name(member: tarfile.TarInfo) -> str | None:
+    """Where a file unpacks to under the source; None for anything else. An upload
+    stored before 29 November 2026 can hold names with ``//`` and ``.``."""
+    # A long or accented name is kept apart, and loses a last slash when it is read.
+    name = str(member.pax_headers.get("path", member.name))
+    parts = name.removeprefix(_ROOT).split("/")
+    if not member.isreg() or member.issparse() or not name.startswith(_ROOT):
+        return None
+    if parts[-1] in ("", ".") or ".." in parts or "\0" in name:
+        return None
+    return "/".join(part for part in parts if part not in ("", "."))
