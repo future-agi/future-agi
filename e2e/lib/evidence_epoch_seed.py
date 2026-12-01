@@ -9,13 +9,17 @@ operation is chosen by ``SEED_OPERATION``:
     The builder finished the import's drafting batch and saved one scenario per case:
     the turn's end is recorded as the runtime records it, the save goes through
     ``evidence_drafts.land`` (the landing a finished turn's checkpoint reaches), and the
-    settled batch is forgotten as the forget activity does, which starts the next batch
-    unless drafting was stopped. The sandbox start's placeholder claim is aged to its
+    forget activity it schedules settles the batch, which starts the next batch unless
+    drafting was stopped. The sandbox start's placeholder claim is aged to its
     deadline first: the stack's starter never returns a sandbox.
 ``end_baseline``
     The runner never takes the epoch's baseline run: it fails as a run that could not
     be scheduled (``fail_unscheduled_run``), and ``advance_issue_job`` ends the job, as
     the job's workflow does on its next tick.
+``baseline``
+    Read only: the import's newest epoch's baseline run, the scenarios it was frozen
+    with, and its dispatch, the gateway workflow ``dispatch_run`` starts in Temporal
+    (``hosted-harness-<run id>``), which the e2e probe cannot read.
 
 Prints one JSON line.
 """
@@ -23,6 +27,7 @@ Prints one JSON line.
 import json
 import os
 import sys
+import time
 import uuid
 
 
@@ -30,6 +35,7 @@ def land_batch(evidence_import):
     from django.utils import timezone
 
     from simulate.models import (
+        EvidenceImport,
         EvidenceImportCase,
         HostedHarnessConversationEvent,
         HostedHarnessConversationLease,
@@ -89,7 +95,6 @@ def land_batch(evidence_import):
         digest="sha256:" + "0" * 64,
         emitted_at=timezone.now(),
     )
-    evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
     # The turn's sandbox start never returns a sandbox on this stack (the seeded agent's
     # repository is not reachable), and forget keeps a starter's placeholder claim until
     # its deadline. Time is planted, not waited out: the claim's deadline is now, so
@@ -97,7 +102,17 @@ def land_batch(evidence_import):
     HostedHarnessConversationLease._base_manager.filter(
         conversation=conversation, provider_ref__startswith="pending:"
     ).update(expires_at=timezone.now())
-    evidence_drafts.forget(str(evidence_import.id), str(job_id))
+    # The landing schedules the forget activity once it commits; that settles the batch
+    # and starts the next one unless drafting was stopped.
+    evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
+    for _ in range(150):
+        if not EvidenceImport._base_manager.filter(
+            id=evidence_import.id, drafting_job_id=job_id
+        ).exists():
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("the forget activity did not settle the batch in 150 s")
     drafted = EvidenceImportCase.objects.filter(
         id__in=[case.id for case in cases], status=EvidenceImportCase.Status.DRAFTED
     )
@@ -124,6 +139,43 @@ def end_baseline(evidence_import):
     return {"jobId": str(job.id), "baseline": run.state, "ending": job.ending}
 
 
+def baseline(evidence_import):
+    from asgiref.sync import async_to_sync
+
+    from simulate.models import AgentFixIssueJob, HostedHarnessJob
+    from tfc.temporal.common.client import get_client
+
+    job = (
+        AgentFixIssueJob.no_workspace_objects.filter(evidence_import=evidence_import)
+        .order_by("-created_at")
+        .first()
+    )
+    if job is None or job.baseline_run_id is None:
+        raise RuntimeError("the import has no epoch with a baseline run")
+    run = HostedHarnessJob.no_workspace_objects.get(id=job.baseline_run_id)
+    workflow_id = f"hosted-harness-{run.id}"
+
+    async def describe():
+        client = await get_client()
+        found = await client.get_workflow_handle(workflow_id).describe()
+        return found.status.name if found.status is not None else None
+
+    try:
+        status = async_to_sync(describe)()
+    except Exception as exc:  # noqa: BLE001 - reported, not raised: the flow asserts it
+        status = f"not found: {type(exc).__name__}"
+    metadata = (run.payload or {}).get("metadata") or {}
+    return {
+        "jobId": str(job.id),
+        "runId": str(run.id),
+        "testExecutionId": str(run.test_execution_id) if run.test_execution_id else None,
+        "state": run.state,
+        "failure": (run.failure or {}).get("code"),
+        "selected": metadata.get("selected_scenario_keys"),
+        "workflow": {"id": workflow_id, "status": status},
+    }
+
+
 def main():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     import django
@@ -139,6 +191,8 @@ def main():
         seeded = land_batch(evidence_import)
     elif operation == "end_baseline":
         seeded = end_baseline(evidence_import)
+    elif operation == "baseline":
+        seeded = baseline(evidence_import)
     else:
         raise ValueError(f"unknown SEED_OPERATION {operation!r}")
     sys.stdout.write(json.dumps(seeded) + "\n")

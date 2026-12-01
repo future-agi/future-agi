@@ -2,7 +2,7 @@ import { test, expect } from '../../lib/fixtures';
 import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
-import { endEvidenceBaseline, landEvidenceBatch } from '../../lib/simulate-seed';
+import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '../../lib/simulate-seed';
 
 // API-level on purpose: the import review's screens land with the frontend PRs. This flow drives the
 // same routes the review calls.
@@ -17,9 +17,12 @@ import { endEvidenceBaseline, landEvidenceBatch } from '../../lib/simulate-seed'
 //   scheduled (fail_unscheduled_run), and advance_issue_job ends the job, as its workflow does.
 // The environment saves an agent version (seedEnvironment's agentVersion), which Epoch changes.
 // Everything else is the product: create, draft, Stop, the review, Run Epoch and its refusals.
-// Coverage this flow does not claim: an epoch that launches after a passing baseline, and a second
-// Epoch from a kept repeat (simulate/tests/test_evidence_run_epoch.py), and the cap on sources
-// (test_evidence_review_api.py).
+// On this stack the baseline cannot pass (no sandbox: the gateway workflow fails it
+// hosted_launch_failed), so this flow covers an Epoch that ended by its baseline failing. Coverage it
+// does not claim, pinned in pytest instead: Run Epoch after a COMPLETED Epoch
+// (test_after_a_completed_epoch_the_review_says_to_import_more_evidence), a second Epoch from a kept
+// repeat (test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one), both in
+// simulate/tests/test_evidence_run_epoch.py, and the cap on sources (test_evidence_review_api.py).
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. import six transcripts: the import holds 18 cases.
@@ -27,9 +30,14 @@ import { endEvidenceBaseline, landEvidenceBatch } from '../../lib/simulate-seed'
 // 3. skip the Stop call: the review is not stopped.
 // 4. seed the environment without agentVersion: the review's blocker is environment_agent_unversioned.
 // 5. keep two drafted cases: Run Epoch refuses too few scenarios.
-// 6. end the baseline before the repeat: the repeat is refused for nothing left, not the open job.
-// 7. skip the runner stand-in: the review's epoch still measures.
-// 8. send the third Run Epoch with no case_ids: the serializer refuses it (400), not the next step.
+// 6. compare the baseline's scenarios with the first three drafted cases' keys plus one more: they differ.
+// 7. read the dispatch of a run id that was never dispatched (the import's environment): no workflow.
+// 8. compare the review's baseline with another test execution id: the link differs.
+// 9. end the baseline before the repeat: the repeat is refused for nothing left, not the open job.
+// 10. skip the runner stand-in: the review's epoch still measures.
+// 11. send the third Run Epoch with no case_ids: the serializer refuses it (400), not the next step.
+// 12. (product side) the running backend's nothing-to-run message replaced by its code: the review's
+//     blocker no longer reads in product words.
 
 // Routes, pinned from simulate/views/harness_environment.py.
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -49,7 +57,10 @@ interface Review {
     batch_size: number; batches_done: number; batches_total: number; stopped: boolean; stopped_reason: string | null;
   };
   epoch_blocker: { code: string; message: string } | null;
-  epoch: { state: string; job_id: string; ending: { code: string; message: string } | null } | null;
+  epoch: {
+    state: string; job_id: string; baseline_run_id: string | null; baseline_run_test_id: string | null;
+    ending: { code: string; message: string } | null;
+  } | null;
   cases: { id: string; status: string; variant: number }[];
 }
 
@@ -91,6 +102,9 @@ test(
         'Stop answers stopped with reason user; the batch in flight keeps its 20 cases and the waiting one is pending again',
         'once the batch lands the review shows 20 drafted cases, one pending, nothing drafting, and no epoch blocker',
         'Run Epoch answers a measuring epoch, one simulate_agent_fix_issue_job row links the import, the three kept cases are added and the other 18 discarded',
+        "the epoch's baseline is a new run of the environment frozen with exactly the kept cases' scenarios (simulate_hosted_harness_job)",
+        "the baseline run is dispatched: its gateway workflow hosted-harness-<run id> exists in Temporal, read in the backend",
+        "the job's baseline is that run, and the review's epoch shows its test execution and run test",
         'a second Run Epoch while that job is open is refused with evidence_import_in_epoch, and no second job is made',
         'once the baseline fails the review shows the epoch ended with issue_epoch_baseline_failed and "Import more evidence, then run Epoch.", and its epoch blocker is evidence_nothing_to_run with that next step',
         'a third Run Epoch is refused with evidence_nothing_to_run and the same next step, and no second job is made',
@@ -98,8 +112,9 @@ test(
     }),
   },
   async ({ actor, probe }, testInfo) => {
-    // Environment seed (~30 s), two container stand-ins (~10 s each), ten API calls.
-    test.setTimeout(240_000);
+    // Environment seed (~30 s), the builder stand-in (up to 150 s while the forget activity settles the batch),
+    // the runner stand-in (~10 s) and twelve API calls.
+    test.setTimeout(360_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
     const environment = seedEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim52-env-${suffix}`,
@@ -161,13 +176,36 @@ test(
     expect(await jobs()).toBe(1);
     expect(await statuses()).toEqual({ added: 3, discarded: 18 });
 
-    // Check 6.
+    // Check 6: the baseline is a run of exactly the kept scenarios.
+    const keys = (await probe.pg<{ scenario_key: string }>(
+      'SELECT scenario_key FROM simulate_evidence_import_case WHERE id = ANY($1::uuid[]) ORDER BY scenario_key',
+      [kept])).map((row) => row.scenario_key);
+    const [baselineRow] = await probe.pg<{ id: string; environment_id: string; selected: string; run_test_id: string }>(
+      `SELECT r.id::text, r.environment_id::text, r.payload->'metadata'->>'selected_scenario_keys' AS selected,
+              r.run_test_id::text
+         FROM simulate_agent_fix_issue_job j JOIN simulate_hosted_harness_job r ON r.id = j.baseline_run_id
+        WHERE j.id = $1`, [jobId]);
+    expect(baselineRow.environment_id).toBe(env);
+    expect([...JSON.parse(baselineRow.selected)].sort()).toEqual(keys);
+
+    // Check 7: dispatch_run started the run's gateway workflow.
+    const dispatched = readEvidenceBaseline({ importId });
+    await testInfo.attach('baseline', { contentType: 'application/json', body: JSON.stringify(dispatched) });
+    expect(dispatched.runId).toBe(baselineRow.id);
+    expect(dispatched.workflow).toEqual({ id: `hosted-harness-${baselineRow.id}`, status: expect.stringMatching(/^(RUNNING|COMPLETED|FAILED)$/) });
+    expect(dispatched.failure).not.toBe('scheduler_unavailable');
+
+    // Check 8: the job and the review point at that run.
+    expect([running.epoch?.baseline_run_id, running.epoch?.baseline_run_test_id])
+      .toEqual([dispatched.testExecutionId, baselineRow.run_test_id]);
+
+    // Check 9.
     expect(await refused(actor.api.post(route(env, importId, 'run-epoch/'), runBody))).toMatchObject({
       status: 409, error: 'evidence_import_in_epoch',
     });
     expect(await jobs()).toBe(1);
 
-    // Check 7.
+    // Check 10.
     const ended = endEvidenceBaseline({ importId });
     await testInfo.attach('ended', { contentType: 'application/json', body: JSON.stringify(ended) });
     const after = await actor.api.get<Review>(route(env, importId, 'review/'));
@@ -176,10 +214,10 @@ test(
     expect(after.epoch?.ending?.message.endsWith(NEXT_STEP)).toBe(true);
     expect(after.epoch_blocker).toEqual({ code: 'evidence_nothing_to_run', message: NOTHING_TO_RUN });
 
-    // Check 8.
-    expect(await refused(actor.api.post(route(env, importId, 'run-epoch/'), runBody))).toEqual({
-      status: 409, error: 'evidence_nothing_to_run', message: NOTHING_TO_RUN,
-    });
+    // Check 11: the refusal says the same next step as the review, in the same words.
+    const third = await refused(actor.api.post(route(env, importId, 'run-epoch/'), runBody));
+    expect(third).toEqual({ status: 409, error: 'evidence_nothing_to_run', message: NOTHING_TO_RUN });
+    expect(third.message).toBe(after.epoch_blocker?.message);
     expect(await jobs()).toBe(1);
   },
 );
