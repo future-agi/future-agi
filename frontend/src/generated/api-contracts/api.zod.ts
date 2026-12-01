@@ -79810,6 +79810,67 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponse =
   );
 
 /**
+ * One page of a suite version's members matching the search, as
+``suite_members`` lists them; ``total`` counts every match.
+ */
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams =
+  zod.object({
+    id: zod.string(),
+    version_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQuerySearchMax = 200;
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryLimitMax = 200;
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin = 0;
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryParams =
+  zod.object({
+    search: zod
+      .string()
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQuerySearchMax,
+      )
+      .optional()
+      .describe("Matches the scenario key, name or use case, ignoring case."),
+    limit: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryLimitMax,
+      )
+      .optional()
+      .describe("Page size; 50 if unset."),
+    cursor: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin,
+      )
+      .optional()
+      .describe("The previous page's next."),
+  });
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =
+  zod.object({
+    items: zod.array(
+      zod.object({
+        scenario_key: zod.string().min(1),
+        number: zod.number(),
+        name: zod.string(),
+        use_case: zod.string(),
+        issue_cluster_id: zod.string().min(1),
+        issue_project_id: zod.string().uuid(),
+      }),
+    ),
+    next: zod
+      .string()
+      .min(1)
+      .describe("The cursor for the next page; null on the last."),
+    total: zod.number().describe("Every match, across all pages."),
+  });
+
+/**
  * Unlock a locked version, as a workspace admin or owner. Its versions, splits and
 scores stay; returns every version and the locked-version history: every
 locked one plus the newest unlocked ones.

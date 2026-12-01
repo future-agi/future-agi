@@ -1195,6 +1195,29 @@ class TestWhatACodingAgentReads:
         ]
         assert hidden not in coder.content.decode()
 
+    def test_a_page_counts_and_searches_without_the_held_back_cases(
+        self, api_client, environment, keys
+    ):
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+        _as(api_client, keys.coder, "get", path)
+        environment.refresh_from_db()
+        hidden = held_back(environment).scenario_keys[0]
+        every = _suite_keys(environment)
+        path += "page/"
+
+        page = _as(api_client, keys.coder, "get", path, {"limit": 1})
+        searched = _as(api_client, keys.coder, "get", path, {"search": hidden})
+        person = _as(api_client, keys.user, "get", path, {"search": hidden})
+
+        assert page.status_code == searched.status_code == 200, page.content
+        assert page.json()["total"] == len(every) - 1
+        assert hidden not in page.content.decode()
+        assert searched.json() == {"items": [], "next": None, "total": 0}
+        assert [row["scenario_key"] for row in person.json()["items"]] == [hidden]
+
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys
     ):

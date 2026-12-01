@@ -2834,6 +2834,21 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     )
 
 
+class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Matches the scenario key, name or use case, ignoring case.",
+    )
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=200, help_text="Page size; 50 if unset."
+    )
+    cursor = serializers.IntegerField(
+        min_value=0, required=False, help_text="The previous page's next."
+    )
+
+
 class HarnessSuiteMemberSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
     number = serializers.IntegerField()
@@ -2843,6 +2858,14 @@ class HarnessSuiteMemberSerializer(serializers.Serializer):
     # any other scenario.
     issue_cluster_id = serializers.CharField(allow_null=True)
     issue_project_id = serializers.UUIDField(allow_null=True)
+
+
+class HarnessSuiteMemberPageSerializer(serializers.Serializer):
+    items = HarnessSuiteMemberSerializer(many=True)
+    next = serializers.CharField(
+        allow_null=True, help_text="The cursor for the next page; null on the last."
+    )
+    total = serializers.IntegerField(help_text="Every match, across all pages.")
 
 
 class HarnessVerifyCreateSerializer(serializers.Serializer):

@@ -34704,6 +34704,17 @@ export interface HarnessSuiteMemberApi {
   issue_project_id: string;
 }
 
+export interface HarnessSuiteMemberPageApi {
+  items: HarnessSuiteMemberApi[];
+  /**
+   * The cursor for the next page; null on the last.
+   * @minLength 1
+   */
+  next: string;
+  /** Every match, across all pages. */
+  total: number;
+}
+
 export interface HarnessUnlockVersionApi {
   locked_version_id: string;
 }
@@ -59611,6 +59622,26 @@ export type SimulateApiHarnessEnvironmentsScenarioRecordsParams = {
    */
   table: string;
 };
+
+export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams =
+  {
+    /**
+     * Matches the scenario key, name or use case, ignoring case.
+     * @maxLength 200
+     */
+    search?: string;
+    /**
+     * Page size; 50 if unset.
+     * @minimum 1
+     * @maximum 200
+     */
+    limit?: number;
+    /**
+     * The previous page's next.
+     * @minimum 0
+     */
+    cursor?: number;
+  };
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;

@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1373,
+  endpointCount: 1374,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -41194,6 +41194,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
               items: {
                 $ref: "#/definitions/HarnessSuiteMember",
               },
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {
+            search: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 200,
+              },
+            },
+            limit: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: 200,
+              },
+            },
+            cursor: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 0,
+              },
+            },
+          },
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessSuiteMemberPage",
             },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -85494,6 +85536,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessSuiteMemberPage: {
+      required: ["items", "next", "total"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSuiteMember",
+          },
+        },
+        next: {
+          title: "Next",
+          description: "The cursor for the next page; null on the last.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          description: "Every match, across all pages.",
+          type: "integer",
         },
       },
     },

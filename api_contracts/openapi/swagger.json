@@ -77177,6 +77177,72 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+                "description": "One page of a suite version's members matching the search, as\n``suite_members`` lists them; ``total`` counts every match.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Matches the scenario key, name or use case, ignoring case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size; 50 if unset.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "The previous page's next.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSuiteMemberPage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/versions/unlock/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_versions_unlock_version",
@@ -203090,6 +203156,34 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                }
+            }
+        },
+        "HarnessSuiteMemberPage": {
+            "required": [
+                "items",
+                "next",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteMember"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "The cursor for the next page; null on the last.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "Every match, across all pages.",
+                    "type": "integer"
                 }
             }
         },

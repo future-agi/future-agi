@@ -123,7 +123,9 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
     HarnessSourceChangesSerializer,
+    HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
+    HarnessSuiteMembersQuerySerializer,
     HarnessUnlockForbiddenSerializer,
     HarnessUnlockVersionSerializer,
     HarnessVerifyCreateResponseSerializer,
@@ -301,6 +303,20 @@ def _held_back_from(request, job, suite_version_id=None) -> tuple[str, ...]:
     if coding_agent_key(request) is None:
         return ()
     return require_default_suite(job, suite_version_id).scenario_keys
+
+
+def _with_issues(job, members: list[dict]) -> list[dict]:
+    """Each suite member with the Error Feed issue it came from, if any."""
+    issues = issue_scenarios(job, [member["scenario_key"] for member in members])
+    return [
+        {
+            **member,
+            "issue_cluster_id": issue.cluster_id if issue else None,
+            "issue_project_id": issue.project_id if issue else None,
+        }
+        for member in members
+        for issue in [issues.get(member["scenario_key"])]
+    ]
 
 
 def _uuid_or_none(value):
@@ -714,18 +730,32 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise version_reads.version_not_found()
         hidden = _held_back_from(request, job, identifier)
         members = members_without(version_reads.suite_members(job, identifier), hidden)
-        issues = issue_scenarios(job, [member["scenario_key"] for member in members])
-        return Response(
-            [
-                {
-                    **member,
-                    "issue_cluster_id": issue.cluster_id if issue else None,
-                    "issue_project_id": issue.project_id if issue else None,
-                }
-                for member in members
-                for issue in [issues.get(member["scenario_key"])]
-            ]
+        return Response(_with_issues(job, members))
+
+    @validated_request(
+        query_serializer=HarnessSuiteMembersQuerySerializer,
+        responses={200: HarnessSuiteMemberPageSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"versions/suite/(?P<version_id>[0-9a-fA-F-]{36})/members/page",
+    )
+    def suite_member_page(self, request, pk=None, version_id=None):
+        """One page of a suite version's members matching the search, as
+        ``suite_members`` lists them; ``total`` counts every match."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        identifier = _uuid_or_none(version_id)
+        if identifier is None:
+            raise version_reads.version_not_found()
+        hidden = _held_back_from(request, job, identifier)
+        page = version_reads.suite_member_page(
+            job, identifier, hidden=hidden, **request.validated_query_data
         )
+        return Response({**page, "items": _with_issues(job, page["items"])})
 
     @validated_request(
         request_serializer=HarnessVerifyCreateSerializer,

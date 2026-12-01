@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from django.conf import settings
@@ -69,6 +69,8 @@ _SOURCE_FACTS = {
     "livekit": ("agent_name",),
 }
 _PROMPT_KINDS = ("provider", "phone", "livekit")
+# Default page size for a searched or paged suite member read.
+SUITE_MEMBERS_PAGE = 50
 
 
 def versioning_flags() -> dict[str, bool]:
@@ -871,12 +873,21 @@ def _draft_edits(version: Any) -> dict[str, Any]:
     }
 
 
-def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]]:
-    suite = _piece_version(job, "suite", version_id)
-    members = (
-        HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
-        .order_by("number", "scenario_key")
-        .values(
+class SuiteMemberPage(TypedDict):
+    items: list[dict[str, Any]]
+    next: str | None
+    total: int
+
+
+def _members_of(suite: Any) -> QuerySet:
+    return HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite).order_by(
+        "number", "scenario_key"
+    )
+
+
+def _member_rows(suite: Any, members: QuerySet) -> list[dict[str, Any]]:
+    rows = list(
+        members.values(
             "scenario_key",
             "number",
             name=KeyTextTransform("name", "content"),
@@ -884,8 +895,7 @@ def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]
             shape=Func(F("content"), function="jsonb_typeof", output_field=CharField()),
         )
     )
-    members = list(members)
-    if any(member["shape"] not in (None, "object", "null") for member in members):
+    if any(member["shape"] not in (None, "object", "null") for member in rows):
         _malformed(suite.id, "members.content")
     return [
         {
@@ -894,8 +904,41 @@ def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]
             "name": member["name"] or "",
             "use_case": member["use_case"] or "",
         }
-        for member in members
+        for member in rows
     ]
+
+
+def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]]:
+    suite = _piece_version(job, "suite", version_id)
+    return _member_rows(suite, _members_of(suite))
+
+
+def suite_member_page(
+    job: HostedHarnessJob,
+    version_id: Any,
+    *,
+    hidden: Collection[str],
+    search: str = "",
+    limit: int = SUITE_MEMBERS_PAGE,
+    cursor: int = 0,
+) -> SuiteMemberPage:
+    """One page of a suite version's members matching ``search`` (key, name or use
+    case), without the ``hidden`` ones; ``cursor`` is the count already read and
+    ``total`` counts every match."""
+    suite = _piece_version(job, "suite", version_id)
+    members = _members_of(suite).exclude(scenario_key__in=hidden)
+    if search:
+        members = members.filter(
+            Q(scenario_key__icontains=search)
+            | Q(content__name__icontains=search)
+            | Q(content__use_case__icontains=search)
+        )
+    rows = _member_rows(suite, members[cursor : cursor + limit + 1])
+    return {
+        "items": rows[:limit],
+        "next": str(cursor + limit) if len(rows) > limit else None,
+        "total": members.count(),
+    }
 
 
 def run_version_labels(
