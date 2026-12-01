@@ -28,11 +28,14 @@ const ask = (to, answer = { kind: "answer" }) => ({
   answer,
 });
 const noAnswer = (to) => ask(to, { kind: "none", bad: true });
-const tool = (name, bad = false) => ({
+const tool = (name, bad = false, fields = {}) => ({
   kind: "tool",
   from: "coordinator",
   tool: name,
   bad,
+  refused: false,
+  input: null,
+  ...fields,
 });
 const shape = (rows) => rows.map((r) => [r.key, !!r.a, !!r.b, r.same]);
 
@@ -61,6 +64,41 @@ describe("alignTrials", () => {
     // Same words, different outcome: a tool that failed in one trial only.
     const t = alignTrials(seqOf(tool("refund")), seqOf(tool("refund", true)));
     expect(shape(t)).toEqual([["tool:coordinator>refund", true, true, false]]);
+  });
+
+  it("marks a tool call the world refused in one trial and ran in the other as going differently", () => {
+    // A refused call is not a failed one (bad is false for both): the refusal itself decides.
+    const ran = tool("issue_refund", false, { input: { amount: 89 } });
+    const refused = { ...ran, refused: true };
+    expect(shape(alignTrials(seqOf(ran), seqOf(refused)))).toEqual([
+      ["tool:coordinator>issue_refund", true, true, false],
+    ]);
+  });
+
+  it("compares a tool call's structured input, whatever order its keys come in", () => {
+    const call = (input) => tool("issue_refund", false, { input });
+    const differs = alignTrials(
+      seqOf(call({ order_id: "1043", amount: 50 })),
+      seqOf(call({ order_id: "1043", amount: 500 })),
+    );
+    expect(differs[0].same).toBe(false);
+    // A number and its string are different inputs.
+    expect(
+      alignTrials(seqOf(call({ amount: 50 })), seqOf(call({ amount: "50" })))[0]
+        .same,
+    ).toBe(false);
+    const reordered = alignTrials(
+      seqOf(call({ order_id: "1043", amount: 50 })),
+      seqOf(call({ amount: 50, order_id: "1043" })),
+    );
+    expect(reordered[0].same).toBe(true);
+  });
+
+  it("never calls two tool calls the same when either input was not kept", () => {
+    const kept = tool("issue_refund", false, { input: { amount: 50 } });
+    const omitted = tool("issue_refund", false, { inputOmitted: true });
+    expect(alignTrials(seqOf(kept), seqOf(omitted))[0].same).toBe(false);
+    expect(alignTrials(seqOf(omitted), seqOf(omitted))[0].same).toBe(false);
   });
 
   it("keeps a step only one trial took on its own row, said as not asked", () => {

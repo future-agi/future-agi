@@ -1,14 +1,25 @@
+import isEqual from "lodash/isEqual";
+
 // Two trials' sequence rows lined up by who asked whom (or which tool was called), in order; never by what was said.
 const stepKey = (s) =>
   s.kind === "tool" ? `tool:${s.from}>${s.tool}` : `go:${s.from}>${s.to}`;
 const rowKey = (r, s) =>
   r.type === "go" || r.type === "tool" ? stepKey(s) : `back:${s.to}>${s.from}`;
 
-// How a row went: a step that failed, or an answer that did, reads differently from one that didn't.
+// How a row went: a step that failed or was refused, or an answer that failed, reads differently from one that didn't.
 const outcome = (u) =>
   u.row.type === "go" || u.row.type === "tool"
-    ? `${u.row.type}:${!!u.step.bad}`
+    ? `${u.row.type}:${!!u.step.bad}:${!!u.step.refused}`
     : `${u.row.type}:${!!u.step.answer?.bad}`;
+
+// Two rows went the same way: the same outcome and, for a tool call, the same structured input (key order aside). An
+// input that was not kept can't be shown to match.
+const sameWay = (a, b) => {
+  if (outcome(a) !== outcome(b)) return false;
+  if (a.row.type !== "tool") return true;
+  if (a.step.inputOmitted || b.step.inputOmitted) return false;
+  return isEqual(a.step.input ?? null, b.step.input ?? null);
+};
 
 const unitsOf = (seq) => {
   const byN = Object.fromEntries(seq.steps.map((s) => [s.n, s]));
@@ -44,7 +55,7 @@ export const alignTrials = (seqA, seqB) => {
         key: A[i].key,
         a: A[i],
         b: B[j],
-        same: outcome(A[i]) === outcome(B[j]),
+        same: sameWay(A[i], B[j]),
       });
       i += 1;
       j += 1;
