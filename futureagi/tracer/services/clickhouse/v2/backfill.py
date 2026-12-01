@@ -50,7 +50,7 @@ import socket
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from typing import Any, Iterator
 
 import clickhouse_connect  # HTTP — used for ALL CH I/O, see below.

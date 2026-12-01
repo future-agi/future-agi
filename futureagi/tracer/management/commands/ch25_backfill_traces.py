@@ -25,9 +25,9 @@ pick up the now-populated trace name. New inserts compute it automatically.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 
 from tracer.services.clickhouse.v2 import get_v2_config
 from tracer.services.clickhouse.v2.cluster_runtime import (
