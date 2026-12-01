@@ -486,8 +486,8 @@ def _source_definitions(
 ) -> dict[str, str]:
     """Inspection-only profile from independent PG metadata, never executed.
 
-    PeerDB owns all source columns and the ID-keyed transport layout. Only the
-    fixed derived eval columns are optional before their named migration. Keep
+    PeerDB owns all source columns and the ID-keyed transport layout. Only packaged
+    additions are optional on the destination before their named migration. Keep
     the application's required column names without copying its old, lossy types.
     """
     required_tables = set(landing_tables(include_usage_schema=include_usage_schema))
@@ -506,6 +506,14 @@ def _source_definitions(
         }
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
+        # Unlike derived fields, these ADDs must reproduce the inspected PG type.
+        for (target, column), (expected_type, _, _) in upgrade.MIGRATIONS[
+            "cdc_003_agent_definition_fields.sql"
+        ].items():
+            if target == name and columns[column] != expected_type:
+                raise BootstrapError(
+                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
@@ -892,7 +900,7 @@ def bootstrap_cdc(
     """One serialized apply, no retries/cleanup. Any failure stops subsequent DDL.
 
     With inspect_source, PeerDB-created tables are prerequisites, never CREATE or
-    ALTER targets except for the four derived eval columns when usage is selected.
+    ALTER targets except for the packaged agent fields and optional derived eval fields.
     No cdc001 is applied or recorded. Without inspect_source the separately
     qualified canonical path is retained.
 
@@ -926,7 +934,7 @@ def bootstrap_cdc(
     )
     if set(middle.missing) & set(landing):
         raise BootstrapError("landing CREATE did not establish its postcondition")
-    # Inspect both before any ADD, so an incompatible later upgrade cannot
+    # Inspect every migration before any ADD, so an incompatible later upgrade cannot
     # leave a newly applied earlier one behind. Do not replay native migrations.
     states = [
         upgrade.inspect_upgrade(client, migration_name=name)

@@ -33,6 +33,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -75,6 +76,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     NothingToLaunch,
     activate_attempt_capability,
+    current_run_receipts,
     executions_without_result,
     fail_lost_attempt,
     finish_deferred_delete,
@@ -5320,13 +5322,16 @@ class HostedHarnessGateway:
 
         def in_flight() -> bool:
             # Pending too: a call under way may read pending until its "scenario started" event arrives with the receipt.
+            sealed = current_run_receipts(attempt.job).filter(
+                execution_id=OuterRef("pk")
+            )
             return HostedHarnessExecution.objects.filter(
+                ~Exists(sealed),
                 job_id=attempt.job_id,
                 call_execution__status__in=(
                     CallExecution.CallStatus.PENDING,
                     CallExecution.CallStatus.ONGOING,
                 ),
-                receipt__isnull=True,
             ).exists()
 
         try:
@@ -6136,14 +6141,22 @@ def _source_object_key(organization_id, source_id: str) -> str:
 
 def _safe_source_member(raw_path: str) -> str:
     """Return a repo-relative POSIX path, rejecting traversal/absolute paths."""
-    candidate = str(raw_path).strip().lstrip("/")
-    if not candidate or ".." in candidate.split("/") or candidate.startswith("/"):
+    candidate = str(raw_path).strip()
+    parts = candidate.split("/")
+    if (
+        candidate.startswith("/")
+        or "\\" in candidate
+        or "\x00" in candidate
+        or ".." in parts
+        or parts[-1] in {"", "."}
+    ):
         raise HostedHarnessError(
             "source_path_invalid",
             f"invalid source path: {raw_path!r}",
             status_code=400,
         )
-    return candidate
+    # Use the same canonical name for duplicate detection and the tar header.
+    return "/".join(part for part in parts if part not in {"", "."})
 
 
 def _seed_contract_for(job: HostedHarnessJob) -> bytes | None:

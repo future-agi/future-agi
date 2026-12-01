@@ -189,6 +189,26 @@ def require_no_rebuild(
         raise rebuild_running(piece)
 
 
+def require_no_fix_waiting(environment: HostedHarnessJob) -> None:
+    """Refuse a manual Save while a run readiness fix waits on the person's answer."""
+    from simulate.services.harness_readiness import fix_runs
+
+    fix_runs.require_no_fix_waiting(environment)
+
+
+def require_no_fix_saving(environment: HostedHarnessJob) -> None:
+    """Refuse the person's own draft edit while a run readiness fix may still save
+    the drafts: autosave saves the whole draft, so the edit would be saved as the
+    fix's."""
+    from simulate.services.harness_readiness import fix_runs
+
+    fix_runs.require_no_active_fix(
+        environment,
+        states=fix_runs.UNSAVED,
+        message="A fix is running; edit when it finishes",
+    )
+
+
 def rebuild_running(piece: str | None) -> HostedHarnessError:
     return version_error(
         "rebuild_running",
@@ -743,6 +763,8 @@ def record_draft(
         )
         if not drafts_apply(locked):
             return None
+        if origin == "manual":
+            require_no_fix_saving(locked)
         if expected is not None:
             current = draft_refs(locked)
             for piece in DRAFT_PIECES:
@@ -908,10 +930,8 @@ def actor_ids(environment_files: Mapping[str, bytes]) -> set[str]:
     }
 
 
-def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, bytes]:
-    """The files of a case's scenario folder from the newest saved suite version that has
-    it, so a restored case comes back with its setup and checks, not only its document."""
-    from simulate.models import HarnessSuiteVersion
+def scenario_folder_files(files: Mapping[str, bytes], key: str) -> dict[str, bytes]:
+    """The matching scenario's whole folder, including nested companion files."""
     from simulate.services.harness_starting_records import scenario_token
     from simulate.services.hosted_harness_gateway import (
         _archive_parts,
@@ -919,6 +939,29 @@ def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, 
     )
 
     token = scenario_token(key)
+    for path, data in files.items():
+        parts = _archive_parts(path)
+        if len(parts) != 3 or parts[0] != "scenarios" or parts[2] != "scenario.json":
+            continue
+        try:
+            document = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if token in _document_tokens(parts[1], document):
+            prefix = ("scenarios", parts[1])
+            return {
+                name: body
+                for name, body in files.items()
+                if _archive_parts(name)[:2] == prefix
+            }
+    return {}
+
+
+def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, bytes]:
+    """The files of a case's scenario folder from the newest saved suite version that has
+    it, so a restored case comes back with its setup and checks, not only its document."""
+    from simulate.models import HarnessSuiteVersion
+
     versions = HarnessSuiteVersion._base_manager.filter(
         job_id=environment.id,
         deleted=False,
@@ -926,25 +969,8 @@ def archived_folder_files(environment: HostedHarnessJob, key: str) -> dict[str, 
     ).order_by("-version_number")
     for version in versions[:5]:
         files = piece_files(environment, "suite", version)
-        for path, data in files.items():
-            parts = _archive_parts(path)
-            if (
-                len(parts) != 3
-                or parts[0] != "scenarios"
-                or parts[2] != "scenario.json"
-            ):
-                continue
-            try:
-                document = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                continue
-            if token in _document_tokens(parts[1], document):
-                prefix = ("scenarios", parts[1])
-                return {
-                    name: body
-                    for name, body in files.items()
-                    if _archive_parts(name)[:2] == prefix
-                }
+        if folder := scenario_folder_files(files, key):
+            return folder
     return {}
 
 
@@ -1565,10 +1591,12 @@ def save_drafts(
         replayed = replayed_save(locked, idempotency_key, pieces)
         if replayed is not None:
             return replayed
-        require_idle(locked, next(piece for piece in DRAFT_PIECES if piece in pieces))
+        first = next(piece for piece in DRAFT_PIECES if piece in pieces)
+        require_idle(locked, first)
         from simulate.services.harness_scenario_actions import require_no_validation
 
         require_no_validation(locked)
+        require_no_fix_waiting(locked)
         expected_review_digest = next(
             (
                 one.expected_review_digest

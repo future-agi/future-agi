@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fireEvent,
   render,
@@ -131,21 +131,22 @@ describe("AgentDefinitionTab", () => {
   it("shows a hosted agent's configuration for the active version", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
-    expect(await screen.findByText("Configuration")).toBeInTheDocument();
     expect(await screen.findByText("v2")).toBeInTheDocument();
     expect(screen.getByText("Read-only · read from Vapi")).toBeInTheDocument();
     expect(await screen.findByText("sk-a...9f2c")).toBeInTheDocument();
     expect(screen.getByText("gpt-4o")).toBeInTheDocument();
   });
 
-  it("lays out Identity, Source and Reach from the version", async () => {
+  it("lays out the prompt, then every other field in one table", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
     await screen.findByText("sk-a...9f2c");
-    ["Identity", "Source", "Reach", "Configuration", "Links"].forEach((t) =>
+    // Source, identity, reach and links sit in one table, beside the configuration.
+    ["Lives in", "Observe project", "Environments"].forEach((t) =>
       expect(screen.getByText(t)).toBeInTheDocument(),
     );
-    expect(screen.getByText("Northwind Pharmacy")).toBeInTheDocument();
+    // The name is the page title, so the tab doesn't repeat it.
+    expect(screen.queryByText("Northwind Pharmacy")).toBeNull();
     // The type under Identity, and the Voice row under Reach.
     expect(screen.getAllByText("Voice")).toHaveLength(2);
     expect(screen.getByText("es")).toBeInTheDocument();
@@ -154,6 +155,76 @@ describe("AgentDefinitionTab", () => {
       screen.getByText("Phone call · inbound · caller speaks first"),
     ).toBeInTheDocument();
     expect(screen.getByText("+14155550100")).toBeInTheDocument();
+  });
+
+  describe("Show the whole prompt", () => {
+    // jsdom has no layout: lay text out at 50 characters per 24px line, and
+    // clip it at the element's six-line clamp (144px).
+    const LINE = 24;
+    const lines = (el) => Math.max(1, Math.ceil(el.textContent.length / 50));
+    let restore;
+    beforeEach(() => {
+      const proto = HTMLElement.prototype;
+      const saved = ["scrollHeight", "clientHeight"].map((key) => [
+        key,
+        Object.getOwnPropertyDescriptor(proto, key),
+      ]);
+      Object.defineProperty(proto, "scrollHeight", {
+        configurable: true,
+        get() {
+          return lines(this) * LINE;
+        },
+      });
+      Object.defineProperty(proto, "clientHeight", {
+        configurable: true,
+        get() {
+          return Math.min(lines(this) * LINE, 144);
+        },
+      });
+      restore = () =>
+        saved.forEach(([key, desc]) =>
+          desc ? Object.defineProperty(proto, key, desc) : delete proto[key],
+        );
+    });
+    afterEach(() => restore());
+
+    const servePrompt = (description) =>
+      serve(HOSTED_AGENT_DETAIL, {
+        "v2-id": {
+          ...HOSTED_VERSION_DETAIL,
+          configuration_snapshot: {
+            ...HOSTED_VERSION_DETAIL.configuration_snapshot,
+            description,
+          },
+        },
+      });
+
+    it("offers it when the clamp hides text, however few characters or line breaks", async () => {
+      // One line of 400 characters: eight lines at this width, so the clamp
+      // cuts it, though it has no line breaks and is under any length cutoff.
+      const prompt = `${"Refill prescriptions politely. ".repeat(13)}End.`;
+      servePrompt(prompt);
+      renderAt(HOSTED_AGENT_DETAIL);
+      expect(await screen.findByTestId("prompt-text")).toHaveTextContent(
+        "End.",
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Show the whole prompt" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+      expect(
+        screen.getByRole("button", { name: "Show the whole prompt" }),
+      ).toBeInTheDocument();
+    });
+
+    it("doesn't offer it when the whole prompt already fits", async () => {
+      servePrompt("Callers ring you to refill a prescription.");
+      renderAt(HOSTED_AGENT_DETAIL);
+      await screen.findByTestId("prompt-text");
+      expect(
+        screen.queryByRole("button", { name: "Show the whole prompt" }),
+      ).toBeNull();
+    });
   });
 
   it("shows the Files card for a code agent, on the version the page shows", async () => {
@@ -195,9 +266,13 @@ describe("AgentDefinitionTab", () => {
     renderAt(CODE_AGENT_DETAIL);
     const row = await screen.findByTestId("observe-project-link");
     expect(row).toHaveTextContent("Not linked");
-    fireEvent.click(
-      within(row).getByRole("button", { name: "Link a project" }),
-    );
+    const linkButton = within(row).getByRole("button", {
+      name: "Link a project",
+    });
+    // A secondary action: the view's one primary button is elsewhere.
+    expect(linkButton).toHaveClass("MuiButton-outlined");
+    expect(linkButton).not.toHaveClass("MuiButton-contained");
+    fireEvent.click(linkButton);
     const drawer = await screen.findByRole("presentation");
     expect(
       within(drawer).getByText("Connect production traces"),
@@ -344,7 +419,7 @@ describe("AgentDefinitionTab", () => {
   it("shows no Files card for a hosted agent", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
-    await screen.findByText("Configuration");
+    await screen.findByText("sk-a...9f2c");
     expect(screen.queryByTestId("code-card")).toBeNull();
   });
 
@@ -355,10 +430,10 @@ describe("AgentDefinitionTab", () => {
         : Promise.resolve({ data: HOSTED_AGENT_DETAIL }),
     );
     renderAt(HOSTED_AGENT_DETAIL);
-    // Once the agent is in, Identity, Source and Reach still wait for the
-    // version, two rows each, beside Configuration's four.
+    // Once the agent is in, the whole definition still waits for the
+    // version: one set of four skeleton rows.
     await waitFor(() =>
-      expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(10),
+      expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(4),
     );
     expect(screen.queryByText("Northwind Pharmacy")).toBeNull();
   });
@@ -372,7 +447,7 @@ describe("AgentDefinitionTab", () => {
     renderAt(HOSTED_AGENT_DETAIL);
     expect(
       (await screen.findAllByText("Couldn't load this version")).length,
-    ).toBeGreaterThanOrEqual(3);
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("+14155550100")).toBeNull();
   });
 
