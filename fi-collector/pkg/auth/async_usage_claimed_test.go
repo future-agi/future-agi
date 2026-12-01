@@ -171,6 +171,32 @@ func TestBufferedClaimedEventQueuedAtCloseDeadlineIsWritten(t *testing.T) {
 	}
 }
 
+// TestBufferedClaimedEventInBatchStartedBeforeCloseDeadlineIsWritten: the
+// worker checks its context only before it starts a batch. A batch started
+// just before the close deadline cancelled the worker still collects the
+// claimed events queued behind its first entry; that batch's write must not
+// run under the cancelled context, or the claimed events in it are lost.
+func TestBufferedClaimedEventInBatchStartedBeforeCloseDeadlineIsWritten(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	claim := testClaim()
+	// The worker is inside its first entry, so this event joins that batch.
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-in-batch", claim)
+	if s := u.UsageSnapshot(); s.Queued != 1 || s.Dropped != 0 || s.Written != 0 {
+		t.Fatalf("before the deadline: %+v", s)
+	}
+
+	// The close deadline fires after the batch started, before its write.
+	u.worker.cancel()
+	close(release)
+	u.Close()
+
+	assertClaimedWritten(t, rdb, mr, claim, "trace-in-batch")
+	if s := u.UsageSnapshot(); s.Dropped != 0 || s.Written != 1 || s.Failed != 0 {
+		t.Fatalf("after the deadline: %+v", s)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
