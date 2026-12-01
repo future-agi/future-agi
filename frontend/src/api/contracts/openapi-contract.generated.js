@@ -185000,7 +185000,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         better: {
           title: "Better",
+          description:
+            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
           type: "boolean",
+          "x-nullable": true,
         },
         change: {
           title: "Change",
