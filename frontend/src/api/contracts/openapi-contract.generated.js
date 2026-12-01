@@ -70920,7 +70920,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cdc_lag: {
           title: "Cdc lag",
           description:
-            "Per-table lag in seconds; -1 means unverified, including empty tables.",
+            "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
           type: "object",
           additionalProperties: {
             type: "number",
@@ -70929,7 +70929,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cdc_lag_verified: {
           title: "Cdc lag verified",
           description:
-            "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+            "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
           type: "object",
           additionalProperties: {
             type: "boolean",

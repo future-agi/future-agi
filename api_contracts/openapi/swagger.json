@@ -14999,7 +14999,7 @@
             "get": {
                 "operationId": "api_health_clickhouse_list",
                 "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty\n- cdc_lag_verified: optional per-table boolean; true only for complete coverage\n  with an observed sync timestamp on every relevant destination. Incomplete\n  coverage alone does not degrade health; metadata-denial failures still do.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
+                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -119813,7 +119813,7 @@
                 },
                 "cdc_lag": {
                     "title": "Cdc lag",
-                    "description": "Per-table lag in seconds; -1 means unverified, including empty tables.",
+                    "description": "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "number"
@@ -119821,7 +119821,7 @@
                 },
                 "cdc_lag_verified": {
                     "title": "Cdc lag verified",
-                    "description": "True only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
+                    "description": "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "boolean"
