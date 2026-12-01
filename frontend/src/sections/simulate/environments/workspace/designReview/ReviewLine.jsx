@@ -43,6 +43,7 @@ export default function ReviewLine({
   removeLabel = REVIEW_COPY.remove,
   removeBlocked = null,
   disabled = false,
+  action = null,
 }) {
   return (
     <Stack
@@ -81,6 +82,7 @@ export default function ReviewLine({
           </Typography>
         </OverflowTooltip>
       )}
+      {action && <Box sx={{ flexShrink: 0, ml: 1 }}>{action}</Box>}
       {(onEdit || onRemove) && (
         <Stack direction="row" sx={{ flexShrink: 0, ml: 1 }}>
           {onEdit && (
@@ -115,4 +117,5 @@ ReviewLine.propTypes = {
   removeLabel: PropTypes.string,
   removeBlocked: PropTypes.string,
   disabled: PropTypes.bool,
+  action: PropTypes.node,
 };

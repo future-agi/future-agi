@@ -42,3 +42,23 @@ export function isParked(createdAt, now, continuedAt, parkAfter) {
 }
 
 export const kept = (items) => (items || []).filter((item) => !item.removed);
+
+const COLLECTIONS = {
+  table: ["tables", "name"],
+  tool: ["tools", "name"],
+  rule: ["rules", "text"],
+  use_case: ["use_cases", "text"],
+};
+
+export function removedItems(review) {
+  return (review.edits || [])
+    .filter((edit) => edit.op === "remove" && COLLECTIONS[edit.kind])
+    .map((edit) => {
+      const [collection, labelKey] = COLLECTIONS[edit.kind];
+      const item = (review[collection] || []).find((one) => one.id === edit.id);
+      return (
+        item && { editId: edit.edit_id, kind: edit.kind, label: item[labelKey] }
+      );
+    })
+    .filter(Boolean);
+}

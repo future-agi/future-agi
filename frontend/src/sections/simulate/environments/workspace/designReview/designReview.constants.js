@@ -127,6 +127,14 @@ export const REVIEW_COPY = {
   agentStillCalls:
     "Your agent still calls it, so the world won't answer and those calls fail. Keep it unless you're testing that.",
   undo: "Undo",
+  undoNamed: (label) => `Undo removing ${label}`,
+  removed: "Removed",
+  removedKind: {
+    table: "Record",
+    tool: "Tool",
+    rule: "Rule",
+    use_case: "Use case",
+  },
   removeTitle: (name) => `Remove ${name}?`,
   removeContent: ({ tools, rules }) =>
     [

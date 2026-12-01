@@ -72,10 +72,11 @@ beforeEach(() => {
   );
   axios.post.mockImplementation(async (url, edit) => {
     if (edit.op === "remove") {
+      const key = { tool: "tools", use_case: "use_cases" }[edit.kind];
       review = {
         ...review,
-        tools: review.tools.map((tool) =>
-          tool.id === edit.id ? { ...tool, removed: true } : tool,
+        [key]: review[key].map((item) =>
+          item.id === edit.id ? { ...item, removed: true } : item,
         ),
         edits: [
           ...review.edits,
@@ -307,5 +308,74 @@ describe("DesignReviewStage in a stale tab", () => {
       }),
     ).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(closed, { variant: "error" });
+  });
+});
+
+describe("DesignReviewStage removed items", () => {
+  it("keeps every removed use case restorable, each by its own change", async () => {
+    review = {
+      ...base,
+      use_cases: [
+        { id: "u1", text: "Check an order.", planned_scenarios: 1 },
+        { id: "u2", text: "Cancel an order.", planned_scenarios: 1 },
+        { id: "u3", text: "Track a parcel.", planned_scenarios: 1 },
+      ],
+    };
+    axios.delete.mockImplementation(async (url) => {
+      const editId = String(url).split("/edits/")[1].replace("/", "");
+      const undone = review.edits.find((edit) => edit.edit_id === editId);
+      review = {
+        ...review,
+        use_cases: review.use_cases.map((one) =>
+          one.id === undone.id ? { ...one, removed: false } : one,
+        ),
+        edits: review.edits.filter((edit) => edit.edit_id !== editId),
+      };
+      return { data: review };
+    });
+    const user = userEvent.setup();
+    renderStage();
+    const removeUseCase = async (text) => {
+      const row = (await screen.findByText(text)).closest(".MuiStack-root");
+      await user.click(
+        within(row).getByRole("button", { name: REVIEW_COPY.remove }),
+      );
+    };
+
+    await removeUseCase("Check an order.");
+    await screen.findByRole("button", {
+      name: REVIEW_COPY.undoNamed("Check an order."),
+    });
+    const firstEdit = review.edits[0].edit_id;
+    await removeUseCase("Cancel an order.");
+
+    expect(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.undoNamed("Cancel an order."),
+      }),
+    ).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", {
+        name: REVIEW_COPY.undoNamed("Check an order."),
+      }),
+    );
+
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledTimes(1));
+    expect(String(axios.delete.mock.calls[0][0])).toContain(
+      `/design-review/edits/${firstEdit}/`,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.undoNamed("Cancel an order."),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: REVIEW_COPY.undoNamed("Check an order."),
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: REVIEW_COPY.undo }),
+    ).toBeInTheDocument();
   });
 });

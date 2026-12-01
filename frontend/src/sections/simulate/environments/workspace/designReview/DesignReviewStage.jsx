@@ -51,6 +51,7 @@ import {
   kept,
   tableUsage,
   plannedScenarios,
+  removedItems,
   sourceLabel,
 } from "./designReview.utils";
 
@@ -176,6 +177,7 @@ export default function DesignReviewStage({ envId }) {
   const actors = review.actors || [];
   const pending = kept(review.unsupported);
   const leftOut = (review.unsupported || []).filter((one) => one.removed);
+  const removed = removedItems(review);
   const pendingNames = new Set(pending.map((one) => one.tool));
   const mapTools = tools.filter((tool) => !pendingNames.has(tool.name));
   const scenarioTotal = plannedScenarios(useCases);
@@ -235,10 +237,19 @@ export default function DesignReviewStage({ envId }) {
     }
   };
 
-  const onUndo = () => {
-    const { editId } = undo;
-    setUndo(null);
+  const lastRemoval =
+    editable &&
+    undo &&
+    (review.edits || []).some((edit) => edit.edit_id === undo.editId)
+      ? undo
+      : null;
+
+  const undoChange = (editId) =>
     undoEdit.mutate(editId, { onError: showError });
+
+  const onUndo = () => {
+    setUndo(null);
+    undoChange(lastRemoval.editId);
   };
 
   const saveRule = (rule, text) => {
@@ -702,6 +713,35 @@ export default function DesignReviewStage({ envId }) {
             )}
           </ReviewSection>
         )}
+
+        {removed.length > 0 && (
+          <ReviewSection label={REVIEW_COPY.removed} count={removed.length}>
+            {removed.map((one) => (
+              <ReviewLine
+                key={one.editId}
+                source={REVIEW_COPY.removedKind[one.kind]}
+                action={
+                  editable ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={busy}
+                      onClick={() => undoChange(one.editId)}
+                      aria-label={REVIEW_COPY.undoNamed(one.label)}
+                      sx={actionSx}
+                    >
+                      {REVIEW_COPY.undo}
+                    </Button>
+                  ) : null
+                }
+              >
+                <Box component="span" sx={{ color: "text.secondary" }}>
+                  {one.label}
+                </Box>
+              </ReviewLine>
+            ))}
+          </ReviewSection>
+        )}
       </Box>
 
       <ConfirmDialog
@@ -746,13 +786,13 @@ export default function DesignReviewStage({ envId }) {
         }
       />
 
-      {editable && undo && (
+      {lastRemoval && (
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1.5 }}>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {REVIEW_COPY.removedFromPlan(undo.label)}
-            {undo.note && (
+            {REVIEW_COPY.removedFromPlan(lastRemoval.label)}
+            {lastRemoval.note && (
               <Box component="span" sx={{ color: "status.warning.fg" }}>
-                {` ${undo.note}`}
+                {` ${lastRemoval.note}`}
               </Box>
             )}
           </Typography>
