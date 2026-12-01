@@ -7590,7 +7590,7 @@ class EvalPlayGroundAPIView(APIView):
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
-                return self._gm.bad_request(provider_key_error_message(exc))
+                return self._gm.bad_request(exc.user_message)
             except Exception as exc:
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
@@ -8325,7 +8325,7 @@ class TestEvaluationTemplateAPIView(APIView):
             jev_error = jev_error_response(exc)
             if jev_error is not None:
                 return jev_error
-            return self._gm.bad_request(provider_key_error_message(exc))
+            return self._gm.bad_request(exc.user_message)
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)

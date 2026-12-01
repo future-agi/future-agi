@@ -39,7 +39,9 @@ class MissingProviderKeyError(ValueError):
 
     def __init__(self, provider):
         self.provider = provider
-        super().__init__(missing_provider_key_message(provider))
+        # Fixed, backend-authored text; safe to show to the user.
+        self.user_message = missing_provider_key_message(provider)
+        super().__init__(self.user_message)
 
 
 def missing_provider_key_message(provider):
@@ -61,9 +63,10 @@ class InvalidCustomModelKeyError(MissingProviderKeyError):
 
     def __init__(self, provider, detail):
         self.provider = provider
-        ValueError.__init__(
-            self, f"{detail} Please update this custom model's credentials."
-        )
+        # ``detail`` is one of the fixed credential messages, never provider
+        # output, so the combined text is safe to show to the user.
+        self.user_message = f"{detail} Please update this custom model's credentials."
+        ValueError.__init__(self, self.user_message)
 
 
 def provider_key_error_message(error):
@@ -73,7 +76,7 @@ def provider_key_error_message(error):
     updated; any other names the provider key to add in settings.
     """
     if isinstance(error, InvalidCustomModelKeyError):
-        return str(error)
+        return error.user_message
     return missing_provider_key_message(error.provider)
 
 
