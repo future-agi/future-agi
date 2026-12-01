@@ -343,7 +343,7 @@ type lruEntry struct {
 	projEpoch  uint32
 	// confirmed is false when the shared Redis admission was denied. Such an
 	// entry remains a local, unconfirmed hint, but Redis must win if it has state.
-	confirmed  bool
+	confirmed bool
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
@@ -368,6 +368,10 @@ type SeenStore struct {
 	entries   map[ItemKey]*list.Element
 	projEpoch map[string]uint32
 	projCount map[string]int
+	// projFence changes whenever a project's seen state is erased or
+	// forgotten (InvalidateProject, EraseProject, Forget). A Redis read or
+	// shared write that started before the change must not refill the LRU.
+	projFence map[string]uint64
 
 	epochGate   chan struct{}
 	epoch       string
@@ -458,6 +462,7 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		entries:   make(map[ItemKey]*list.Element, min(lruCap, 4096)),
 		projEpoch: make(map[string]uint32),
 		projCount: make(map[string]int),
+		projFence: make(map[string]uint64),
 		lastLog:   make(map[string]time.Time),
 	}
 	if s.memProbe == nil && rdb != nil {
@@ -727,6 +732,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 
 	inSlice := make(map[ItemKey]struct{}, len(items))
 	var misses []int
+	fence := make(map[string]uint64)
 	s.mu.Lock()
 	for i, it := range items {
 		d := &res.Decisions[i]
@@ -765,6 +771,9 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			continue
 		}
 		misses = append(misses, i)
+	}
+	for _, i := range misses {
+		fence[items[i].ProjectID] = s.projFence[items[i].ProjectID]
 	}
 	s.mu.Unlock()
 	if len(misses) == 0 {
@@ -826,6 +835,15 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			s.redisErr.Add(1)
 			res.RedisFailed = true
 			s.logRateLimited("read", slog.LevelWarn, "trajectory_seen_redis_error", "op", "hmget", "err", pipeErr.Error())
+			for _, i := range idx {
+				res.Decisions[i].Class, res.Decisions[i].Write = SeenNew, true
+			}
+			continue
+		}
+		if s.projFence[sk.projectID] != fence[sk.projectID] {
+			// The project was erased or forgotten while this read was in
+			// flight: its reply predates the erasure. Reuse nothing and do
+			// not refill the LRU from it.
 			for _, i := range idx {
 				res.Decisions[i].Class, res.Decisions[i].Write = SeenNew, true
 			}
@@ -947,7 +965,14 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 	}
 	winners := append([]string(nil), values...)
 	fromRedis := make([]bool, len(uniq))
+	var fence map[string]uint64
 	if s.rdb != nil {
+		fence = make(map[string]uint64)
+		s.mu.Lock()
+		for _, c := range uniq {
+			fence[c.item.ProjectID] = s.projFence[c.item.ProjectID]
+		}
+		s.mu.Unlock()
 		if limit, ok := s.sharedWriteLimit(ctx); ok {
 			s.writeShared(ctx, limit, epoch, uniq, gens, winners, fromRedis)
 		}
@@ -955,6 +980,10 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 
 	s.mu.Lock()
 	for i, c := range uniq {
+		if fence != nil && s.projFence[c.item.ProjectID] != fence[c.item.ProjectID] {
+			// Erased or forgotten while the shared write was in flight.
+			continue
+		}
 		s.mergeLocked(c.item.Key(), gens[i], winners[i], epoch, fromRedis[i])
 	}
 	s.mu.Unlock()
@@ -1054,6 +1083,7 @@ func (s *SeenStore) InvalidateProject(projectID string) int {
 	n := s.projCount[projectID]
 	delete(s.projCount, projectID)
 	s.projEpoch[projectID]++
+	s.projFence[projectID]++
 	return n
 }
 
@@ -1139,9 +1169,14 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 		return
 	}
 	s.mu.Lock()
+	fenced := make(map[string]bool)
 	for _, it := range items {
 		if elem, ok := s.entries[it.Key()]; ok {
 			s.removeLocked(elem)
+		}
+		if !fenced[it.ProjectID] {
+			fenced[it.ProjectID] = true
+			s.projFence[it.ProjectID]++
 		}
 	}
 	s.mu.Unlock()
