@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
@@ -16,7 +16,13 @@ import {
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import LaunchLimits, { ChipsInput, Row, SurfacesRow } from "./LaunchLimits";
+import {
+  ChipsInput,
+  LaunchBudget,
+  LaunchGuards,
+  Row,
+  SurfacesRow,
+} from "./LaunchLimits";
 import ScenarioPicker from "./ScenarioPicker";
 import {
   NO_MODELS_NOTE,
@@ -200,6 +206,7 @@ export function LaunchFixSetup({
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
   const [picking, setPicking] = useState(false);
+  const [more, setMore] = useState(false);
 
   const seededRun = useRef(null);
   useEffect(() => {
@@ -302,6 +309,34 @@ export function LaunchFixSetup({
   const shipAction = ship?.blocked
     ? blockerAction(ship.blocked.code, envId)
     : null;
+  const shipsAs = ship ? (
+    <Row k="Ships as">
+      <Typography sx={{ typography: "s2" }}>{shipHeadline(ship)}</Typography>
+      {ship.blocked ? (
+        <Stack
+          direction="row"
+          alignItems="baseline"
+          spacing={1}
+          data-testid="epoch-ship-blocked"
+        >
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {ship.blocked.message}
+          </Typography>
+          {shipAction ? (
+            <Link
+              component={RouterLink}
+              href={shipAction.href}
+              underline="hover"
+              sx={{ typography: "s3", whiteSpace: "nowrap" }}
+            >
+              {shipAction.label}
+            </Link>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Row>
+  ) : null;
+  const sourceRun = options.source_run;
   const lockNote = heldBackNote(options);
   const startDisabled = !!blockedReason || !!error || launch.isPending;
   // No agent when neither the run nor its environment has an agent version: the
@@ -400,27 +435,41 @@ export function LaunchFixSetup({
           an epoch.
         </Typography>
       )}
+      {/* The decisions; the rest waits under More settings. */}
       <Box>
-        {identity ? (
-          <Row k="Agent">
-            <Typography sx={{ typography: "s2" }}>{identity}</Typography>
-          </Row>
-        ) : null}
         <Row k="Runs in">
-          <Typography sx={{ typography: "s2" }}>{environment.name}</Typography>
+          <Typography sx={{ typography: "s2" }}>
+            {sourceRun?.number == null
+              ? environment.name
+              : `${environment.name} · from Run ${sourceRun.number}`}
+          </Typography>
         </Row>
         <Row k="Scenarios">
-          <Typography sx={{ typography: "s2" }}>
-            {countsLine(targets.length, protectedKeys.length, limits, heldBack)}
-          </Typography>
-          {heldBack.keys?.length ? (
-            <Typography
-              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
-              data-testid="epoch-held-back"
-            >
-              {`Held back to prove it: ${heldBack.keys.map(nameOf).join(", ")}.`}
+          <Stack
+            direction="row"
+            alignItems="baseline"
+            flexWrap="wrap"
+            columnGap={1}
+          >
+            <Typography sx={{ typography: "s2" }}>
+              {countsLine(
+                targets.length,
+                protectedKeys.length,
+                limits,
+                heldBack,
+              )}
             </Typography>
-          ) : null}
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              onClick={() => setPicking((v) => !v)}
+              aria-expanded={picking}
+              sx={{ typography: "s2" }}
+            >
+              {picking ? "Hide cases" : "Choose cases"}
+            </Link>
+          </Stack>
           {heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
@@ -452,34 +501,25 @@ export function LaunchFixSetup({
               {variations}
             </Typography>
           )}
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => setPicking((v) => !v)}
-            aria-expanded={picking}
-            endIcon={
-              <Iconify
-                icon={
-                  picking
-                    ? "solar:alt-arrow-up-linear"
-                    : "solar:alt-arrow-down-linear"
-                }
-                width={16}
-              />
-            }
-            sx={{ typography: "s2", alignSelf: "flex-start", mt: 1 }}
-          >
-            {picking ? "Hide cases" : "Choose cases"}
-          </Button>
           {picking && (
-            <ScenarioPicker
-              options={options}
-              targets={targets}
-              protectedKeys={protectedKeys}
-              onTargets={setTargets}
-              onProtected={setProtectedKeys}
-            />
+            <>
+              {/* The held-back cases by name, where the cases are chosen. */}
+              {heldBack.keys?.length ? (
+                <Typography
+                  sx={{ typography: "s3", color: "text.secondary", mt: 1 }}
+                  data-testid="epoch-held-back"
+                >
+                  {`Held back to prove it: ${heldBack.keys.map(nameOf).join(", ")}.`}
+                </Typography>
+              ) : null}
+              <ScenarioPicker
+                options={options}
+                targets={targets}
+                protectedKeys={protectedKeys}
+                onTargets={setTargets}
+                onProtected={setProtectedKeys}
+              />
+            </>
           )}
         </Row>
         <SurfacesRow
@@ -487,71 +527,73 @@ export function LaunchFixSetup({
           value={surfaces}
           onChange={setSurfaces}
         />
-        {ship ? (
-          <Row k="Ships as">
-            <Typography sx={{ typography: "s2" }}>
-              {shipHeadline(ship)}
-            </Typography>
-            {ship.blocked ? (
-              <Stack
-                direction="row"
-                alignItems="baseline"
-                spacing={1}
-                data-testid="epoch-ship-blocked"
-              >
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {ship.blocked.message}
-                </Typography>
-                {shipAction ? (
-                  <Link
-                    component={RouterLink}
-                    href={shipAction.href}
-                    underline="hover"
-                    sx={{ typography: "s3", whiteSpace: "nowrap" }}
-                  >
-                    {shipAction.label}
-                  </Link>
-                ) : null}
-              </Stack>
-            ) : null}
-          </Row>
-        ) : null}
-        <Row k="Locked files" center>
-          <ChipsInput
-            values={locked}
-            onChange={setLocked}
-            label="Add a locked file"
-            placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
-            testId="locked-files"
-          />
-        </Row>
-        <LaunchLimits
+        {/* A winner that can't ship yet needs the person now, not under More. */}
+        {ship?.blocked ? shipsAs : null}
+        <LaunchBudget
           limits={limits}
-          modelsNote={
-            lockable
-              ? null
-              : tracesUnreadable(options)
-                ? options.blocked.message
-                : callsUnmeasured(options)
-                  ? UNMEASURED_NOTE
-                  : isTraced(options)
-                    ? NO_MODELS_NOTE
-                    : UNTRACED_NOTE
-          }
-          models={models}
-          onModels={setModels}
-          latencyMargin={latencyMargin}
-          onLatencyMargin={setLatencyMargin}
-          costMargin={costMargin}
-          onCostMargin={setCostMargin}
-          costLimit={costLimit}
-          onCostLimit={setCostLimit}
           budget={budget}
           onBudget={setBudget}
           minutes={minutes}
           onMinutes={setMinutes}
         />
       </Box>
+      <Button
+        size="small"
+        color="inherit"
+        onClick={() => setMore((v) => !v)}
+        aria-expanded={more}
+        endIcon={
+          <Iconify
+            icon={
+              more ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
+            }
+            width={16}
+          />
+        }
+        sx={{ typography: "s2", mt: 1.5, ml: -1, color: "text.secondary" }}
+      >
+        More settings
+      </Button>
+      <Collapse in={more}>
+        <Box sx={{ pt: 1 }} data-testid="epoch-more-settings">
+          {identity ? (
+            <Row k="Agent">
+              <Typography sx={{ typography: "s2" }}>{identity}</Typography>
+            </Row>
+          ) : null}
+          {ship && !ship.blocked ? shipsAs : null}
+          <Row k="Locked files" center>
+            <ChipsInput
+              values={locked}
+              onChange={setLocked}
+              label="Add a locked file"
+              placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
+              testId="locked-files"
+            />
+          </Row>
+          <LaunchGuards
+            modelsNote={
+              lockable
+                ? null
+                : tracesUnreadable(options)
+                  ? options.blocked.message
+                  : callsUnmeasured(options)
+                    ? UNMEASURED_NOTE
+                    : isTraced(options)
+                      ? NO_MODELS_NOTE
+                      : UNTRACED_NOTE
+            }
+            models={models}
+            onModels={setModels}
+            latencyMargin={latencyMargin}
+            onLatencyMargin={setLatencyMargin}
+            costMargin={costMargin}
+            onCostMargin={setCostMargin}
+            costLimit={costLimit}
+            onCostLimit={setCostLimit}
+          />
+        </Box>
+      </Collapse>
     </SetupFrame>
   );
 }

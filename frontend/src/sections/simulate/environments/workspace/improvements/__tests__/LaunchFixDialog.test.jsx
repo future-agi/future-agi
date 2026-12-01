@@ -75,6 +75,12 @@ async function openPicker(user) {
   await user.click(await screen.findByText("Choose cases"));
 }
 
+async function openMore(user) {
+  await user.click(
+    await screen.findByRole("button", { name: "More settings" }),
+  );
+}
+
 async function pickOption(user, label, option) {
   await user.click(
     within(
@@ -525,10 +531,15 @@ describe("LaunchFixDialog", () => {
     };
   };
 
-  it("names the cases the server holds back", async () => {
+  it("names the cases the server holds back where the cases are chosen", async () => {
     const { first, second, options } = heldBackOptions();
     pinOptions(options);
+    const user = userEvent.setup();
     renderDialog({ initialTargets: [first.key, second.key] });
+    // Counts only, until the person opens the cases.
+    await screen.findByText("Choose cases");
+    expect(screen.queryByTestId("epoch-held-back")).toBeNull();
+    await openPicker(user);
     expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
       `Held back to prove it: ${second.name}.`,
     );
@@ -695,6 +706,28 @@ describe("LaunchFixDialog", () => {
     expect(picked).not.toEqual(suggested.target_scenario_keys);
   });
 
+  it("shows the decisions and keeps the rarely changed settings under More settings", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const more = await screen.findByRole("button", { name: "More settings" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    // Runs in names the run it starts from; Budget stays in view.
+    expect(
+      screen.getByText("Customer Support Line · from Run 6"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Budget" })).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", { name: "Reply time margin" }),
+    ).toBeNull();
+
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("combobox", { name: "Reply time margin" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Add a locked file")).toBeVisible();
+  });
+
   it("reads the options again when another epoch started there first, and says so", async () => {
     const user = userEvent.setup();
     renderDialog();
@@ -821,6 +854,7 @@ describe("LaunchFixDialog", () => {
     ).toEqual(["gpt-5-mini", "vertex_ai/gemini-3.8-flash"]);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
 
+    await openMore(user);
     await user.type(
       screen.getByLabelText("Add an allowed model"),
       "openai/gpt-5{Enter}",
@@ -857,6 +891,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     await screen.findByTestId("allowed-models");
 
+    await openMore(user);
     await pickOption(user, "Reply time margin", "No increase");
     await pickOption(user, "Agent's cost margin", "No increase");
     await user.click(screen.getByRole("button", { name: "Run Epoch" }));

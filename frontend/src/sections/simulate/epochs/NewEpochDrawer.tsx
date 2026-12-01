@@ -44,8 +44,13 @@ const AGENT_OPTIONS = 25;
 const ENVIRONMENTS_PAGE = 100;
 const LIVE_STATES = [...FIX_LIVE_STATES];
 const TITLE = "New epoch";
+// One line either way, so the agent field below never moves.
 const SUBTITLE =
-  "Pick the agent to improve. It runs in the agent's main environment, the first one built for it.";
+  "Pick the agent to improve. It runs in that agent's main environment.";
+const subtitleFor = (agent: AgentChoice | null) =>
+  agent
+    ? `Searches for a better ${agent.name}, scored by this environment.`
+    : SUBTITLE;
 
 export interface AgentChoice {
   id: string;
@@ -524,7 +529,7 @@ export default function NewEpochDrawer({
         envId={ready ? environment?.id : undefined}
         sourceRunId={ready ? sourceRunId : undefined}
         title={TITLE}
-        subtitle={SUBTITLE}
+        subtitle={subtitleFor(agent)}
         lead={lead}
         idle={{ body, action }}
         navigateState={backTo ? { backTo } : undefined}
