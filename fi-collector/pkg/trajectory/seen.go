@@ -1006,9 +1006,11 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 		}
 		switch {
 		case gen > ent.gen:
-			ent.gen, ent.value = gen, value
+			// A newer local-only commit is a fresh decision: it is confirmed
+			// only if this commit was admitted (or the store is local-only).
+			ent.gen, ent.value, ent.confirmed = gen, value, s.rdb == nil || authoritative
 		case gen == ent.gen && authoritative:
-			ent.value = value
+			ent.value, ent.confirmed = value, true
 		}
 		s.ll.MoveToFront(elem)
 		return
@@ -1184,6 +1186,21 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	if s.rdb == nil {
 		return
 	}
+	// A Check that started after the removal above may read fields before the
+	// HDEL below removes them and refill the LRU; once Redis has been updated,
+	// remove the items again and fence reads still in flight.
+	defer func() {
+		s.mu.Lock()
+		for _, it := range items {
+			if elem, ok := s.entries[it.Key()]; ok {
+				s.removeLocked(elem)
+			}
+		}
+		for pid := range fenced {
+			s.projFence[pid]++
+		}
+		s.mu.Unlock()
+	}()
 	epoch, ok := s.epochState(ctx)
 	if !ok {
 		return
@@ -1305,7 +1322,11 @@ func (s *SeenStore) EraseProject(ctx context.Context, projectID string) (int, er
 		return 0, err
 	}
 	s.InvalidateProject(projectID)
-	return EraseProjectSeenKeys(ctx, s.rdb, projectID)
+	n, err := EraseProjectSeenKeys(ctx, s.rdb, projectID)
+	// A Check that started after the first invalidation may have read keys
+	// before they were unlinked; invalidate again so it cannot refill.
+	s.InvalidateProject(projectID)
+	return n, err
 }
 
 // SeenContract is the value of one writer's field in SeenContractKey.
