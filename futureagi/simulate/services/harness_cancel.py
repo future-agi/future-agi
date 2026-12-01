@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, TypedDict
@@ -553,10 +553,28 @@ def _known_calls(
                     raise
                 not_found = True
                 continue
+        elif status not in ended:
+            status = _status_read_again(read_one, api_key, call_id, deadline, status)
         if status not in ended:
             return ProviderCalls.ACTIVE
         ended_ids.add(call_id)
     return ProviderCalls.CALL_NOT_FOUND if not_found else ProviderCalls.ENDED
+
+
+def _status_read_again(
+    read_one: Callable[[str, str, float], str],
+    api_key: str,
+    call_id: str,
+    deadline: float,
+    listed: str,
+) -> str:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return listed
+    try:
+        return read_one(api_key, call_id, min(left, _REQUEST_TIMEOUT_SECONDS))
+    except (requests.RequestException, ValueError):
+        return listed
 
 
 def _vapi_statuses(api_key: str, assistant_id: str, since: datetime) -> dict[str, str]:

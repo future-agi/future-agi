@@ -724,6 +724,53 @@ class TestVapiCalls:
         assert outcome is ProviderCalls.ENDED
         assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
 
+    def test_a_call_the_listing_still_shows_live_but_has_ended_reads_ended(self, job):
+        outcome, urls = self._known(
+            job,
+            [{"id": "c1", "status": "ended"}, {"id": "c2", "status": "in-progress"}],
+            by_id={"c2": {"status": "ended"}},
+        )
+
+        assert outcome is ProviderCalls.ENDED
+        assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
+
+    def test_a_call_live_in_the_listing_and_by_its_id_reads_active(self, job):
+        outcome, urls = self._known(
+            job,
+            [{"id": "c1", "status": "ended"}, {"id": "c2", "status": "in-progress"}],
+            by_id={"c2": {"status": "in-progress"}},
+        )
+
+        assert outcome is ProviderCalls.ACTIVE
+        assert urls == ["https://api.vapi.ai/call", "https://api.vapi.ai/call/c2"]
+
+    @pytest.mark.parametrize(
+        "failure",
+        [requests.ConnectionError("down"), requests.Timeout("slow")],
+    )
+    def test_a_failed_read_by_id_keeps_the_listing_live_call_active(self, job, failure):
+        outcome, _ = self._known(
+            job,
+            [{"id": "c1", "status": "ended"}, {"id": "c2", "status": "in-progress"}],
+            by_id={"c2": failure},
+        )
+
+        assert outcome is ProviderCalls.ACTIVE
+
+    def test_a_listing_live_call_past_the_time_budget_is_active_unread(self, job):
+        with patch.object(harness_cancel, "_CALL_READ_BUDGET_SECONDS", 0):
+            outcome, urls = self._known(
+                job,
+                [
+                    {"id": "c1", "status": "ended"},
+                    {"id": "c2", "status": "in-progress"},
+                ],
+                by_id={"c2": {"status": "ended"}},
+            )
+
+        assert outcome is ProviderCalls.ACTIVE
+        assert urls == ["https://api.vapi.ai/call"]
+
     @pytest.mark.parametrize(
         ("listed", "by_id"),
         [
@@ -825,13 +872,7 @@ class TestRetellCalls:
 
         assert read is outcome
 
-    @pytest.mark.parametrize(
-        ("status", "outcome"),
-        [("ended", ProviderCalls.ENDED), ("ongoing", ProviderCalls.ACTIVE)],
-    )
-    def test_known_calls_are_read_from_the_listing_and_others_ignored(
-        self, job, status, outcome
-    ):
+    def _listed(self, job, status, by_id_status):
         listed = {
             "items": [
                 {"call_id": "call-9", "call_status": status},
@@ -846,11 +887,31 @@ class TestRetellCalls:
             patch.object(
                 harness_cancel.requests, "post", return_value=_response(listed)
             ),
-            patch.object(harness_cancel.requests, "get") as get,
+            patch.object(
+                harness_cancel.requests,
+                "get",
+                return_value=_response({"call_status": by_id_status}),
+            ) as get,
         ):
-            assert provider_calls(job) is outcome
+            return provider_calls(job), [call.args[0] for call in get.call_args_list]
 
-        get.assert_not_called()
+    def test_a_known_call_the_listing_shows_ended_is_not_read_again(self, job):
+        outcome, urls = self._listed(job, "ended", "ongoing")
+
+        assert outcome is ProviderCalls.ENDED
+        assert urls == []
+
+    @pytest.mark.parametrize(
+        ("by_id_status", "outcome"),
+        [("ended", ProviderCalls.ENDED), ("ongoing", ProviderCalls.ACTIVE)],
+    )
+    def test_a_known_call_the_listing_shows_live_is_settled_by_its_id(
+        self, job, by_id_status, outcome
+    ):
+        read, urls = self._listed(job, "ongoing", by_id_status)
+
+        assert read is outcome
+        assert urls == ["https://api.retellai.com/v2/get-call/call-9"]
 
     @pytest.mark.parametrize(
         ("status", "outcome"),
@@ -1241,8 +1302,9 @@ class TestReadApi:
 class _FakeVapi:
     """A local stand-in for Vapi's call API: lists an assistant's calls and reads one by id."""
 
-    def __init__(self, calls):
+    def __init__(self, calls, listed=None):
         self.calls = dict(calls)
+        self.listed = dict(listed or {})
         self.paths = []
         fake = self
 
@@ -1252,7 +1314,11 @@ class _FakeVapi:
                 route = urlparse(self.path)
                 if route.path == "/call":
                     body = [
-                        {"id": call_id, "status": status, "type": "vapi.websocketCall"}
+                        {
+                            "id": call_id,
+                            "status": fake.listed.get(call_id, status),
+                            "type": "vapi.websocketCall",
+                        }
                         for call_id, status in fake.calls.items()
                     ]
                 elif route.path.removeprefix("/call/") in fake.calls:
@@ -1373,7 +1439,32 @@ class TestFakeVapiStopJourney:
         run.refresh_from_db()
         assert run.cancel_confirmed_by == Confirmation.PROVIDER_CALL_ENDED
         assert stop_summary(run)["status"] == "confirmed"
-        assert all(path.startswith("/call?assistantId=asst-1") for path in vapi.paths)
+        assert [path.split("?")[0] for path in vapi.paths] == [
+            "/call",
+            "/call/run-call-1",
+            "/call",
+        ]
+        assert vapi.paths[0].startswith("/call?assistantId=asst-1")
+
+    def test_a_call_ended_before_the_listing_catches_up_confirms_the_stop(
+        self, running_run
+    ):
+        run = self._stopped_vapi_run(running_run, send_ids=True)
+        vapi = _FakeVapi(
+            {"run-call-0": "ended", "run-call-1": "ended"},
+            listed={"run-call-1": "in-progress"},
+        )
+        try:
+            assert self._check(run, vapi)["confirmed"] is True
+        finally:
+            vapi.close()
+
+        run.refresh_from_db()
+        assert run.cancel_confirmed_by == Confirmation.PROVIDER_CALL_ENDED
+        assert [path.split("?")[0] for path in vapi.paths] == [
+            "/call",
+            "/call/run-call-1",
+        ]
 
     def test_without_the_ids_an_unrelated_call_on_the_assistant_holds_the_stop(
         self, running_run
