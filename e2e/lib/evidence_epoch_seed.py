@@ -1,20 +1,17 @@
-"""Stand in for the builder and the runner behind an evidence import's Run Epoch.
+"""Stand in for the builder behind an evidence import's drafting batches.
 
 ``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no builder sandbox and no simulation runner, so these
-operations do what each would report, through the platform's own services. The
-operation is chosen by ``SEED_OPERATION``:
+runs it there. The stack starts no builder sandbox, so this does what a finished
+builder turn reports, through the platform's own services. The operation is chosen by
+``SEED_OPERATION``:
 
 ``land_batch``
     The builder finished the import's drafting batch and saved one scenario per case:
     the turn's end is recorded as the runtime records it, the save goes through
     ``evidence_drafts.land`` (the landing a finished turn's checkpoint reaches), and the
     settled batch is forgotten as the forget activity does, which starts the next batch
-    unless drafting was stopped.
-``end_baseline``
-    The runner never took the epoch's baseline run: it fails as a run that could not be
-    scheduled (``fail_unscheduled_run``), and ``advance_issue_job`` ends the job, as the
-    job's workflow does on its next tick.
+    unless drafting was stopped. The sandbox start's placeholder claim is aged to its
+    deadline first: the stack's starter never returns a sandbox.
 
 Prints one JSON line.
 """
@@ -31,6 +28,7 @@ def land_batch(evidence_import):
     from simulate.models import (
         EvidenceImportCase,
         HostedHarnessConversationEvent,
+        HostedHarnessConversationLease,
         HostedHarnessConversationMessage,
     )
     from simulate.services import evidence_drafts
@@ -57,10 +55,10 @@ def land_batch(evidence_import):
     tree = {**sides["suite"], **sides["environment"]}
     index = json.loads(tree["scenarios.json"])
     for case in cases:
+        # The builder names a new scenario by the key it is told, and its folder too.
         key = evidence_drafts.scenario_key_for(case)
-        name = key.replace("-", "_")
         document = {
-            "name": name,
+            "name": key,
             "scenario_key": key,
             "persona": {"name": f"caller of {key}"},
             "instruction": "ask where the parcel is",
@@ -69,8 +67,8 @@ def land_batch(evidence_import):
             "max_turns": 6,
         }
         index.append(document)
-        tree[f"scenarios/{name}/scenario.json"] = json.dumps(document).encode()
-        tree[f"scenarios/{name}/ready.py"] = b"def ready(world):\n    return True\n"
+        tree[f"scenarios/{key}/scenario.json"] = json.dumps(document).encode()
+        tree[f"scenarios/{key}/ready.py"] = b"def ready(world):\n    return True\n"
     tree["scenarios.json"] = json.dumps(index).encode()
     # The turn's end, as the runtime's events ingest stores it.
     HostedHarnessConversationMessage.no_workspace_objects.filter(id=command.id).update(
@@ -86,30 +84,18 @@ def land_batch(evidence_import):
         emitted_at=timezone.now(),
     )
     evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
+    # The turn's sandbox start never returns a sandbox on this stack (the seeded agent's
+    # repository is not reachable), and forget keeps a starter's placeholder claim until
+    # its deadline. Time is planted, not waited out: the claim's deadline is now, so
+    # forget drops it by its own rule.
+    HostedHarnessConversationLease._base_manager.filter(
+        conversation=conversation, provider_ref__startswith="pending:"
+    ).update(expires_at=timezone.now())
     evidence_drafts.forget(str(evidence_import.id), str(job_id))
     drafted = EvidenceImportCase.objects.filter(
         id__in=[case.id for case in cases], status=EvidenceImportCase.Status.DRAFTED
     )
     return {"drafted": sorted(str(one) for one in drafted.values_list("id", flat=True))}
-
-
-def end_baseline(evidence_import):
-    from simulate.models import AgentFixIssueJob, HostedHarnessJob
-    from simulate.services.agent_fix_issue import advance_issue_job
-    from simulate.services.hosted_harness import fail_unscheduled_run
-
-    job = (
-        AgentFixIssueJob.no_workspace_objects.filter(evidence_import=evidence_import)
-        .order_by("-created_at")
-        .first()
-    )
-    if job is None or job.baseline_run_id is None:
-        raise RuntimeError("the import has no epoch measuring its baseline")
-    run = HostedHarnessJob.no_workspace_objects.get(id=job.baseline_run_id)
-    fail_unscheduled_run(run)
-    advance_issue_job(str(job.id))
-    job.refresh_from_db()
-    return {"jobId": str(job.id), "ending": job.ending}
 
 
 def main():
@@ -125,8 +111,6 @@ def main():
     operation = os.environ["SEED_OPERATION"]
     if operation == "land_batch":
         seeded = land_batch(evidence_import)
-    elif operation == "end_baseline":
-        seeded = end_baseline(evidence_import)
     else:
         raise ValueError(f"unknown SEED_OPERATION {operation!r}")
     sys.stdout.write(json.dumps(seeded) + "\n")
