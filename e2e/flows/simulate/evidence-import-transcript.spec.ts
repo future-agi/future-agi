@@ -35,10 +35,10 @@ const UPLOAD_SOURCE = /^Upload transcript or file/;
 // The drawer's subtitle, pinned from AddScenariosDrawer.jsx: on screen while the drawer is open.
 const DRAWER = /Add the ones it couldn't work out from your agent/;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/importCopy.ts
-// (UPLOAD_COPY.continue, SETTINGS_COPY.create, SETTINGS_COPY.back).
+// (UPLOAD_COPY.continue, SETTINGS_COPY.create, SETTINGS_COPY.changeSelection).
 const CONTINUE = 'Continue with 1 transcript';
 const CREATE = 'Create 1 draft · reproduce the failure';
-const BACK = 'Back';
+const CHANGE_SELECTION = 'Change selection';
 // The import routes, pinned from simulate/views/harness_environment.py (`evidence-imports/`,
 // `evidence-imports/<id>/draft/`).
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -77,7 +77,7 @@ test(
         'seed a built, versioned environment in the actor workspace (lib/environment-seed.ts)',
         "open the environment's Scenarios tab, choose Add scenarios, then the Upload transcript or file tile",
         'paste a transcript whose second line has an unknown speaker, continue to Draft settings, create, and read the refusal there',
-        'go Back, fix the line, name the transcript, continue and create (drafting stubbed: no sandbox)',
+        'go back with Change selection, fix the line, name the transcript, continue and create (drafting stubbed: no sandbox)',
         "land on the Scenarios tab with the import's review open",
       ],
       backendChecks: [
@@ -144,7 +144,7 @@ test(
 
     let bundle!: Bundle;
     await test.step('go back, fix the line, name it and create', async () => {
-      await page.getByRole('button', { name: BACK }).click();
+      await page.getByRole('button', { name: CHANGE_SELECTION }).click();
       await page.getByLabel('Transcript', { exact: true }).fill(fixed);
       await page.getByLabel('Name', { exact: true }).fill(name);
       await onEnvironment();

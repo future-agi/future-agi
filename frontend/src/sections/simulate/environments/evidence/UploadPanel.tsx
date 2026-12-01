@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ComponentType, ReactNode } from "react";
 import {
   Alert,
@@ -27,6 +28,7 @@ import {
   TRANSCRIPT_NAME_CHARS,
 } from "src/api/simulate-environments/evidenceImports";
 import {
+  EVIDENCE_DATASETS_KEY,
   useDatasetCreationProgress,
   useUploadDatasetFile,
 } from "src/api/simulate-environments/evidenceDatasets";
@@ -406,6 +408,7 @@ function TranscriptMode({
 // A CSV or JSON of rows becomes a dataset named after the file; once its rows
 // are in, the dataset panel opens on it with every row ticked.
 function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
+  const queryClient = useQueryClient();
   const upload = useUploadDatasetFile();
   const [problem, setProblem] = useState("");
   const [fileName, setFileName] = useState("");
@@ -415,7 +418,10 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
   const failed = progress.data?.is_failed;
 
   useEffect(() => {
-    if (datasetId && done) onDataset(datasetId);
+    if (!datasetId || !done) return;
+    // The dataset list shows beside the rows: read it again so the new one is on it.
+    queryClient.invalidateQueries({ queryKey: [EVIDENCE_DATASETS_KEY] });
+    onDataset(datasetId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetId, done]);
 

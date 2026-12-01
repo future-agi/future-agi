@@ -47,17 +47,14 @@ afterEach(() => {
 const renderPanel = (preselected: unknown = null) => {
   const onCreated = vi.fn();
   const onSelectSource = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: {
-            queries: { retry: false },
-            mutations: { retry: false },
-          },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <UploadPanel
         env={ENV}
         preselected={preselected as never}
@@ -68,7 +65,7 @@ const renderPanel = (preselected: unknown = null) => {
       />
     </QueryClientProvider>,
   );
-  return { onCreated, onSelectSource };
+  return { onCreated, onSelectSource, client };
 };
 
 const paste = (text: string) =>
@@ -244,7 +241,7 @@ describe("UploadPanel: transcripts", () => {
 });
 
 describe("UploadPanel: CSV / JSON", () => {
-  it("makes the file a dataset, then hands it to the dataset panel with every row ticked", async () => {
+  it("makes the file a dataset, then hands it to the dataset panel with every row ticked, on a fresh list", async () => {
     post.mockImplementation(async (url: string) =>
       url === UPLOAD_URL
         ? { data: { result: { dataset_id: "d7" } } }
@@ -263,7 +260,9 @@ describe("UploadPanel: CSV / JSON", () => {
         };
       throw new Error(`unexpected GET ${url}`);
     });
-    const { onSelectSource } = renderPanel({ mode: "file" });
+    const { onSelectSource, client } = renderPanel({ mode: "file" });
+    // The dataset list read before the upload, without the new dataset.
+    client.setQueryData(["evidence-datasets", ""], []);
     expect(
       screen.getByRole("button", { name: "CSV / JSON", pressed: true }),
     ).toBeInTheDocument();
@@ -279,6 +278,10 @@ describe("UploadPanel: CSV / JSON", () => {
         datasetId: "d7",
         selectedAllRows: true,
       }),
+    );
+    // The list beside the rows is read again, so it names the new dataset.
+    expect(client.getQueryState(["evidence-datasets", ""])?.isInvalidated).toBe(
+      true,
     );
     const [url, form] = post.mock.calls[0];
     expect(url).toBe(UPLOAD_URL);

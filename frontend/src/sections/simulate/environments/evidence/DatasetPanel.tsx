@@ -5,7 +5,6 @@ import {
   Button,
   ButtonBase,
   Checkbox,
-  Link,
   Stack,
   Table,
   TableBody,
@@ -89,8 +88,6 @@ export default function DatasetPanel({
   const [datasetId, setDatasetId] = useState<string | null>(
     preselected?.datasetId ?? null,
   );
-  // Once a dataset is chosen, its list folds away so the rows get the width.
-  const [listOpen, setListOpen] = useState(!preselected?.datasetId);
   const [picks, setPicks] = useState<Picks>(() => ({
     all: Boolean(preselected?.selectedAllRows),
     ids: new Set(preselected?.rowIds ?? []),
@@ -121,8 +118,8 @@ export default function DatasetPanel({
         }
       : null);
 
+  // Another dataset starts afresh: no rows picked, its roles guessed again.
   const choose = (one: EvidenceDataset) => {
-    setListOpen(false);
     if (one.id === datasetId) return;
     setDatasetId(one.id);
     setPicked(one);
@@ -140,7 +137,6 @@ export default function DatasetPanel({
       roles={roles}
       onRoles={setRoles}
       onNext={() => setStep("settings")}
-      onChangeDataset={listOpen ? undefined : () => setListOpen(true)}
       footer={footer}
     />
   );
@@ -178,40 +174,37 @@ export default function DatasetPanel({
         title={DATASET_COPY.title}
         subtitle={DATASET_COPY.subtitle}
       />
-      {listOpen ? (
-        <Stack
-          direction="row"
-          spacing={2}
-          sx={{ p: 2, alignItems: "flex-start" }}
-        >
-          <Box sx={{ width: 240, flexShrink: 0 }}>
-            <StepLabel n={1} label={DATASET_COPY.stepDataset} />
-            <FormSearchField
-              fullWidth
-              placeholder={DATASET_COPY.searchDatasets}
-              searchQuery={search}
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-                setSearch(event.target.value)
-              }
-              inputProps={{ "aria-label": DATASET_COPY.searchDatasets }}
-              sx={{ mb: 1 }}
-            />
-            <DatasetList
-              query={datasets}
-              searching={Boolean(datasetSearch)}
-              selectedId={datasetId}
-              onChoose={choose}
-              onUpload={() => onSelectSource("files", { mode: "file" })}
-            />
-          </Box>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <StepLabel n={2} label={DATASET_COPY.stepRows} />
-            {rows}
-          </Box>
-        </Stack>
-      ) : (
-        <Box sx={{ p: 2 }}>{rows}</Box>
-      )}
+      {/* The list stays beside the rows, so switching is one click. */}
+      <Stack
+        direction="row"
+        spacing={2}
+        sx={{ p: 2, alignItems: "flex-start" }}
+      >
+        <Box sx={{ width: 240, flexShrink: 0 }}>
+          <StepLabel n={1} label={DATASET_COPY.stepDataset} />
+          <FormSearchField
+            fullWidth
+            placeholder={DATASET_COPY.searchDatasets}
+            searchQuery={search}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+              setSearch(event.target.value)
+            }
+            inputProps={{ "aria-label": DATASET_COPY.searchDatasets }}
+            sx={{ mb: 1 }}
+          />
+          <DatasetList
+            query={datasets}
+            searching={Boolean(datasetSearch)}
+            selectedId={datasetId}
+            onChoose={choose}
+            onUpload={() => onSelectSource("files", { mode: "file" })}
+          />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <StepLabel n={2} label={DATASET_COPY.stepRows} />
+          {rows}
+        </Box>
+      </Stack>
     </Box>
   );
 }
@@ -366,7 +359,6 @@ function RowsPicker({
   roles,
   onRoles,
   onNext,
-  onChangeDataset,
   footer,
 }: {
   datasetId: string | null;
@@ -376,8 +368,6 @@ function RowsPicker({
   roles: Record<string, ColumnRole> | null;
   onRoles: (roles: Record<string, ColumnRole>) => void;
   onNext: () => void;
-  // Opens the dataset list again; absent while it shows.
-  onChangeDataset?: () => void;
   footer: HTMLElement | null;
 }) {
   const [search, setSearch] = useState("");
@@ -477,29 +467,12 @@ function RowsPicker({
         }}
       >
         <Box flex={1} minWidth={0}>
-          <Stack direction="row" spacing={1} alignItems="baseline">
-            <Typography
-              noWrap
-              sx={{
-                typography: "s1",
-                fontWeight: "fontWeightSemiBold",
-                minWidth: 0,
-              }}
-            >
-              {dataset?.name}
-            </Typography>
-            {onChangeDataset ? (
-              <Link
-                component="button"
-                type="button"
-                variant="body2"
-                onClick={onChangeDataset}
-                aria-label={DATASET_COPY.changeDatasetLabel}
-              >
-                {DATASET_COPY.changeDataset}
-              </Link>
-            ) : null}
-          </Stack>
+          <Typography
+            noWrap
+            sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
+          >
+            {dataset?.name}
+          </Typography>
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {DATASET_COPY.header(total, columns.length, updated)}
             {" · "}

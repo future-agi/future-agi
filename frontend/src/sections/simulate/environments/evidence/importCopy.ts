@@ -224,8 +224,6 @@ export const DATASET_COPY = {
     "Copies these rows in; later dataset edits don't change the scenarios.",
   continue: (n: number) =>
     n ? `Continue with ${count(n)} ${plural(n, "row")}` : "Pick rows",
-  changeDataset: "Change",
-  changeDatasetLabel: "Change dataset",
   searchRows: "Search rows",
   rowCount: (n: number) => `${count(n)} ${plural(n, "row")}`,
   rowMatch: (m: number, n: number) =>

@@ -282,19 +282,44 @@ describe("DatasetPanel", () => {
     ).toBeChecked();
   });
 
-  it("folds the dataset list into a name and Change once one is chosen", async () => {
+  it("keeps the dataset list beside the rows, and another dataset starts afresh", async () => {
     renderPanel();
     await chooseDataset();
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Pick row 1" }),
+    );
+    await setRole("message", "Ignore");
 
-    await screen.findByRole("checkbox", { name: "Pick row 1" });
-    expect(screen.queryByRole("button", { name: /^Prod calls/ })).toBeNull();
-    expect(screen.queryByLabelText("Search datasets")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Change dataset" }));
-
+    // The list stays, the chosen one pressed, with no Change link to find.
+    expect(screen.getByLabelText("Search datasets")).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: /^Prod calls/ }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Change dataset" })).toBeNull();
+      screen.getByRole("button", { name: /^Support tickets/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /^Change/ })).toBeNull();
+
+    // Choosing the one already open keeps its picks and roles.
+    await chooseDataset();
+    expect(screen.getByRole("checkbox", { name: "Pick row 1" })).toBeChecked();
+    expect(roleSelect("message")).toHaveTextContent("Ignore");
+
+    fixture.name = "Prod calls";
+    await chooseDataset("Prod calls");
+
+    expect(screen.getByRole("button", { name: /^Prod calls/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Support tickets/ }),
+    ).toHaveAttribute("aria-pressed", "false");
+    // Same row ids in both fixtures: row 1 unticked means the picks reset.
+    expect(
+      await screen.findByRole("checkbox", { name: "Pick row 1" }),
+    ).not.toBeChecked();
+    expect(
+      await screen.findByRole("combobox", { name: "What message becomes" }),
+    ).toHaveTextContent("Caller's request");
+    expect(get).toHaveBeenCalledWith(tableUrl("d2"), expect.anything());
   });
 
   it("fades the table's right edge while columns lie past it", async () => {
