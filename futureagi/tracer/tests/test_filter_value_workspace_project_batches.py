@@ -1529,7 +1529,20 @@ def test_workspace_page_keeps_read_budget_and_scope(monkeypatch, fallback):
     assert "system.parts" not in repr(logs) and "secret-value-42" not in repr(logs)
     with capture_logs() as ordinary:
         client.execute_read("SELECT 1")
-    assert any(entry.get("query") == "SELECT 1" for entry in ordinary)
+    # TEMPORARY DIAGNOSTIC message - reverted by the next commit.
+    import structlog as _diag_structlog
+
+    from tracer.services.clickhouse import native_read_stream as _diag_nrs
+
+    _diag = (
+        f"ordinary={ordinary!r} "
+        f"proxy_vars={sorted(vars(native_client.logger))} "
+        f"same_proxy={native_client.logger is _diag_nrs.logger} "
+        f"proxy_id={id(native_client.logger)} "
+        f"cache_flag={_diag_structlog.get_config()['cache_logger_on_first_use']} "
+        f"events={getattr(_diag_structlog, '_chopt_diag_events', None)}"
+    )
+    assert any(entry.get("query") == "SELECT 1" for entry in ordinary), _diag
 
 
 @pytest.mark.unit

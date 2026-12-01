@@ -27,6 +27,67 @@ os.environ.setdefault("VAPI_API_BASE_URL", "https://test.vapi.local")
 from tfc.ee_loader import has_ee
 from tfc.logging.config import configure_structlog
 
+
+# TEMPORARY DIAGNOSTIC - reverted by the next commit. Records where the
+# "tracer.services.clickhouse.client" structlog proxy is first bound while
+# cache_logger_on_first_use is on (read by one test's assertion message).
+def _chopt_diag_install():
+    import traceback
+
+    import structlog
+    from structlog import _config as structlog_config
+
+    events = []
+    structlog._chopt_diag_events = events
+
+    def processor_names(bound):
+        return [
+            getattr(p, "__name__", type(p).__name__)
+            for p in getattr(bound, "_processors", ())
+        ]
+
+    module = sys.modules.get("tracer.services.clickhouse.native_read_stream")
+    if module is not None and "bind" in vars(module.logger):
+        events.append(
+            "cached before conftest import; processors="
+            + repr(processor_names(vars(module.logger)["bind"]()))
+        )
+
+    proxy_class = structlog_config.BoundLoggerLazyProxy
+    original_bind = proxy_class.bind
+
+    def bind(self, **new_values):
+        caching = self._cache_logger_on_first_use is True or (
+            self._cache_logger_on_first_use is None
+            and structlog_config._CONFIG.cache_logger_on_first_use is True
+        )
+        if (
+            caching
+            and len(events) < 5
+            and tuple(self._logger_factory_args)
+            == ("tracer.services.clickhouse.client",)
+        ):
+            events.append(
+                f"cached proxy id={id(self)} processors="
+                + repr(
+                    [
+                        getattr(p, "__name__", type(p).__name__)
+                        for p in structlog_config._CONFIG.default_processors
+                    ]
+                )
+                + "\n"
+                + "".join(traceback.format_stack(limit=45)[:-1])
+            )
+        return original_bind(self, **new_values)
+
+    proxy_class.bind = bind
+
+
+try:
+    _chopt_diag_install()
+except Exception as _chopt_exc:  # noqa: BLE001 - diagnostic only
+    print(f"chopt diagnostic not installed: {type(_chopt_exc).__name__}")
+
 EE_AVAILABLE = has_ee("ee")
 
 _EE_CLOUD_DIR = _project_root / "ee" / "cloud"
