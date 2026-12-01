@@ -126286,10 +126286,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
         actors: {
-          title: "Actors",
-          description: "Any valid JSON value.",
-          type: "object",
-          "x-json-value": true,
+          description: "The scenario's actors, as a run reads them.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActor",
+          },
         },
         door_problem: {
           title: "Door problem",
@@ -126420,7 +126421,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvidenceRedactionCount: {
-      required: ["entity", "count", "example"],
+      required: ["entity", "count", "replacement"],
       type: "object",
       properties: {
         entity: {
@@ -126440,8 +126441,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
-        example: {
-          title: "Example",
+        replacement: {
+          title: "Replacement",
           description: "One replacement, never the value it replaced.",
           type: "string",
         },
@@ -163216,6 +163217,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceDraftActor: {
+      description: "The scenario's actors, as a run reads them.",
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        instruction: {
+          title: "Instruction",
+          type: "string",
+        },
+        knowledge: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: true,
+          },
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+        actions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActorAction",
+          },
+        },
+      },
+    },
     EvidenceDraftCheck: {
       required: ["name", "what", "critical", "new"],
       type: "object",
@@ -182587,6 +182620,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceDraftActorAction: {
+      required: ["action"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+      },
+    },
+    HarnessEnvironmentCallActorTrigger: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "always",
+            "after_seconds",
+            "on_tool",
+            "contacted",
+            "probability",
+            "mid_journey",
+            "on_keyword",
+            "conditional",
+          ],
+        },
+        seconds: {
+          title: "Seconds",
+          type: "number",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+        },
+        on_call: {
+          title: "On call",
+          type: "integer",
+        },
+        words: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+        collection: {
+          title: "Collection",
+          type: "string",
+        },
+        where: {
+          title: "Where",
+          type: "object",
+        },
+      },
+      "x-nullable": true,
+    },
     ExperimentComparisonMetrics: {
       required: ["raw", "normalized"],
       type: "object",
@@ -183299,61 +183405,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
-    },
-    HarnessEnvironmentCallActorTrigger: {
-      type: "object",
-      properties: {
-        kind: {
-          title: "Kind",
-          type: "string",
-          enum: [
-            "always",
-            "after_seconds",
-            "on_tool",
-            "contacted",
-            "probability",
-            "mid_journey",
-            "on_keyword",
-            "conditional",
-          ],
-        },
-        seconds: {
-          title: "Seconds",
-          type: "number",
-        },
-        turn: {
-          title: "Turn",
-          type: "integer",
-        },
-        tool: {
-          title: "Tool",
-          type: "string",
-        },
-        on_call: {
-          title: "On call",
-          type: "integer",
-        },
-        words: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        p: {
-          title: "P",
-          type: "number",
-        },
-        collection: {
-          title: "Collection",
-          type: "string",
-        },
-        where: {
-          title: "Where",
-          type: "object",
-        },
-      },
-      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],

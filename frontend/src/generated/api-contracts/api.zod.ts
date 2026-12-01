@@ -74658,12 +74658,15 @@ export const SimulateApiHarnessEnvironmentsListEvidenceImportsResponseItem =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null when it has none.",
-      ),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null when it has none.",
+        ),
+      zod.null(),
+    ]),
     source_available: zod
       .boolean()
       .describe("False once the Observe project or dataset was deleted."),
@@ -74927,10 +74930,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
         )
         .describe("Older shape: columns read as the row's labels."),
       expected: zod
-        .string()
-        .uuid()
-        .optional()
-        .describe("Older shape: the column that says what should happen."),
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Older shape: the column that says what should happen."),
+          zod.null(),
+        ])
+        .optional(),
     })
     .optional()
     .describe("Dataset imports: the columns to read."),
@@ -75741,31 +75748,43 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
       .describe(
         "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
       ),
-    changed_since_import: zod
-      .boolean()
-      .describe(
-        "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
-      ),
+    changed_since_import: zod.union([
+      zod
+        .boolean()
+        .describe(
+          "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
+        ),
+      zod.null(),
+    ]),
     also_from: zod
       .number()
       .min(simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin)
       .describe(
         "How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.",
       ),
-    duplicate_of: zod
-      .object({
-        import_id: zod.string().uuid().describe("The import holding the case."),
-        case_id: zod.string().uuid(),
-        scenario_name: zod
-          .string()
-          .describe("Its drafted scenario's title; blank until drafted."),
-      })
-      .describe(
-        "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
-      ),
+    duplicate_of: zod.union([
+      zod
+        .object({
+          import_id: zod
+            .string()
+            .uuid()
+            .describe("The import holding the case."),
+          case_id: zod.string().uuid(),
+          scenario_name: zod
+            .string()
+            .describe("Its drafted scenario's title; blank until drafted."),
+        })
+        .describe(
+          "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
+        ),
+      zod.null(),
+    ]),
     trace_ids: zod.array(zod.string().min(1)),
-    started_at: zod.string().datetime({ offset: true }),
-    ended_at: zod.string().datetime({ offset: true }),
+    started_at: zod.union([
+      zod.string().datetime({ offset: true }),
+      zod.null(),
+    ]),
+    ended_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
     transcript: zod.object({
       status: zod.enum([
         "present",
@@ -75860,7 +75879,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
         zod.object({
           name: zod.string().min(1),
           kind: zod.string().min(1),
-          value: zod.object({}).passthrough().describe("Any valid JSON value."),
+          value: jsonValueSchema.describe("Any valid JSON value."),
           notes: zod.string(),
           target: zod
             .enum(["session", "trace", "span", "row"])
@@ -75895,34 +75914,111 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
       "no_version",
     ]),
     shows: zod.enum(["", "failure", "success", "partial"]),
-    draft: zod.object({
-      name: zod.string(),
-      instruction: zod.string(),
-      tests: zod.string(),
-      use_case: zod.string(),
-      fixture: zod.object({}).passthrough().describe("Any valid JSON value."),
-      sub_goals: zod.array(
-        zod.object({
-          name: zod.string().min(1),
-          what: zod.string(),
-          critical: zod.boolean(),
-          new: zod
-            .boolean()
-            .describe(
-              "Added to the environment's checks when the draft is added.",
-            ),
-        }),
-      ),
-      actors: zod.object({}).passthrough().describe("Any valid JSON value."),
-      door_problem: zod
-        .object({})
-        .passthrough()
-        .describe("Any valid JSON value."),
-    }),
-    notes: zod.object({
-      happened: zod.string(),
-      assumptions: zod.array(zod.string().min(1)),
-    }),
+    draft: zod.union([
+      zod.object({
+        name: zod.string(),
+        instruction: zod.string(),
+        tests: zod.string(),
+        use_case: zod.string(),
+        fixture: zod.union([
+          jsonValueSchema.describe("Any valid JSON value."),
+          zod.null(),
+        ]),
+        sub_goals: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            what: zod.string(),
+            critical: zod.boolean(),
+            new: zod
+              .boolean()
+              .describe(
+                "Added to the environment's checks when the draft is added.",
+              ),
+          }),
+        ),
+        actors: zod
+          .array(
+            zod
+              .object({
+                id: zod.string().min(1),
+                instruction: zod.string().optional(),
+                knowledge: zod
+                  .array(zod.record(zod.string(), zod.unknown()))
+                  .optional(),
+                trigger: zod
+                  .object({
+                    kind: zod
+                      .enum([
+                        "always",
+                        "after_seconds",
+                        "on_tool",
+                        "contacted",
+                        "probability",
+                        "mid_journey",
+                        "on_keyword",
+                        "conditional",
+                      ])
+                      .optional(),
+                    seconds: zod.number().optional(),
+                    turn: zod.number().optional(),
+                    tool: zod.string().optional(),
+                    on_call: zod.number().optional(),
+                    words: zod.array(zod.string().min(1)).optional(),
+                    p: zod.number().optional(),
+                    collection: zod.string().optional(),
+                    where: zod.object({}).passthrough().optional(),
+                  })
+                  .optional(),
+                actions: zod
+                  .array(
+                    zod.object({
+                      action: zod.string().min(1),
+                      arguments: zod.object({}).passthrough().optional(),
+                      trigger: zod
+                        .object({
+                          kind: zod
+                            .enum([
+                              "always",
+                              "after_seconds",
+                              "on_tool",
+                              "contacted",
+                              "probability",
+                              "mid_journey",
+                              "on_keyword",
+                              "conditional",
+                            ])
+                            .optional(),
+                          seconds: zod.number().optional(),
+                          turn: zod.number().optional(),
+                          tool: zod.string().optional(),
+                          on_call: zod.number().optional(),
+                          words: zod.array(zod.string().min(1)).optional(),
+                          p: zod.number().optional(),
+                          collection: zod.string().optional(),
+                          where: zod.object({}).passthrough().optional(),
+                        })
+                        .optional(),
+                    }),
+                  )
+                  .optional(),
+              })
+              .describe("The scenario's actors, as a run reads them."),
+          )
+          .describe("The scenario's actors, as a run reads them."),
+        door_problem: zod.union([
+          jsonValueSchema.describe("Any valid JSON value."),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    notes: zod.union([
+      zod.object({
+        happened: zod.string(),
+        assumptions: zod.array(zod.string().min(1)),
+      }),
+      zod.null(),
+    ]),
     evidence_class: zod
       .enum(["observed", "synthetic", "conversation"])
       .describe(
@@ -75943,7 +76039,9 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
           .min(
             simulateApiHarnessEnvironmentsEvidenceImportCaseResponseRedactionCountsItemCountMin,
           ),
-        examples: zod.unknown().optional(),
+        replacement: zod
+          .string()
+          .describe("One replacement, never the value it replaced."),
       }),
     ),
     tools: zod.array(
@@ -76078,14 +76176,17 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
-      ),
-    project_id: zod.string().uuid(),
-    dataset_id: zod.string().uuid(),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
     created_at: zod.string().datetime({ offset: true }),
     production: zod.boolean(),
     simulated: zod.boolean(),
@@ -76162,21 +76263,27 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
-      stopped_reason: zod
-        .enum(["user", "usage_limit"])
-        .describe(
-          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
-        ),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
       stopped_message: zod
         .string()
         .describe(
           "What the drafting view says about the stop, in plain words; blank while not stopped.",
         ),
     }),
-    epoch_blocker: zod.object({
-      code: zod.string().min(1),
-      message: zod.string().min(1),
-    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     epoch_defaults: zod.object({
       surfaces: zod.array(
         zod.object({
@@ -76192,25 +76299,37 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       reply_latency_margin_pct: zod.number(),
       cost_margin_pct: zod.number(),
     }),
-    epoch: zod.object({
-      state: zod.enum(["measuring", "launched", "ended"]),
-      job_id: zod.string().uuid(),
-      baseline_run_id: zod
-        .string()
-        .uuid()
-        .describe(
-          "The baseline run's page id (its test execution); null until the run has one.",
-        ),
-      baseline_run_test_id: zod
-        .string()
-        .uuid()
-        .describe("The baseline run's test, for its page's path."),
-      fix_run_id: zod.string().uuid(),
-      ending: zod.object({
-        code: zod.string().min(1),
-        message: zod.string().min(1),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
       }),
-    }),
+      zod.null(),
+    ]),
     cases: zod.array(
       zod.object({
         id: zod.string().uuid(),
@@ -76262,8 +76381,8 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
             simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemVariantMin,
           )
           .describe("0 for the source; 1 and 2 for generated variants."),
-        variant_of: zod.string().uuid(),
-        merged_into: zod.string().uuid(),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
         sources: zod
           .array(
             zod
@@ -76340,14 +76459,17 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
-      ),
-    project_id: zod.string().uuid(),
-    dataset_id: zod.string().uuid(),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
     created_at: zod.string().datetime({ offset: true }),
     production: zod.boolean(),
     simulated: zod.boolean(),
@@ -76424,21 +76546,27 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
-      stopped_reason: zod
-        .enum(["user", "usage_limit"])
-        .describe(
-          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
-        ),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
       stopped_message: zod
         .string()
         .describe(
           "What the drafting view says about the stop, in plain words; blank while not stopped.",
         ),
     }),
-    epoch_blocker: zod.object({
-      code: zod.string().min(1),
-      message: zod.string().min(1),
-    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     epoch_defaults: zod.object({
       surfaces: zod.array(
         zod.object({
@@ -76454,25 +76582,37 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       reply_latency_margin_pct: zod.number(),
       cost_margin_pct: zod.number(),
     }),
-    epoch: zod.object({
-      state: zod.enum(["measuring", "launched", "ended"]),
-      job_id: zod.string().uuid(),
-      baseline_run_id: zod
-        .string()
-        .uuid()
-        .describe(
-          "The baseline run's page id (its test execution); null until the run has one.",
-        ),
-      baseline_run_test_id: zod
-        .string()
-        .uuid()
-        .describe("The baseline run's test, for its page's path."),
-      fix_run_id: zod.string().uuid(),
-      ending: zod.object({
-        code: zod.string().min(1),
-        message: zod.string().min(1),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
       }),
-    }),
+      zod.null(),
+    ]),
     cases: zod.array(
       zod.object({
         id: zod.string().uuid(),
@@ -76524,8 +76664,8 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
             simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemVariantMin,
           )
           .describe("0 for the source; 1 and 2 for generated variants."),
-        variant_of: zod.string().uuid(),
-        merged_into: zod.string().uuid(),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
         sources: zod
           .array(
             zod
@@ -76585,14 +76725,17 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
-      ),
-    project_id: zod.string().uuid(),
-    dataset_id: zod.string().uuid(),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
     created_at: zod.string().datetime({ offset: true }),
     production: zod.boolean(),
     simulated: zod.boolean(),
@@ -76669,21 +76812,27 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
-      stopped_reason: zod
-        .enum(["user", "usage_limit"])
-        .describe(
-          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
-        ),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
       stopped_message: zod
         .string()
         .describe(
           "What the drafting view says about the stop, in plain words; blank while not stopped.",
         ),
     }),
-    epoch_blocker: zod.object({
-      code: zod.string().min(1),
-      message: zod.string().min(1),
-    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     epoch_defaults: zod.object({
       surfaces: zod.array(
         zod.object({
@@ -76699,25 +76848,37 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       reply_latency_margin_pct: zod.number(),
       cost_margin_pct: zod.number(),
     }),
-    epoch: zod.object({
-      state: zod.enum(["measuring", "launched", "ended"]),
-      job_id: zod.string().uuid(),
-      baseline_run_id: zod
-        .string()
-        .uuid()
-        .describe(
-          "The baseline run's page id (its test execution); null until the run has one.",
-        ),
-      baseline_run_test_id: zod
-        .string()
-        .uuid()
-        .describe("The baseline run's test, for its page's path."),
-      fix_run_id: zod.string().uuid(),
-      ending: zod.object({
-        code: zod.string().min(1),
-        message: zod.string().min(1),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
       }),
-    }),
+      zod.null(),
+    ]),
     cases: zod.array(
       zod.object({
         id: zod.string().uuid(),
@@ -76769,8 +76930,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
             simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemVariantMin,
           )
           .describe("0 for the source; 1 and 2 for generated variants."),
-        variant_of: zod.string().uuid(),
-        merged_into: zod.string().uuid(),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
         sources: zod
           .array(
             zod
@@ -76864,7 +77025,7 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
     .min(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin)
     .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax)
     .optional(),
-  cost_limit_usd: zod.number().optional(),
+  cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
   case_ids: zod
     .array(zod.string().uuid())
     .min(1)
@@ -76908,14 +77069,17 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
-      ),
-    project_id: zod.string().uuid(),
-    dataset_id: zod.string().uuid(),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
     created_at: zod.string().datetime({ offset: true }),
     production: zod.boolean(),
     simulated: zod.boolean(),
@@ -76992,21 +77156,27 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       stopped: zod
         .boolean()
         .describe("Stop was asked: no further batch starts."),
-      stopped_reason: zod
-        .enum(["user", "usage_limit"])
-        .describe(
-          "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
-        ),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
       stopped_message: zod
         .string()
         .describe(
           "What the drafting view says about the stop, in plain words; blank while not stopped.",
         ),
     }),
-    epoch_blocker: zod.object({
-      code: zod.string().min(1),
-      message: zod.string().min(1),
-    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
     epoch_defaults: zod.object({
       surfaces: zod.array(
         zod.object({
@@ -77022,25 +77192,37 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       reply_latency_margin_pct: zod.number(),
       cost_margin_pct: zod.number(),
     }),
-    epoch: zod.object({
-      state: zod.enum(["measuring", "launched", "ended"]),
-      job_id: zod.string().uuid(),
-      baseline_run_id: zod
-        .string()
-        .uuid()
-        .describe(
-          "The baseline run's page id (its test execution); null until the run has one.",
-        ),
-      baseline_run_test_id: zod
-        .string()
-        .uuid()
-        .describe("The baseline run's test, for its page's path."),
-      fix_run_id: zod.string().uuid(),
-      ending: zod.object({
-        code: zod.string().min(1),
-        message: zod.string().min(1),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
       }),
-    }),
+      zod.null(),
+    ]),
     cases: zod.array(
       zod.object({
         id: zod.string().uuid(),
@@ -77092,8 +77274,8 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
             simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemVariantMin,
           )
           .describe("0 for the source; 1 and 2 for generated variants."),
-        variant_of: zod.string().uuid(),
-        merged_into: zod.string().uuid(),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
         sources: zod
           .array(
             zod

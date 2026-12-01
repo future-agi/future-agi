@@ -946,6 +946,19 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${name}.${field} nullable`,
       );
     }
+    // A drafted scenario's fixture and door problem are any JSON the builder wrote, or
+    // null when it wrote none.
+    for (const jsonAlias of [
+      "EvidenceDraftApiFixture",
+      "EvidenceDraftApiDoorProblem",
+    ]) {
+      schemas = assertReplace(
+        schemas,
+        `export type ${jsonAlias} = { [key: string]: unknown } | null;`,
+        `export type ${jsonAlias} = JsonValueApi;`,
+        `${jsonAlias} → recursive JSON value`,
+      );
+    }
     schemas = assertReplace(
       schemas,
       "export type SQLResultApiRowsItemItem = { [key: string]: unknown };",
@@ -2162,6 +2175,14 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         );
       }
     }
+    // A case's draft holds the builder's fixture and door problem as any JSON, or null.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "evidence case draft JSON values → recursive JSON value",
+    );
     // Add sends a null draft id for a piece with no open draft.
     zod = assertReplaceRegexInNamedBlock(
       zod,

@@ -200703,6 +200703,60 @@
                 }
             }
         },
+        "EvidenceDraftActorAction": {
+            "required": [
+                "action"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object"
+                },
+                "trigger": {
+                    "$ref": "#/definitions/HarnessEnvironmentCallActorTrigger"
+                }
+            }
+        },
+        "EvidenceDraftActor": {
+            "description": "The scenario's actors, as a run reads them.",
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "instruction": {
+                    "title": "Instruction",
+                    "type": "string"
+                },
+                "knowledge": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "trigger": {
+                    "$ref": "#/definitions/HarnessEnvironmentCallActorTrigger"
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvidenceDraftActorAction"
+                    }
+                }
+            }
+        },
         "EvidenceDraft": {
             "required": [
                 "name",
@@ -200746,10 +200800,11 @@
                     }
                 },
                 "actors": {
-                    "title": "Actors",
-                    "description": "Any valid JSON value.",
-                    "type": "object",
-                    "x-json-value": true
+                    "description": "The scenario's actors, as a run reads them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvidenceDraftActor"
+                    }
                 },
                 "door_problem": {
                     "title": "Door problem",
@@ -200786,7 +200841,7 @@
             "required": [
                 "entity",
                 "count",
-                "example"
+                "replacement"
             ],
             "type": "object",
             "properties": {
@@ -200807,8 +200862,8 @@
                     "type": "integer",
                     "minimum": 0
                 },
-                "example": {
-                    "title": "Example",
+                "replacement": {
+                    "title": "Replacement",
                     "description": "One replacement, never the value it replaced.",
                     "type": "string"
                 }
