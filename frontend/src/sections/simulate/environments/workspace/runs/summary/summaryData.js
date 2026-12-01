@@ -28,6 +28,8 @@ export function buildSummaryRow(run, scores) {
     pinnedAgentVersion: run?.pinnedAgentVersion ?? null,
     environmentVersion: run?.environmentVersion ?? null,
     suiteVersion: run?.suiteVersion ?? null,
+    split: run?.split ?? null,
+    lockedVersion: run?.lockedVersion ?? null,
     agentDiffers: Boolean(run?.agentDiffers),
     status: run?.status,
     runState: run?.runState ?? run?.status,
