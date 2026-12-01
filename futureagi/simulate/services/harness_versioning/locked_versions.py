@@ -381,9 +381,9 @@ def select_split(
     if pins is None and composition_of(environment) is not None:
         # A run of an environment started from a prebuilt one has no pins: it plays
         # its current releases, whose versions are its default pair.
-        pair = default_pair(environment)
-        if pair is not None:
-            environment_version, suite_version = pair
+        current = default_pair(environment)
+        if current is not None:
+            environment_version, suite_version = current
     if (
         locked_version is None
         and environment_version is not None
