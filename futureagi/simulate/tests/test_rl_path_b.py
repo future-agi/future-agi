@@ -451,6 +451,18 @@ def test_each_task_sub_goals_outcome_comes_beside_the_reward(
     assert "private reason" not in json.dumps(episode)
 
 
+def test_closed_admissions_start_no_run(trainer, chat_agent, started, settings):
+    settings.RL_ADMISSIONS_OPEN = False
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    assert (response.status_code, response.json()["error"]) == (
+        503,
+        "rl_admissions_closed",
+    )
+    assert started == []
+
+
 def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
     trainer,
     finished,
