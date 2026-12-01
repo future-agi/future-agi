@@ -1002,7 +1002,7 @@ def _acceptance_stale(row: HarnessSourceReview) -> bool:
 def _expire(row: HarnessSourceReview) -> HarnessSourceReview:
     # A worker lost mid-acceptance never runs its failure path; give the review back for a retry.
     if row.state == State.ACCEPTING and _acceptance_stale(row):
-        _fail_acceptance(row.id, row.acceptance_digest, "source_acceptance_timed_out")
+        _fail_acceptance(row.id, _attempt(row), "source_acceptance_timed_out")
         row.refresh_from_db()
     if row.expires_at <= timezone.now() and row.state in {State.READING, *_REVIEWABLE}:
         HarnessSourceReview.objects.filter(pk=row.id, revision=row.revision).update(
@@ -1319,6 +1319,9 @@ def _accept(
         else None,
         "return_state": row.state,
         "started_at": timezone.now().isoformat(),
+        # Fences each finishing write to this acceptance: a retry with the same decisions,
+        # and so the same digest, is a new attempt a timed-out one cannot complete.
+        "attempt": uuid4().hex,
     }
     row.acceptance_key = idempotency_key
     row.acceptance_digest = digest
@@ -1326,20 +1329,24 @@ def _accept(
     row.save(
         update_fields=["acceptance", "acceptance_key", "acceptance_digest", "state"]
     )
-    _start_after_commit(dispatch_acceptance, row.id, digest)
+    _start_after_commit(dispatch_acceptance, row.id, _attempt(row))
     row.refresh_from_db()
     return row
 
 
-def _fail_acceptance(review_id, digest: str, code: str) -> None:
+def _attempt(row: HarnessSourceReview) -> str | None:
+    return (row.acceptance or {}).get("attempt")
+
+
+def _fail_acceptance(review_id, attempt: str | None, code: str) -> None:
     """Put the review back where it was accepted from, with the error, ready for a retry."""
     row = HarnessSourceReview.objects.filter(
-        pk=review_id, state=State.ACCEPTING, acceptance_digest=digest
+        pk=review_id, state=State.ACCEPTING, acceptance__attempt=attempt
     ).first()
     if row is None:
         return
     HarnessSourceReview.objects.filter(
-        pk=row.pk, state=State.ACCEPTING, acceptance_digest=digest
+        pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
     ).update(
         state=(row.acceptance or {}).get("return_state") or State.READY,
         acceptance_key="",
@@ -1348,7 +1355,7 @@ def _fail_acceptance(review_id, digest: str, code: str) -> None:
     )
 
 
-def dispatch_acceptance(review_id, digest: str) -> bool:
+def dispatch_acceptance(review_id, attempt: str | None) -> bool:
     from simulate.tasks.environment_source_imports import (
         accept_environment_source_review,
     )
@@ -1361,7 +1368,7 @@ def dispatch_acceptance(review_id, digest: str) -> bool:
             dispatch_timeout_seconds=30,
         )
     except (OSError, RuntimeError, TemporalError):
-        _fail_acceptance(review_id, digest, _ACCEPT_DISPATCH_ERROR)
+        _fail_acceptance(review_id, attempt, _ACCEPT_DISPATCH_ERROR)
         return False
     return True
 
@@ -1375,7 +1382,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
     )
     if row is None:
         return
-    digest = row.acceptance_digest
+    attempt = _attempt(row)
     try:
         pending = row.acceptance or {}
         user = get_user_model().objects.get(pk=pending["reviewer_id"])
@@ -1389,7 +1396,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
             applied = sources.accept_checkpoint_review(
                 user, row.owner, staged, pending["decisions"]
             )
-        _record_acceptance(row.id, digest, user, staged, applied)
+        _record_acceptance(row.id, attempt, user, staged, applied)
     except Exception as exc:
         code = (
             exc.code
@@ -1399,19 +1406,19 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
         retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         if retryable and retry_available:
             raise
-        _fail_acceptance(row.id, digest, code)
+        _fail_acceptance(row.id, attempt, code)
         if retryable:
             raise
 
 
 @transaction.atomic
-def _record_acceptance(review_id, digest, user, staged, applied) -> None:
+def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
     row = (
         HarnessSourceReview.objects.select_related("owner")
         .select_for_update()
         .get(pk=review_id)
     )
-    if row.state != State.ACCEPTING or row.acceptance_digest != digest:
+    if row.state != State.ACCEPTING or _attempt(row) != attempt:
         return
     owner = row.owner
     _required_basis(row, owner)

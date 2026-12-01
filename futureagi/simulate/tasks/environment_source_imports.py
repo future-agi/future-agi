@@ -74,20 +74,37 @@ def _retry_available() -> bool:
 
 
 _SOURCE_REVIEW_RETRIES = 3
+# One sandbox prepare or apply (create 2 min + exec 4 min + download) with headroom.
 _SOURCE_REVIEW_LIMIT_SECONDS = 900
-# Every attempt of a source review activity, with its retry delays: past this, none is still running.
-SOURCE_REVIEW_BUDGET_SECONDS = (_SOURCE_REVIEW_RETRIES + 1) * (
-    _SOURCE_REVIEW_LIMIT_SECONDS + 30
+# Long enough for a worker restart; an attempt not picked up by then fails without a retry.
+_SOURCE_REVIEW_QUEUE_SECONDS = 600
+_SOURCE_REVIEW_RETRY_DELAY = 30
+# Each attempt may wait in the queue and run to its limit, with the retry policy's doubling
+# backoff (capped at 5 min, tfc/temporal/drop_in/workflow.py) between them; 60 s is for
+# starting the workflow and scheduling its tasks.
+_SOURCE_REVIEW_RUN_SECONDS = (
+    (_SOURCE_REVIEW_RETRIES + 1)
+    * (_SOURCE_REVIEW_QUEUE_SECONDS + _SOURCE_REVIEW_LIMIT_SECONDS)
+    + sum(
+        min(_SOURCE_REVIEW_RETRY_DELAY * 2**retry, 300)
+        for retry in range(_SOURCE_REVIEW_RETRIES)
+    )
+    + 60
 )
+# The run timeout closes the workflow, but an attempt already running still writes until its
+# own limit: past this, no attempt of an acceptance can finish.
+SOURCE_REVIEW_BUDGET_SECONDS = _SOURCE_REVIEW_RUN_SECONDS + _SOURCE_REVIEW_LIMIT_SECONDS
+_SOURCE_REVIEW_ACTIVITY = {
+    "time_limit": _SOURCE_REVIEW_LIMIT_SECONDS,
+    "max_retries": _SOURCE_REVIEW_RETRIES,
+    "retry_delay": _SOURCE_REVIEW_RETRY_DELAY,
+    "schedule_to_start_timeout": _SOURCE_REVIEW_QUEUE_SECONDS,
+    "workflow_run_timeout": _SOURCE_REVIEW_RUN_SECONDS,
+    "queue": "simulation_runner",
+}
 
 
-# One sandbox prepare (create 2 min + exec 4 min + download) with headroom.
-@temporal_activity(
-    time_limit=_SOURCE_REVIEW_LIMIT_SECONDS,
-    max_retries=_SOURCE_REVIEW_RETRIES,
-    retry_delay=30,
-    queue="simulation_runner",
-)
+@temporal_activity(**_SOURCE_REVIEW_ACTIVITY)
 def prepare_environment_source_review(review_id: str) -> None:
     from simulate.services.harness_source_reviews import process_preparation
 
@@ -96,12 +113,7 @@ def prepare_environment_source_review(review_id: str) -> None:
     return process_preparation(review_id, retry_available=_retry_available())
 
 
-@temporal_activity(
-    time_limit=_SOURCE_REVIEW_LIMIT_SECONDS,
-    max_retries=_SOURCE_REVIEW_RETRIES,
-    retry_delay=30,
-    queue="simulation_runner",
-)
+@temporal_activity(**_SOURCE_REVIEW_ACTIVITY)
 def accept_environment_source_review(review_id: str) -> None:
     from simulate.services.harness_source_reviews import process_acceptance
 

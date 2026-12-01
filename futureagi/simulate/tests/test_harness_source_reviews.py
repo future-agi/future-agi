@@ -745,3 +745,112 @@ def test_an_acceptance_lost_with_its_worker_returns_and_can_be_cancelled(
     # A late finish of the cancelled acceptance writes nothing.
     reviews.process_acceptance(ready["id"])
     assert reviews.get_review(req, ready["id"])["state"] == "cancelled"
+
+
+def test_the_acceptance_deadline_outlasts_every_attempt_of_both_activities():
+    from datetime import timedelta
+
+    from simulate.tasks import environment_source_imports as tasks
+    from tfc.temporal.drop_in.workflow import TaskRunnerInput, _resolve_retry_policy
+
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        meta = task._metadata
+        policy = _resolve_retry_policy(
+            TaskRunnerInput(
+                activity_name="source_review",
+                args=[],
+                kwargs={},
+                max_retries=meta["max_retries"],
+                retry_delay=meta["retry_delay"],
+            )
+        )
+        backoff, interval = timedelta(), policy.initial_interval
+        for _ in range(policy.maximum_attempts - 1):
+            backoff += interval
+            interval = min(
+                interval * policy.backoff_coefficient, policy.maximum_interval
+            )
+        every_attempt = (
+            policy.maximum_attempts
+            * timedelta(seconds=meta["schedule_to_start_timeout"] + meta["time_limit"])
+            + backoff
+        )
+        # The run outlasts every queued and running attempt, and the deadline outlasts the
+        # run plus an attempt still writing when it closes.
+        assert timedelta(seconds=meta["workflow_run_timeout"]) > every_attempt
+        assert tasks.SOURCE_REVIEW_BUDGET_SECONDS >= (
+            meta["workflow_run_timeout"] + meta["time_limit"]
+        )
+
+
+@pytest.mark.django_db
+def test_a_timed_out_acceptance_cannot_complete_the_retry_of_the_same_decisions(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", lambda **_: None)
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="guide.txt", body=b"safe"
+    )
+    created = reviews.create_review(
+        req,
+        scope=scope,
+        document_ids=[document.id],
+        knowledge_base=[],
+        idempotency_key="late",
+    )
+    reviews.process_preparation(created["id"])
+    ready = reviews.get_review(req, created["id"])
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(req, ready["id"], **_accept_args(ready))
+
+    original = reviews.sources.accept_checkpoint_review
+    retried = {}
+
+    def outlived_by_its_deadline(*args, **kwargs):
+        applied = original(*args, **kwargs)
+        if not retried:
+            # The deadline passes while this attempt runs, and the reviewer retries the same
+            # decisions under the same idempotency key, so with the same digest.
+            row = reviews.HarnessSourceReview.objects.get(pk=ready["id"])
+            budget = timedelta(seconds=tasks.SOURCE_REVIEW_BUDGET_SECONDS)
+            row.acceptance["started_at"] = (timezone.now() - budget).isoformat()
+            row.save(update_fields=["acceptance"])
+            assert reviews.get_review(req, ready["id"])["state"] == "ready"
+            with django_capture_on_commit_callbacks(execute=True):
+                retried.update(
+                    reviews.accept_review(req, ready["id"], **_accept_args(ready))
+                )
+        return applied
+
+    monkeypatch.setattr(
+        reviews.sources, "accept_checkpoint_review", outlived_by_its_deadline
+    )
+    reviews.process_acceptance(ready["id"])
+
+    # The timed-out attempt's finish is refused: the retry is still accepting.
+    assert retried["state"] == "accepting"
+    assert reviews.get_review(req, ready["id"])["state"] == "accepting"
+    # The retry's own attempt completes it.
+    reviews.process_acceptance(ready["id"])
+    assert reviews.get_review(req, ready["id"])["state"] == "accepted"
