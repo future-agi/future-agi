@@ -11,8 +11,10 @@ them.
 
 For a `release-please--*` pull request into main, the pointer is read from the
 topology of the commit under test: its first parent is main's tip, and main's
-tip must be a two-parent merge whose second parent is the released dev commit.
-Anything else fails: an older pointer does not describe the tree under test.
+tip must be the release train's merge of `release/dev-<sha9>`, with the released
+dev commit as its second parent. Anything else fails, for example a tip that is
+a hotfix or an earlier release-please merge: an older pointer does not describe
+the tree under test, so the release-please pull request must follow a train merge.
 
 Every other event or head prints an empty pointer, which leaves the existing
 resolution order unchanged. Writes `pointer=<name or empty>` to GITHUB_OUTPUT.
@@ -28,6 +30,8 @@ from pathlib import Path
 
 RELEASE_HEAD = re.compile(r"release-please--\S+")
 SHA = re.compile(r"[0-9a-f]{40}")
+# GitHub's subject for the release train's dev to main merge.
+RELEASE_MERGE = re.compile(r"Merge pull request #\d+ from future-agi/(release/dev-[0-9a-f]{9})")
 
 
 class PointerError(RuntimeError):
@@ -75,12 +79,15 @@ def derive(repo: Path, event: str, head: str, base: str, tested: str, *, fetch: 
         )
     tip = merge[0]
     released = parents(repo, tip)
-    if len(released) != 2:
+    subject = _git(repo, "log", "-1", "--format=%s", tip).strip()
+    named = RELEASE_MERGE.fullmatch(subject)
+    if len(released) != 2 or not named or named.group(1) != f"release/dev-{released[1][:9]}":
         raise PointerError(
-            f"main's tip {tip} is not a release merge (it has {len(released)} parent(s)); "
-            "a release-please pull request pairs only with the release it follows"
+            f"main's tip {tip} ({subject!r}, {len(released)} parent(s)) is not a release train merge of "
+            "release/dev-<sha9>, so there is no release pointer to pair with. A release-please pull "
+            "request into main must follow a train merge; a hotfix or release-please merge is not one."
         )
-    return f"release/dev-{released[1][:9]}"
+    return named.group(1)
 
 
 def main() -> int:

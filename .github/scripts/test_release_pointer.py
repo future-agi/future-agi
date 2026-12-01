@@ -51,7 +51,7 @@ def merge(repo, onto, other, message):
 class Fixture:
     """origin: main A, dev D; main's tip is a merge of D (or a plain commit)."""
 
-    def __init__(self, root, *, release_merge=True):
+    def __init__(self, root, *, tip="release"):
         self.origin = root / "origin"
         self.origin.mkdir()
         git(self.origin, "init", "-q", "-b", "main")
@@ -59,9 +59,15 @@ class Fixture:
         base = commit(self.origin, "base")
         git(self.origin, "checkout", "-q", "-b", "dev")
         self.released = commit(self.origin, "feature")
-        if release_merge:
-            self.tip = merge(self.origin, base, self.released, "Release dev to main")
-        else:
+        if tip == "release":
+            subject = f"Merge pull request #5136 from future-agi/release/dev-{self.released[:9]}"
+            self.tip = merge(self.origin, base, self.released, subject)
+        elif tip == "stale-subject":  # a release merge naming a different pointer
+            self.tip = merge(self.origin, base, self.released, "Merge pull request #5136 from future-agi/release/dev-000000000")
+        elif tip == "release-please":  # e.g. #4548's own merge, now main's tip
+            subject = "Merge pull request #4548 from future-agi/release-please--branches--main"
+            self.tip = merge(self.origin, base, self.released, subject)
+        else:  # a single-parent commit on main
             git(self.origin, "checkout", "-q", "--detach", base)
             self.tip = commit(self.origin, "hotfix")
         git(self.origin, "checkout", "-q", "-b", HEAD)
@@ -94,10 +100,14 @@ class DeriveTests(unittest.TestCase):
         derived = pointer.derive(clone, "pull_request", HEAD, "main", fixture.tested)
         self.assertEqual(derived, f"release/dev-{fixture.released[:9]}")
 
-    def test_main_tip_that_is_not_a_release_merge_fails(self):
-        fixture = Fixture(self.root, release_merge=False)
-        with self.assertRaisesRegex(pointer.PointerError, f"main's tip {fixture.tip} is not a release merge"):
-            pointer.derive(fixture.origin, "pull_request", HEAD, "main", fixture.tested, fetch=False)
+    def test_main_tip_that_is_not_a_release_train_merge_fails(self):
+        for tip in ("single-parent", "release-please", "stale-subject"):
+            with self.subTest(tip=tip):
+                root = self.root / tip
+                root.mkdir()
+                fixture = Fixture(root, tip=tip)
+                with self.assertRaisesRegex(pointer.PointerError, f"main's tip {fixture.tip} .* must follow a train merge"):
+                    pointer.derive(fixture.origin, "pull_request", HEAD, "main", fixture.tested, fetch=False)
 
     def test_commit_under_test_must_be_a_merge(self):
         fixture = Fixture(self.root)
