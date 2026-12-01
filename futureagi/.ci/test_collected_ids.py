@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -1605,6 +1606,37 @@ class PluginProtocolTest(unittest.TestCase):
             text=True,
         )
 
+    def test_full_nodeids_are_opt_in_for_collection_and_terminal_receipts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            param_id = "long" * 100 + "tail"
+            (root / "test_case.py").write_text(
+                "import pytest\n"
+                f"@pytest.mark.parametrize('value', [1], ids=[{param_id!r}])\n"
+                "def test_case(value): assert value == 1\n"
+            )
+            nodeid = f"test_case.py::test_case[{param_id}]"
+            digest = hashlib.sha256(nodeid.encode()).hexdigest()
+            for full in (False, True):
+                with self.subTest(full=full):
+                    collected = root / "collected.txt"
+                    terminal = root / "terminal.jsonl"
+                    terminal.write_text("")
+                    options = ["--ci-full-nodeids"] if full else []
+                    self.pytest_run(
+                        root,
+                        f"--ci-collected-ids={collected}",
+                        f"--ci-terminal-ids={terminal}",
+                        *options,
+                    )
+                    display = nodeid if full else nodeid[: plugin.SHOWN_ID_LENGTH]
+                    self.assertEqual(
+                        collected.read_text(), f"{digest[:24]} {display}\n"
+                    )
+                    self.assertEqual(
+                        json.loads(terminal.read_text())[:2], [digest, display]
+                    )
+
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -1783,7 +1815,7 @@ class WorkflowTest(unittest.TestCase):
             "agentic-eval",
             "slim-smoke",
         )
-        for selected in (True, False):
+        for selected, internal in itertools.product((True, False), repeat=2):
             value = str(selected).lower()
             wanted = "success" if selected else "skipped"
             needs = {job: {"result": wanted} for job in jobs}
@@ -1794,6 +1826,7 @@ class WorkflowTest(unittest.TestCase):
                         "outputs": {
                             "backend": value,
                             "metrics": value,
+                            "internal": str(internal).lower(),
                             "executor_base": "false",
                             "update_safety": "true",
                         },
