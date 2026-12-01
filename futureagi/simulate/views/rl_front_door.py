@@ -3,11 +3,13 @@
 A stock client sends ``X-API-Key``, ``X-Session-ID`` and ``X-Deployment`` (the environment's
 name), and calls environment routes bare (``/tasks``) or under the environment's name
 (``/<env>/tasks``); both are served. Discovery is answered here from the lock; episode calls
-go to the session's own sandbox. The bodies are the standard's, not this API's, so the routes
-stay out of the generated API contract.
+go to the session's own sandbox. The bodies are the standard's, not this API's, so those routes
+stay out of the generated API contract; path B's runs routes are this API's own and are in it.
 """
 
 from __future__ import annotations
+
+import json
 
 from django.http import HttpResponse, JsonResponse
 from rest_framework.permissions import IsAuthenticated
@@ -16,9 +18,17 @@ from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.serializers.rl_runs import (
+    RlRunEpisodesSerializer,
+    RlRunRequestSerializer,
+    RlRunSerializer,
+)
 from simulate.services import rl_runs, rl_sessions
+from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.errors import format_validation_error
 
 
 def _sid(request) -> str | None:
@@ -54,27 +64,35 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
 class _TrainerView(APIView):
     authentication_classes = [TrainerApiKeyAuthentication]
     permission_classes = [IsAuthenticated]
-    swagger_schema = None
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
             return Response(exc.as_dict(), status=exc.status_code)
+        response = _usage_limit_response(exc)
+        if response is not None:
+            return response
         return super().handle_exception(exc)
 
 
-class ListEnvironmentsView(_TrainerView):
+class _OrsView(_TrainerView):
+    """A route of the Open Reward Standard, whose bodies are not this API's."""
+
+    swagger_schema = None
+
+
+class ListEnvironmentsView(_OrsView):
     def get(self, request):
         return JsonResponse(rl_sessions.list_environments(request), safe=False)
 
 
-class SplitsView(_TrainerView):
+class SplitsView(_OrsView):
     def get(self, request, env_name=None):
         _playable(request, env_name)
         # The test split is held out, so it is not offered.
         return JsonResponse([{"name": "train", "type": "train"}], safe=False)
 
 
-class TasksView(_TrainerView):
+class TasksView(_OrsView):
     def post(self, request, env_name=None):
         playable = _playable(request, env_name)
         rl_sessions.require_train_split(_body(request).get("split"))
@@ -83,7 +101,7 @@ class TasksView(_TrainerView):
         )
 
 
-class CreateSessionView(_TrainerView):
+class CreateSessionView(_OrsView):
     def post(self, request):
         session = rl_sessions.open_session(
             request, rl_sessions.resolve_playable(request, _named(request, None))
@@ -96,29 +114,29 @@ class CreateSessionView(_TrainerView):
         return response
 
 
-class PingView(_TrainerView):
+class PingView(_OrsView):
     def post(self, request):
         rl_sessions.live_session(request, _sid(request))
         return JsonResponse({"status": "ok"})
 
 
-class CreateView(_TrainerView):
+class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
-        rl_sessions.check_create(
+        vetted = rl_sessions.check_create(
             _body(request), rl_sessions.Playable.of(session.locked_version)
         )
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
-            session, "POST", "create", request_body(request)
+            session, "POST", "create", json.dumps(vetted).encode()
         )
         if 200 <= status < 300:
             return JsonResponse({"sid": str(session.id)})
         return HttpResponse(content, status=status, content_type=content_type)
 
 
-class DeleteView(_TrainerView):
+class DeleteView(_OrsView):
     """Releases the episode; the sandbox stays until the session ends. Quietly 200 when
     there is nothing to release, as the stock client calls it on every teardown."""
 
@@ -133,14 +151,14 @@ class DeleteView(_TrainerView):
         return JsonResponse({"sid": str(session.id)})
 
 
-class DeleteSessionView(_TrainerView):
+class DeleteSessionView(_OrsView):
     def post(self, request):
         session = rl_sessions.session_of(request, _sid(request))
         rl_sessions.close_session(session)
         return JsonResponse({"sid": str(session.id)})
 
 
-class EpisodeRelayView(_TrainerView):
+class EpisodeRelayView(_OrsView):
     """Prompt, tools and tool calls: the session's sandbox answers, streamed back."""
 
     def _relay(self, request, route, env_name=None):
@@ -171,21 +189,36 @@ class EpisodeRelayView(_TrainerView):
 # --- RL path B: the agent runs here, only its model lives outside --------------------------
 
 
+def _run_refused(errors: dict) -> Response:
+    """A runs request its serializer refuses, in the service's refusal shape."""
+    unknown = any(problems == ["Unknown field."] for problems in errors.values())
+    refused = HostedHarnessError(
+        "unknown_field" if unknown else f"{next(iter(errors))}_invalid",
+        format_validation_error(errors),
+    )
+    return Response(refused.as_dict(), status=refused.status_code)
+
+
 class RunsView(_TrainerView):
     """Start a train-split run whose agent calls the trainer's model; the split is not a field."""
 
+    @validated_request(
+        RlRunRequestSerializer,
+        responses={200: RlRunSerializer, 201: RlRunSerializer},
+        reject_unknown_fields=True,
+        validation_error_response=_run_refused,
+    )
     def post(self, request):
         run, created = rl_runs.start_run(
             request,
-            _body(request),
+            request.validated_data,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
         )
-        return JsonResponse(rl_runs.run_view(run), status=201 if created else 200)
+        return Response(rl_runs.run_view(run), status=201 if created else 200)
 
 
 class RunEpisodesView(_TrainerView):
+    @validated_request(responses={200: RlRunEpisodesSerializer})
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
-        return JsonResponse(
-            {**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)}
-        )
+        return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})

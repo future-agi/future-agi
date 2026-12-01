@@ -86,3 +86,20 @@ def moves_without_validation(monkeypatch):
         "simulate.services.harness_versioning.validation.can_validate",
         lambda _environment, _agent_version_id: False,
     )
+
+
+@pytest.fixture
+def lock(user, workspace, storage, monkeypatch):
+    """An RL trainer's environment: locked and published as sealed releases."""
+    from simulate.tests.test_rl_front_door import published_lock
+
+    return published_lock(user, workspace, storage, monkeypatch)
+
+
+# Every RL route takes a person's key and an RL trainer key alike.
+@pytest.fixture(params=["user", "rl_trainer"])
+def trainer(request, user, workspace):
+    """An RL trainer's stock client, holding an API key of ``workspace``."""
+    from simulate.tests.test_rl_front_door import trainer_client
+
+    return trainer_client(user, workspace, request.param)

@@ -19,7 +19,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     RlSession,
 )
-from simulate.services import harness_releases, rl_sessions
+from simulate.services import harness_releases, harness_usage, rl_sessions
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.services.hosted_sandbox import SandboxNotFoundError, SandboxPreview
 from simulate.tests.test_harness_locked_versions import (
@@ -43,16 +43,6 @@ def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
 
 
-@pytest.fixture
-def storage(monkeypatch):
-    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
-    from tfc.utils import storage_client
-
-    fake = _RealisticStorage()
-    monkeypatch.setattr(storage_client, "_client", fake)
-    return fake
-
-
 # --- the faked sandbox: a provider and an in-process ORS server ---------------------------
 
 
@@ -61,6 +51,8 @@ class _Response:
         self.status_code = status
         self.content = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.headers = {"Content-Type": content_type}
+        if content_type != "text/event-stream":
+            self.headers["Content-Length"] = str(len(self.content))
         self.text = self.content.decode()
 
     def json(self):
@@ -93,6 +85,7 @@ class FakeSandbox:
     def __init__(self, token):
         self.token = token
         self.served = None
+        self.created = None
         self.sessions = {}
         self.seen_headers = []
 
@@ -119,6 +112,7 @@ class FakeSandbox:
             return _Response(404, {"detail": f"unknown session {sid}"})
         env = self.served["environment"]
         if path == "create":
+            self.created = json.loads(body)
             return _Response(200, {"sid": sid})
         if path == f"{env}/task_tools":
             return _Response(
@@ -249,8 +243,8 @@ def provider(monkeypatch):
 # --- a locked, published environment and the trainer's key -------------------------------
 
 
-@pytest.fixture
-def lock(user, workspace, storage, monkeypatch):
+def published_lock(user, workspace, storage, monkeypatch):
+    """A locked environment published as sealed releases: the conftest's ``lock``."""
     environment = _environment(user, workspace, storage)
     _suite(environment, _scenarios(20))
     lock_version(
@@ -311,10 +305,9 @@ def _key(organization, workspace, user, kind="user"):
     )
 
 
-# Every RL route takes a person's key and an RL trainer key alike.
-@pytest.fixture(params=["user", "rl_trainer"])
-def trainer(request, user, workspace):
-    key = _key(workspace.organization, workspace, user, request.param)
+def trainer_client(user, workspace, kind="user"):
+    """A stock client holding a ``kind`` key of ``workspace``: the conftest's ``trainer``."""
+    key = _key(workspace.organization, workspace, user, kind)
     client = _Client()
     client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
     return client
@@ -465,6 +458,7 @@ class TestStockClientFlow:
         assert _content(step)
         assert _call(trainer, "post", "/delete", sid).json() == {"sid": sid}
         assert _call(trainer, "post", "/delete_session", sid).json() == {"sid": sid}
+        rl_sessions.sweep_sessions()
 
         session = RlSession.no_workspace_objects.get(id=sid)
         assert session.state == RlSession.State.CLOSED
@@ -715,7 +709,12 @@ class TestSweep:
         provider.fail_delete = True
         counts = rl_sessions.sweep_sessions()
         session = RlSession.no_workspace_objects.get(id=sid)
-        assert counts == {"expired": 1, "sandboxes_deleted": 0, "delete_failures": 1}
+        assert counts == {
+            "boot_timeouts": 0,
+            "expired": 1,
+            "sandboxes_deleted": 0,
+            "delete_failures": 1,
+        }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None
         assert session.sandbox_deleted_at is None
@@ -725,18 +724,15 @@ class TestSweep:
         session.refresh_from_db()
         assert session.state == RlSession.State.EXPIRED
 
-    def test_a_closed_sessions_failed_delete_is_finished_by_the_sweep(
-        self, trainer, lock, provider
-    ):
+    def test_closing_leaves_the_sandbox_to_the_sweep(self, trainer, lock, provider):
         sid = _open(trainer)
         _create(trainer, sid, {"split": "train", "index": 0})
-        provider.fail_delete = True
         assert _call(trainer, "post", "/delete_session", sid).status_code == 200
         session = RlSession.no_workspace_objects.get(id=sid)
         assert session.state == RlSession.State.CLOSED
-        assert session.sandbox_deleted_at is None
-        provider.fail_delete = False
-        rl_sessions.sweep_sessions()
+        # The trainer's close never waits on the provider.
+        assert (session.sandbox_deleted_at, provider.deleted) == (None, [])
+        assert rl_sessions.sweep_sessions()["sandboxes_deleted"] == 1
         session.refresh_from_db()
         assert (session.state, session.sandbox_deleted_at is not None) == (
             RlSession.State.CLOSED,
@@ -754,6 +750,184 @@ class TestSweep:
             60,
             "default",
         )
+
+
+class TestBootLimits:
+    def test_a_plan_without_calls_left_starts_no_sandbox(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        monkeypatch.setattr(
+            harness_usage,
+            "check_harness_action",
+            lambda organization_id, action: {
+                "allowed": False,
+                "reason": "Text call limit reached",
+                "error_code": "FREE_TIER_LIMIT",
+                "dimension": action,
+            },
+        )
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        assert response.status_code == 402
+        assert provider.server is None
+        assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.OPEN
+
+    def test_an_organization_holds_a_bounded_number_of_sandboxes(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        monkeypatch.setattr(rl_sessions, "MAX_LIVE_SANDBOXES_PER_ORGANIZATION", 1)
+        first = _open(trainer)
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        second = _open(trainer)
+        refused = _call(
+            trainer, "post", "/create", second, {"split": "train", "index": 0}
+        )
+        assert refused.status_code == 429
+        assert refused.json()["error"] == "rl_session_limit"
+        assert len(provider.sandboxes) == 1
+        _call(trainer, "post", "/delete_session", first)
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_boot_that_cannot_be_scheduled_leaves_the_session_open(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        def unavailable(session_id):
+            raise RuntimeError("temporal is down")
+
+        monkeypatch.setattr(rl_sessions, "_start_boot", unavailable)
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        assert response.status_code == 503
+        assert response.json()["error"] == "sandbox_start_unavailable"
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert (session.state, session.boot_started_at) == (RlSession.State.OPEN, None)
+        # The trainer's retry boots it.
+        monkeypatch.setattr(rl_sessions, "_start_boot", rl_sessions.boot)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+
+    def _starting(self, trainer, monkeypatch, *, booted_ago):
+        monkeypatch.setattr(rl_sessions, "_start_boot", lambda session_id: None)
+        sid = _open(trainer)
+        _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            boot_started_at=timezone.now() - booted_ago
+        )
+        return sid
+
+    def test_polls_never_keep_a_lost_boot_starting(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        limit = timedelta(seconds=rl_sessions.BOOT_SECONDS)
+        sid = self._starting(
+            trainer, monkeypatch, booted_ago=limit - timedelta(seconds=60)
+        )
+        assert _call(trainer, "post", "/ping", sid).status_code == 200
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.expires_at <= session.boot_started_at + limit
+
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            boot_started_at=timezone.now() - limit - timedelta(seconds=1),
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        response = _call(trainer, "post", "/ping", sid)
+        assert response.status_code == 410
+        assert response.json()["error"] == "sandbox_start_timed_out"
+        assert (
+            RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.FAILED
+        )
+
+    def test_the_sweep_fails_a_boot_that_outran_its_limit(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = self._starting(
+            trainer,
+            monkeypatch,
+            booted_ago=timedelta(seconds=rl_sessions.BOOT_SECONDS + 1),
+        )
+        assert rl_sessions.sweep_sessions()["boot_timeouts"] == 1
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.FAILED
+        assert session.failure["code"] == "sandbox_start_timed_out"
+
+
+class TestRelayBounds:
+    def test_only_the_vetted_create_fields_reach_the_sandbox(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        body = {"split": "train", "index": 0, "smuggled": SENTINEL}
+        assert _create(trainer, sid, body).status_code == 200
+        assert provider.server.created == {"split": "train", "index": 0}
+
+    def test_an_oversized_create_answer_is_502(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        monkeypatch.setattr(rl_sessions, "MAX_RESPONSE_BYTES", 5)
+        sid = _open(trainer)
+        response = _create(trainer, sid, {"split": "train", "index": 0})
+        assert response.status_code == 502
+        assert response.json()["error"] == "response_too_large"
+
+    def test_an_oversized_answer_is_502(self, trainer, lock, provider, monkeypatch):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        monkeypatch.setattr(rl_sessions, "MAX_RESPONSE_BYTES", 5)
+        response = _call(trainer, "get", "/prompt", sid)
+        assert response.status_code == 502
+        assert response.json()["error"] == "response_too_large"
+
+    def test_an_oversized_stream_ends_in_an_error_event(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        monkeypatch.setattr(rl_sessions, "MAX_RESPONSE_BYTES", 20)
+        response = _call(
+            trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}}
+        )
+        events = _events(_content(response))
+        assert events[-1] == ("error", "response_too_large")
+        assert "end" not in dict(events)
+
+
+class TestWorkspaceScope:
+    def test_another_workspaces_session_is_404(
+        self, trainer, lock, provider, user, workspace
+    ):
+        sid = _open(trainer)
+        other = Workspace.objects.create(
+            name="Second Workspace",
+            organization=workspace.organization,
+            is_active=True,
+            created_by=user,
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=other,
+            defaults={
+                "role": "Workspace Owner",
+                "level": Level.OWNER,
+                "is_active": True,
+                "organization_membership": OrganizationMembership.no_workspace_objects.get(
+                    user=user, organization=workspace.organization
+                ),
+            },
+        )
+        key = _key(workspace.organization, other, user)
+        neighbour = _Client()
+        neighbour.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+        response = neighbour.post(f"{BASE}/ping", HTTP_X_SESSION_ID=sid)
+        assert response.status_code == 404
+        assert response.json()["error"] == "session_not_found"
+        assert _call(trainer, "post", "/ping", sid).status_code == 200
 
 
 def test_no_response_carries_the_private_sentinel(trainer, lock, provider):
