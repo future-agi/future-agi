@@ -4339,13 +4339,15 @@ class HostedHarnessProvider:
                 {"detail": "Organization not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        def store(files, paths, name):
+            stored = store_source_archive(organization, files, paths, name)
+            # Not for the client.
+            stored.pop("source_fingerprint")
+            return stored
+
         if "archive" in request.FILES:
-            return _receive_source_zip(
-                request,
-                lambda files, paths, name: store_source_archive(
-                    organization, files, paths, name
-                ),
-            )
+            return _receive_source_zip(request, store)
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
         if not files or len(files) != len(paths):
@@ -4364,15 +4366,11 @@ class HostedHarnessProvider:
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
-            result = store_source_archive(
-                organization,
-                files,
-                paths,
-                str(request.data.get("name") or "uploaded-agent"),
+            result = store(
+                files, paths, str(request.data.get("name") or "uploaded-agent")
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        result.pop("source_fingerprint")
         return Response(result, status=status.HTTP_201_CREATED)
 
     def health(self) -> dict[str, Any]:

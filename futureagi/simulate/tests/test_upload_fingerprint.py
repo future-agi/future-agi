@@ -5,6 +5,7 @@ import io
 import tarfile
 import time
 import uuid
+import zipfile
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -12,6 +13,7 @@ from urllib.parse import quote
 
 import pytest
 import urllib3
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, transaction
 from django.utils import timezone
 from minio import Minio
@@ -288,17 +290,34 @@ class TestTheUploadsFingerprint:
         assert refused.value.code == "source_path_duplicate"
         assert uploads.objects == {}
 
-    def test_the_client_that_uploads_is_not_given_it(self, user):
+    @pytest.mark.parametrize("way", ["folder", "zip"])
+    def test_the_client_that_uploads_is_not_given_it(self, user, way):
         client = APIClient()
         client.force_authenticate(user=user)
+        files = {"agent.py": b"print(1)", "src/tools.py": b"x = 1\n"}
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for path, data in files.items():
+                archive.writestr(path, data)
+        sent: dict[str, Any] = {
+            "folder": {
+                "files": [io.BytesIO(data) for data in files.values()],
+                "paths": list(files),
+                "name": "a",
+            },
+            "zip": {"archive": SimpleUploadedFile("a.zip", packed.getvalue())},
+        }
         answer = client.post(
-            "/simulate/api/harness-jobs/sources/",
-            {"files": [io.BytesIO(b"print(1)")], "paths": ["agent.py"], "name": "a"},
-            format="multipart",
+            "/simulate/api/harness-jobs/sources/", sent[way], format="multipart"
         )
         assert answer.status_code == 201, answer.content
         told = {"source_id", "name", "file_count", "total_bytes"}
         assert set(answer.json()) == told
+        kept = stored_upload_fingerprint(
+            user.organization.id, answer.json()["source_id"]
+        )
+        assert kept is not None
+        assert kept == _fingerprint_of(files)
 
     def test_a_name_that_is_not_text_has_none(self):
         assert _fingerprint_of({"bad\udc80.py": b"x"}) is None
