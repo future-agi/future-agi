@@ -7139,7 +7139,7 @@ def authoring_stage_outputs(
             "Source schema",
             source_model,
             "futureagi.source-model.v2",
-            "8",
+            "a",
         ),
         (
             "tool_certification",
