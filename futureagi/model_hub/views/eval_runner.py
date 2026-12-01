@@ -93,6 +93,12 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
     from ee.usage.utils.usage_entries import (
         count_tiktoken_tokens,
@@ -103,6 +109,27 @@ except ImportError:
     count_tiktoken_tokens = None
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
 
 
 def _request_organization(request):
@@ -1366,6 +1393,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise ValueError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -2491,8 +2520,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if _evaluator_returned_no_result(eval_result):
+            raise ValueError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,
