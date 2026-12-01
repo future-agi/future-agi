@@ -234,6 +234,33 @@ describe("TrialRoutes", () => {
     expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
   });
 
+  it("offers the trial the server's split put apart, never one that took the same route", () => {
+    // Three passing trials: 1 and 2 took the same route, 3 split off.
+    routes = {
+      ...SPLIT,
+      trials: [
+        trial(1, "passed", [cell("step", 1), cell("step", 5)]),
+        trial(2, "passed", [cell("step", 1), cell("step", 5)]),
+        trial(3, "passed", [cell("step", 1), cell("refused", 4)]),
+      ],
+      split: {
+        column: 1,
+        key: "handoff:coordinator:>worker:refund",
+        groups: [
+          { state: "step", count: 1, trials: [1, 2] },
+          { state: "refused", count: 1, trials: [3] },
+        ],
+      },
+    };
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 3" }));
+    expect(onCompare).toHaveBeenCalledWith("c3", 1, 3);
+    expect(
+      screen.queryByRole("button", { name: "Compare 1 with 2" }),
+    ).toBeNull();
+  });
+
   it("never offers to compare a trial the server didn't compare", () => {
     routes = {
       ...SPLIT,

@@ -189,11 +189,15 @@ def _route(
         if one["expects_messages"] and one["request"] is not None
     ]
     numbers = {one["turn"] for one in spoken}
-    route: list[_Step] = [step[:4] for step in steps if step[4] not in numbers]
+    # Work before the caller spoke comes first; work in no recorded turn (no time, or after the kept transcript) last.
+    route: list[_Step] = [
+        step[:4] for step in steps if step[4] is not None and step[4] not in numbers
+    ]
     for one in spoken:
         route.append(_turn("said", coordinator, True))
         route.extend(step[:4] for step in steps if step[4] == one["turn"])
         route.append(_turn("reply", coordinator, one["response"] is not None))
+    route.extend(step[:4] for step in steps if step[4] is None)
     return route
 
 
@@ -268,43 +272,36 @@ def _same_way(column: RouteColumn, one: RouteCell, other: RouteCell) -> bool | N
 
 
 def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit | None:
-    """The first hand-off or tool-call column where two compared trials are shown to have done different things, and
-    which trials did what there. The caller's turns never split trials, so the split reads the same with `compare`."""
+    """The first column where the compared trials did different things, and which trials did what there. Trials split
+    on how each occurrence ended, in order; tool inputs show only in a comparison. The caller's turns never split
+    trials, so the split reads the same with `compare`."""
     compared = [one for one in trials if one["cells"] is not None]
     for index, column in enumerate(columns):
         if column["kind"] in ("said", "reply"):
             continue
-        groups: list[tuple[list[RouteCell], RouteSplitGroup]] = []
+        groups: list[RouteSplitGroup] = []
         for trial in compared:
             cell = (trial["cells"] or [])[index]
-            # A trial joins a group only when no trial in it is shown to differ; an input not kept never splits.
-            found = next(
+            # Each occurrence's own end, in order: two trials that asked twice split when the asks ended differently.
+            group = next(
                 (
-                    (members, g)
-                    for members, g in groups
-                    if all(_same_way(column, one, cell) is not False for one in members)
+                    one
+                    for one in groups
+                    if (one["state"], one["states"]) == (cell["state"], cell["states"])
                 ),
                 None,
             )
-            if found is None:
-                found = (
-                    [],
-                    {
-                        "state": cell["state"],
-                        "count": cell["count"],
-                        "states": cell["states"],
-                        "trials": [],
-                    },
-                )
-                groups.append(found)
-            found[0].append(cell)
-            found[1]["trials"].append(trial["number"])
+            if group is None:
+                group = {
+                    "state": cell["state"],
+                    "count": cell["count"],
+                    "states": cell["states"],
+                    "trials": [],
+                }
+                groups.append(group)
+            group["trials"].append(trial["number"])
         if len(groups) > 1:
-            return {
-                "column": index,
-                "key": column["key"],
-                "groups": [g for _, g in groups],
-            }
+            return {"column": index, "key": column["key"], "groups": groups}
     return None
 
 

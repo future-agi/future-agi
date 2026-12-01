@@ -33,7 +33,7 @@ const linkSx = {
   "&:hover": { textDecorationColor: "currentColor" },
 };
 
-const BAD = new Set(["failed", "no_answer"]);
+const BAD = new Set(["failed", "refused", "no_answer"]);
 
 const labelOf = (column) =>
   column.kind === "tool_call"
@@ -122,11 +122,14 @@ export default function TrialRoutes({
         .join(" · ")
     : "";
   const compared = trials.filter((one) => one.cells).length;
-  // Who to compare the open trial with: a compared trial that ended differently, else any other compared one.
+  // Who to compare the open trial with: a trial the server's split put in another group than the open one.
   const current = trials.find((one) => one.call_execution_id === currentId);
-  const others = trials.filter((one) => one.cells && one !== current);
-  const other =
-    others.find((one) => one.result !== current?.result) ?? others[0];
+  const otherGroup = split?.groups.find(
+    (group) => !group.trials.includes(current?.number),
+  );
+  const other = trials.find(
+    (one) => one.cells && otherGroup?.trials.includes(one.number),
+  );
   const canCompare = !!(onCompare && split && current?.cells && other);
   const sameRoute =
     compared < 2

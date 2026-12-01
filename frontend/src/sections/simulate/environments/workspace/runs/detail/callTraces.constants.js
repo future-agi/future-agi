@@ -152,6 +152,7 @@ export const TRIAL_ROUTES_COPY = {
     ({
       step: kind === "tool_call" ? "Called" : "Asked",
       failed: "Failed",
+      refused: "Refused",
       no_answer: "No answer",
       cut_off: "Cut off",
       repeated: `×${count}`,
