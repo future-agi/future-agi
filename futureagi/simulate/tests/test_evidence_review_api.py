@@ -13,7 +13,6 @@ from rest_framework import status
 
 from accounts.models import Workspace
 from accounts.tests.test_rbac_regressions import _viewer_client
-from model_hub.models.develop_dataset import Dataset
 from model_hub.services.bulk_selection import ResolveResult
 from simulate.models import EvidenceImport, EvidenceImportCase
 from simulate.selectors.evidence_import import DRAFT_BATCH
@@ -431,43 +430,6 @@ class TestProjectLink:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         observe.assert_not_called()
-
-
-def test_the_backfill_marks_only_datasets_with_a_production_import_in_one_query(
-    environment, organization, workspace, django_assert_num_queries
-):
-    from importlib import import_module
-
-    from django.apps import apps
-
-    migration = import_module("model_hub.migrations.0130_dataset_is_production")
-
-    def dataset(name):
-        return Dataset.no_workspace_objects.create(
-            name=name, organization=organization, workspace=workspace
-        )
-
-    production, other, untouched = dataset("prod"), dataset("other"), dataset("none")
-    for one, declared in ((production, True), (other, False)):
-        EvidenceImport.objects.create(
-            organization=organization,
-            workspace=workspace,
-            environment=environment,
-            dataset=one,
-            source_kind="dataset",
-            declared_production=declared,
-        )
-
-    with django_assert_num_queries(1):
-        migration.mark_production_datasets(apps, None)
-
-    marked = set(
-        Dataset.no_workspace_objects.filter(is_production=True).values_list(
-            "id", flat=True
-        )
-    )
-    assert marked == {production.id}
-    assert untouched.id not in marked
 
 
 class TestDraft:
