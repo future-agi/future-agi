@@ -28,6 +28,7 @@ from simulate.serializers.agent_fix import (
     AgentFixIssueRunSerializer,
 )
 from simulate.serializers.harness_environment import (
+    HarnessEnvironmentScenarioActorActionSerializer,
     HarnessEnvironmentScenarioCallActorSerializer,
 )
 from simulate.utils.transcript_parse import FORMATS, MAX_TRANSCRIPT_CHARS
@@ -793,6 +794,24 @@ class EvidenceDraftCheckSerializer(serializers.Serializer):
     )
 
 
+class EvidenceDraftActorActionSerializer(
+    HarnessEnvironmentScenarioActorActionSerializer
+):
+    class Meta:
+        # The scenario rows publish the resolved action under the plain name.
+        ref_name = "EvidenceDraftActorAction"
+
+
+class EvidenceDraftActorSerializer(HarnessEnvironmentScenarioCallActorSerializer):
+    """An actor the drafted scenario includes, as a run reads it."""
+
+    class Meta:
+        # The scenario rows publish the resolved actor under the plain name.
+        ref_name = "EvidenceDraftActor"
+
+    actions = EvidenceDraftActorActionSerializer(many=True, required=False)
+
+
 class EvidenceDraftSerializer(serializers.Serializer):
     """The drafted scenario, as its scenario.json holds it."""
 
@@ -802,7 +821,7 @@ class EvidenceDraftSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_blank=True)
     fixture = JsonValueField(allow_null=True)
     sub_goals = EvidenceDraftCheckSerializer(many=True)
-    actors = HarnessEnvironmentScenarioCallActorSerializer(
+    actors = EvidenceDraftActorSerializer(
         many=True, help_text="The scenario's actors, as a run reads them."
     )
     door_problem = JsonValueField(allow_null=True)
