@@ -120,6 +120,7 @@ def test_real_trace_detail_and_voice_use_identical_authorized_projection():
         evals=(),
         annotations=(),
         eval_unavailable=False,
+        annotation_unavailable=False,
     )
     manager = getattr(Project, "no_workspace_objects", Project.objects)
     with (

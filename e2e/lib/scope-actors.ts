@@ -204,9 +204,11 @@ export class ScopeActors {
   }
 
   /** Opt-in: existing harness cases retain their original single-org memberships.
-   * Source pin at 69567785f: accounts/serializers/rbac.py InviteCreateSerializer;
-   * views/rbac_views.py InviteCreateAPIView.post/_dual_write_legacy (164-369).
-   * Existing ACTIVE users are accepted immediately, with the same User row and
+   * Source pin at 45217b4ca: accounts/serializers/rbac.py InviteCreateSerializer;
+   * views/rbac_views.py InviteCreateAPIView.post/_dual_write_legacy (104-413).
+   * An existing ACTIVE user's first membership in another org stays inactive until
+   * that user accepts (CSR-3673). Their own signed-in session loading the org list is
+   * the accept (views/organization_selection.py), keeping the same User row and
    * tokens. AcceptInvitationRequestSerializer (contracts.py) is ONLY for inactive users;
    * calling that password-setting endpoint here would replace real authority.
    */
@@ -222,6 +224,12 @@ export class ScopeActors {
     // Boolean avoids logging even test-owned email addresses on a failed check.
     expect(invited.body.result.invited.length === 1
       && invited.body.result.invited[0] === this.member.email).toBe(true);
+    // The member's own session accepts the pending invite to B.
+    const accepted = await this.send<{ result: { organizations: { id: string }[] } }>(
+      this.member, 'GET', '/accounts/organizations/');
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.result.organizations.map(org => org.id).sort())
+      .toEqual([this.ownerA.organizationId, this.ownerB.organizationId].sort());
     this.memberInB = this.inOrganization(this.member, this.ownerB);
     for (const actor of [this.member, this.memberInB]) {
       const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
