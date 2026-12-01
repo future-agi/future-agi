@@ -1,11 +1,12 @@
 """Cloud retention and the trajectory item store, checked in this repo's CI.
 
-Trajectory item GC (tracer.services.clickhouse.v2.trajectory_lifecycle)
-derives every cut from the ClickHouse span rows still present. It stays safe
-only while Cloud retention (ee.cloud.tasks.retention) never writes ClickHouse
-span versions, and requests trajectory item erasure if it ever deletes span
-rows. The private package carries the same checks, but no CI runs its tests;
-these run on every internal backend run, where the package is checked out.
+Retention policy is soft delete only: ClickHouse spans are never removed, and
+trajectory items are never deleted, because a soft-deleted span can be
+restored and its items must still resolve. Cloud retention
+(ee.cloud.tasks.retention) works on Postgres rows; these tests fail if it
+starts to write ClickHouse span versions or to remove ClickHouse span rows.
+The private package carries related checks, but no CI runs its tests; these
+run on every internal backend run, where the package is checked out.
 """
 
 from __future__ import annotations
@@ -66,11 +67,7 @@ def test_cloud_retention_never_rewrites_clickhouse_span_versions():
 
 
 @pytest.mark.unit
-def test_cloud_retention_requests_trajectory_erasure_if_it_deletes_spans():
-    source, tree = _retention_tree()
-    deletes_spans = any(_SPAN_DELETE.search(s) for s in _string_literals(tree))
-    if deletes_spans:
-        assert "request_trajectory_erasure" in source
-    else:
-        # Postgres only today: ClickHouse spans, and so their items, are kept.
-        assert "request_trajectory_erasure" not in source
+def test_cloud_retention_never_deletes_clickhouse_spans():
+    """Soft delete only: no span row, and so no item it points at, is removed."""
+    _source, tree = _retention_tree()
+    assert not [s for s in _string_literals(tree) if _SPAN_DELETE.search(s)]
