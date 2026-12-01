@@ -67,6 +67,10 @@ import {
   useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import BetaChip from "./fixmyagent/BetaChip";
+import CodingAgentBriefDrawer from "./fixmyagent/CodingAgentBriefDrawer";
+import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
+import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
+import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -125,6 +129,7 @@ export default function RunDetail({
   const [debugging, setDebugging] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [fixLaunching, setFixLaunching] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -216,12 +221,19 @@ export default function RunDetail({
       : null;
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
-  const canOfferEpoch =
-    fixAllowed &&
-    identity &&
+  // Both fixes start from a finished run's failing cases; a run with none has
+  // nothing to fix, and the server refuses it.
+  const fixable =
+    !!identity &&
     !live &&
     !fixRun &&
-    fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+    !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+  const canOfferEpoch = fixAllowed && fixable;
+  // A person's own coding agent fixes a finished run from its brief, gated as the
+  // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
+  // failures charges for a diagnosis, and the brief needs none.
+  const codingAgentOn = useCodingAgentAttemptsEnabled();
+  const canOfferCodingAgent = codingAgentOn && fixable;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
@@ -531,6 +543,11 @@ export default function RunDetail({
             </Tooltip>
           </ViewerLock>
         )}
+        {canOfferCodingAgent && (
+          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
+          </Tooltip>
+        )}
         {!fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <Tooltip
@@ -826,6 +843,14 @@ export default function RunDetail({
           openCallsWith({ callExecutionId: callExecutionIds });
         }}
       />
+
+      {canOfferCodingAgent && (
+        <CodingAgentBriefDrawer
+          open={briefOpen}
+          onClose={() => setBriefOpen(false)}
+          sourceRunId={executionId}
+        />
+      )}
 
       {fixAllowed && (
         <LaunchFixDialog

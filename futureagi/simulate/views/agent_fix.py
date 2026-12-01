@@ -24,10 +24,13 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     check_run_status,
     engine_brief,
+    epoch_counts,
+    epoch_environments,
     fix_lineage,
-    fix_runs_for_environment,
+    fix_runs_for_list,
     fix_runs_for_read,
     launch_options,
+    listed_epochs,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs
 from simulate.selectors.agent_fix_outside import (
@@ -71,6 +74,7 @@ from simulate.services.agent_fix_runs import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     declared_length_over,
+    listed_environments,
     request_organization,
     scope_jobs,
 )
@@ -205,25 +209,21 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         responses={200: AgentFixRunListSerializer},
     )
     def list(self, request):
-        environment = (
-            self._jobs(request)
-            .filter(
-                id=request.validated_query_data["environment_id"],
-                environment__isnull=True,
-            )
-            .first()
+        """A user's epochs: an environment's, or without ``environment_id``, those
+        of every environment in the workspace; newest first."""
+        query = request.validated_query_data
+        workspace_environments = listed_environments(request)
+        environments = workspace_environments
+        if "environment_id" in query:
+            environments = environments.filter(id=query["environment_id"])
+            if not environments.exists():
+                return _not_found()
+        fixes = listed_epochs(
+            environments, states=query.get("state"), search=query.get("search")
         )
-        if environment is None:
-            return _not_found()
         paginator = _FixRunPages()
-        page = paginator.paginate_queryset(
-            fix_runs_for_environment(
-                environment, states=request.validated_query_data.get("state")
-            ),
-            request,
-            view=self,
-        )
-        return paginator.get_paginated_response(
+        page = paginator.paginate_queryset(fix_runs_for_list(fixes), request, view=self)
+        response = paginator.get_paginated_response(
             AgentFixRunSerializer(
                 page,
                 many=True,
@@ -233,6 +233,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
                 },
             ).data
         )
+        counts = epoch_counts(fixes, {fix.environment_id for fix in page or []})
+        response.data["environment_counts"] = {
+            str(env_id): n for env_id, n in counts.items()
+        }
+        response.data["environments"] = epoch_environments(workspace_environments)
+        return response
 
     @validated_request(
         query_serializer=AgentFixLaunchOptionsQuerySerializer,

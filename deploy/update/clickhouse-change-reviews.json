@@ -616,8 +616,8 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/snapshots.py",
-      "before_sha256": "d8e5061f065c66b0bb1f384700c4d6f620071d659f124a554e4ab31f5ca03d49",
-      "after_sha256": "15998bdfc1278ae698bb6aea1240d8429246aaf5cfb846211d84dc3c1ba050f2",
+      "before_sha256": "15998bdfc1278ae698bb6aea1240d8429246aaf5cfb846211d84dc3c1ba050f2",
+      "after_sha256": "54304aacd99cdc85f499a80092c52b5543ea10a808d855335ff358bad72908cf",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -639,8 +639,8 @@
           "clickhouse:processes",
           "clickhouse:query_log"
         ],
-        "mitigation": "Synchronous ALTER DELETE plus zero-row verification handles five snapshot stores. Retry cleanup is bound to its run and attempt snapshot/result; whole-run, project or org cleanup is distinct. Shared result/sketch namespaces require durable dispatch CAS and drain evidence before reuse. Repeated scoped deletes converge, but can rewrite shared parts. There is no inverse for purge; re-run only a permitted, retained capture, never an erased one.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "lease keepalive between rollup pages only; no SQL or table change",
+        "review": "https://github.com/future-agi/future-agi/pull/5106#discussion_r4747909185",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -733,7 +733,7 @@
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "46ca8571505b08339bc91588b5001bcfc48ff7539ca50232eb3d97fb1c307652",
+      "before_sha256": "1f6504e06ce50f8f2e9feab146b2d6252fc73977489e906ced4a4a2b28ecc080",
       "after_sha256": "b92f73cbc876f4df2ae393f10db8b4d651b12584ab58d6408fb79f7580481bf0",
       "declaration": {
         "schema_version": 1,
@@ -762,8 +762,8 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Adds only an advisory seed_ready_environments step after migrate and seed_system_evals, before the ClickHouse steps. It issues no ClickHouse statement, does not reorder the native or Metrics schema steps and touches no table the gate tracks. Each archive is refused unless its size and SHA-256 match the pinned list; downloads have a timeout and a size cap. A failure (including no network) is logged and the bootstrap continues.",
-        "review": "https://github.com/future-agi/future-agi/pull/4554#discussion_r4731885234",
+        "mitigation": "Two reviewed changes since main, unchanged here. (1) Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped. (2) Adds only an advisory seed_ready_environments step after migrate and seed_system_evals, before the ClickHouse steps. It issues no ClickHouse statement, does not reorder the native or Metrics schema steps and touches no table the gate tracks. Each archive is refused unless its size and SHA-256 match the pinned list; downloads have a timeout and a size cap. A failure (including no network) is logged and the bootstrap continues.",
+        "review": "https://github.com/future-agi/future-agi/pull/5144#discussion_r4753010168",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
