@@ -41,6 +41,7 @@ import { CONSOLE_COPY } from "../buildEnvironment/build.constants";
 import { subscribeScenarioSelection } from "../buildEnvironment/console/scenarioSelectionBus";
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
+import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
 import SystemBanners from "./SystemBanners";
 import AgentMoveBanner from "./AgentMoveBanner";
@@ -391,6 +392,11 @@ export default function EnvironmentWorkspace() {
     !compositionId
   ) {
     return <ReviewTheDesign jobId={envId} job={jobQuery.data} chat={chat} />;
+  }
+  // A copy of a ready environment is designed in the chat and sealed as a ready environment
+  // of its own; it is followed here until then and has no environment details to load.
+  if (jobQuery.data?.job?.metadata?.customization) {
+    return <CustomizeTheCopy jobId={envId} job={jobQuery.data} chat={chat} />;
   }
 
   if (notFound) {

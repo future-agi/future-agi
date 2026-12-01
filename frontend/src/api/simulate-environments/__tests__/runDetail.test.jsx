@@ -2329,6 +2329,27 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data.tool_calls).toBe(true));
   });
 
+  it("asks the server to put two trials side by side", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const routes = {
+      trials: [],
+      columns: [],
+      split: null,
+      same_route: true,
+      comparison: { trials: [3, 1], rows: [] },
+    };
+    axios.get.mockReset().mockResolvedValue({ status: 200, data: routes });
+    const { result } = renderHook(
+      () => useTrialRoutes("ex1", "s", true, [3, 1]),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(routes));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
+      undefined,
+    );
+  });
+
   it("reads nothing without a run or a scenario", async () => {
     const { useTrialRoutes } = await import("../runDetail");
     axios.get.mockReset();

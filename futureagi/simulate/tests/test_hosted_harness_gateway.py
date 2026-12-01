@@ -7531,6 +7531,7 @@ def test_an_upload_keeps_the_name_of_its_folder(named_uploads, name):
     )
 
     key = _source_object_key(organization.id, stored["source_id"])
+    assert set(named_uploads.metadata[key]) == {"folder-name", "source-fingerprint"}
     assert named_uploads.metadata[key]["folder-name"] == quote(name)
     assert named_uploads.metadata[key]["folder-name"].isascii()
     assert stored_upload_name(organization.id, stored["source_id"]) == name

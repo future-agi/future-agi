@@ -105,6 +105,36 @@ def test_a_call_where_every_sub_goal_was_not_applicable_has_no_score():
     )
 
 
+def test_a_call_checked_only_on_its_workers_has_no_score():
+    failed_worker = {
+        **_GOALS[0],
+        "held": False,
+        "verdict": "fail",
+        "subject": "worker:refunds",
+    }
+    passed_worker = {**_GOALS[0], "subject": "worker:refunds"}
+    # Every check is about a worker: the task itself was never measured.
+    for worker in (failed_worker, passed_worker):
+        body = {"status": "passed", "sub_goals": [worker]}
+        assert receipt_outcome_status(body) == "no_score"
+    # A task check beside the worker's still decides the call.
+    body = {"status": "passed", "sub_goals": [_GOALS[0], failed_worker]}
+    assert receipt_outcome_status(body) == "passed"
+    # A harness failure stays a failure; a decided evaluation still scores the call.
+    body = {"status": "failed", "sub_goals": [failed_worker]}
+    assert receipt_outcome_status(body) == "failed"
+    assert (
+        receipt_outcome_status(
+            {
+                "status": "passed",
+                "sub_goals": [failed_worker],
+                "evaluations": [{"kind": "code", "name": "e", "passed": True}],
+            }
+        )
+        == "passed"
+    )
+
+
 def test_a_pass_rate_leaves_out_what_was_neither_a_pass_nor_a_fail():
     config = type("Config", (), {"name": "noticed", "id": "c1"})()
     outputs = [
