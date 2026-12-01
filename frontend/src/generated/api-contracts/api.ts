@@ -80833,7 +80833,7 @@ export type simulateApiAgentFixRunsListResponse =
   | simulateApiAgentFixRunsListResponseError;
 
 export const getSimulateApiAgentFixRunsListUrl = (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -80855,11 +80855,11 @@ export const getSimulateApiAgentFixRunsListUrl = (
 };
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsList = async (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
   options?: RequestInit,
 ): Promise<simulateApiAgentFixRunsListResponse> => {
   return apiMutator<simulateApiAgentFixRunsListResponse>(
