@@ -97439,6 +97439,13 @@ export const SimulateV3TestExecutionTrialRoutesQueryParams = zod.object({
     .describe(
       "Also a column for each tool called, by who called it and the tool.",
     ),
+  compare: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+    ),
 });
 
 export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
@@ -97465,6 +97472,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               state: zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97484,6 +97492,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                   zod.enum([
                     "step",
                     "failed",
+                    "refused",
                     "no_answer",
                     "cut_off",
                     "repeated",
@@ -97492,6 +97501,11 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                 )
                 .describe(
                   "Each occurrence's own state, in the order the trial took them.",
+                ),
+              inputs: zod
+                .array(zod.string().min(1))
+                .describe(
+                  "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
                 ),
             })
             .describe(
@@ -97506,9 +97520,9 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
   columns: zod.array(
     zod.object({
       key: zod.string().min(1),
-      kind: zod.enum(["handoff", "tool_call"]),
+      kind: zod.enum(["handoff", "tool_call", "said", "reply"]),
       from_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe(
           "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
         ),
@@ -97521,7 +97535,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
         .min(1)
         .describe("Null when the record does not name it."),
       to_kind: zod
-        .enum(["worker", "coordinator", "unknown"])
+        .enum(["worker", "coordinator", "unknown", "caller"])
         .describe("Null on a tool-call column."),
       to_id: zod.string().min(1),
       to_name: zod.string().min(1),
@@ -97537,6 +97551,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
           state: zod.enum([
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -97548,6 +97563,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97563,6 +97579,30 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
     })
     .describe("Null when every trial took the same route."),
   same_route: zod.boolean(),
+  comparison: zod
+    .object({
+      trials: zod.array(zod.number()),
+      rows: zod
+        .array(
+          zod
+            .object({
+              column: zod.number().describe("The column's index in `columns`."),
+              same: zod
+                .boolean()
+                .describe(
+                  "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                ),
+              differs: zod
+                .enum(["end", "input"])
+                .describe(
+                  "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                ),
+            })
+            .describe("Every column either trial took, in column order."),
+        )
+        .describe("Every column either trial took, in column order."),
+    })
+    .describe("Null unless `compare` was sent."),
 });
 
 export const telemetryHeartbeatCreateBodySchemaVersionDefault = 1;
