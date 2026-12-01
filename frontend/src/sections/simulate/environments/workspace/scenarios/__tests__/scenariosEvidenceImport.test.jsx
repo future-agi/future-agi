@@ -336,7 +336,8 @@ describe("hard rule: dataset and upload", () => {
     post.mockRestore();
   });
 
-  it("Upload transcript or file: reaches Draft settings in the drawer", async () => {
+  it("Upload transcript or file: a pasted transcript is drafted from the drawer", async () => {
+    const post = mockImportPosts();
     renderAt("?tab=scenarios");
     await openPanel();
 
@@ -353,6 +354,124 @@ describe("hard rule: dataset and upload", () => {
       await screen.findByText("What should the new scenarios be?"),
     ).toBeInTheDocument();
     stayedInDrawer();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Create 1 draft/ }));
+    await waitFor(() =>
+      expect(drawer.props).toMatchObject({ importId: IMPORT, open: true }),
+    );
+    expect(post.mock.calls[0][1]).toMatchObject({ source_kind: "transcript" });
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(`/environments/${TEST_ENV.id}`);
+    post.mockRestore();
+  });
+
+  it("Upload transcript or file, CSV / JSON: the new dataset opens in the drawer's dataset panel", async () => {
+    const UPLOAD_URL = "/model-hub/develops/create-dataset-from-local-file/";
+    const PROGRESS_URL = "/model-hub/develops/dataset-creation-progress/d1/";
+    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
+      if (url === PROGRESS_URL)
+        return {
+          data: {
+            result: {
+              is_processing: false,
+              is_completed: true,
+              is_failed: false,
+            },
+          },
+        };
+      if (url === TABLE_URL) return { data: { result: TABLE } };
+      if (url === DATASETS_URL) return { data: { result: { datasets: [] } } };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    const post = vi
+      .spyOn(axios, "post")
+      .mockImplementation(async (url) =>
+        url === UPLOAD_URL
+          ? { data: { result: { dataset_id: "d1" } } }
+          : url === IMPORTS_URL
+            ? { data: { id: IMPORT, cases: [] } }
+            : { data: {} },
+      );
+    renderAt("?tab=scenarios");
+    await openPanel();
+
+    fireEvent.click(card("Upload transcript or file"));
+    fireEvent.click(screen.getByRole("button", { name: "CSV / JSON" }));
+    const csv = Object.assign(
+      new File(["message\nRefund my order\n"], "tickets.csv", {
+        type: "text/csv",
+      }),
+      { text: async () => "message\nRefund my order\n" },
+    );
+    fireEvent.change(document.querySelector('input[type="file"]'), {
+      target: { files: [csv] },
+    });
+
+    // The dataset panel takes over, in the drawer, with every row ticked.
+    await waitFor(() =>
+      expect(card("From a dataset")).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(
+      await screen.findByRole("checkbox", { name: "Pick row 1" }),
+    ).toBeChecked();
+    stayedInDrawer();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create 2 drafts" }),
+    );
+    await waitFor(() =>
+      expect(drawer.props).toMatchObject({ importId: IMPORT, open: true }),
+    );
+    expect(
+      post.mock.calls.find(([url]) => url === IMPORTS_URL)[1],
+    ).toMatchObject({
+      source_kind: "dataset",
+      dataset_id: "d1",
+      selected_all_rows: true,
+    });
+    expect(router.navigate).not.toHaveBeenCalled();
+    get.mockRestore();
+    post.mockRestore();
+  });
+
+  it("the Datasets page shortcut lands in the drawer with its rows ticked, and drafts there", async () => {
+    const get = mockDatasetReads();
+    const post = mockImportPosts();
+    // What CreateEnvironmentTestDialog's navigate writes: `?add=` and the
+    // picked rows in router state.
+    window.history.pushState(
+      {
+        usr: { source: "dataset", row_ids: ["r2"], selected_all_rows: false },
+        key: "handoff",
+        idx: 0,
+      },
+      "",
+      `/environments/${TEST_ENV.id}?tab=scenarios&add=dataset&dataset=d1`,
+    );
+    renderWithClient(<ScenariosStep env={TEST_ENV} envState={envStateFor()} />);
+
+    expect(await screen.findByText(SUBTITLE)).toBeInTheDocument();
+    expect(card("From a dataset")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await screen.findByRole("checkbox", { name: "Pick row 2" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Pick row 1" }),
+    ).not.toBeChecked();
+    stayedInDrawer();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick rows" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create 1 draft" }),
+    );
+    await waitFor(() =>
+      expect(drawer.props).toMatchObject({ importId: IMPORT, open: true }),
+    );
+    expect(post.mock.calls[0][1]).toMatchObject({ ids: ["r2"] });
+    expect(router.navigate).not.toHaveBeenCalled();
+    get.mockRestore();
+    post.mockRestore();
   });
 
   it("an empty workspace's dataset panel opens the upload tile, not Datasets", async () => {
