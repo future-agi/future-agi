@@ -7,10 +7,7 @@ import {
   useTrialRoutes,
 } from "src/api/simulate-environments/runDetail";
 import { fDateTime } from "src/utils/format-time";
-import {
-  CALL_WORKERS_COPY as C,
-  TRIAL_COMPARE_COPY,
-} from "./callTraces.constants";
+import { CALL_WORKERS_COPY as C } from "./callTraces.constants";
 import { PlacedChecks, WorkerChecks } from "./CallWorkersChecks";
 import CompareSequence from "./participants/CompareSequence";
 import ParticipantsHeader from "./participants/ParticipantsHeader";
@@ -229,28 +226,18 @@ export default function CallWorkersPanel({
         </Typography>
       ) : null}
       {compare ? (
-        comparison ? (
-          <CompareSequence
-            routes={comparison}
-            callerName={callerName}
-            onStop={() => setCompare(null)}
-            onPick={(stepKey) => {
-              setCompare(null);
-              setSelectedKey(stepKey);
-            }}
-          />
-        ) : (
-          <Typography
-            sx={{
-              typography: "s3",
-              color: compared.isError ? "error.main" : "text.subtitle",
-            }}
-          >
-            {compared.isError
-              ? TRIAL_COMPARE_COPY.unreadable
-              : TRIAL_COMPARE_COPY.loading}
-          </Typography>
-        )
+        <CompareSequence
+          pair={compare}
+          routes={comparison}
+          isError={compared.isError}
+          onRetry={() => compared.refetch()}
+          callerName={callerName}
+          onStop={() => setCompare(null)}
+          onPick={(stepKey) => {
+            setCompare(null);
+            setSelectedKey(stepKey);
+          }}
+        />
       ) : seq?.steps.length ? (
         <SequenceDiagram
           seq={seq}

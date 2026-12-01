@@ -180,6 +180,8 @@ export const TRIAL_ROUTES_COPY = {
     no_evidence: "Not compared: nothing was recorded for its participants",
   },
   compare: (a, b) => `Compare ${a} with ${b}`,
+  compareAnother: "Compare with another trial",
+  notComparedShort: "Not compared",
 };
 
 export const TRIAL_COMPARE_COPY = {
@@ -187,7 +189,7 @@ export const TRIAL_COMPARE_COPY = {
   with: "with",
   other: (b) => ` trial ${b}`,
   legend: (a, b, hidden) =>
-    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · grey rows: not enough was recorded to compare them${hidden ? ` · ${hidden} matching rows hidden` : ""}`,
+    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · grey rows: not enough was recorded to compare them${hidden ? ` · ${hidden} matching ${hidden === 1 ? "row" : "rows"} hidden` : ""}`,
   onlyDifferences: "Only differences",
   stop: "Stop comparing",
   trialLabel: (n) => `TRIAL ${n}`,
@@ -202,9 +204,14 @@ export const TRIAL_COMPARE_COPY = {
   times: (n) => `×${n}`,
   differentInput: "different input",
   aria: (a, b) => `Trial ${a} compared with trial ${b}`,
-  openStep: (a) => `Open this step in trial ${a}`,
+  // A row read aloud: who did what, how each trial ended there, and what a click does.
+  row: (what, a, wordsA, b, wordsB, opens) =>
+    `${what}: trial ${a} ${wordsA}, trial ${b} ${wordsB}.${opens ? ` Open this step in trial ${a}.` : ""}`,
+  asked: (from, to) => `${from} to ${to}`,
+  called: (from, tool) => `${from} called ${tool}`,
   footer: (a) =>
     `Click a row to open that step in trial ${a}. Rows are matched by who asked whom, in order, never by what was said.`,
-  loading: "Comparing the two trials…",
+  loading: "Comparing the two trials",
   unreadable: "The two trials couldn't be compared.",
+  retry: "Try again",
 };

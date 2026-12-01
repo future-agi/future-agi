@@ -652,9 +652,11 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     );
     expect(screen.queryByTestId("compare-sequence")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
-    // From the keyboard as from a click.
+    // From the keyboard as from a click; the row is named by who asked whom and how each trial ended.
     fireEvent.keyDown(
-      screen.getByRole("button", { name: "Open this step in trial 1" }),
+      screen.getByRole("button", {
+        name: "Returns coordinator to Order-lookup worker: trial 1 done, trial 2 no answer. Open this step in trial 1.",
+      }),
       { key: "Enter" },
     );
     expect(screen.queryByTestId("compare-sequence")).toBeNull();

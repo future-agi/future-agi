@@ -1,7 +1,11 @@
+import { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Collapse,
+  IconButton,
+  Menu,
+  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -12,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import Iconify from "src/components/iconify";
 import { useTrialRoutes } from "src/api/simulate-environments/runDetail";
 import { TRIAL_ROUTES_COPY as C } from "../callTraces.constants";
 import { runOutcome } from "../trace/traceTable.constants";
@@ -80,8 +85,6 @@ Cell.propTypes = {
   kind: PropTypes.string.isRequired,
   trialNumber: PropTypes.number.isRequired,
   onOpen: PropTypes.func.isRequired,
-  // (callExecutionId, openTrialNumber, otherTrialNumber) → the two trials side by side.
-  onCompare: PropTypes.func,
 };
 
 /**
@@ -103,6 +106,8 @@ export default function TrialRoutes({
     scenarioKey,
     showTools,
   );
+  // Where the picker of any other trial to compare with is anchored, while open.
+  const [pickAt, setPickAt] = useState(null);
   if (!data || data.trials.length < 2) return null;
   const { columns, trials, split } = data;
   const tint = (t) => alpha(t.palette.warning.main, 0.08);
@@ -131,6 +136,12 @@ export default function TrialRoutes({
     (one) => one.cells && otherGroup?.trials.includes(one.number),
   );
   const canCompare = !!(onCompare && split && current?.cells && other);
+  // Every other trial, for the picker beside the suggested one: each with how it went at the split.
+  const pickable = canCompare ? trials.filter((one) => one !== current) : [];
+  const compareWith = (one) => {
+    setPickAt(null);
+    onCompare(one.call_execution_id, current.number, one.number);
+  };
   const sameRoute =
     compared < 2
       ? C.tooFewCompared
@@ -181,14 +192,54 @@ export default function TrialRoutes({
           <Typography
             component="button"
             type="button"
-            onClick={() =>
-              onCompare(other.call_execution_id, current.number, other.number)
-            }
+            onClick={() => compareWith(other)}
             sx={linkSx}
           >
             {C.compare(current.number, other.number)}
           </Typography>
         ) : null}
+        {pickable.length > 1 ? (
+          <IconButton
+            size="small"
+            aria-label={C.compareAnother}
+            aria-haspopup="menu"
+            aria-expanded={pickAt ? "true" : undefined}
+            onClick={(e) => setPickAt(e.currentTarget)}
+            sx={{ p: 0.25, ml: -0.75, color: "text.secondary" }}
+          >
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          </IconButton>
+        ) : null}
+        <Menu
+          anchorEl={pickAt}
+          open={!!pickAt}
+          onClose={() => setPickAt(null)}
+          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+          transformOrigin={{ vertical: "top", horizontal: "right" }}
+          slotProps={{ paper: { sx: { minWidth: 180, mt: 0.5 } } }}
+        >
+          {pickable.map((one) => {
+            const at = one.cells?.[split.column];
+            return (
+              <MenuItem
+                key={one.number}
+                dense
+                disabled={!one.cells}
+                onClick={() => compareWith(one)}
+                sx={{ gap: 2, justifyContent: "space-between" }}
+              >
+                <Typography sx={{ typography: "s1" }}>
+                  {C.trialN(one.number)}
+                </Typography>
+                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  {at
+                    ? C.cell(at.state, splitColumn.kind, at.count)
+                    : C.notComparedShort}
+                </Typography>
+              </MenuItem>
+            );
+          })}
+        </Menu>
         <Typography
           component="button"
           type="button"

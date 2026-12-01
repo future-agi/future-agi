@@ -259,6 +259,17 @@ describe("TrialRoutes", () => {
     expect(
       screen.queryByRole("button", { name: "Compare 1 with 2" }),
     ).toBeNull();
+    // Any other trial can still be picked, each named with how it went at the split.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Compare with another trial" }),
+    );
+    const picks = screen.getAllByRole("menuitem");
+    expect(picks.map((one) => one.textContent)).toEqual([
+      "Trial 2Asked",
+      "Trial 3Refused",
+    ]);
+    fireEvent.click(picks[0]);
+    expect(onCompare).toHaveBeenLastCalledWith("c2", 1, 2);
   });
 
   it("never offers to compare a trial the server didn't compare", () => {
