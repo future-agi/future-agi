@@ -36,6 +36,15 @@ type BillingModeResolver interface {
 	ResolveTracingBillingMode(orgID string) (mode string, known bool)
 }
 
+// ShutdownUsageLoss is implemented by *auth.UsageEmitter: it counts claimed
+// storage records of usage jobs that shutdown gave up (still being written
+// when the wait ended, or still queued when the drain budget ended) as usage
+// losses with their reason, reported by the emitter's loss reporter.
+type ShutdownUsageLoss interface {
+	NoteClaimedShutdownInflight(n uint64)
+	NoteClaimedShutdownUndrained(n uint64)
+}
+
 // BillRawSwitch reports whether an operator forced raw storage billing
 // (auth.BillRawKey).
 type BillRawSwitch interface {

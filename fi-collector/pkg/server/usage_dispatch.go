@@ -16,6 +16,20 @@ const (
 	// usageShutdownWait is how long shutdown waits for the usage workers
 	// before it emits the jobs still queued itself.
 	usageShutdownWait = 10 * time.Second
+	// usageShutdownDrain bounds that emission: shutdown starts no queued job
+	// after it, and counts the claimed records of the jobs still queued as
+	// lost (claimed_shutdown_undrained). A job it started keeps its own
+	// budgets (usageJobBudget, usageCommitBudget).
+	usageShutdownDrain = 3 * time.Second
+	// usageShutdownJoin is how much longer, after usageShutdownDrain,
+	// shutdown waits for the jobs the workers are still writing; the
+	// claimed records of a job whose events are still unwritten then are
+	// counted as lost (claimed_shutdown_inflight). The whole stop takes at
+	// most usageShutdownWait + usageShutdownDrain + usageShutdownJoin (16 s),
+	// or one inline job's budgets past the drain when that is longer; with
+	// the HTTP shutdown (5 s) and the usage emitter's Close (about 6 s) it fits
+	// the collector's 45 s grace after its 10 s preStop sleep.
+	usageShutdownJoin = 3 * time.Second
 	// usageCommitBudget bounds the seen-store commit after a job's events.
 	usageCommitBudget = time.Second
 )
@@ -102,7 +116,7 @@ func (s *Server) settleUsage(ctx context.Context, usages []*pendingUsage, fallba
 // emitted inline; it is never dropped.
 func (s *Server) dispatchUsage(job usageJob) {
 	if !s.usageRunning.Load() {
-		s.runUsageJob(job)
+		s.runUsageJob(job, nil)
 		return
 	}
 	select {
@@ -111,7 +125,7 @@ func (s *Server) dispatchUsage(job usageJob) {
 		n := s.usageInline.Add(1)
 		s.log.Warn("usage queue full; emitting this drain's usage inline",
 			"event", "usage_emit_inline", "queue_depth", cap(s.usageCh), "inline_total", n)
-		s.runUsageJob(job)
+		s.runUsageJob(job, nil)
 	}
 }
 
@@ -120,8 +134,10 @@ func (s *Server) dispatchUsage(job usageJob) {
 // records nothing, so later requests write and bill its items again (an
 // over-bill, never an under-bill). A request whose event is a duplicate of
 // an earlier one for its event_id (the consumer keeps only the first)
-// records its items as unbilled, which records nothing.
-func (s *Server) runUsageJob(job usageJob) {
+// records its items as unbilled, which records nothing. emitted, when not
+// nil, is called once the job's events are written or have failed (the
+// emitter has then counted any claimed record it could not write).
+func (s *Server) runUsageJob(job usageJob, emitted func()) {
 	start := time.Now()
 	written := make([]bool, len(job.usages))
 	first := make([]bool, len(job.usages))
@@ -176,6 +192,9 @@ func (s *Server) runUsageJob(job usageJob) {
 		}
 	}
 	cancel()
+	if emitted != nil {
+		emitted()
+	}
 	s.usageCount.jobs.Add(1)
 	s.usageCount.records.Add(int64(len(job.usages)))
 	s.usageCount.failed.Add(int64(failed))
@@ -226,12 +245,12 @@ func (s *Server) usageWorker() {
 	for {
 		select {
 		case job := <-s.usageCh:
-			s.runUsageJob(job)
+			s.runWorkerUsageJob(job)
 		case <-s.usageStop:
 			for {
 				select {
 				case job := <-s.usageCh:
-					s.runUsageJob(job)
+					s.runWorkerUsageJob(job)
 				default:
 					return
 				}
@@ -240,36 +259,177 @@ func (s *Server) usageWorker() {
 	}
 }
 
-// stopUsageWorkers runs after the final drain: no drain sends a job any
-// more. It stops the workers (they first empty the queue), waits for them up
-// to wait, then emits whatever is still queued itself. The channel is never
-// closed, so a late send cannot panic; dispatchUsage emits inline once the
-// workers are stopped.
-func (s *Server) stopUsageWorkers(wait time.Duration) {
-	if s.usageRunning.CompareAndSwap(true, false) {
-		close(s.usageStop)
-		done := make(chan struct{})
-		go func() {
-			s.usageWG.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(wait):
-			s.log.Warn("usage workers still busy at shutdown; emitting the queued usage inline",
-				"event", "usage_shutdown_timeout", "wait", wait.String())
-		}
+// usageFlight is a job a usage worker is writing: its storage records and
+// how many of them claim their event_id.
+type usageFlight struct {
+	records, claimed int
+}
+
+// usageClaimed is how many of job's records claim their event_id: those
+// with a single-trace key, written by a storage emitter (runUsageJob). Other
+// records are unclaimed best-effort usage, as on dev.
+func (s *Server) usageClaimed(job usageJob) int {
+	if _, ok := s.usage.(StorageUsageEmitter); !ok {
+		return 0
 	}
 	n := 0
+	for _, u := range job.usages {
+		if u.dedupKey != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// runWorkerUsageJob runs a job a worker took from the queue, tracked as in
+// flight until its events are written or failed. Once shutdown has given up
+// (usageAbandoned) the job is not started: it is counted as undrained. The
+// check and the registration share usageFlightMu with abandonUsage, so every
+// job taken from the queue is either run and tracked or counted, once.
+func (s *Server) runWorkerUsageJob(job usageJob) {
+	f := &usageFlight{records: len(job.usages), claimed: s.usageClaimed(job)}
+	s.usageFlightMu.Lock()
+	if s.usageAbandoned {
+		s.usageFlightMu.Unlock()
+		s.noteUsageShutdownLoss(usageLossUndrained, 1, f.records, f.claimed)
+		return
+	}
+	if s.usageFlight == nil {
+		s.usageFlight = make(map[*usageFlight]struct{})
+	}
+	s.usageFlight[f] = struct{}{}
+	s.usageFlightMu.Unlock()
+	s.runUsageJob(job, func() {
+		s.usageFlightMu.Lock()
+		delete(s.usageFlight, f)
+		s.usageFlightMu.Unlock()
+	})
+}
+
+const (
+	usageLossInflight  = "claimed_shutdown_inflight"
+	usageLossUndrained = "claimed_shutdown_undrained"
+)
+
+// noteUsageShutdownLoss reports jobs shutdown gave up: their claimed records
+// go to the emitter's loss reporter under reason (reported at the latest by
+// its Close), and the warning carries every count, unclaimed records
+// included (those keep dev's best-effort accounting and are not counted as
+// a claimed loss). An emitter without ShutdownUsageLoss has no loss
+// reporter for them, so the warning is then the "usage loss" line itself.
+func (s *Server) noteUsageShutdownLoss(reason string, jobs, records, claimed int) {
+	if jobs == 0 {
+		return
+	}
+	msg := "usage jobs abandoned at shutdown"
+	if sl, ok := s.usage.(ShutdownUsageLoss); ok {
+		switch reason {
+		case usageLossInflight:
+			sl.NoteClaimedShutdownInflight(uint64(claimed))
+		case usageLossUndrained:
+			sl.NoteClaimedShutdownUndrained(uint64(claimed))
+		}
+	} else if claimed > 0 {
+		msg = "usage loss"
+	}
+	s.log.Warn(msg, "event", "usage_shutdown_abandoned", "reason", reason,
+		"jobs", jobs, "records", records, "claimed", claimed)
+}
+
+// abandonUsage stops workers starting queued jobs, then counts as lost the
+// jobs still being written (inflight) and those still queued (undrained).
+// A job whose events are written after this was still counted: an
+// over-report, never a silent loss.
+func (s *Server) abandonUsage() {
+	var inflight, inRecords, inClaimed int
+	s.usageFlightMu.Lock()
+	s.usageAbandoned = true
+	for f := range s.usageFlight {
+		inflight++
+		inRecords += f.records
+		inClaimed += f.claimed
+	}
+	clear(s.usageFlight)
+	s.usageFlightMu.Unlock()
+	s.noteUsageShutdownLoss(usageLossInflight, inflight, inRecords, inClaimed)
+
+	var queued, qRecords, qClaimed int
+queue:
 	for {
 		select {
 		case job := <-s.usageCh:
-			s.runUsageJob(job)
+			queued++
+			qRecords += len(job.usages)
+			qClaimed += s.usageClaimed(job)
+		default:
+			break queue
+		}
+	}
+	s.noteUsageShutdownLoss(usageLossUndrained, queued, qRecords, qClaimed)
+}
+
+// stopUsageWorkers runs after the final drain: no drain sends a job any
+// more. It stops the workers (they first empty the queue) and waits for them
+// up to wait. If they are still busy it emits the queued jobs itself, but
+// starts none after drain; then waits up to join more for the jobs the
+// workers are writing. Whatever is then still unwritten (a job in flight) or
+// unstarted (a job still queued) is counted as a claimed usage loss with its
+// reason (abandonUsage) before it returns, so the emitter's Close reports it.
+// The channel is never closed, so a late send cannot panic; dispatchUsage
+// emits inline once the workers are stopped.
+func (s *Server) stopUsageWorkers(wait, drain, join time.Duration) {
+	if !s.usageRunning.CompareAndSwap(true, false) {
+		s.emitQueuedUsage(time.Time{})
+		return
+	}
+	close(s.usageStop)
+	done := make(chan struct{})
+	go func() {
+		s.usageWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		// Every worker has returned; a job a late dispatch queued meanwhile
+		// is emitted here, as before.
+		s.emitQueuedUsage(time.Time{})
+		return
+	case <-time.After(wait):
+	}
+	s.log.Warn("usage workers still busy at shutdown; emitting the queued usage inline",
+		"event", "usage_shutdown_timeout", "wait", wait.String())
+	start := time.Now()
+	s.emitQueuedUsage(start.Add(drain))
+	remaining := time.Until(start.Add(drain + join))
+	if remaining > 0 {
+		t := time.NewTimer(remaining)
+		select {
+		case <-done:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+	// Workers that returned have settled every job they took, so this
+	// counts only what is still unwritten or unstarted.
+	s.abandonUsage()
+}
+
+// emitQueuedUsage runs the jobs still queued on the calling goroutine,
+// starting none at or after deadline (zero: no deadline). Jobs left queued
+// are counted by abandonUsage.
+func (s *Server) emitQueuedUsage(deadline time.Time) {
+	n := 0
+	defer func() {
+		if n > 0 {
+			s.log.Warn("emitted queued usage jobs inline at shutdown", "event", "usage_shutdown_inline", "jobs", n)
+		}
+	}()
+	for deadline.IsZero() || time.Now().Before(deadline) {
+		select {
+		case job := <-s.usageCh:
+			s.runUsageJob(job, nil)
 			n++
 		default:
-			if n > 0 {
-				s.log.Warn("emitted queued usage jobs inline at shutdown", "event", "usage_shutdown_inline", "jobs", n)
-			}
 			return
 		}
 	}

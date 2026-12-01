@@ -49,6 +49,10 @@ type UsageEmitter struct {
 	// Each is a loss reported with its own reason (noteClaimedLoss).
 	claimedFailedStorage    atomic.Uint64
 	claimedFailedUnbuffered atomic.Uint64
+	// Claimed storage records the server's usage workers gave up at
+	// shutdown (NoteClaimedShutdownInflight, NoteClaimedShutdownUndrained).
+	claimedShutdownInflight  atomic.Uint64
+	claimedShutdownUndrained atomic.Uint64
 
 	billRawMu sync.Mutex
 	billRaw   bool

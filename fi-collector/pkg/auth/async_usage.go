@@ -100,6 +100,14 @@ type UsageSnapshot struct {
 	// They are counted with or without a worker.
 	ClaimedFailedStorage    uint64 `json:"claimed_failed_storage"`
 	ClaimedFailedUnbuffered uint64 `json:"claimed_failed_unbuffered"`
+	// Claimed storage records of usage jobs the server gave up at shutdown
+	// without knowing whether they were written: ClaimedShutdownInflight, a
+	// job a usage worker was still writing when the shutdown wait ended;
+	// ClaimedShutdownUndrained, a job still queued, never started. Both are
+	// reported by reason and, with a worker, also in Failed. They are
+	// counted with or without a worker.
+	ClaimedShutdownInflight  uint64 `json:"claimed_shutdown_inflight"`
+	ClaimedShutdownUndrained uint64 `json:"claimed_shutdown_undrained"`
 }
 
 func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
@@ -108,8 +116,10 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 	}
 	if u.worker == nil {
 		return UsageSnapshot{
-			ClaimedFailedStorage:    u.claimedFailedStorage.Load(),
-			ClaimedFailedUnbuffered: u.claimedFailedUnbuffered.Load(),
+			ClaimedFailedStorage:     u.claimedFailedStorage.Load(),
+			ClaimedFailedUnbuffered:  u.claimedFailedUnbuffered.Load(),
+			ClaimedShutdownInflight:  u.claimedShutdownInflight.Load(),
+			ClaimedShutdownUndrained: u.claimedShutdownUndrained.Load(),
 		}
 	}
 	w := u.worker
@@ -127,8 +137,10 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 		ClaimedFailedInline:    w.claimedFailedInline.Load(),
 		ClaimedFailedClose:     w.claimedFailedClose.Load(),
 
-		ClaimedFailedStorage:    u.claimedFailedStorage.Load(),
-		ClaimedFailedUnbuffered: u.claimedFailedUnbuffered.Load(),
+		ClaimedFailedStorage:     u.claimedFailedStorage.Load(),
+		ClaimedFailedUnbuffered:  u.claimedFailedUnbuffered.Load(),
+		ClaimedShutdownInflight:  u.claimedShutdownInflight.Load(),
+		ClaimedShutdownUndrained: u.claimedShutdownUndrained.Load(),
 	}
 }
 
@@ -370,6 +382,29 @@ func (u *UsageEmitter) noteClaimedLoss(counter *atomic.Uint64, reason string, n 
 	}
 }
 
+// NoteClaimedShutdownInflight counts n claimed storage records of usage jobs
+// a server usage worker was still writing when shutdown stopped waiting for
+// it: not known to be written, so reported as a loss with reason
+// claimed_shutdown_inflight (the write may still land before the process
+// exits). Call it before Close, whose final reading then reports it.
+func (u *UsageEmitter) NoteClaimedShutdownInflight(n uint64) {
+	if u == nil {
+		return
+	}
+	u.noteClaimedLoss(&u.claimedShutdownInflight, "claimed_shutdown_inflight", n)
+}
+
+// NoteClaimedShutdownUndrained counts n claimed storage records of usage
+// jobs still queued when shutdown's drain budget ended: never written, so
+// reported as a loss with reason claimed_shutdown_undrained. Call it before
+// Close, whose final reading then reports it.
+func (u *UsageEmitter) NoteClaimedShutdownUndrained(n uint64) {
+	if u == nil {
+		return
+	}
+	u.noteClaimedLoss(&u.claimedShutdownUndrained, "claimed_shutdown_undrained", n)
+}
+
 // noteClaimedInline counts claimed events sent outside the worker's batches
 // (attempted) and those whose XADD returned its entry id (written), and logs
 // at every power-of-two attempted total.
@@ -554,6 +589,8 @@ var usageLossReasons = []struct {
 	{"claimed_close_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedClose }},
 	{"claimed_storage_batch_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedStorage }},
 	{"claimed_unbuffered_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedUnbuffered }},
+	{"claimed_shutdown_inflight", func(s UsageSnapshot) uint64 { return s.ClaimedShutdownInflight }},
+	{"claimed_shutdown_undrained", func(s UsageSnapshot) uint64 { return s.ClaimedShutdownUndrained }},
 }
 
 // logUsageLoss logs the losses between two readings: one aggregate "usage
@@ -641,6 +678,7 @@ func (u *UsageEmitter) Close() {
 		s := u.UsageSnapshot()
 		u.log.Info("usage worker closed", "queued", s.Queued, "written_total", s.Written, "failed_total", s.Failed, "dropped_total", s.Dropped,
 			"claimed_inline_attempted_total", s.ClaimedInlineAttempted, "claimed_inline_written_total", s.ClaimedInlineWritten,
-			"claimed_failed_total", s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose+s.ClaimedFailedStorage+s.ClaimedFailedUnbuffered)
+			"claimed_failed_total", s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose+s.ClaimedFailedStorage+s.ClaimedFailedUnbuffered+
+				s.ClaimedShutdownInflight+s.ClaimedShutdownUndrained)
 	})
 }

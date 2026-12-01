@@ -402,7 +402,7 @@ func TestDrainNowDoesNotWaitForSlowUsageEmitter(t *testing.T) {
 	u := newBlockingUsage()
 	pod := e.pod(t, u, storageCfg())
 	pod.startUsageWorkers()
-	defer pod.stopUsageWorkers(time.Second)
+	defer pod.stopUsageWorkers(time.Second, usageShutdownDrain, usageShutdownJoin)
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0x60, 0x01, withQuestion("q"), "r", nil))
 	done := make(chan struct{})
 	go func() {
@@ -446,7 +446,7 @@ func TestUsageQueueFullRunsInlineNeverDrops(t *testing.T) {
 		t.Fatalf("written before release %d, want only the inline job", got)
 	}
 	close(u.release)
-	pod.stopUsageWorkers(5 * time.Second)
+	pod.stopUsageWorkers(5*time.Second, usageShutdownDrain, usageShutdownJoin)
 	if got := u.written(); got != 3 {
 		t.Fatalf("written %d, want all 3 jobs", got)
 	}

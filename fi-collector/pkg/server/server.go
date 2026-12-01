@@ -150,7 +150,13 @@ type Server struct {
 	usageWG      sync.WaitGroup
 	usageRunning atomic.Bool
 	usageInline  atomic.Int64
-	usageCount   usageCounters
+	// usageFlight holds the jobs usage workers are writing (until their
+	// events are written or failed); usageAbandoned is set once shutdown
+	// stops starting jobs. Both under usageFlightMu.
+	usageFlightMu  sync.Mutex
+	usageFlight    map[*usageFlight]struct{}
+	usageAbandoned bool
+	usageCount     usageCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
@@ -557,7 +563,7 @@ func (s *Server) shutdown() {
 	s.wg.Wait()
 	s.drainNow(context.Background())
 	// After the final drain no job can be sent any more.
-	s.stopUsageWorkers(usageShutdownWait)
+	s.stopUsageWorkers(usageShutdownWait, usageShutdownDrain, usageShutdownJoin)
 }
 
 func (s *Server) closeAdmission() {
