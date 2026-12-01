@@ -34525,6 +34525,16 @@ export interface HarnessStartingRecordReworkWriteApi {
   key: string;
 }
 
+export type HarnessSecretCompareApiValues = { [key: string]: string };
+
+export interface HarnessSecretCompareApi {
+  values: HarnessSecretCompareApiValues;
+}
+
+export interface HarnessSecretCompareResponseApi {
+  [key: string]: "new" | "unchanged" | "different";
+}
+
 export interface HarnessVerifyCreateApi {
   /** The agent version to verify. Its completed verify is final; after one that failed or was canceled, a new one starts. */
   agent_version_id: string;
@@ -35001,6 +35011,16 @@ export interface HarnessJobCreateApi {
   metadata?: HarnessJobCreateApiMetadata;
   /** Agent credential values by name; stored with the environment's first agent version, never echoed. */
   credential_values?: HarnessJobCreateApiCredentialValues;
+}
+
+export interface HarnessBundleUploadResponseApi {
+  bundle_artifact_id: string;
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  source_digest: string;
+  /** @minLength 1 */
+  generator_version: string;
 }
 
 export type HarnessPreflightApiSchemaVersion =
@@ -55549,22 +55569,6 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
-export interface HarnessBundleUploadResponseApi {
-  bundle_artifact_id: string;
-  /** @minLength 1 */
-  digest: string;
-  /** @minLength 1 */
-  source_digest: string;
-  /** @minLength 1 */
-  generator_version: string;
-}
-
-export type HarnessSecretCompareApiValues = { [key: string]: string };
-
-export interface HarnessSecretCompareApi {
-  values: HarnessSecretCompareApiValues;
-}
-
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -59548,6 +59552,11 @@ export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
 };
 
+export type SimulateApiHarnessJobsBundleUploadBody = {
+  /** Environment authoring archive. */
+  file: Blob;
+};
+
 export type SimulateApiHarnessJobsSecretFileUploadBody = {
   /** Credential file; transferred without entering job JSON. */
   file: Blob;
@@ -62383,12 +62392,4 @@ export type UsageWorkspaceUsageSummaryListParams = {
    */
   month?: number;
   year?: number;
-};
-
-export type SimulateApiHarnessJobsBundleUploadBody = {
-  file: Blob;
-};
-
-export type SimulateApiHarnessEnvironmentsSecretsSecretCompare200 = {
-  [key: string]: "new" | "unchanged" | "different";
 };

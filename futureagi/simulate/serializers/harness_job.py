@@ -133,7 +133,9 @@ class SecretReferenceSerializer(serializers.Serializer):
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "bundle", "remote", "provider"))
+    kind = serializers.ChoiceField(
+        choices=("github", "archive", "bundle", "remote", "provider")
+    )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -1535,3 +1537,17 @@ class HarnessBundleUploadResponseSerializer(serializers.Serializer):
     digest = serializers.CharField()
     source_digest = serializers.CharField()
     generator_version = serializers.CharField()
+
+
+class HarnessBundleUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment authoring archive.")
+
+
+class HarnessSecretFileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        allow_empty_file=True,
+        help_text="Credential file; transferred without entering job JSON.",
+    )
+    environment_name = serializers.CharField(
+        help_text="Environment variable that will point to the mounted file.",
+    )

@@ -40995,19 +40995,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-environments/{id}/secrets/compare/": {
       post: {
         operationId: "simulate_api_harness-environments_secrets_secret_compare",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: {
           $ref: "#/definitions/HarnessSecretCompare",
         },
         queryParameters: {},
         responses: {
           200: {
-            type: "object",
-            additionalProperties: {
-              type: "string",
-              enum: ["new", "unchanged", "different"],
-            },
+            $ref: "#/definitions/HarnessSecretCompareResponse",
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
@@ -41375,8 +41371,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/bundles/": {
       post: {
         operationId: "simulate_api_harness-jobs_bundle_upload",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {},
         responses: {
@@ -41431,8 +41427,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/secret-files/": {
       post: {
         operationId: "simulate_api_harness-jobs_secret_file_upload",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {},
         responses: {
@@ -85172,6 +85168,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
           },
         },
+      },
+    },
+    HarnessSecretCompareResponse: {
+      type: "object",
+      properties: {},
+      additionalProperties: {
+        type: "string",
+        enum: ["new", "unchanged", "different"],
       },
     },
     HarnessSecretFileUploadResponse: {

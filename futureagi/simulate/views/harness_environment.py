@@ -1,7 +1,6 @@
 from uuid import UUID
 
 from django.utils import timezone
-from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -69,7 +68,6 @@ from simulate.serializers.harness_actors import (
     editor_problems,
 )
 from simulate.serializers.harness_environment import (
-    HarnessSecretCompareSerializer,
     HarnessAgentCredentialsResponseSerializer,
     HarnessAgentPolicyResponseSerializer,
     HarnessAgentPolicySerializer,
@@ -124,6 +122,8 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSecretCompareResponseSerializer,
+    HarnessSecretCompareSerializer,
     HarnessSourceChangesSerializer,
     HarnessSuiteMemberSerializer,
     HarnessUnlockForbiddenSerializer,
@@ -386,33 +386,38 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @viewer_denied("compare secrets")
     @action(detail=True, methods=["post"], url_path="secrets/compare")
-    @swagger_auto_schema(
-        request_body=HarnessSecretCompareSerializer,
-        responses={200: openapi.Schema(type=openapi.TYPE_OBJECT, additional_properties=openapi.Schema(
-            type=openapi.TYPE_STRING, enum=["new", "unchanged", "different"]
-        ))},
+    @validated_request(
+        request_serializer=HarnessSecretCompareSerializer,
+        responses={200: HarnessSecretCompareResponseSerializer},
+        reject_unknown_fields=True,
     )
     def secret_compare(self, request, pk=None):
         import hmac
+
         from simulate.models import HarnessAgentVersionRuntime
         from simulate.services.harness_versioning.hashing import credential_fingerprint
 
         environment = self._job(request, pk)
         if environment is None:
             return self._not_found()
-        serializer = HarnessSecretCompareSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        secret_values = serializer.validated_data["values"]
-        runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=environment.agent_version_id,
-            organization_id=environment.organization_id,
-        ).only("credential_fingerprints").first()
+        secret_values = request.validated_data["values"]
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=environment.agent_version_id,
+                organization_id=environment.organization_id,
+            )
+            .only("credential_fingerprints")
+            .first()
+        )
         fingerprints = runtime.credential_fingerprints if runtime else {}
         result = {}
         for name, secret_value in secret_values.items():
             if name not in fingerprints:
                 result[name] = "new"
-            elif hmac.compare_digest(fingerprints[name], credential_fingerprint(environment.organization_id, secret_value)):
+            elif hmac.compare_digest(
+                fingerprints[name],
+                credential_fingerprint(environment.organization_id, secret_value),
+            ):
                 result[name] = "unchanged"
             else:
                 result[name] = "different"

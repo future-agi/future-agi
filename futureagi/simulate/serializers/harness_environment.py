@@ -3180,7 +3180,29 @@ class HarnessSecretCompareSerializer(serializers.Serializer):
 
     def validate_values(self, secret_values):
         from simulate.serializers.harness_job import check_credential_values
+
         problems = check_credential_values(secret_values)
         if problems:
             raise serializers.ValidationError(problems)
         return secret_values
+
+
+class HarnessSecretCompareResponseSerializer(serializers.Serializer):
+    """Only comparison statuses, keyed by credential name; never secret values."""
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string",
+                "enum": ["new", "unchanged", "different"],
+            },
+        }
+
+    def to_internal_value(self, data):
+        return serializers.DictField(
+            child=serializers.ChoiceField(choices=["new", "unchanged", "different"]),
+        ).run_validation(data)
+
+    def to_representation(self, instance):
+        return self.to_internal_value(instance)
