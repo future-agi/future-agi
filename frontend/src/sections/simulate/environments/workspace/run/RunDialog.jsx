@@ -28,7 +28,11 @@ import {
   fixIsActive,
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
-import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
+import {
+  AGENT_VERSIONS_COPY,
+  DRAFTS_COPY,
+  RUN_DIALOG_COPY as COPY,
+} from "../workspace.constants";
 import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
 import PlanFactRows from "./PlanFactRows";
 import ScenarioChecklist from "./ScenarioChecklist";
@@ -67,6 +71,12 @@ const offered = (piece, version) =>
 
 // The one red line, kept for what stops the run.
 const STOP_SX = { typography: "s3", color: "error.main" };
+
+// Why an agent version isn't offered: its check failed or still runs, else it can't be run yet.
+const whyNotOffered = (version) =>
+  ["failed", "pending"].includes(version.preflightStatus)
+    ? AGENT_VERSIONS_COPY.preflight[version.preflightStatus]
+    : RUN_PLAN_COPY.cantRunYet;
 
 const optionLabel = (version) =>
   version.isDefault ? `${named(version)} (${COPY.default})` : named(version);
@@ -135,6 +145,15 @@ export default function RunDialog({
           piece,
           (data?.[piece] || []).filter((version) => offered(piece, version)),
         ]),
+      ),
+    [data],
+  );
+  // Agent versions a run can't take yet stay listed, greyed, with why, so none looks missing.
+  const unoffered = useMemo(
+    () =>
+      (data?.agent || []).filter(
+        (version) =>
+          !offered("agent", version) && version.status !== "discarded",
       ),
     [data],
   );
@@ -381,6 +400,15 @@ export default function RunDialog({
   let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
   // Nothing to run keeps the plain label; the blocked line says why.
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
+  // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
+  const waiting =
+    refreshing ||
+    sendingCheck ||
+    !versionsReady ||
+    rerun === "checking" ||
+    (!plan.data && !planFailed) ||
+    (!runAll && members.isLoading);
+  if (waiting && !blocked) runLabel = RUN_PLAN_COPY.waiting;
   if (submitting) runLabel = COPY.starting;
 
   const pick = (piece, id) => {
@@ -471,6 +499,12 @@ export default function RunDialog({
               {optionLabel(version)}
             </MenuItem>
           ))}
+          {piece === "agent" &&
+            unoffered.map((version) => (
+              <MenuItem key={version.id} value={version.id} disabled>
+                {`${named(version)} · ${whyNotOffered(version)}`}
+              </MenuItem>
+            ))}
         </TextField>
       </Stack>
     </PlanRow>
@@ -828,6 +862,7 @@ export default function RunDialog({
                 variant="contained"
                 onClick={submit}
                 disabled={!canSubmit}
+                data-testid="run-submit"
                 startIcon={<Iconify icon="solar:play-bold" width={16} />}
               >
                 {runLabel}

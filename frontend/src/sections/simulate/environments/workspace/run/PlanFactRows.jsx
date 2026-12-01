@@ -226,7 +226,10 @@ function LimitsRow({ env, seed }) {
                   size="small"
                   value={seed.seed}
                   placeholder={COPY.seedNew}
-                  onChange={(event) => seed.onChange(event.target.value)}
+                  // Only digits make a seed; its range is the server's to check.
+                  onChange={(event) =>
+                    seed.onChange(event.target.value.replace(/\D/g, ""))
+                  }
                   error={Boolean(seed.error)}
                   inputProps={{
                     inputMode: "numeric",
@@ -237,7 +240,8 @@ function LimitsRow({ env, seed }) {
                     "data-testid": "run-seed",
                   }}
                   sx={{
-                    width: 120,
+                    // Wide enough for a 19-digit seed.
+                    width: 184,
                     "& .MuiInputBase-root": { typography: "s1" },
                     "& .MuiInputBase-input": { py: 0.5 },
                   }}

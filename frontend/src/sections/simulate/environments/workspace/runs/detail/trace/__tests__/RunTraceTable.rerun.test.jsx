@@ -504,6 +504,19 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     expect(onRerunScenarios).toHaveBeenCalledWith(["refund", "escalate"], 3);
   });
 
+  it("leaves trials to the run plan where a new simulation opens it", async () => {
+    const user = userEvent.setup();
+    const { onRerunScenarios } = renderTable({ trialsInPlan: true });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+    await openMenu(user);
+    expect(screen.queryByText(/Repeats/)).toBeNull();
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run as a new simulation/ }),
+    );
+    expect(onRerunScenarios).toHaveBeenCalledWith(["refund"], 3);
+  });
+
   it("keeps the selection after starting, so a refused start can be tried again", async () => {
     const user = userEvent.setup();
     const { onRerunScenarios } = renderTable();

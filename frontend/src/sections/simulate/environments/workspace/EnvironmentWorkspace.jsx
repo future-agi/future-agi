@@ -564,6 +564,7 @@ export default function EnvironmentWorkspace() {
               envState,
               backed,
               onStartRun: startRun,
+              trialsInPlan: planned,
               runStarting: runMutation.isPending,
               creditBanner,
             }}

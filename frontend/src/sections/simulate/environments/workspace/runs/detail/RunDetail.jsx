@@ -88,6 +88,7 @@ export default function RunDetail({
   testId,
   executionId,
   onStartRun,
+  trialsInPlan = false,
   runStarting = false,
   creditBanner = null,
 }) {
@@ -677,6 +678,7 @@ export default function RunDetail({
               onRerunInRun={fixRun ? null : rerunInRun.mutate}
               onTickableChange={setHasTickableCalls}
               runTrials={identity?.trials || 1}
+              trialsInPlan={trialsInPlan}
               rerunDisabledReason={
                 !access.canRun
                   ? WORKSPACE_COPY.viewer.run
@@ -879,6 +881,8 @@ RunDetail.propTypes = {
   testId: PropTypes.string,
   executionId: PropTypes.string,
   onStartRun: PropTypes.func,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,

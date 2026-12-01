@@ -164,7 +164,7 @@ const checklistCount = (n) => {
 };
 // Run waits until a changed pick of scenarios has been asked about.
 const waitForRun = () => waitFor(() => expect(runButton()).toBeEnabled());
-const runButton = () => screen.getByRole("button", { name: /^Run/ });
+const runButton = () => screen.getByTestId("run-submit");
 // The field a picker sits in, helper text included.
 const field = (name) =>
   screen.getByRole("combobox", { name }).closest(".MuiFormControl-root");
@@ -288,11 +288,18 @@ describe("RunDialog", () => {
 
     await user.click(agent);
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    // A version still being checked (draft), discarded or older than
-    // versioning can't run.
+    // A draft or a version older than versioning can't run: listed greyed with why; a discarded one isn't listed.
     expect(options.map((one) => one.textContent)).toEqual([
       "v4 (default)",
       "v3",
+      "v5 · Can't be run yet",
+      "v1 · Can't be run yet",
+    ]);
+    expect(options.map((one) => one.getAttribute("aria-disabled"))).toEqual([
+      null,
+      null,
+      "true",
+      "true",
     ]);
   });
 
@@ -437,6 +444,7 @@ describe("RunDialog", () => {
       }),
     ).toBeInTheDocument();
     expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Checking…");
   });
 
   it("explains a refused plan inline and keeps Run off", async () => {
@@ -1156,6 +1164,8 @@ describe("RunDialog", () => {
         "The same seed draws the same personas and variations again",
       ),
     ).toBeInTheDocument();
+    await user.type(screen.getByTestId("run-seed"), "abc");
+    expect(screen.getByTestId("run-seed")).toHaveValue("");
     await user.type(screen.getByTestId("run-seed"), " 9223372036854775808 ");
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(

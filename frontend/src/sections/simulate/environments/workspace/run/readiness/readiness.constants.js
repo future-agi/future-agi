@@ -206,6 +206,8 @@ export const RUN_PLAN_COPY = {
   seedLabel: "Seed",
   seedDetail: "The same seed draws the same personas and variations again",
   seedNew: "New",
+  cantRunYet: "Can't be run yet",
+  waiting: "Checking…",
   seedIs: (seed) => `seed ${seed}`,
   noLimits: "None set",
   perTrial: "Per-trial timeout",
