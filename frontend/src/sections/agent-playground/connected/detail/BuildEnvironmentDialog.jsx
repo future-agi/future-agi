@@ -149,6 +149,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
+      if (e?.error === "idempotency_conflict")
+        buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
       enqueueSnackbar(errorMessage(e), { variant: "error" });
     } finally {

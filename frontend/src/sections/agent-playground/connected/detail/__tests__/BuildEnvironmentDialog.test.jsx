@@ -161,6 +161,34 @@ describe("BuildEnvironmentDialog", () => {
     ]);
   });
 
+  it("retries with a fresh key after the server says the key was spent", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey.mockReturnValueOnce("key-open").mockReturnValueOnce("key-fresh");
+    mockCreateJob
+      .mockRejectedValueOnce({
+        error: "idempotency_conflict",
+        message: "the idempotency key was already used for a different request",
+        statusCode: 409,
+      })
+      .mockResolvedValueOnce({ job: { job_id: "job-9" } });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+    await waitFor(() =>
+      expect(mockSnackbar).toHaveBeenCalledWith(
+        "the idempotency key was already used for a different request",
+        { variant: "error" },
+      ),
+    );
+    fireEvent.click(buildButton());
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+
+    expect(mockCreateJob.mock.calls.map(([, key]) => key)).toEqual([
+      "key-open",
+      "key-fresh",
+    ]);
+  });
+
   it("says why a build was refused and stays open", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockRejectedValue({
