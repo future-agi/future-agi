@@ -1052,7 +1052,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     jobs.report.if,
     "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts"]);
+  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
@@ -1375,6 +1375,49 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   for (const id of ["skill-packages", "application-wheels", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
       assert.equal(result({ [id]: { result: outcome } }, '["j3"]'), false, `${id} ${outcome}`);
+    }
+  }
+});
+
+test("the Error Feed suite keeps both reporter streams private, including on failure", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "error-feed-streams-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(path.join(dir, "bin/e2e"), `#!/bin/bash
+phase=ran
+for arg in "$@"; do [[ $arg != --list ]] || phase=listed; done
+echo "private-out-$phase"
+echo "private-err-$phase" >&2
+[[ $phase != "$FAIL_PHASE" ]]
+`, { mode: 0o755 });
+  const suite = workflow().jobs["error-feed"].steps.find(step => step.id === "suite");
+  for (const phase of ["listed", "ran", "neither"]) {
+    const privateDir = path.join(dir, phase);
+    mkdirSync(privateDir, { mode: 0o700 });
+    const run = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase } });
+    assert.equal(run.status, phase === "neither" ? 0 : 1);
+    assert.doesNotMatch(run.stdout + run.stderr, /private-(out|err)-/);
+    for (const step of phase === "listed" ? ["listed"] : ["listed", "ran"]) {
+      assert.equal(readFileSync(path.join(privateDir, `${step}.log`), "utf8"),
+        `private-out-${step}\nprivate-err-${step}\n`);
+    }
+  }
+});
+
+test("the Error Feed gate requires the exact selected outcome", () => {
+  const gate = workflow().jobs["e2e-tests"].steps[2];
+  assert.deepEqual(gate.env, {
+    NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
+    ERROR_FEED: "${{ needs.error-feed.result }}",
+  });
+  for (const NEEDED of ["true", "false", ""]) {
+    for (const ERROR_FEED of ["success", "failure", "skipped", "cancelled", ""]) {
+      const { status } = spawnSync("bash", ["-ec", gate.run], {
+        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+      });
+      assert.equal(status === 0, (NEEDED === "true" && ERROR_FEED === "success") ||
+        (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
     }
   }
 });
