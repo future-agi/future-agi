@@ -44,7 +44,9 @@ const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
     isPlatformSource(source) &&
     (origin === "reading" || sdkVersion === PLATFORM_SDK)
   )
-    return `Read from ${sourceLabel(source)} on ${on}`;
+    return source === "phone"
+      ? `Entered by you on ${on}`
+      : `Read from ${sourceLabel(source)} on ${on}`;
   if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
   return `Read from the code on ${on} · SDK ${sdkVersion}`;
 };
