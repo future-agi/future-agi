@@ -64,6 +64,7 @@ from .hosted_harness import (
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .rl_session import RlSession
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -118,6 +119,7 @@ __all__ = [
     "HostedAgentSpec",
     "PromptTrial",
     "SimulatorAgent",
+    "RlSession",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
