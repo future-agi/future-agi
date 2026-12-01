@@ -695,6 +695,36 @@ describe("LaunchFixDialog", () => {
     expect(picked).not.toEqual(suggested.target_scenario_keys);
   });
 
+  it("reads the options again when another epoch started there first, and says so", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const start = await screen.findByRole("button", { name: "Run Epoch" });
+    axios.post.mockImplementationOnce(() =>
+      Promise.reject({
+        statusCode: 409,
+        error: "fix_run_active",
+        message: "this environment already has an epoch in progress",
+      }),
+    );
+    axios.get.mockResolvedValueOnce({
+      data: {
+        ...fixtureLaunchOptions("te-run-6"),
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    await user.click(start);
+
+    expect(await screen.findByTestId("epoch-blocker-action")).toHaveTextContent(
+      "Open its epochs",
+    );
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("starts the fix with the contract's fields only and opens its page", async () => {
     const user = userEvent.setup();
     renderDialog();
