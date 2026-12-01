@@ -455,6 +455,36 @@ def test_the_gateway_settles_a_copy_from_its_design_output(submit):
     assert settled.failure["code"] == "design_stopped"
 
 
+@pytest.mark.django_db
+def test_a_customize_copy_launches_and_finishes_as_a_copy_not_a_design(
+    submit, monkeypatch
+):
+    from simulate.services.harness_designs import design_launch_for, design_of
+    from simulate.tests.test_harness_compositions import _attempted, _gateway
+
+    monkeypatch.setattr(harness_releases, "_download", lambda key: b"archive")
+    submit()
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    # The copy carries its template under `design` too; it is still no design.
+    assert {"customization", "design"} <= set(job.payload["metadata"])
+    assert design_of(job) is None
+    assert design_launch_for(job) is None
+    assert customization_launch_for(job) is not None
+
+    gateway = _gateway()
+    finished = []
+    monkeypatch.setattr(gateway, "inspect", lambda attempt: {"exit_code": 0})
+    monkeypatch.setattr(
+        gateway, "_finish_design", lambda attempt: finished.append("design")
+    )
+    monkeypatch.setattr(
+        gateway, "_finish_customization", lambda attempt: finished.append("copy")
+    )
+    gateway.reconcile_completed(_attempted(job))
+
+    assert finished == ["copy"]
+
+
 # --- a design that paused on a question: parked, then continued ------------------------------------
 
 WAITING = json.dumps(
