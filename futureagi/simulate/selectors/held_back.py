@@ -21,12 +21,14 @@ from accounts.models import OrgApiKey
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
     closed_failure_cause,
 )
+from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import (
     failed_by_required_eval,
     trial_passed,
@@ -70,6 +72,26 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
 def coding_agent_key(request: Any) -> OrgApiKey | None:
     """The coding agent API key the request authenticated with, else ``None``."""
     return request.org_api_key if is_coding_agent_key(request) else None
+
+
+def refuse_coding_agent_split(request: Any, split: str | None) -> None:
+    """A coding agent runs every scenario: a split, planned or run, would tell it which
+    cases are held back in the test split."""
+    if split is not None and coding_agent_key(request) is not None:
+        raise HostedHarnessError(
+            "split_not_for_coding_agent",
+            "A coding agent runs every scenario. Leave out the split.",
+            status_code=422,
+        )
+
+
+def refusal_body(exc: Any, request: Any) -> dict[str, Any]:
+    """A refusal as the caller may read it: a coding agent never gets the readiness
+    selection, which names every requested case, held-back ones included."""
+    body: dict[str, Any] = exc.as_dict()
+    if coding_agent_key(request) is not None:
+        body.pop("selection", None)
+    return body
 
 
 def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
@@ -191,10 +213,14 @@ def failure_cause(failure: Mapping[str, Any]) -> str | None:
 
 
 def has_plain_words(failure: Mapping[str, Any]) -> bool:
-    """Whether a failure reads in fixed plain words for everyone: it has a cause, or it is a
-    run's start timeout."""
+    """Whether a person's failure gets product wording instead of the recorded diagnostic."""
     return (
-        failure_cause(failure) is not None or failure.get("code") == START_TIMEOUT_CODE
+        failure_cause(failure) is not None
+        or failure.get("code") == START_TIMEOUT_CODE
+        or (
+            failure.get("domain") == "infrastructure"
+            and failure.get("retryable") is not False
+        )
     )
 
 
@@ -215,9 +241,16 @@ def person_failure_message(failure: Mapping[str, Any]) -> str:
     """A failure's message on a person's own run: the same words, and, when the failure has a
     cause, what the stored message adds to its label after them. A person may read what their
     agent printed, and it names which crash it was; a coding agent never reads a person's run."""
-    words = coding_agent_failure_message(failure)
     if failure_cause(failure) is None:
-        return words
+        if failure.get("code") == START_TIMEOUT_CODE:
+            return START_TIMEOUT_LINE
+        if has_plain_words(failure):
+            return (
+                "Stopped — an issue occurred while running this. Run it again; "
+                "it doesn't count against the agent."
+            )
+        return str(failure.get("message") or "")
+    words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")
     label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
     if label and message.startswith(f"{label}: "):
@@ -326,12 +359,13 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         total += 1
         call = execution.call_execution
         call_metadata = call.call_metadata or {}
-        receipt = call_metadata.get("hosted_harness_receipt")
+        receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
         verdict = trial_passed(
             receipt.get("sub_goals"),
             receipt.get("status"),
+            receipt.get("failure"),
             required_eval_failed=judged_by_required
             and failed_by_required_eval(
                 call_metadata.get("harness_outcome_status"),

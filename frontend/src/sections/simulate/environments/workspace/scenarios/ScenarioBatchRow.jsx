@@ -10,7 +10,7 @@ import {
 
 import { relativeTime } from "src/utils/format-time";
 
-import { VersionBadge } from "../EnvVersionPin";
+import { VersionBadge } from "../versions/VersionBadge";
 import { VERSIONS_COPY } from "../workspace.constants";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 import { BATCH_SHAPE } from "./scenarios.shapes";

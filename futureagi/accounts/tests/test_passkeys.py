@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
+from webauthn.helpers.structs import UserVerificationRequirement
 
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
@@ -509,6 +510,31 @@ class TestPasskeyAuthenticateOptions:
         assert "challenge" in data
         assert "session_id" in data
 
+    @patch(
+        "accounts.services.webauthn_service.options_to_json",
+        side_effect=_fake_options_to_json,
+    )
+    @patch(
+        "accounts.services.webauthn_service.generate_authentication_options",
+        return_value=_fake_authentication_options(),
+    )
+    def test_passwordless_options_require_user_verification(self, mock_gen, mock_json):
+        """Passwordless sign-in asks the authenticator to verify the person."""
+        client = APIClient()
+        response = client.post("/accounts/passkey/authenticate/options/")
+        assert response.status_code == 200
+        assert (
+            mock_gen.call_args.kwargs["user_verification"]
+            == UserVerificationRequirement.REQUIRED
+        )
+
+    def test_passwordless_options_json_says_required(self):
+        """The options the browser receives carry userVerification=required."""
+        from accounts.services.webauthn_service import get_authentication_options
+
+        options_json, _ = get_authentication_options(user=None)
+        assert options_json["userVerification"] == "required"
+
     def test_authenticate_options_rejects_unknown_request_fields(self):
         """Passwordless auth options are an empty-body API."""
         client = APIClient()
@@ -572,6 +598,44 @@ class TestPasskeyAuthenticateVerify:
         data = response.json()
         assert "access" in data
         assert "refresh" in data
+
+    @patch(
+        "accounts.services.webauthn_service.verify_authentication_response",
+        autospec=True,
+        return_value=FakeAuthenticationVerification(),
+    )
+    @patch(
+        "accounts.services.webauthn_service.base64url_to_bytes",
+        return_value=FAKE_CHALLENGE,
+    )
+    def test_authenticate_verify_requires_user_verification(
+        self, mock_b64, mock_verify, user
+    ):
+        """Passwordless sign-in accepts only an assertion with the verified flag."""
+        passkey = _create_passkey_for_user(user)
+        session_id = self._setup_auth_challenge()
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/passkey/authenticate/verify/",
+            {
+                "session_id": session_id,
+                "credential": {
+                    "id": passkey.credential_id,
+                    "rawId": passkey.credential_id,
+                    "type": "public-key",
+                    "response": {
+                        "authenticatorData": "dGVzdA",
+                        "clientDataJSON": "dGVzdA",
+                        "signature": "dGVzdA",
+                    },
+                },
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        mock_verify.assert_called_once()
+        assert mock_verify.call_args.kwargs["require_user_verification"] is True
 
     def test_authenticate_verify_expired_challenge(self, user):
         """Authentication with expired challenge returns 400."""
@@ -860,6 +924,46 @@ class TestPasskey2FAVerify:
 
         assert response.status_code == 200, response.json()
 
+    @patch(
+        "accounts.services.webauthn_service.verify_authentication_response",
+        autospec=True,
+        return_value=FakeAuthenticationVerification(),
+    )
+    @patch(
+        "accounts.services.webauthn_service.base64url_to_bytes",
+        return_value=FAKE_CHALLENGE,
+    )
+    def test_verify_as_second_factor_allows_touch_only_key(
+        self, mock_b64, mock_verify, user
+    ):
+        """After the password, a key without user verification is still enough."""
+        passkey = _create_passkey_for_user(user)
+        challenge_id, session_id = self._setup_2fa_passkey_state(user)
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/2fa/verify/passkey/",
+            {
+                "challenge_token": challenge_id,
+                "session_id": session_id,
+                "credential": {
+                    "id": passkey.credential_id,
+                    "rawId": passkey.credential_id,
+                    "type": "public-key",
+                    "response": {
+                        "authenticatorData": "dGVzdA",
+                        "clientDataJSON": "dGVzdA",
+                        "signature": "dGVzdA",
+                    },
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        mock_verify.assert_called_once()
+        assert mock_verify.call_args.kwargs["require_user_verification"] is False
+
     def test_verify_rejects_malformed_credential_string(self, user):
         """Non-JSON string credential returns 400, not 500."""
         _create_passkey_for_user(user)
@@ -926,6 +1030,34 @@ class TestPasskey2FAOptions:
         assert len(data["session_id"]) > 0
         mock_gen.assert_called_once()
         mock_json.assert_called_once()
+
+    @patch(
+        "accounts.services.webauthn_service.options_to_json",
+        side_effect=_fake_options_to_json,
+    )
+    @patch(
+        "accounts.services.webauthn_service.generate_authentication_options",
+        return_value=_fake_authentication_options(),
+    )
+    def test_second_factor_options_prefer_user_verification(
+        self, mock_gen, mock_json, user
+    ):
+        """As a second factor, user verification stays preferred, not required."""
+        _create_passkey_for_user(user, name="2FA Key")
+        challenge_id = self._create_challenge(user)
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/2fa/verify/passkey/options/",
+            {"challenge_token": challenge_id},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        assert (
+            mock_gen.call_args.kwargs["user_verification"]
+            == UserVerificationRequirement.PREFERRED
+        )
 
     @patch("accounts.views.two_factor_views.get_authentication_options")
     def test_options_challenge_calls_with_correct_user(self, mock_get_options, user):

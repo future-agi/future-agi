@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Box, Stack, Tooltip, Typography, Grid } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { getSurface } from "src/api/simulate-environments/_fixtures/surfaces";
@@ -21,6 +22,7 @@ import {
   degradeReasonCopy,
 } from "../../parallelism.constants";
 import SideDrawer from "../../components/SideDrawer";
+import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
@@ -36,6 +38,7 @@ import SourceReadCard from "./SourceReadCard";
 import SourceToSandboxMap from "./SourceToSandboxMap";
 import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
+import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
@@ -83,6 +86,17 @@ export default function OverviewPanel({
     ? { ...builtCounts, hardRules: env.rules.length }
     : builtCounts;
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
+  // Also open while the URL asks for it, so it opens on a mounted Overview too.
+  const [params, setParams] = useSearchParams();
+  const agentDrawerShown =
+    agentDrawerOpen || params.get(AGENT_VERSIONS_PARAM) === "open";
+  const closeAgentDrawer = () => {
+    setAgentDrawerOpen(false);
+    if (!params.has(AGENT_VERSIONS_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(AGENT_VERSIONS_PARAM);
+    setParams(next, { replace: true });
+  };
   // Agent versions are managed on real data, so only while versioning is on.
   const canManageVersions = !locked && Boolean(env.versioning?.enabled);
   const surface = getSurface(env.surface);
@@ -290,6 +304,14 @@ export default function OverviewPanel({
         />
       )}
 
+      {/* The locked-version card: lock the default versions so scores on
+          them stay comparable. Real data only, so only while versioning is
+          on, and not while the environment builds (Vel's placement: after
+          the summary). */}
+      {canManageVersions && !buildMode && (
+        <LockedVersionCard envId={env.id} onGo={onGo} />
+      )}
+
       {/* Getting-started checklist for envs that haven't been seeded yet. A
           scratch env arrives carrying a derived world, so the same checklist
           would render every step pre-complete — skip it there. */}
@@ -419,8 +441,8 @@ export default function OverviewPanel({
           never leaves the tab. Not kept mounted while closed. */}
       {canManageVersions && (
         <SideDrawer
-          open={agentDrawerOpen}
-          onClose={() => setAgentDrawerOpen(false)}
+          open={agentDrawerShown}
+          onClose={closeAgentDrawer}
           width={{ xs: "100%", sm: 720, md: 880 }}
         >
           <Stack sx={{ height: "100%", minHeight: 0 }}>

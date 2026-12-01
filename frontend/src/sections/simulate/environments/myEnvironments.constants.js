@@ -2,6 +2,7 @@ export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
 export const READING_STAGE = "understanding_agent";
 
 export const ENV_STATUS = {
+  // A design, waiting for the person to approve it.
   AWAITING_APPROVAL: "awaiting_approval",
   READING: "reading",
   BUILDING: "building",
@@ -21,6 +22,7 @@ export const ENV_STATUS = {
 export const PARKED_REFETCH_MS = 30000;
 
 export const LIVE_ENV_STATUSES = new Set([
+  ENV_STATUS.AWAITING_APPROVAL,
   ENV_STATUS.READING,
   ENV_STATUS.BUILDING,
   ENV_STATUS.RUNNING,
@@ -67,12 +69,21 @@ export const ROW_ACTION_LABEL = {
 };
 
 export const BUILDING_TOOLTIP = "Wait for setup to finish";
+export const AWAITING_APPROVAL_TOOLTIP = "Approve its design first";
 
 export const DELETE_DIALOG_COPY = {
   title: "Delete environment?",
   body: "and everything derived from it (scenarios, personas, evals, and run history) will be removed from this workspace. This cannot be undone.",
   cancel: "Cancel",
   confirm: "Delete",
+};
+
+// A delete refused while a version is locked: an admin can unlock it from there.
+// ``pair`` names the unlocked versions, as LOCK_COPY does; null when unknown.
+export const DELETE_REFUSAL_COPY = {
+  unlock: "Unlock versions",
+  unlocked: (label, pair) =>
+    pair ? `Unlocked ${pair} (lock ${label}).` : `Unlocked lock ${label}.`,
 };
 
 // A field the list API doesn't send at all (not even as null). Cells draw a

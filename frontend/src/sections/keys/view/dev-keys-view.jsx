@@ -105,7 +105,10 @@ export default function DevKeysView() {
         header: "Secret Key",
         meta: { flex: 1 },
         enableSorting: false,
-        cell: ({ getValue }) => <SecretKeyRenderer value={getValue()} />,
+        // The API Key cell already takes focus for the same tooltip.
+        cell: ({ getValue }) => (
+          <SecretKeyRenderer value={getValue()} focusable={false} />
+        ),
       },
       {
         id: "created_by",

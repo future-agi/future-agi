@@ -1,3 +1,5 @@
+import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+
 // The production version, when it has moved past the one this environment
 // is pinned to; null when the environment tests the latest in production.
 export const productionAhead = (env, agent) => {
@@ -37,7 +39,11 @@ export const isBehind = (env, agent) =>
     ? productionAhead(env, agent) != null
     : offProduction(env, agent) != null;
 
+// The server moves an environment only once its build has finished, and refuses
+// any other with a 409: a failed or cancelled one never, an unfinished one until it
+// is done. So only a ready row offers a change that could otherwise only end there.
 export const canFollow = (env, agent) =>
-  env.policy === "pinned"
+  env.status === ENV_STATUS.READY &&
+  (env.policy === "pinned"
     ? !!env.agentVersion
-    : offProduction(env, agent) != null;
+    : offProduction(env, agent) != null);

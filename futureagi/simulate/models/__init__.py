@@ -17,21 +17,32 @@ from .chat_message import ChatMessageModel
 from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
-from .eval_config import SimulateEvalConfig
+from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .evidence_import import EvidenceImport, EvidenceImportCase
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
+)
+from .harness_release import (
+    HarnessAgentBinding,
+    HarnessEnvironmentRelease,
+    HarnessRunManifest,
+    HarnessSuiteRelease,
+    HostedAgentSpec,
 )
 from .harness_scenario_tags import HarnessScenarioTags
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
     HarnessNudge,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HarnessTaskSplit,
+    TaskSplit,
 )
 from .hosted_harness import (
     HostedHarnessArtifact,
@@ -54,6 +65,7 @@ from .hosted_harness import (
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .readiness_fix import ReadinessFixRun
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -93,15 +105,25 @@ __all__ = [
     "HarnessAgentVersionRuntime",
     "HarnessAssembledBundle",
     "HarnessEnvironmentVersion",
+    "HarnessLockedVersion",
+    "HarnessLockedVersionMember",
     "HarnessNudge",
     "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
+    "HarnessTaskSplit",
+    "TaskSplit",
+    "HarnessAgentBinding",
+    "HarnessEnvironmentRelease",
+    "HarnessRunManifest",
+    "HarnessSuiteRelease",
+    "HostedAgentSpec",
     "PromptTrial",
     "SimulatorAgent",
     "RunTest",
     "SimulateEvalConfig",
+    "SimulateEvalConfigRemovedKeys",
     "TestExecution",
     "CallExecution",
     "CallTranscript",
@@ -134,4 +156,5 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "ReadinessFixRun",
 ]

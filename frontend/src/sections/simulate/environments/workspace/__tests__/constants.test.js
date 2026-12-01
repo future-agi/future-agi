@@ -13,6 +13,7 @@ describe("workspace tab constants", () => {
       "world",
       "contract",
       "actors",
+      "composition",
       "scenarios",
       "evals",
       "runs",

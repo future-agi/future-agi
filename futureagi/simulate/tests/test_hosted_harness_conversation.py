@@ -32,6 +32,7 @@ from simulate.services.hosted_harness_conversation import (
     QUESTION_CLOSED,
     _fail_outstanding,
     enqueue_message,
+    ingest_conversation_events,
     issue_conversation_capability,
     serialize_conversation,
 )
@@ -88,6 +89,80 @@ def _headers(capability):
         "HTTP_AUTHORIZATION": f"Bearer {capability.token}",
         "HTTP_X_HARNESS_CONVERSATION_FENCE": capability.fence,
     }
+
+
+@pytest.mark.django_db
+def test_consumption_groups_frozen_turn_records_once_per_page(
+    organization, django_capture_on_commit_callbacks
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.harness_provider import HostedHarnessProvider
+
+    cases = (
+        ([], None),
+        ([None], None),
+        ([{"records": [{"credits": 0}]}], 0),
+        (
+            [
+                {"records": [{"credits": 1.5}, {"credits": 2}]},
+                {"records": [{"credits": 3}]},
+            ],
+            6.5,
+        ),
+    )
+    table = HostedHarnessBuilderTurnUsage._meta.db_table
+    expected = {}
+    for i, (reports, credits) in enumerate(cases):
+        job, _ = create_hosted_job(
+            organization, _payload(), idempotency_key=f"totals-{i}"
+        )
+        for j, report in enumerate(reports):
+            _, command, _ = enqueue_message(
+                job, content="change", client_request_id=str(j)
+            )
+            HostedHarnessBuilderTurnUsage.no_workspace_objects.create(
+                job=job,
+                organization=organization,
+                command_message=command,
+                usage={"tokens_in": 10},
+                report=report,
+            )
+            if len(reports) > 1 and j == 0:
+                with django_capture_on_commit_callbacks() as queued:
+                    harness_usage.bill_builder_turn(
+                        str(command.conversation_id),
+                        {
+                            "command_message_id": str(command.id),
+                            "usage": {"tokens_in": 999},
+                        },
+                    )
+                assert (
+                    len(queued) == 1
+                )  # Replay scheduled the frozen report for delivery.
+                frozen = HostedHarnessBuilderTurnUsage.no_workspace_objects.get(
+                    command_message=command
+                )
+                assert frozen.usage == {"tokens_in": 10}
+                assert frozen.report == report
+        expected[str(job.id)] = credits
+        with CaptureQueriesContext(connection) as captured:
+            used = harness_usage.harness_consumption(job)
+        reads = [q["sql"] for q in captured if table in q["sql"]]
+        assert len(reads) == 1 and "SUM(" in reads[0].upper()
+        assert (used["ai_credits"] if used is not None else None) == credits
+
+    request = SimpleNamespace(organization=organization, headers={})
+    with CaptureQueriesContext(connection) as captured:
+        rows = HostedHarnessProvider().list(request).data
+    assert sum(table in q["sql"] for q in captured) == 1
+    assert {
+        row["job"]["job_id"]: (
+            row["consumption"]["ai_credits"] if row["consumption"] is not None else None
+        )
+        for row in rows
+    } == expected
 
 
 @pytest.mark.django_db
@@ -360,6 +435,109 @@ def test_an_answered_question_stops_blocking_at_once(organization):
     conversation.refresh_from_db()
     assert conversation.state == "warm_idle"
     assert conversation.blocking_input is None
+
+
+def _asked_in_a_turn(organization, key):
+    """A chat whose running turn asked a question nobody has answered."""
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    conversation, command, _ = enqueue_message(
+        job, content="Add a rider", client_request_id="ask"
+    )
+    issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-1",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    question = str(uuid.uuid4())
+    _ingest(
+        conversation,
+        ("turn_started", {"command_message_id": str(command.id)}, None),
+        ("question_requested", {"prompt": "Confirm this change"}, question),
+    )
+    conversation.refresh_from_db()
+    assert conversation.state == "waiting_for_user"
+    return job, conversation, command, question
+
+
+def _ingest(conversation, *events):
+    conversation.refresh_from_db()
+    signed = []
+    for sequence, (kind, payload, message_id) in enumerate(
+        events, conversation.event_acked_through + 1
+    ):
+        event = {
+            "schema_version": "futureagi.harness-conversation-event.v1",
+            "event_id": f"ce-{conversation.id}-{sequence}",
+            "conversation_id": str(conversation.id),
+            "sequence": sequence,
+            "kind": kind,
+            "message_id": message_id,
+            "stage": "authoring",
+            "invocation_id": "turn-1",
+            "function_call_id": None,
+            "emitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "payload": payload,
+        }
+        event["digest"] = canonical_digest(event)
+        signed.append(event)
+    ingest_conversation_events(conversation, acknowledged_through=1, events=signed)
+
+
+@pytest.mark.django_db
+def test_a_question_its_turn_ended_without_closes(organization):
+    from simulate.services.harness_versioning import rebuild
+
+    job, conversation, command, question = _asked_in_a_turn(
+        organization, "conversation-abandoned"
+    )
+
+    _ingest(
+        conversation,
+        (
+            "turn_completed",
+            {"command_message_id": str(command.id), "outcome": "success"},
+            None,
+        ),
+    )
+
+    conversation.refresh_from_db()
+    assert (conversation.state, conversation.blocking_input) == ("warm_idle", None)
+    assert serialize_conversation(conversation)["blocking_input"] is None
+    assert rebuild._chat_idle(conversation)
+    with pytest.raises(HostedHarnessError) as late:
+        enqueue_message(
+            job,
+            content="Yes",
+            client_request_id="late",
+            kind="user_response",
+            reply_to=uuid.UUID(question),
+        )
+    assert late.value.code == "conversation_reply_target_invalid"
+
+
+@pytest.mark.django_db
+def test_an_ignored_turn_end_keeps_the_question_open(organization):
+    _job, conversation, _command, question = _asked_in_a_turn(
+        organization, "conversation-ignored-end"
+    )
+
+    _ingest(
+        conversation,
+        (
+            "turn_completed",
+            {
+                "command_message_id": str(uuid.uuid4()),
+                "ignored": "no matching suspended question",
+            },
+            None,
+        ),
+    )
+
+    conversation.refresh_from_db()
+    assert conversation.state == "waiting_for_user"
+    assert conversation.blocking_input["message_id"] == question
 
 
 def _deliver(conversation, capability, sequence: int, kind: str, payload: dict) -> None:
@@ -2408,6 +2586,16 @@ def test_a_message_after_the_build_is_refused_over_the_authoring_cap(
         assert response.status_code == 402
         assert not queued
         assert checked == [str(job.organization_id)]
+        with monkeypatch.context() as below_cap:
+            below_cap.setattr(
+                harness_usage, "require_harness_authoring", lambda _org: None
+            )
+            assert provider.send_message(request, job.id).status_code == 202
+        assert provider.send_message(request, job.id).status_code == 202
+        assert checked == [str(job.organization_id)]
+        assert (
+            job.conversation.messages.filter(client_request_id="over-cap").count() == 1
+        )
     else:
         assert response.status_code == 202
         assert queued
@@ -2443,6 +2631,50 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
     message = job.conversation.messages.get(client_request_id="spoof")
     assert "from_platform" not in message.payload
     assert message.payload["note"] == "kept"
+
+
+@pytest.mark.django_db
+def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
+    organization, workspace
+):
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+        _receipts,
+    )
+
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    execution = _execution(environment.run_test, 10)
+    run = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        completed_count=2, failed_count=1
+    )
+    _receipts(run, "passed", "passed", "failed")
+    unstarted = _job(environment.run_test, minutes=20, environment=environment)
+    conversation, _command, _ = enqueue_message(
+        environment, content="How did the last run go?", client_request_id="graded"
+    )
+
+    rows = conversation_runs(conversation)["runs"]
+
+    assert [row["run_id"] for row in rows] == [str(unstarted.id), str(run.id)]
+    # completed/failed stay the harness counters; the rate is graded.
+    assert (rows[1]["completed"], rows[1]["failed"]) == (2, 1)
+    assert (rows[1]["pass_rate"], rows[1]["measured"]) == (66.67, 3)
+    assert (rows[0]["pass_rate"], rows[0]["measured"]) == (None, None)
+    assert conversation_overview(conversation)["recent_runs"] == rows
+    detail = conversation_runs(conversation, run_id=str(run.id))
+    assert "pass_rate" not in detail
+    statuses = [call["status"] for call in detail["calls"]]
+    assert statuses == ["passed", "passed", "failed"]
 
 
 @pytest.mark.django_db
@@ -2535,7 +2767,7 @@ def test_a_question_asked_again_under_a_new_id_takes_the_answer_and_never_holds_
 
 
 @pytest.mark.django_db
-def test_a_question_whose_turn_ended_stops_blocking_once_another_turn_runs(
+def test_a_question_whose_turn_ended_unanswered_closes_with_the_turn(
     organization,
 ):
     job, _ = create_hosted_job(
@@ -2592,19 +2824,16 @@ def test_a_question_whose_turn_ended_stops_blocking_once_another_turn_runs(
         message_id=question,
         payload={"prompt": "Confirm this change"},
     )
-    # The turn that asked ends unanswered (stopped), so the question stays open for now.
+    # The turn that asked ends unanswered: its question ends with it, and the chat is idle, not waiting.
     emit(
         "turn_completed",
         acknowledged_through=1,
         payload={"command_message_id": str(rework.id)},
     )
     conversation.refresh_from_db()
-    assert (conversation.state, conversation.blocking_input["message_id"]) == (
-        "waiting_for_user",
-        question,
-    )
+    assert (conversation.state, conversation.blocking_input) == ("warm_idle", None)
 
-    # The person writes in the chat instead of answering; that message runs a turn of its own.
+    # The person writes in the chat; that message runs a turn of its own, which asks nothing.
     _c, typed, _ = enqueue_message(
         job, content="No, not this one", client_request_id="typed"
     )
@@ -2648,6 +2877,198 @@ def test_a_resumed_turn_keeps_the_question_it_asks_again(organization):
     )
 
     assert conversation.blocking_input is not None
+
+
+def _events(conversation, count):
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationEvent
+
+    for number in range(1, count + 1):
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"{conversation.id}-e{number}",
+            conversation=conversation,
+            sequence=number,
+            kind="stage_changed",
+            payload={},
+            digest="sha256:" + "0" * 64,
+            emitted_at=timezone.now(),
+        )
+
+
+@pytest.mark.django_db
+def test_a_conversation_read_pages_back_and_a_poll_carries_only_new_events(
+    organization, monkeypatch
+):
+    from simulate.services import hosted_harness_conversation as conversations
+
+    monkeypatch.setattr(conversations, "EVENT_LIMIT", 3)
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="conversation-history"
+    )
+    for number in range(1, 6):
+        enqueue_message(
+            job, content=f"m{number}", client_request_id=f"history-{number}"
+        )
+    conversation = job.conversation
+    _events(conversation, 8)
+
+    newest = serialize_conversation(conversation)
+    assert [item["sequence"] for item in newest["messages"]] == [3, 4, 5]
+    assert [item["sequence"] for item in newest["events"]] == [6, 7, 8]
+    assert newest["history"] == {
+        "messages": {"oldest_sequence": 3, "has_older": True},
+        "events": {"oldest_sequence": 6, "has_older": True},
+    }
+    assert newest["events_has_newer"] is False
+
+    older = conversations.conversation_history(conversation, kind="messages", before=3)
+    assert [item["sequence"] for item in older["messages"]] == [1, 2]
+    assert (
+        older["events"] == []
+        and older["has_older"] is False
+        and older["oldest_sequence"] == 1
+    )
+    earlier = conversations.conversation_history(conversation, kind="events", before=6)
+    assert [item["sequence"] for item in earlier["events"]] == [3, 4, 5]
+    assert earlier["messages"] == [] and earlier["has_older"] is True
+
+    # A message changes in place (a streamed reply, its state), so every poll carries the newest messages whole.
+    conversation.messages.filter(sequence=5).update(content="m5, streamed further")
+    poll = serialize_conversation(conversation, events_after=7)
+    assert [item["sequence"] for item in poll["messages"]] == [3, 4, 5]
+    assert poll["messages"][-1]["content"] == "m5, streamed further"
+    assert [item["sequence"] for item in poll["events"]] == [8]
+    assert "events" not in poll["history"] and poll["events_has_newer"] is False
+
+    quiet = serialize_conversation(conversation, events_after=8)
+    assert quiet["events"] == [] and quiet["events_has_newer"] is False
+
+    # A reader behind the window catches up oldest first, never skipping to the newest.
+    behind = serialize_conversation(conversation, events_after=1)
+    assert [item["sequence"] for item in behind["events"]] == [2, 3, 4]
+    assert behind["events_has_newer"] is True
+    caught_up = serialize_conversation(conversation, events_after=4)
+    assert [item["sequence"] for item in caught_up["events"]] == [5, 6, 7]
+    assert caught_up["events_has_newer"] is True
+
+
+@pytest.mark.django_db
+def test_the_job_read_and_the_history_read_page_the_builder_chat_over_the_api(
+    organization, workspace, auth_client, monkeypatch
+):
+    from simulate.services import hosted_harness_conversation as conversations
+
+    monkeypatch.setattr(conversations, "EVENT_LIMIT", 3)
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="conversation-history-api",
+        workspace=workspace,
+    )
+    for number in range(1, 6):
+        enqueue_message(job, content=f"m{number}", client_request_id=f"api-{number}")
+    _events(job.conversation, 5)
+    base = f"/simulate/api/harness-jobs/{job.id}"
+
+    full = auth_client.get(f"{base}/").json()["conversation"]
+    assert [item["sequence"] for item in full["messages"]] == [3, 4, 5]
+    assert full["history"]["messages"] == {"oldest_sequence": 3, "has_older": True}
+
+    poll = auth_client.get(f"{base}/", {"events_after": 4}).json()["conversation"]
+    assert [item["sequence"] for item in poll["messages"]] == [3, 4, 5]
+    assert [item["sequence"] for item in poll["events"]] == [5]
+    assert "events" not in poll["history"]
+
+    page = auth_client.get(
+        f"{base}/conversation/history/", {"kind": "messages", "before": 3}
+    )
+    assert page.status_code == 200
+    assert [item["sequence"] for item in page.json()["messages"]] == [1, 2]
+    assert page.json()["events"] == [] and page.json()["has_older"] is False
+
+    refused = auth_client.get(f"{base}/conversation/history/", {"kind": "messages"})
+    assert refused.status_code == 400
+
+
+def test_the_sandbox_provider_refuses_a_read_of_only_new_events():
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import SandboxHarnessProvider
+
+    provider = SandboxHarnessProvider.__new__(SandboxHarnessProvider)
+    answer = provider.retrieve(
+        SimpleNamespace(validated_query_data={"events_after": 3}), "job"
+    )
+
+    assert answer.status_code == 501
+    assert answer.data["code"] == "events_after_not_supported"
+
+
+@pytest.mark.django_db
+def test_a_history_read_around_a_message_returns_the_page_that_holds_it(
+    organization, workspace, auth_client, monkeypatch
+):
+    from uuid import uuid4
+
+    from simulate.services import hosted_harness_conversation as conversations
+
+    monkeypatch.setattr(conversations, "EVENT_LIMIT", 3)
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="history-around", workspace=workspace
+    )
+    other, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="history-around-other",
+        workspace=workspace,
+    )
+    for number in range(1, 8):
+        enqueue_message(job, content=f"m{number}", client_request_id=f"around-{number}")
+    enqueue_message(other, content="elsewhere", client_request_id="around-other")
+    ids = {
+        one.sequence: str(one.id)
+        for one in job.conversation.messages.order_by("sequence")
+    }
+    base = f"/simulate/api/harness-jobs/{job.id}/conversation/history/"
+
+    def page(around):
+        answer = auth_client.get(base, {"kind": "messages", "around": around})
+        assert answer.status_code == 200, answer.content
+        body = answer.json()
+        return (
+            [item["sequence"] for item in body["messages"]],
+            body["oldest_sequence"],
+            body["newest_sequence"],
+            body["has_older"],
+            body["has_newer"],
+        )
+
+    assert page(ids[4]) == ([3, 4, 5], 3, 5, True, True)
+    # At the very start and the very end, the page fills from the other side.
+    assert page(ids[1]) == ([1, 2, 3], 1, 3, False, True)
+    assert page(ids[7]) == ([5, 6, 7], 5, 7, True, False)
+
+    elsewhere = str(other.conversation.messages.get().id)
+    for unknown in (str(uuid4()), elsewhere):
+        missing = auth_client.get(base, {"kind": "messages", "around": unknown})
+        assert missing.status_code == 404
+        assert elsewhere not in missing.content.decode()
+    both = auth_client.get(base, {"kind": "messages", "around": ids[4], "before": 4})
+    assert both.status_code == 400
+    assert (
+        auth_client.get(base, {"kind": "events", "around": ids[4]}).status_code == 400
+    )
+    assert auth_client.get(base, {"kind": "messages"}).status_code == 400
+
+    # A read back before a sequence says what lies on either side of it too.
+    before = auth_client.get(base, {"kind": "messages", "before": 4}).json()
+    assert [item["sequence"] for item in before["messages"]] == [1, 2, 3]
+    assert (before["newest_sequence"], before["has_older"], before["has_newer"]) == (
+        3,
+        False,
+        True,
+    )
 
 
 def _open_question(organization, key):
