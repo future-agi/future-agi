@@ -318,6 +318,9 @@ const invalidateVersions = (queryClient, agentId) =>
       queryKey: ["agent-definition-versions", agentId],
     }),
     queryClient.invalidateQueries({ queryKey: ["agents", "version", agentId] }),
+    queryClient.invalidateQueries({
+      queryKey: ["agents", "build-preflight", agentId],
+    }),
   ]);
 
 export function useDeleteAgent(agentId) {

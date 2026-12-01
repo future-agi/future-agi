@@ -82,7 +82,7 @@ describe("agentValues", () => {
     ],
     [
       { created: false, version: { id: "v1", version_name_display: "v1" } },
-      "v1 already has exactly these values, so it becomes production again",
+      "v1 already has exactly these values and is being checked",
     ],
   ])("says what the save did %#", (data, message) => {
     expect(savedMessage(data, "v2")).toBe(message);

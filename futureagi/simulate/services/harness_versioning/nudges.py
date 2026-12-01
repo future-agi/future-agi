@@ -73,6 +73,9 @@ _SOURCE_ID = {
 _PROMPT_SETTINGS = frozenset({"config.target_system_prompt"})
 _ADC = "GOOGLE_APPLICATION_CREDENTIALS"
 _IN_FLIGHT = (State.QUEUED, State.RUNNING)
+# Why a card closed, or a landed rebuild left the default agent where it was: a value
+# changed since its version was made.
+VALUES_CHANGED = "values_changed"
 
 
 def nudges_enabled() -> bool:
@@ -138,9 +141,9 @@ def nudge_after_move(
     answering it would rebuild with them."""
     base = outgoing
     if quiet:
-        replaced = _replace_older_values(locked, version, outgoing=outgoing)
+        bases = [one.base_agent_version_id for one in settle_older_values(locked)]
         # What the replaced card offered is still to rebuild, from where it started.
-        base = next((one for one in replaced if one is not None), outgoing)
+        base = next((one for one in bases if one is not None), outgoing)
     schedule_environment_nudge(
         locked.id, version.id, default_moved=True, outgoing_agent_version_id=base
     )
@@ -153,37 +156,107 @@ def replace_offer(environment_id: Any, version: AgentVersion) -> None:
         locked = _head(environment_id, lock=True)
         if locked is None or locked.agent_version_id == version.id:
             return
-        if _replace_older_values(locked, version):
+        if settle_older_values(locked):
             schedule_environment_nudge(locked.id, version.id, default_moved=False)
 
 
-def _replace_older_values(
-    locked: HostedHarnessJob, version: AgentVersion, *, outgoing: Any = None
-) -> list[Any]:
-    """Replace the locked environment's open cards for a version that differs from
-    ``version`` only in its values, the environment's own default aside. Returns the
-    base agent of each."""
-    from simulate.services.harness_agent_versions import _side_row, values_only
+def settle_older_values(
+    locked: HostedHarnessJob, card: HarnessNudge | None = None
+) -> list[HarnessNudge]:
+    """Close the locked environment's open cards whose version would bring back a value
+    changed since it was made, or differs from the environment's default or from
+    production in older values alone; ``card`` narrows it to one, by the first reason
+    only. Where a version of the same code holds today's values, its card is written in
+    the same transaction. Returns what closed."""
+    from simulate.services.harness_agent_versions import takes_values_back
 
-    runtime = _side_row(version.id)
-    open_cards = [
-        one
-        for one in HarnessNudge.no_workspace_objects.filter(
-            job=locked,
-            target=Target.ENVIRONMENT,
-            state__in=(State.PENDING, State.FAILED),
-        ).exclude(trigger_agent_version_id=locked.agent_version_id)
-        if one.trigger_agent_version_id == outgoing
-        or values_only(runtime, _side_row(one.trigger_agent_version_id))
-    ]
-    _close(
-        HarnessNudge.no_workspace_objects.filter(id__in=[one.id for one in open_cards]),
-        State.REPLACED,
-    )
-    if any((one.facts or {}).get("agent_default_moved") for one in open_cards):
+    cards = HarnessNudge.no_workspace_objects.filter(
+        job=locked,
+        target=Target.ENVIRONMENT,
+        state__in=(State.PENDING, State.FAILED),
+    ).exclude(trigger_agent_version_id=locked.agent_version_id)
+    if card is not None:
+        cards = cards.filter(id=card.id)
+    closed = []
+    for one in cards.exclude(trigger_agent_version=None).order_by("created_at"):
+        version = one.trigger_agent_version
+        today = _todays_values(locked, version)
+        refused = takes_values_back(locked, version)
+        if not refused and (card is not None or today is None):
+            continue
+        _close(
+            HarnessNudge.no_workspace_objects.filter(id=one.id),
+            State.REPLACED,
+            code=VALUES_CHANGED if today is None else None,
+        )
+        closed.append(one)
+        if today is not None:
+            _write_card(locked, today, one)
+    if any((one.facts or {}).get("agent_default_moved") for one in closed):
         # An offer held behind it can be raised now.
         schedule_reconcile(locked.id)
-    return [one.base_agent_version_id for one in open_cards]
+    return closed
+
+
+def _todays_values(
+    locked: HostedHarnessJob, version: AgentVersion
+) -> AgentVersion | None:
+    """The newer version that differs from ``version`` in its values alone: the
+    environment's default, else the agent's production."""
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        production_of,
+        values_only,
+    )
+
+    runtime = _side_row(version.id)
+    for one in (locked.agent_version, production_of(version.agent_definition_id)):
+        if (
+            one is not None
+            and one.agent_definition_id == version.agent_definition_id
+            and (one.version_number or 0) > (version.version_number or 0)
+            and values_only(runtime, _side_row(one.id))
+        ):
+            return one
+    return None
+
+
+def _write_card(
+    locked: HostedHarnessJob, version: AgentVersion, card: HarnessNudge
+) -> None:
+    """The card for ``version`` in place of the closed ``card`` for the same code with
+    older values. Written from what is stored, so an environment that is being built
+    keeps its offer; none where the same rebuild stands, was answered or was built."""
+    from simulate.services.harness_agent_versions import _side_row, values_only
+
+    default_moved = locked.agent_version_id == version.id
+    built = getattr(locked.environment_version, "agent_version_id", None)
+    runtime = _side_row(version.id)
+    base = AgentVersion._base_manager.filter(id=card.base_agent_version_id).first()
+    if (
+        locked.environment_version_id is None
+        or _superseded(locked, version.id, default_moved)
+        or built == version.id
+        or (built is not None and values_only(runtime, _side_row(built)))
+        or _standing(locked, version.id, default_moved, runtime=runtime) is not None
+    ):
+        return
+    variables = _variables(
+        locked, _effective(locked, base), _effective(locked, version)
+    )
+    upsert_nudge(
+        locked,
+        Target.ENVIRONMENT,
+        facts={
+            **(card.facts or {}),
+            "variables": variables,
+            "agent_default_moved": default_moved,
+        },
+        trigger_agent_version_id=version.id,
+        base_agent_version_id=card.base_agent_version_id,
+        base_environment_version_id=locked.environment_version_id,
+        base_suite_version_id=locked.suite_version_id,
+    )
 
 
 def schedule_environment_moved(
@@ -235,8 +308,10 @@ def _superseded(
     environment: HostedHarnessJob, agent_version_id: Any, default_moved: bool
 ) -> bool:
     """A default move another move replaced, or an offer the environment took since,
-    can't pick, has a newer offer standing, or holds until its default's pending card
-    is answered."""
+    can't pick, has a newer offer standing, holds until its default's pending card is
+    answered, or would bring back a value changed since its version was made."""
+    from simulate.services.harness_agent_versions import takes_values_back
+
     is_default = str(environment.agent_version_id) == str(agent_version_id)
     if default_moved:
         return not is_default
@@ -247,6 +322,7 @@ def _superseded(
     return (
         is_default
         or not agent_version_pickable(environment, agent_version_id)
+        or takes_values_back(environment, offered)
         or environment_nudges.filter(
             state=State.PENDING,
             trigger_agent_version_id=environment.agent_version_id,
@@ -1261,6 +1337,30 @@ def _blocking(nudges: Any, default_moved: bool) -> HarnessNudge | None:
     return final
 
 
+def _standing(
+    locked: HostedHarnessJob, version_id: Any, default_moved: bool, *, runtime: Any
+) -> HarnessNudge | None:
+    """The card that stands for this version's rebuild; with ``runtime`` also the same
+    rebuild, answered or running under its earlier values."""
+    from simulate.services.harness_agent_versions import _side_row, values_only
+
+    named = HarnessNudge.no_workspace_objects.filter(
+        job=locked,
+        target=Target.ENVIRONMENT,
+        base_environment_version_id=locked.environment_version_id,
+    )
+    same = named.filter(trigger_agent_version_id=version_id)
+    if runtime is not None:
+        settled = named.exclude(state__in=(State.PENDING, State.FAILED, State.REPLACED))
+        earlier = [
+            one
+            for one in set(settled.values_list("trigger_agent_version_id", flat=True))
+            if values_only(runtime, _side_row(one))
+        ]
+        same = same | settled.filter(trigger_agent_version_id__in=earlier)
+    return _blocking(same.order_by("-created_at"), default_moved)
+
+
 class _EnvironmentMoved(Exception):
     """The environment version moved while a raise read its facts."""
 
@@ -1366,26 +1466,7 @@ def _raise_environment_nudge(
                 new.id,
             )
             return None
-        named = HarnessNudge.no_workspace_objects.filter(
-            job=locked,
-            target=Target.ENVIRONMENT,
-            base_environment_version_id=locked.environment_version_id,
-        )
-        same = named.filter(trigger_agent_version_id=new.id)
-        if quiet:
-            # The same rebuild, answered or running under its earlier values.
-            settled = named.exclude(
-                state__in=(State.PENDING, State.FAILED, State.REPLACED)
-            )
-            earlier = [
-                one
-                for one in set(
-                    settled.values_list("trigger_agent_version_id", flat=True)
-                )
-                if values_only(runtime, _side_row(one))
-            ]
-            same = same | settled.filter(trigger_agent_version_id__in=earlier)
-        existing = _blocking(same.order_by("-created_at"), default_moved)
+        existing = _standing(locked, new.id, default_moved, runtime=runtime)
         if existing is not None:
             if default_moved:
                 _close_cards(locked, open_nudges.filter(stale_default), State.REPLACED)

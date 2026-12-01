@@ -58,6 +58,7 @@ function stateText(nudge) {
   if (nudge.error?.code === "stopped_by_newer") {
     return COPY.failures.stopped_by_newer;
   }
+  if (nudge.error?.code === "values_changed") return COPY.valuesChanged;
   const by = nudge.replacedBy;
   if (!by?.triggerLabel) return COPY.replaced;
   if (nudge.target === "suite")

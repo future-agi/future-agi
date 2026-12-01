@@ -239,6 +239,10 @@ describe("NudgeCard once a rebuild lands", () => {
       "default_moved_by_hand",
       "The default agent was changed meanwhile, so agent v3 didn't become the default.",
     ],
+    [
+      "values_changed",
+      "The agent's values changed while this rebuild ran, so agent v3 didn't become the default.",
+    ],
     ["not_pickable", "Agent v3 can't be made the default right now."],
     [
       "rollback_unavailable",
