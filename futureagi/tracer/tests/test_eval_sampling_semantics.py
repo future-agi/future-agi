@@ -308,6 +308,74 @@ def test_untouched_named_edit_uses_exact_server_filters(
             == 400
         )
         calc.assert_not_called()
+    # Save mirrors preview: omitting filters cannot rerun another user's binding.
+    response = auth_client.patch(
+        ROOT + "update_eval_task/",
+        {
+            "eval_task_id": str(task.pk),
+            "edit_type": "edit_rerun",
+            "sampling_policy": P,
+            "evals": [str(custom_eval_config.pk)],
+        },
+        format="json",
+    )
+    assert response.status_code == 400, response.data
+    task.refresh_from_db()
+    assert task.filters == other_filters
+
+
+@pytest.mark.django_db
+def test_ordinary_edit_binds_my_annotations_to_the_requester(
+    auth_client, user, project, custom_eval_config
+):
+    task = EvalTask.objects.create(
+        project=project,
+        row_type="spans",
+        run_type="historical",
+        status="paused",
+        sampling_rate=100,
+        spans_limit=10,
+        filters={},
+    )
+    task.evals.add(custom_eval_config)
+    annotation = {
+        "column_id": "my_annotations",
+        "filter_config": {
+            "col_type": "ANNOTATION",
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+        },
+    }
+    response = auth_client.patch(
+        ROOT + "update_eval_task/",
+        {
+            "eval_task_id": str(task.pk),
+            "edit_type": "fresh_run",
+            "filters": {"filters": [annotation]},
+            "evals": [str(custom_eval_config.pk)],
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    task.refresh_from_db()
+    assert task.filters["filters"][0]["filter_config"]["user_id"] == str(user.pk)
+    # A client-chosen principal is rejected by the wire contract.
+    forged = deepcopy(annotation)
+    forged["filter_config"]["user_id"] = str(uuid4())
+    response = auth_client.patch(
+        ROOT + "update_eval_task/",
+        {
+            "eval_task_id": str(task.pk),
+            "edit_type": "fresh_run",
+            "filters": {"filters": [forged]},
+            "evals": [str(custom_eval_config.pk)],
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.filters["filters"][0]["filter_config"]["user_id"] == str(user.pk)
 
 
 @pytest.mark.django_db

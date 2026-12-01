@@ -3188,6 +3188,15 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 if resolving_population:
                     task_serializer.is_valid(raise_exception=True)
                     update_fields = task_serializer.validated_data
+                if resolving_population and "filters" not in update_fields:
+                    # Omitted filters keep the stored envelope. Like the
+                    # preview, never rerun someone else's user-relative
+                    # population under this requester's edit.
+                    stored = eval_task.filters or {}
+                    if bind_request_my_annotations_principal(request, stored) != stored:
+                        return self._gm.bad_request(
+                            "Re-select the annotation filter for the current user."
+                        )
                 comparison_filters = update_fields.get("filters")
                 if not resolving_population and "filters" in update_fields:
                     # Compare as the model serializer will store it, without
