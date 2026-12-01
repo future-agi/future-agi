@@ -64,7 +64,7 @@ def no_outbound_email():
 def capped(no_outbound_email, settings):
     """A deployment where signup is capped: not OSS, not local, reCAPTCHA ok.
 
-    Test settings switch the caps off; this turns on the production defaults,
+    The accounts conftest switches the caps off; this turns on the defaults,
     and a test's own ``override_settings`` still wins.
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 3
