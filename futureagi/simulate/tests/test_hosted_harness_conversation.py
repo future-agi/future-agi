@@ -514,7 +514,7 @@ def test_a_question_its_turn_ended_without_closes(organization):
             kind="user_response",
             reply_to=uuid.UUID(question),
         )
-    assert late.value.code == "conversation_reply_target_invalid"
+    assert late.value.code == "conversation_question_closed"
 
 
 @pytest.mark.django_db

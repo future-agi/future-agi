@@ -511,6 +511,8 @@ def test_errored_call_with_no_turns_is_a_failed_call():
 
 def test_receipt_for_a_call_that_never_connected_is_failed_and_unscored():
     registration = MagicMock()
+    # A run pinned to no suite and environment version: no proof to read.
+    registration.job.suite_version_id = registration.job.environment_version_id = None
     call = registration.call_execution
     call.call_metadata = {}
     body = {

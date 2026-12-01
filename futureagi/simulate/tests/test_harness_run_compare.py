@@ -249,11 +249,15 @@ class TestTrialPassed:
 
         assert (trials.passed, trials.decided, trials.undecided) == (0, 1, 0)
 
-    def test_a_failed_harness_still_leaves_held_sub_goals_to_decide(self):
+    @pytest.mark.parametrize("required_rule", [False, True])
+    def test_a_failed_harness_fails_the_trial_though_its_sub_goals_held(
+        self, settings, required_rule
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
         trials = run_compare.ScenarioTrials("refund")
         trials.add([{"name": "a", "held": True}], "failed", "failed", None)
 
-        assert (trials.passed, trials.decided) == (1, 1)
+        assert (trials.passed, trials.decided) == (0, 1)
 
     def test_a_call_that_never_ran_is_not_a_trial(self):
         trials = run_compare.ScenarioTrials("refund")
