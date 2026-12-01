@@ -582,10 +582,6 @@ type trajectoryReporter interface {
 	TrajectoryStats() (server.TrajectoryStats, bool)
 }
 
-// processStart identifies this process's counters: an operator report
-// differences two scrapes of a pod only when both carry the same start.
-var processStart = time.Now()
-
 // trajectoryHealth is the /healthz "trajectory" section: the store's
 // cumulative counters, the Go runtime's mapped memory next to its limit, and
 // the dead-letter file's size. wired is false while the store is not wired
