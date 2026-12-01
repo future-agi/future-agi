@@ -17,6 +17,7 @@ import CustomTooltip from "src/components/tooltip";
 import useIsTruncated from "src/hooks/useIsTruncated";
 import {
   TRACE_COLUMNS,
+  compactHiddenSx,
   defaultTraceColumns,
   GROUPINGS,
   neutralCheckboxSx,
@@ -29,41 +30,51 @@ export function TraceGroupByPicker({ value, onChange }) {
   const current = GROUPINGS.find((g) => g.id === value) || GROUPINGS[0];
   return (
     <>
-      <Button
+      <CustomTooltip
+        show
         size="small"
-        variant="outlined"
-        onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={
-          <Iconify
-            icon={current.icon}
-            width={15}
-            sx={{ color: "text.subtitle" }}
-          />
-        }
-        endIcon={
-          <Iconify
-            icon="solar:alt-arrow-down-linear"
-            width={12}
-            sx={{ color: "text.subtitle" }}
-          />
-        }
-        sx={toolbarButtonSx}
+        arrow
+        title={`Group by · ${current.label}`}
       >
-        Group by
-        <Box
-          component="span"
-          sx={{
-            mx: 0.5,
-            color: "text.subtitle",
-            fontWeight: "fontWeightRegular",
-          }}
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={(e) => setAnchor(e.currentTarget)}
+          startIcon={
+            <Iconify
+              icon={current.icon}
+              width={15}
+              sx={{ color: "text.subtitle" }}
+            />
+          }
+          endIcon={
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={12}
+              sx={{ color: "text.subtitle" }}
+            />
+          }
+          sx={toolbarButtonSx}
         >
-          ·
-        </Box>
-        <Box component="span" sx={{ color: "text.subtitle" }}>
-          {current.label}
-        </Box>
-      </Button>
+          <Box component="span" sx={compactHiddenSx}>
+            Group by
+          </Box>
+          <Box
+            component="span"
+            sx={{
+              mx: 0.5,
+              color: "text.subtitle",
+              fontWeight: "fontWeightRegular",
+              ...compactHiddenSx,
+            }}
+          >
+            ·
+          </Box>
+          <Box component="span" sx={{ color: "text.subtitle" }}>
+            {current.label}
+          </Box>
+        </Button>
+      </CustomTooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
         {GROUPINGS.map((g) => (
           <MenuItem
@@ -123,7 +134,8 @@ const toggled = (set, key) => {
 
 // Column-visibility picker, bucketed into sections in declaration order: the
 // fixed columns, then one entry per evaluation the run has. Those come from the
-// calls API, and an eval is shown unless the user turned it off.
+// calls API, and an eval is shown unless the user turned it off. `columns` and
+// `defaults` let a table offer its own fixed columns (run compare adds Status).
 export function TraceColumnsPicker({
   value,
   onChange,
@@ -131,10 +143,10 @@ export function TraceColumnsPicker({
   evals = [],
   hiddenEvals = new Set(),
   onHiddenEvalsChange,
+  columns = TRACE_COLUMNS,
+  defaults = defaultTraceColumns,
 }) {
-  const offered = hidden
-    ? TRACE_COLUMNS.filter((c) => !hidden.has(c.key))
-    : TRACE_COLUMNS;
+  const offered = hidden ? columns.filter((c) => !hidden.has(c.key)) : columns;
   const [anchor, setAnchor] = useState(null);
   const shownCount =
     offered.filter((c) => value.has(c.key)).length +
@@ -164,41 +176,51 @@ export function TraceColumnsPicker({
     }, []);
   return (
     <>
-      <Button
+      <CustomTooltip
+        show
         size="small"
-        variant="outlined"
-        onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={
-          <Iconify
-            icon="solar:widget-4-linear"
-            width={15}
-            sx={{ color: "text.subtitle" }}
-          />
-        }
-        endIcon={
-          <Iconify
-            icon="solar:alt-arrow-down-linear"
-            width={12}
-            sx={{ color: "text.subtitle" }}
-          />
-        }
-        sx={toolbarButtonSx}
+        arrow
+        title={`Columns · ${shownCount}/${offered.length + evals.length}`}
       >
-        Columns
-        <Box
-          component="span"
-          sx={{
-            mx: 0.5,
-            color: "text.subtitle",
-            fontWeight: "fontWeightRegular",
-          }}
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={(e) => setAnchor(e.currentTarget)}
+          startIcon={
+            <Iconify
+              icon="solar:widget-4-linear"
+              width={15}
+              sx={{ color: "text.subtitle" }}
+            />
+          }
+          endIcon={
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={12}
+              sx={{ color: "text.subtitle" }}
+            />
+          }
+          sx={toolbarButtonSx}
         >
-          ·
-        </Box>
-        <Box component="span" sx={{ color: "text.subtitle" }}>
-          {shownCount}/{offered.length + evals.length}
-        </Box>
-      </Button>
+          <Box component="span" sx={compactHiddenSx}>
+            Columns
+          </Box>
+          <Box
+            component="span"
+            sx={{
+              mx: 0.5,
+              color: "text.subtitle",
+              fontWeight: "fontWeightRegular",
+              ...compactHiddenSx,
+            }}
+          >
+            ·
+          </Box>
+          <Box component="span" sx={{ color: "text.subtitle" }}>
+            {shownCount}/{offered.length + evals.length}
+          </Box>
+        </Button>
+      </CustomTooltip>
       <Menu
         anchorEl={anchor}
         open={!!anchor}
@@ -241,7 +263,7 @@ export function TraceColumnsPicker({
         <Divider sx={{ my: 0.5 }} />
         <MenuItem
           onClick={() => {
-            onChange(defaultTraceColumns());
+            onChange(defaults());
             onHiddenEvalsChange?.(new Set());
           }}
           sx={columnItemSx}
@@ -267,4 +289,12 @@ TraceColumnsPicker.propTypes = {
   ),
   hiddenEvals: PropTypes.instanceOf(Set),
   onHiddenEvalsChange: PropTypes.func,
+  columns: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string,
+      label: PropTypes.string,
+      group: PropTypes.string,
+    }),
+  ),
+  defaults: PropTypes.func,
 };

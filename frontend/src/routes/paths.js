@@ -44,6 +44,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
       orgSettings: `${ROOTS.DASHBOARD}/settings/org-settings`,
@@ -59,10 +60,32 @@ export const paths = {
     tasks: `${ROOTS.DASHBOARD}/tasks`,
     users: `${ROOTS.DASHBOARD}/users`,
     evals: `${ROOTS.DASHBOARD}/evaluations`,
+    metrics: {
+      root: `${ROOTS.DASHBOARD}/metrics`,
+      new: `${ROOTS.DASHBOARD}/metrics/new`,
+      detail: (metricId) => `${ROOTS.DASHBOARD}/metrics/${metricId}`,
+      edit: (metricId) => `${ROOTS.DASHBOARD}/metrics/${metricId}/edit`,
+    },
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
+    skills: {
+      root: `${ROOTS.DASHBOARD}/skills`,
+      detail: (id) => `${ROOTS.DASHBOARD}/skills/${id}`,
+      edit: (id) => `${ROOTS.DASHBOARD}/skills/${id}/edit`,
+      compare: (id) => `${ROOTS.DASHBOARD}/skills/${id}/compare`,
+      contexts: `${ROOTS.DASHBOARD}/skills/contexts`,
+      contextDetail: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}`,
+      contextEdit: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}/edit`,
+      contextReview: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}/review`,
+      reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
+      archived: `${ROOTS.DASHBOARD}/skills/archived`,
+      allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
+      contextRollout: (id) =>
+        `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
+    },
     workbench: `${ROOTS.DASHBOARD}/workbench`,
     getstarted: `${ROOTS.DASHBOARD}/get-started`,
     // projects: `${ROOTS.DASHBOARD}/projects/experiment`,
@@ -89,16 +112,9 @@ export const paths = {
       test: `${ROOTS.DASHBOARD}/simulate/test`,
       testCallDetails: (testId, executionId) =>
         `${ROOTS.DASHBOARD}/simulate/test/${testId}/${executionId}/call-details`,
-      harness: {
-        root: `${ROOTS.DASHBOARD}/simulate/harness`,
-        new: `${ROOTS.DASHBOARD}/simulate/harness/new`,
-        detail: (jobId) => `${ROOTS.DASHBOARD}/simulate/harness/${jobId}`,
-      },
       environments: {
         root: `${ROOTS.DASHBOARD}/simulate/environments`,
         templates: `${ROOTS.DASHBOARD}/simulate/environments/templates`,
-        useTemplate: (templateId) =>
-          `${ROOTS.DASHBOARD}/simulate/environments/templates/${templateId}`,
         detail: (envId) => `${ROOTS.DASHBOARD}/simulate/environments/${envId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
@@ -106,13 +122,19 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/improvements/${fixId}`,
+        // The first run is the baseline.
+        compare: (envId, runIds) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${envId}/compare?runs=${runIds.map(encodeURIComponent).join(",")}`,
       },
+      // Every Epoch across the workspace's environments.
+      epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
+    derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {
       root: `${ROOTS.DASHBOARD}/dashboards`,
       detail: (id) => `${ROOTS.DASHBOARD}/dashboards/${id}`,
@@ -128,6 +150,7 @@ export const paths = {
         root: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         overview: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         configuration: `${ROOTS.DASHBOARD}/gateway/guardrails/configuration`,
+        policies: `${ROOTS.DASHBOARD}/gateway/guardrails/policies`,
         analytics: `${ROOTS.DASHBOARD}/gateway/guardrails/analytics`,
         feedback: `${ROOTS.DASHBOARD}/gateway/guardrails/feedback`,
         playground: `${ROOTS.DASHBOARD}/gateway/guardrails/playground`,

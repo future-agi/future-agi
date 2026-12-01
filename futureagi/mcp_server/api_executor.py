@@ -5,8 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, urlencode
+from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.urls import Resolver404, get_resolver, resolve
@@ -15,8 +16,9 @@ from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from mcp_server.generated_registry import GeneratedTool
+from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -137,12 +139,22 @@ class DjangoAPIExecutor:
         if query:
             request_path = f"{path}?{urlencode(query, doseq=True)}"
 
-        request_kwargs = {
+        request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
             "HTTP_X_WORKSPACE_ID": (
                 str(context.workspace.id) if context.workspace is not None else ""
             ),
         }
+        try:
+            for name in validate_header_mapping(parameter_map.get("header", [])):
+                if name in arguments:
+                    value = arguments[name]
+                    UUID(value)
+                    request_kwargs["HTTP_" + name.upper().replace("-", "_")] = value
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise APIExecutionError(
+                "Invalid caller header mapping or UUID.", status_code=400
+            ) from exc
         if body:
             request = self._request_factory.generic(
                 method,
@@ -169,7 +181,7 @@ class DjangoAPIExecutor:
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
-            request.org_api_key = context.api_key
+            cast(Any, request).org_api_key = context.api_key
         try:
             self._require_tenant_access(context)
             authentication = APIKeyAuthentication()
@@ -185,7 +197,7 @@ class DjangoAPIExecutor:
                     context.user, request.workspace
                 )
             ):
-                raise PermissionDenied("Write access denied to this workspace")
+                raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
@@ -212,7 +224,7 @@ class DjangoAPIExecutor:
             if not tool.annotations["readOnlyHint"]:
                 # The API has already committed this write. Preserve its receipt
                 # so clients do not retry a successful mutation after a size error.
-                receipt = {
+                receipt: dict[str, Any] = {
                     "_mcp": {
                         "truncated": True,
                         "message": (
@@ -227,7 +239,7 @@ class DjangoAPIExecutor:
                             (key == "id" or key.endswith("_id") or key == "status")
                             and (
                                 value is None
-                                or isinstance(value, (str, int, float, bool))
+                                or isinstance(value, str | int | float | bool)
                             )
                             and len(str(value)) <= 200
                         ):
@@ -302,8 +314,14 @@ class DjangoAPIExecutor:
             status_code = getattr(response, "status_code", 500)
             try:
                 data = json.loads(response.content)
-            except (AttributeError, json.JSONDecodeError, TypeError):
+            except (AttributeError, TypeError, ValueError):  # Not JSON, or not text.
                 data = getattr(response, "content", None)
+                # A text body, such as an Epoch candidate's git patch, is the
+                # result itself: return its text, not the bytes' repr.
+                if isinstance(data, bytes) and response.get(
+                    "Content-Type", ""
+                ).startswith("text/"):
+                    data = data.decode(response.charset, errors="replace")
 
         if status_code >= 400:
             message = "Django API request failed"

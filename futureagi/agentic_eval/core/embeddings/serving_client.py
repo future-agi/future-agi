@@ -1,6 +1,7 @@
 import base64
 import io
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -37,6 +38,26 @@ SERVING_UNAVAILABLE_MESSAGE = (
 # is picked up quickly, long enough that a missing host costs one DNS lookup
 # per process every half minute instead of one per embedding call.
 SERVING_PROBE_TTL_SECONDS = 30
+
+# Providers whose model is a Hugging Face Hub id: `name` or `owner/name`,
+# never a path or a URL.
+HUB_MODEL_PROVIDERS = frozenset({"huggingface", "sentence_transformers"})
+_HUB_MODEL_ID = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95})(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95}))?"
+)
+HUB_MODEL_ID_MESSAGE = (
+    "The embedding model must be a Hugging Face model id, like owner/name."
+)
+
+
+def is_hub_model_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and _HUB_MODEL_ID.fullmatch(value) is not None
+        and ".." not in value
+    )
+
+
 SERVING_PROBE_TIMEOUT_SECONDS = 2
 
 
@@ -419,6 +440,8 @@ class ModelServingClient:
         Returns:
             A list of embeddings.
         """
+        if model_provider in HUB_MODEL_PROVIDERS and not is_hub_model_id(model_name):
+            raise ValueError(HUB_MODEL_ID_MESSAGE)
         self._require_serving()
         endpoint = f"{self.base_url}/model/v1/infer/{model_provider}"
 
@@ -446,6 +469,18 @@ class ModelServingClient:
 
                 logger.info("Successfully received embeddings.")
                 return response_json["embeddings"]
+            elif response.status_code == 422:
+                # The model server refused the request's model or parameters;
+                # pass its reason on (for example a size limit) instead of a
+                # bare status line.
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                raise ValueError(
+                    f"The model server refused model '{model_name}': "
+                    f"{detail or response.reason}"
+                )
             else:
                 response.raise_for_status()  # Raise an exception for bad status codes
 
