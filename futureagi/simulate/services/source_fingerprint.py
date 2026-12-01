@@ -67,8 +67,7 @@ _ROOT = "source/"
 MAX_MEMBERS = 200_000  # As many as the platform reads of any archive.
 _BLOCK = 512
 _NAME_BYTES = 64 << 10  # Far longer than any name a file can be unpacked under.
-# Of all names together. They are kept in memory, where they can take several times this.
-NAMES_MAX = 32 << 20
+NAMES_MAX = 32 << 20  # Of all names together: they are kept in memory.
 # The mode, user, group, size, time and checksum of a header, then its device numbers.
 _NUMBERS = re.compile(rb"([0-7]{7}\0){3}([0-7]{11}\0){2}[0-7]{6}\0 ")
 _DEVICE = re.compile(rb"[0-7\0]{16}")
