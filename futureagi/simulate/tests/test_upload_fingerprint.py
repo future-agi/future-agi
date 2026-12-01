@@ -6,6 +6,7 @@ import tarfile
 import time
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 from urllib.parse import quote
 
@@ -356,7 +357,7 @@ class _Answers(urllib3.PoolManager):
         super().__init__()
         self.answer = answer
 
-    def urlopen(self, method, url, redirect=True, **kw):
+    def urlopen(self, *_: Any, **__: Any) -> urllib3.HTTPResponse:
         if isinstance(self.answer, Exception):
             raise self.answer
         return urllib3.HTTPResponse(
@@ -773,7 +774,7 @@ class TestWhoReadsIt:
 
     def test_a_fixs_candidate(self, agent, uploads):
         base = _version(agent, _upload(agent.organization, AGENT))
-        run = SimpleNamespace(
+        run: Any = SimpleNamespace(
             id=uuid.uuid4(),
             organization=agent.organization,
             organization_id=agent.organization_id,
