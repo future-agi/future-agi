@@ -1652,6 +1652,40 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.cluster_apply": {
+        "apply_plan": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_schema --apply: verifies applied schema; no project view",
+        ),
+    },
+    "tracer.services.clickhouse.v2.cluster_health": {
+        "_collect_schema": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_health: schema receipts; no project view",
+        ),
+        "_sql": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_health: cluster-wide health counts; no project view",
+        ),
+        "diagnose_skew": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_health --diagnose-skew: shard row counts; no project view",
+        ),
+    },
+    "tracer.services.clickhouse.v2.cluster_migrate": {
+        "_selection": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_migrate: copies a whole source database; no project view",
+        ),
+        "inspect_table": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_migrate: source table shape and counts; no project view",
+        ),
+        "outside_watermark": filed(
+            NOT_A_USER_READ,
+            why="operator ch25_cluster_migrate cutover check: late-row counts; no project view",
+        ),
+    },
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
