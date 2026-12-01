@@ -249,8 +249,8 @@ def test_large_root_start_time_lookup_merges_bounded_reads(world):
 def test_split_consolidation_group_matches_unbatched_read(world):
     from unittest.mock import patch
 
-    from tracer.services.clickhouse.v2 import get_reader
     import tracer.services.clickhouse.v2.span_reader as span_reader
+    from tracer.services.clickhouse.v2 import get_reader
 
     group_a, group_b, group_new = world["group"]
     session_ids = [group_a, group_b, group_new]
