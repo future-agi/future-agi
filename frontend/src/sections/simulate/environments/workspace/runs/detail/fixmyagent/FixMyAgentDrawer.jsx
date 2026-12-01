@@ -12,6 +12,8 @@ import {
   withCallContext,
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
+import FixWithCodingAgentButton from "./FixWithCodingAgentButton";
+import { FIX_WITH_CODING_AGENT_HINT } from "./codingAgentBrief";
 import ImaginePane from "./ImaginePane";
 import {
   DEBUG_FAILURES_REFUSALS,
@@ -45,6 +47,7 @@ export default function FixMyAgentDrawer({
   blockedReason,
   onLaunch,
   onViewCalls,
+  onCodingAgent,
 }) {
   const [tab, setTab] = useState("diagnosis");
   const { analysis, isLoading, request, isRequesting, requestError } =
@@ -197,8 +200,9 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {canLaunch && (
-          <Box
+        {(canLaunch || onCodingAgent) && (
+          <Stack
+            spacing={1}
             sx={{
               px: 2.5,
               py: 2,
@@ -207,17 +211,36 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
-            {/* Fix my agent: opens the launch form for this run. */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={onLaunch}
-              startIcon={<Iconify icon="solar:magic-stick-3-bold" width={16} />}
-            >
-              Run Epoch
-            </Button>
-          </Box>
+            <Stack direction="row" spacing={1}>
+              {/* Fix my agent: opens the launch form for this run. */}
+              {canLaunch && (
+                <Button
+                  fullWidth
+                  variant="contained"
+                  color="primary"
+                  onClick={onLaunch}
+                  startIcon={
+                    <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                  }
+                >
+                  Run Epoch
+                </Button>
+              )}
+              {/* The brief is the whole run's: it needs no finished diagnosis. */}
+              {onCodingAgent && (
+                <FixWithCodingAgentButton
+                  fullWidth
+                  size="medium"
+                  onClick={onCodingAgent}
+                />
+              )}
+            </Stack>
+            {onCodingAgent && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {FIX_WITH_CODING_AGENT_HINT}
+              </Typography>
+            )}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -235,4 +258,7 @@ FixMyAgentDrawer.propTypes = {
   blockedReason: PropTypes.string,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
+  // Opens the run's brief for the person's coding agent; null on a run that
+  // can't offer one (not finished, or coding-agent attempts off).
+  onCodingAgent: PropTypes.func,
 };
