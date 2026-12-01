@@ -86171,6 +86171,7 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
         detail: zod.string().min(1),
         reward_definition: zod.string().min(1),
         provenance: zod.record(zod.string(), zod.string()),
+        observations: zod.record(zod.string(), zod.string()),
       }),
       transcript: zod.array(
         zod.object({
