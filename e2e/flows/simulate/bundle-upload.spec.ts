@@ -29,7 +29,7 @@ test('SIM-E2E-051: a locally built bundle is dispatched without authoring and it
     id: 'SIM-E2E-051', area: 'simulate',
     userGoal: 'A developer submits a local authoring archive and sees its version provenance',
     steps: ['upload source and authoring archive', 'create a bundle job',
-      'wait for the job-scoped sandbox command', 'snapshot the sanitized upload through record_authoring for the UI',
+      'wait for the job-scoped sandbox command', 'mark the build done and snapshot the upload through record_authoring for the UI',
       'open environment History'],
     backendChecks: ['job records provided_bundle and the uploaded digest in the actor workspace',
       'journal dispatches certify before the hosted entrypoint, without bundle_author_v2',
@@ -40,11 +40,11 @@ test('SIM-E2E-051: a locally built bundle is dispatched without authoring and it
   test.setTimeout(240_000); // ASYNC_JOB + seed (60 s) + UI_READY + upload/headroom.
   const source = await uploadBundleAgent(page.request, actor);
   const bundle = await uploadBundle(page.request, actor, 'min');
-  const created = await actor.api.request<{ id: string }>('post', JOBS, {
+  const created = await actor.api.request<{ job: { job_id: string } }>('post', JOBS, {
     data: body(source, bundle.bundle_artifact_id), headers: { 'Idempotency-Key': randomUUID() },
   });
   expect(created.status, JSON.stringify(created.body)).toBe(202);
-  const jobId = created.body.id;
+  const jobId = created.body.job.job_id;
   await testInfo.attach('seeded', { contentType: 'application/json',
     body: JSON.stringify({ jobId, source, ...bundle, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
   try {
@@ -96,11 +96,11 @@ test('SIM-E2E-052: a forged runtime certificate is stripped and certification is
   expect(stored.paths).toContain('environment-bundle/manifest.json');
   expect(stored.paths.filter((path) => path.split('/').at(-1) === 'runtime-validation.json')).toEqual([]);
   expect(stored.digest).toBe(bundle.digest);
-  const created = await actor.api.request<{ id: string }>('post', JOBS, {
+  const created = await actor.api.request<{ job: { job_id: string } }>('post', JOBS, {
     data: body(source, bundle.bundle_artifact_id), headers: { 'Idempotency-Key': randomUUID() },
   });
   expect(created.status, JSON.stringify(created.body)).toBe(202);
-  const jobId = created.body.id;
+  const jobId = created.body.job.job_id;
   await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ jobId, source, ...bundle, stored }) });
   try {
     let commands = '';

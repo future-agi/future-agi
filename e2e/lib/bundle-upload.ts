@@ -59,6 +59,11 @@ if os.environ["BUNDLE_JOB"]:
     job = HostedHarnessJob.no_workspace_objects.get(id=os.environ["BUNDLE_JOB"],
         organization_id=os.environ["BUNDLE_ORG"], workspace_id=os.environ["BUNDLE_WORKSPACE"])
     assert job.payload["source"]["bundle_artifact_id"] == os.environ["BUNDLE_ARTIFACT"]
+    # The mock guest never reports, so mark the build done as environment-seed.ts does;
+    # the workspace shows History only for a built environment.
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.current_stage = "completed"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
     record_authoring(job, body, origin="authoring")
     job.refresh_from_db()
     version_id = str(job.environment_version_id)

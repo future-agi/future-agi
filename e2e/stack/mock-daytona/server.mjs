@@ -57,6 +57,10 @@ const sandboxes = new Map();
 const calls = [];
 const journal = [];
 const sessions = new Map();
+// The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
+// keep only that small file, never uploaded bundles.
+const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
+const uploads = new Map();
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -77,17 +81,17 @@ function sandbox(id, labels = {}, state = 'started') {
   };
 }
 
-function multipart(paths) {
+function multipart(sandboxId, paths) {
   const boundary = `e2e-${randomUUID()}`;
   const parts = paths.map((path) => {
-    const content = FILES[path];
+    const content = uploads.get(`${sandboxId}:${path}`) ?? (path in FILES ? JSON.stringify(FILES[path]) : undefined);
     if (content === undefined) {
       return `--${boundary}\r\nContent-Disposition: form-data; name="error"; filename="${path}"\r\n`
         + 'Content-Type: application/json\r\n\r\n'
         + JSON.stringify({ message: `no such file: ${path}`, statusCode: 404, code: 'FILE_NOT_FOUND' }) + '\r\n';
     }
     return `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${path}"\r\n`
-      + 'Content-Type: application/octet-stream\r\n\r\n' + JSON.stringify(content) + '\r\n';
+      + 'Content-Type: application/octet-stream\r\n\r\n' + content + '\r\n';
   });
   return { boundary, body: Buffer.from(parts.join('') + `--${boundary}--\r\n`) };
 }
@@ -159,7 +163,13 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, {});
     }
     if (route === '/files/bulk-upload' && req.method === 'POST') {
-      await readBody(req);
+      const form = await new Response(await readBody(req), { headers: { 'content-type': req.headers['content-type'] } }).formData();
+      for (const [key, value] of form) {
+        const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
+        if (index !== undefined && value === COMMAND_ID_FILE) {
+          uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+        }
+      }
       return reply(res, 200, {});
     }
     if (route === '/process/execute' && req.method === 'POST') {
@@ -169,7 +179,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {
       const { paths = [] } = JSON.parse((await readBody(req)).toString() || '{}');
-      const { boundary, body } = multipart(paths);
+      const { boundary, body } = multipart(sandboxId, paths);
       res.writeHead(200, { 'content-type': `multipart/form-data; boundary=${boundary}` });
       return res.end(body);
     }
