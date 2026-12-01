@@ -27,6 +27,9 @@ from simulate.serializers.agent_fix import (
     AgentFixIssueDefaultsSerializer,
     AgentFixIssueRunSerializer,
 )
+from simulate.serializers.harness_environment import (
+    HarnessEnvironmentScenarioCallActorSerializer,
+)
 from simulate.utils.transcript_parse import FORMATS, MAX_TRANSCRIPT_CHARS
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -799,7 +802,9 @@ class EvidenceDraftSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_blank=True)
     fixture = JsonValueField(allow_null=True)
     sub_goals = EvidenceDraftCheckSerializer(many=True)
-    actors = JsonValueField(help_text="The scenario's actors, as it names them.")
+    actors = HarnessEnvironmentScenarioCallActorSerializer(
+        many=True, help_text="The scenario's actors, as a run reads them."
+    )
     door_problem = JsonValueField(allow_null=True)
 
 

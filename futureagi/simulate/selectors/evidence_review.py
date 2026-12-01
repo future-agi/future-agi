@@ -40,6 +40,7 @@ from simulate.selectors.evidence_import import (
     is_transcript,
     redacted_texts,
 )
+from simulate.services.harness_scenarios import call_actor_entries
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
@@ -356,7 +357,7 @@ def _draft(case: EvidenceImportCase, world: dict[str, Any]) -> dict[str, Any] | 
         "use_case": str(document.get("use_case") or ""),
         "fixture": document.get("fixture"),
         "sub_goals": sub_goals,
-        "actors": document.get("actors") or [],
+        "actors": call_actor_entries(document.get("actors")) or [],
         "door_problem": document.get("door_problem"),
     }
 
