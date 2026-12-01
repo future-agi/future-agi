@@ -7,29 +7,46 @@ import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import quote
 
 import pytest
+import urllib3
+from django.db import connection, transaction
+from minio import Minio
 from minio.error import S3Error
+from structlog.testing import capture_logs
+from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 
 from simulate.models import (
     AgentDefinition,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.services import (
+    harness_agent_versions,
+    harness_provider,
+)
+from simulate.services.agent_connect import connect_agent
+from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_versions import (
     credentials_version,
     upload_version,
 )
+from simulate.services.harness_agent_changes import change_agent_source
 from simulate.services.harness_agent_versions import (
     create_agent_version,
     fill_agent_pin,
+    uploaded_fingerprint,
 )
 from simulate.services.harness_versioning.backfill import effective_runtime
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     _source_object_key,
     store_source_archive,
     stored_upload_fingerprint,
+    stored_upload_name,
 )
+from simulate.tests.test_harness_agent_source_api import _archive, _environment
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
     _definition,
@@ -63,6 +80,21 @@ KIT_FILES = {
     "bin.dat": bytes(range(256)) * 9000,
 }
 KIT_FINGERPRINT = "64ca6bbe1c0c512714856c1b429c9dcafb8e581a670ba2909de6014aced10080"
+# Names that are nearly ones the kit leaves out, and a name it must not rewrite.
+NEAR_FILES = {
+    ".gitignore": b"*.log\n",
+    ".gitattributes": b"* text\n",
+    ".github/ci.yml": b"on: push\n",
+    "Node_Modules/x.js": b"n",
+    ".Venv/x.py": b"v",
+    "venv/y.py": b"y",
+    "notes/.venv": b"a file",
+    "cafe\u0301.txt": b"nfd",
+    "pkg/._data.bin": b"\x00\x05\x16\x07rest",
+    "pkg/._three.bin": b"\x00\x05\x16",
+    "pkg/data.bin": b"\x00\x05\x16\x07rest",
+}
+NEAR_FINGERPRINT = "696e40c3548c449437d95d67f171aa596ce10fc8a4e55f0f35f902a6cf4eccc0"
 AGENT = {"agent.py": b"print('agent')"}
 OTHER = {"agent.py": b"print('another agent')"}
 
@@ -77,6 +109,8 @@ class _Uploads:
         self.objects = {}
         self.metadata = {}
         self.down = None
+        # How many transactions were open at each read.
+        self.asked = []
 
     def bucket_exists(self, _bucket):
         return True
@@ -92,6 +126,7 @@ class _Uploads:
         return _Body(self.objects[object_name])
 
     def stat_object(self, _bucket, object_name):
+        self.asked.append(len(connection.savepoint_ids))
         self._reach(object_name)
         return SimpleNamespace(
             size=len(self.objects[object_name]),
@@ -141,13 +176,16 @@ def _fingerprint_of(files):
 
 
 def _version(agent, source_id, *, parent=None, trigger=Trigger.CONNECT, **changes):
+    """As each caller makes one: the value read first, then passed in."""
+    source = {"kind": "archive", "archive_artifact_id": source_id}
     return create_agent_version(
         agent,
         parent=parent,
         env=None,
-        source={"kind": "archive", "archive_artifact_id": source_id},
+        source=source,
         agent_payload={"connector": "auto", "config": {}},
         trigger=trigger,
+        source_fingerprint=uploaded_fingerprint(agent.organization_id, source),
         **changes,
     )
 
@@ -163,6 +201,9 @@ def _on(version):
 class TestTheUploadsFingerprint:
     def test_it_is_the_one_the_kit_computes(self):
         assert _fingerprint_of(KIT_FILES) == KIT_FINGERPRINT
+
+    def test_a_name_nearly_one_it_leaves_out_counts_as_the_kit_counts_it(self):
+        assert _fingerprint_of(NEAR_FILES) == NEAR_FINGERPRINT
 
     def test_the_order_the_files_arrive_in_does_not_count(self):
         files = dict(reversed(KIT_FILES.items()))
@@ -228,6 +269,18 @@ class TestTheUploadsFingerprint:
         assert _fingerprint_of({"a/" * 100_000 + "z": b"x"})
         assert time.process_time() - started < 5
 
+    def test_one_path_twice_is_refused_before_anything_is_stored(self, uploads):
+        organization = SimpleNamespace(id=uuid.uuid4())
+        with pytest.raises(HostedHarnessError) as refused:
+            store_source_archive(
+                organization,
+                [io.BytesIO(b"1"), io.BytesIO(b"2")],
+                ["a/b.py", "a//b.py"],
+                "folder",
+            )
+        assert refused.value.code == "source_path_duplicate"
+        assert uploads.objects == {}
+
     def test_a_name_that_is_not_text_has_none(self):
         assert _fingerprint_of({"bad\udc80.py": b"x"}) is None
 
@@ -248,7 +301,15 @@ class TestTheUploadsFingerprint:
         assert modes["source/agent.py"] == 0o644
 
     @pytest.mark.parametrize(
-        "value", ["", "64ca", KIT_FINGERPRINT.upper(), f"sha256:{KIT_FINGERPRINT}"]
+        "value",
+        [
+            "",
+            "64ca",
+            KIT_FINGERPRINT.upper(),
+            f"sha256:{KIT_FINGERPRINT}",
+            f"{KIT_FINGERPRINT}a",
+            f"{KIT_FINGERPRINT}\n",
+        ],
     )
     def test_a_stored_value_that_is_not_one_reads_as_none(self, uploads, value):
         organization = SimpleNamespace(id=uuid.uuid4())
@@ -257,6 +318,103 @@ class TestTheUploadsFingerprint:
         uploads.metadata[key]["source-fingerprint"] = value
 
         assert stored_upload_fingerprint(organization.id, source_id) is None
+
+    def test_it_is_read_under_a_plain_key_too(self, uploads, monkeypatch):
+        organization = SimpleNamespace(id=uuid.uuid4())
+        source_id = _upload(organization, AGENT)
+        kept = uploads.metadata[_source_object_key(organization.id, source_id)]
+        monkeypatch.setattr(
+            uploads, "stat_object", lambda *_args: SimpleNamespace(metadata=kept)
+        )
+        assert stored_upload_fingerprint(organization.id, source_id)
+
+    @pytest.mark.parametrize(
+        "name", ["\u4e2d" * 255, "\u4e2d" * 218, "\U0001f600" * 255, "x" * 300]
+    )
+    def test_a_long_folder_name_leaves_the_metadata_room(self, uploads, name):
+        organization = SimpleNamespace(id=uuid.uuid4())
+        source_id = store_source_archive(
+            organization, [io.BytesIO(b"print('agent')")], ["agent.py"], name
+        )["source_id"]
+        kept = uploads.metadata[_source_object_key(organization.id, source_id)]
+
+        assert set(kept) == {"folder-name", "source-fingerprint"}
+        assert sum(len(key) + len(value) for key, value in kept.items()) <= 2048
+        shown = stored_upload_name(organization.id, source_id)
+        assert shown and name.startswith(shown)
+        # As much of it as fits, and never less than before where it did.
+        assert len(shown) >= min(255, 1900 // len(quote(name[0])))
+
+
+class _Answers(urllib3.PoolManager):
+    """A real minio client's transport that answers with this status, or fails."""
+
+    def __init__(self, answer):
+        super().__init__()
+        self.answer = answer
+
+    def urlopen(self, method, url, redirect=True, **kw):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return urllib3.HTTPResponse(
+            body=io.BytesIO(b""),
+            status=self.answer,
+            headers={"Content-Type": "text/plain"},
+            preload_content=True,
+        )
+
+
+@pytest.mark.parametrize("region", ["us-east-1", None], ids=["region", "no_region"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        400,
+        401,
+        403,
+        404,
+        408,
+        409,
+        429,
+        500,
+        502,
+        503,
+        MaxRetryError(Mock(), "/", None),
+        ReadTimeoutError(Mock(), "/", "timed out"),
+    ],
+    ids=str,
+)
+class TestStorageThatDoesNotAnswer:
+    """Whatever storage says, the version is made, without a value it was not given."""
+
+    @pytest.fixture(autouse=True)
+    def answers(self, agent, uploads, monkeypatch, answer, region):
+        self.first = _version(agent, _upload(agent.organization, AGENT))
+        self.other = _upload(agent.organization, OTHER)
+        monkeypatch.setattr(
+            storage_client,
+            "_client",
+            Minio(
+                "storage.test",
+                access_key="key",
+                secret_key="value",
+                region=region,
+                http_client=_Answers(answer),
+            ),
+        )
+
+    def test_the_version_is_made_without_one(self, agent, caplog):
+        with capture_logs() as logs, caplog.at_level("WARNING"):
+            second = _version(agent, self.other, parent=self.first)
+
+        # Never the parent's: that is another upload's.
+        assert _on(self.first) is not None
+        assert _on(second) is None
+        told = caplog.text + str(logs)
+        assert "source_upload_metadata_unread" in told
+        assert self.other in told
+
+    def test_its_folder_has_no_name(self, agent):
+        assert stored_upload_name(agent.organization_id, self.other) is None
 
 
 class TestAVersionsFingerprint:
@@ -287,9 +445,10 @@ class TestAVersionsFingerprint:
         assert again.id == first.id
         assert _on(again) == _fingerprint_of(AGENT)
 
-    def test_a_change_of_anything_else_keeps_it(self, agent):
+    def test_a_change_of_anything_else_keeps_it(self, agent, uploads):
         first = _version(agent, _upload(agent.organization, AGENT))
 
+        uploads.asked.clear()
         values = credentials_version(agent, secret_values={"API_KEY": "value"})
         prompt = create_agent_version(
             agent,
@@ -300,7 +459,7 @@ class TestAVersionsFingerprint:
         )
 
         assert len({first.id, values.id, prompt.id}) == 3
-
+        assert uploads.asked == []
         assert _on(values) == _on(prompt) == _fingerprint_of(AGENT)
 
     def test_a_github_version_has_none(self, agent):
@@ -351,12 +510,18 @@ class TestAVersionsFingerprint:
     def test_an_upload_that_is_gone_has_none(self, agent):
         assert _on(_version(agent, str(uuid.uuid4()))) is None
 
-    def test_storage_out_of_reach_makes_the_version_without_one(self, agent, uploads):
+    def test_making_a_version_asks_storage_nothing(self, agent, uploads):
+        """It holds the agent's lock, and its callers hold more."""
         source_id = _upload(agent.organization, AGENT)
-        uploads.down = S3Error(
-            Mock(), "SlowDown", "busy", "key", "request", "host", "bucket"
+        create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={"kind": "archive", "archive_artifact_id": source_id},
+            agent_payload={"connector": "auto", "config": {}},
+            trigger=Trigger.CONNECT,
         )
-        assert _on(_version(agent, source_id)) is None
+        assert uploads.asked == []
 
     def test_it_is_not_part_of_the_versions_identity(self, agent, uploads):
         source_id = _upload(agent.organization, AGENT)
@@ -376,8 +541,9 @@ class TestAVersionsFingerprint:
 
 
 class TestAnEnvironmentsFingerprint:
-    """The version a build fills in for an environment that has none. Environments
-    share it, each on a source of its own."""
+    """The version filled in for an environment that has none: filled without asking
+    storage, under the environment's lock, and given its fingerprint afterwards.
+    Environments share it, each on a source of its own."""
 
     @pytest.fixture(autouse=True)
     def versioning_on(self, settings):
@@ -394,7 +560,9 @@ class TestAnEnvironmentsFingerprint:
         agent = {**environment.payload["agent"], "secret_refs": {}}
         environment.payload = {**environment.payload, "agent": agent, "source": source}
         environment.save(update_fields=["payload", "updated_at"])
+        uploads.asked.clear()
         assert fill_agent_pin(environment) is True
+        assert uploads.asked == []
         environment.save(update_fields=["agent_version", "updated_at"])
         return HostedHarnessJob.no_workspace_objects.get(id=environment.id)
 
@@ -409,14 +577,26 @@ class TestAnEnvironmentsFingerprint:
             {"kind": "archive", "archive_artifact_id": source_id},
         )
 
-    def test_the_filled_version_has_its_uploads(self, user, workspace, uploads, shared):
+    def _give(self, environment, files):
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        ).update(source_fingerprint=_fingerprint_of(files))
+
+    def test_its_own_environment_reads_it(self, user, workspace, uploads, shared):
         environment = self._from_upload(
             user, workspace, uploads, "fp-filled", shared, AGENT
         )
         runtime = _runtime(environment.agent_version)
-        assert runtime.source_fingerprint == _fingerprint_of(AGENT)
+        assert runtime.source_fingerprint is None
+        bare = effective_runtime(environment, runtime).hash
+        self._give(environment, AGENT)
+        runtime = _runtime(environment.agent_version)
+
         facts = effective_runtime(environment, runtime)
+
         assert facts.source_fingerprint == _fingerprint_of(AGENT)
+        # Not part of a legacy row's identity either.
+        assert facts.hash == bare
 
     @pytest.mark.parametrize("files", [OTHER, None], ids=["upload", "github"])
     def test_an_environment_on_another_source_does_not_take_it(
@@ -425,6 +605,7 @@ class TestAnEnvironmentsFingerprint:
         first = self._from_upload(
             user, workspace, uploads, "fp-shared-1", shared, AGENT
         )
+        self._give(first, AGENT)
         second = (
             self._from_upload(user, workspace, uploads, "fp-shared-2", shared, files)
             if files
@@ -441,6 +622,7 @@ class TestAnEnvironmentsFingerprint:
         runtime = _runtime(second.agent_version)
 
         assert effective_runtime(second, runtime).source_fingerprint is None
+        assert runtime.source_fingerprint == _fingerprint_of(AGENT)
         runtime.refresh_from_db()
         assert runtime.source_fingerprint == _fingerprint_of(AGENT)
 
@@ -451,6 +633,7 @@ class TestAnEnvironmentsFingerprint:
         first = self._from_upload(
             user, workspace, uploads, "fp-values-1", shared, AGENT
         )
+        self._give(first, AGENT)
         environment = (
             first
             if same
@@ -472,3 +655,135 @@ class TestAnEnvironmentsFingerprint:
             "archive_artifact_id": environment.payload["source"]["archive_artifact_id"]
         }
         assert _on(changed) == (_fingerprint_of(AGENT) if same else None)
+
+
+class TestWhoReadsIt:
+    """Each way an upload becomes a version reads the value before its transaction."""
+
+    @pytest.fixture(autouse=True)
+    def on(self, settings):
+        settings.HARNESS_AGENT_READING_ENABLED = True
+        settings.HARNESS_VERSIONING_ENABLED = True
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+
+    def _source(self, organization, files=AGENT):
+        return {
+            "kind": "archive",
+            "archive_artifact_id": _upload(organization, files),
+        }
+
+    def test_connecting_an_upload(self, user, workspace, uploads):
+        source = self._source(user.organization)
+        made = connect_agent(
+            organization=user.organization,
+            workspace=workspace,
+            user=user,
+            source=source,
+            name="support",
+        )
+        assert _on(made.version) == _fingerprint_of(AGENT)
+        assert set(uploads.asked) == {0}
+
+    def test_a_new_upload_of_an_agent(self, agent, uploads):
+        _version(agent, _upload(agent.organization, AGENT))
+        uploads.asked.clear()
+        second = upload_version(
+            agent, archive_artifact_id=uuid.UUID(_upload(agent.organization, OTHER))
+        )
+        assert _on(second) == _fingerprint_of(OTHER)
+        assert set(uploads.asked) == {0}
+
+    def test_a_new_upload_of_an_environments_agent(self, user, workspace, uploads):
+        environment = _environment(user, workspace, "fp-edit", uploads, edit=_archive)
+        source = self._source(user.organization, OTHER)
+        uploads.asked.clear()
+
+        version = change_agent_source(
+            environment,
+            user=user,
+            archive_artifact_id=uuid.UUID(source["archive_artifact_id"]),
+            make_default=False,
+        )
+
+        assert _on(version) == _fingerprint_of(OTHER)
+        assert set(uploads.asked) == {0}
+
+    @pytest.mark.parametrize("bound", [False, True], ids=["new", "version_bound"])
+    def test_creating_an_environment(
+        self, user, workspace, uploads, monkeypatch, bound
+    ):
+        given = []
+        monkeypatch.setattr(
+            harness_agent_versions,
+            "check_creation_credentials",
+            lambda *_args: harness_agent_versions.CreationCheck({}, None),
+        )
+        monkeypatch.setattr(
+            harness_agent_versions,
+            "ensure_environment_agent",
+            lambda _job, **kwargs: given.append(kwargs["source_fingerprint"]),
+        )
+        payload = {
+            "agent": {"secret_refs": {}, "connector": "auto"},
+            "source": self._source(user.organization),
+        }
+
+        make = harness_provider._environment_agent_maker(
+            user.organization,
+            payload,
+            {},
+            None,
+            user,
+            workspace=workspace,
+            version_bound=bound,
+        )
+        asked = list(uploads.asked)
+        with transaction.atomic():
+            make(None)
+
+        assert uploads.asked == asked == ([] if bound else [0])
+        assert given == [None if bound else _fingerprint_of(AGENT)]
+
+    def test_an_environments_first_version_takes_the_one_given(self, monkeypatch):
+        """The value the creation read reaches the version."""
+        made = []
+
+        def create(*_args, **kwargs):
+            made.append(kwargs["source_fingerprint"])
+            raise LookupError
+
+        monkeypatch.setattr(harness_agent_versions, "create_agent_version", create)
+        monkeypatch.setattr(harness_agent_versions, "_shared_key", lambda *_args: "key")
+        monkeypatch.setattr(
+            harness_agent_versions,
+            "_shared_definition",
+            lambda *_args: SimpleNamespace(id=uuid.uuid4()),
+        )
+        with pytest.raises(LookupError):
+            harness_agent_versions.ensure_environment_agent(
+                Mock(payload={"agent": {}, "source": {}, "metadata": {}}),
+                submitted=Mock(secret_set=Mock(env={}, files={}), provider_secrets={}),
+                check=Mock(),
+                source_fingerprint=KIT_FINGERPRINT,
+            )
+        assert made == [KIT_FINGERPRINT]
+
+    def test_a_fixs_candidate(self, agent, uploads):
+        base = _version(agent, _upload(agent.organization, AGENT))
+        run = SimpleNamespace(
+            id=uuid.uuid4(),
+            organization=agent.organization,
+            organization_id=agent.organization_id,
+            base_agent_version=base,
+            environment=None,
+        )
+        kind = VersionedSourceAgent()
+        uploads.asked.clear()
+
+        prepared = kind.prepare_candidate(run, OTHER, 1)
+        assert uploads.asked == [0]
+        with transaction.atomic():
+            version = kind.candidate_version(run, prepared, 1)
+
+        assert uploads.asked == [0]
+        assert _on(version) == _fingerprint_of(OTHER)

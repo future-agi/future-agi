@@ -35,7 +35,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
 from agentcc.services.url_safety import ensure_public_http_url
@@ -7949,6 +7949,8 @@ def store_authoring_archive(
     return object_key
 
 
+# Storage takes 2048 bytes of metadata on an object, names and values together.
+_FOLDER_NAME_BYTES = 1900
 _FINGERPRINT_METADATA = "source-fingerprint"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
@@ -7991,9 +7993,10 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
-    metadata: dict[str, str | list[str] | tuple[str]] = {
-        "folder-name": quote((name or "uploaded-agent")[:255])
-    }
+    folder = (name or "uploaded-agent")[:255]
+    while len(quote(folder)) > _FOLDER_NAME_BYTES:
+        folder = folder[:-1]
+    metadata: dict[str, str | list[str] | tuple[str]] = {"folder-name": quote(folder)}
     if digest := fingerprint.hexdigest():
         metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
@@ -8019,7 +8022,8 @@ def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | N
         stat = get_storage_client().stat_object(
             UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
         )
-    except (S3Error, HTTPError) as exc:
+    except (MinioException, HTTPError, ValueError) as exc:
+        # minio raises ValueError for some answers without a body.
         logger.warning(
             "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
             source_id,

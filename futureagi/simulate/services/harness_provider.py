@@ -1541,6 +1541,7 @@ def _environment_agent_maker(
         check_creation_credentials,
         ensure_environment_agent,
         submitted_credentials,
+        uploaded_fingerprint,
     )
     from simulate.services.harness_credentials import is_names_only_ref
 
@@ -1554,11 +1555,12 @@ def _environment_agent_maker(
     secret_submitted = submitted_credentials(
         organization, secret_refs, secret_values, workspace
     )
+    bound = version_bound or _builds_connected_agent(organization, workspace, payload)
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if version_bound or _builds_connected_agent(organization, workspace, payload)
+        if bound
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -1566,6 +1568,11 @@ def _environment_agent_maker(
 
     if (payload.get("metadata") or {}).get("adaptation"):
         return _secret_ref_minter(secret_values)
+    source_fingerprint = (
+        None
+        if bound
+        else uploaded_fingerprint(organization.id, payload.get("source") or {})
+    )
 
     def make(job) -> None:
         ensure_environment_agent(
@@ -1574,6 +1581,7 @@ def _environment_agent_maker(
             check=check,
             user=user,
             repository_id=repository_id,
+            source_fingerprint=source_fingerprint,
         )
 
     return make

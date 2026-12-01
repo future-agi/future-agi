@@ -53,5 +53,5 @@ class SourceFingerprint:
         self._digest.update(data)
 
     def hexdigest(self) -> str | None:
-        """None for a source the kit could not hash as these files."""
+        """None when two of the names cannot be unpacked together, or one is not text."""
         return self._digest.hexdigest() if self._readable else None
