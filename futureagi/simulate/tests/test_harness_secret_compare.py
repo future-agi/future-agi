@@ -64,3 +64,48 @@ def test_version_not_runnable_lists_changed_names(environment):
             versions.change_credentials(environment, secret_values={"NEW": "private-new"})
     assert error.value.code == "version_not_runnable"
     assert error.value.as_dict()["detail"] == {"names_added": ["NEW"], "names_removed": []}
+
+
+@pytest.mark.parametrize("status", ["pending", "passed"])
+def test_compare_uses_latest_outstanding_credentials(environment, workspace, status):
+    original = environment.agent_version_id
+    with patch.object(versions, "_schedule_preflight"):
+        versions.change_credentials(environment, secret_values={"OPENAI_API_KEY": "private-first"})
+        latest = versions.change_credentials(environment, secret_values={"OPENAI_API_KEY": "private-latest"})
+    runtime = _side(latest)
+    runtime.preflight_status = status
+    runtime.preflight_report = {
+        "activation": [{"environment_id": str(environment.id), "outcome": "environment_busy"}]
+    }
+    runtime.save(update_fields=["preflight_status", "preflight_report"])
+    environment.refresh_from_db()
+    assert environment.agent_version_id == original
+    response = _compare(environment, workspace, {"OPENAI_API_KEY": "private-latest"})
+    assert response.status_code == 200
+    assert response.json() == {"OPENAI_API_KEY": "unchanged"}
+    assert b"private-latest" not in response.content
+
+
+def test_compare_uses_outstanding_source_version(environment, workspace):
+    parent = _a1(environment)
+    with patch.object(versions, "_schedule_preflight"):
+        latest = versions.create_agent_version(
+            parent.agent_definition, parent=parent, env=environment,
+            source={"kind": "github", "repository": "https://github.com/example/agent", "commit_sha": "b" * 40},
+            secret_values={"OPENAI_API_KEY": "private-source"}, trigger="push",
+        )
+    assert latest.id != parent.id
+    response = _compare(environment, workspace, {"OPENAI_API_KEY": "private-source"})
+    assert response.status_code == 200
+    assert response.json() == {"OPENAI_API_KEY": "unchanged"}
+
+
+def test_compare_ignores_failed_outstanding_request(environment, workspace):
+    with patch.object(versions, "_schedule_preflight"):
+        latest = versions.change_credentials(environment, secret_values={"OPENAI_API_KEY": "private-failed"})
+    runtime = _side(latest)
+    runtime.preflight_status = "failed"
+    runtime.save(update_fields=["preflight_status"])
+    response = _compare(environment, workspace, {"SAME": "private-same"})
+    assert response.status_code == 200
+    assert response.json() == {"SAME": "unchanged"}

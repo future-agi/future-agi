@@ -395,15 +395,23 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         import hmac
 
         from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services.harness_agent_versions import _outstanding_request
         from simulate.services.harness_versioning.hashing import credential_fingerprint
 
         environment = self._job(request, pk)
         if environment is None:
             return self._not_found()
         secret_values = request.validated_data["values"]
+        version = AgentVersion.no_workspace_objects.filter(
+            id=environment.agent_version_id,
+            organization_id=environment.organization_id,
+        ).first()
+        if version is not None:
+            # Match change_credentials: compare with the request that will run next.
+            version = _outstanding_request(environment, version) or version
         runtime = (
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=environment.agent_version_id,
+                agent_version_id=version.id if version else None,
                 organization_id=environment.organization_id,
             )
             .only("credential_fingerprints")
