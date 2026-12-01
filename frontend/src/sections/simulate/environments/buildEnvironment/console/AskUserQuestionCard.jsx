@@ -295,18 +295,7 @@ function AskOptionRow({
   return (
     // The row is the control: it takes the click, the keys and the checked state.
     <Box
-      component="div"
-      role={bottomChildren ? undefined : multi ? "checkbox" : "radio"}
-      aria-checked={bottomChildren ? undefined : Boolean(selected)}
-      tabIndex={bottomChildren ? undefined : 0}
-      onClick={bottomChildren ? undefined : onSelect}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === " " || event.key === "Enter") {
-          event.preventDefault();
-          onSelect();
-        }
-      }}
+      component={bottomChildren ? "div" : "label"}
       sx={{
         p: 1.5,
         borderRadius: "8px",
