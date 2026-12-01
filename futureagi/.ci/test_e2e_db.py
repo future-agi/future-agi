@@ -43,6 +43,26 @@ case "$tool $2" in
 esac
 """
 
+
+def image_layer_sources(dockerfile):
+    """Every file or folder of the repository a Dockerfile's COPY or ADD takes."""
+    sources = set()
+    for line in dockerfile.replace("\\\n", " ").splitlines():
+        words = line.split()
+        if not words or words[0].upper() not in ("COPY", "ADD"):
+            continue
+        flags = [word for word in words[1:] if word.startswith("--")]
+        # Another image's file, not the repository's.
+        if any(flag.startswith("--from=") for flag in flags):
+            continue
+        names = [word for word in words[1:] if not word.startswith("--")]
+        # The last one is where it goes. A form this does not read is an error.
+        if len(names) < 2 or names[0].startswith(("[", "<<")):
+            raise ValueError(f"cannot read: {line}")
+        sources.update(names[:-1])
+    return sources
+
+
 # Stands in for `bin/e2e`: each database is one file that holds its dump.
 # `migrate` fills an empty database with the next prepared dump.
 FAKE_E2E = r"""#!/usr/bin/env python3
@@ -312,11 +332,27 @@ class KeyTest(Workspace):
         mounts = re.findall(r"- \./(\S+):/app/backend/\S+\.py:ro", text)
         self.assertIn("e2e/stack/backend/settings_e2e.py", mounts)
         layer = (ROOT / "e2e/stack/backend/Dockerfile").read_text()
-        copied = re.findall(r"^COPY (\S+) /app/backend/", layer, re.M)
+        copied = image_layer_sources(layer)
         self.assertIn("e2e/stack/backend/settings_e2e.py", copied)
         for path in {*mounts, *copied}:
             for stack in e2e_db.STACKS:
                 self.assertTrue(e2e_db.key_input(path, stack), f"{stack}: {path}")
+
+    def test_no_form_of_copy_hides_a_file_from_that_test(self):
+        for line, sources in {
+            "COPY a/b.py /app/b.py": {"a/b.py"},
+            "COPY --chown=u:g other/c.py /app/c.py": {"other/c.py"},
+            "COPY a.py other/b.py /app/": {"a.py", "other/b.py"},
+            "copy a.py \\\n  other/b.py /app/": {"a.py", "other/b.py"},
+            "ADD other/d.py ./": {"other/d.py"},
+            "COPY --from=build /x /app/x": set(),
+            "RUN cp a b": set(),
+        }.items():
+            with self.subTest(line):
+                self.assertEqual(image_layer_sources(line), sources)
+        for line in ('COPY ["a.py", "/app/"]', "COPY <<EOF /app/a.py", "COPY a.py"):
+            with self.subTest(line), self.assertRaises(ValueError):
+                image_layer_sources(line)
 
     def test_the_recipe_adds_the_server_that_made_the_dump(self):
         self.assertEqual(e2e_db.recipe(KEY, "160004"), KEY + "-pg160004")
@@ -1600,6 +1636,8 @@ class WorkflowTest(unittest.TestCase):
                 ["bash", "-e", "-c", block], env=env, capture_output=True, timeout=60
             )
             pairs = [line.split("=", 1) for line in output.read_text().splitlines()]
+            # What would be handed to the legs.
+            self.kept = {folder.name for folder in (home / "e2e-db-record").iterdir()}
         # GitHub keeps the last value an output was given.
         written = dict(pairs)
         return ran, json.loads(written.get("db", "{}")), written.get("artifact")
@@ -1644,6 +1682,8 @@ class WorkflowTest(unittest.TestCase):
                     },
                 )
                 self.assertEqual(handed, "e2e-db-7-1" if found else None)
+                # A dump the check refused is not handed on with the others.
+                self.assertEqual(self.kept, found)
 
     def test_a_run_that_is_no_dev_push_fetches_for_the_named_stacks_alone(self):
         pull = {"DEV_PUSH": "false"}
