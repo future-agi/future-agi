@@ -94,6 +94,8 @@ class WorkerSpan(TypedDict):
     model: NotRequired[str]
     # None when the span reported no token count.
     tokens: NotRequired[int | None]
+    # The sides whose full content could not be read; each holds a marker.
+    content_unavailable: NotRequired[list[str]]
 
 
 class SealedWorkerEvent(TypedDict, total=False):

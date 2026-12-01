@@ -30,6 +30,7 @@ from tracer.services.clickhouse.clustering_tables import (
     ensure_trace_inputs_table,
 )
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.trajectory_hydration import unavailable_sides
 from tracer.services.grouping.human_edits import is_grouping_issue
 from tracer.types.scan_types import ClusterableIssue, TraceInputData
 from tracer.utils.semantic_conventions import get_attribute
@@ -733,6 +734,8 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
         )
 
     input_texts: dict[str, str] = {}
+    # Traces whose root input is only a preview: skipped, and logged.
+    skipped_unavailable: list[str] = []
     for span in ch_spans:
         # Root span = no parent_span_id (CHSpan stores it as "" when absent).
         if span.parent_span_id:
@@ -749,11 +752,28 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
         # ever stored, and success-trace matching silently produced nothing.
         # The aliased attribute stays as a fallback for rows whose column
         # predates the extraction.
-        input_text = span.input or get_attribute(
-            span.attrs_string or {}, "input_value", ""
-        )
+        attr_input = get_attribute(span.attrs_string or {}, "input_value", "")
+        if "input" in unavailable_sides(span):
+            # The column holds a preview, not the root's input: it is never
+            # embedded as the trace's input. The exact attribute still is.
+            if not attr_input:
+                skipped_unavailable.append(trace_id_str)
+                input_texts[trace_id_str] = ""
+                continue
+            input_text = attr_input
+        else:
+            input_text = span.input or attr_input
         if input_text:
             input_texts[trace_id_str] = str(input_text)
+
+    if skipped_unavailable:
+        logger.warning(
+            "trace_input_embedding_skipped_content_unavailable",
+            project_id=str(project_id),
+            trace_ids=skipped_unavailable[:20],
+            trace_count=len(skipped_unavailable),
+            reason="root input full content unavailable",
+        )
 
     # A trace with no root input simply contributes no text (handled below).
 
