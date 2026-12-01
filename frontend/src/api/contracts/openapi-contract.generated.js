@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1371,
+  endpointCount: 1373,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -41686,6 +41686,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessReleaseListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/customize/": {
+      post: {
+        operationId: "simulate_api_harness-releases_customize",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessReleaseCustomizeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+      post: {
+        operationId:
+          "simulate_api_harness-releases_customize_continue_customization",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -84139,6 +84196,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseCustomizeRequest: {
+      required: ["suite_id", "name", "change", "idempotency_key"],
+      type: "object",
+      properties: {
+        suite_id: {
+          title: "Suite id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        change: {
+          title: "Change",
+          description: "What should change in the copy, in the person's words.",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
     HarnessReleaseFitRequest: {
       required: ["suite_id", "agent_version_id"],
       type: "object",
@@ -85601,6 +85688,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -85634,6 +85722,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -133084,6 +133173,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "policy",
         "suites",
         "catalogue",
+        "derived_from",
       ],
       type: "object",
       properties: {
@@ -133126,6 +133216,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         catalogue: {
           $ref: "#/definitions/HarnessReleaseCatalogue",
+        },
+        derived_from: {
+          $ref: "#/definitions/HarnessReleaseSource",
         },
       },
     },
@@ -166392,6 +166485,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    HarnessReleaseSource: {
+      description:
+        "For a private copy, the ready environment it was customized from.",
+      required: ["digest", "name", "title"],
+      type: "object",
+      properties: {
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessReleaseTool: {
       required: ["name", "description", "mutates_state"],
