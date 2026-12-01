@@ -11,7 +11,9 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import {
+  AUTO_TRACER_LANGUAGES,
   TRACE_AI_INSTRUMENTORS,
+  autoTracerSnippets,
   traceAiInstrumentor,
   traceAiSnippets,
 } from "../../_mock/traceAiCatalog";
@@ -23,15 +25,15 @@ const selectedBg = "action.selected";
 const SHOWN = 8;
 
 /**
- * Sending an agent's traces to an Observe project — the same four sections,
- * in the same order, as Observe's New project drawer: install dependencies,
- * load the API keys, set up telemetry (register the project), set up
- * instrumentation (one instrumentor per framework). The agent's own framework
- * is picked already; any other is a click away.
+ * Sending an agent's traces to an Observe project. The default is the auto
+ * tracer (traceAI zero-code tracing, agreed 27 Nov): install one package, set
+ * the keys, start the agent through one command — no tracing code. A GitHub
+ * agent keeps the draft-PR way on top, and the coding-agent prompt does the
+ * same auto-tracer steps.
  *
- * Above them, one row for the fastest way in on a code agent: a prompt the
- * coding agent in its repository (Claude Code, Cursor, Codex) follows to do
- * the same four steps.
+ * Folded below: the by-hand code steps, the same four sections in the same
+ * order as Observe's New project drawer (install, keys, register, instrument)
+ * — for custom spans. The agent's own framework is picked already.
  *
  * Used wherever traces are connected — the agent's Next steps and New agent →
  * Traces — so it reads the same everywhere.
@@ -46,8 +48,13 @@ export default function SendTracesSetup({
   onLanguage = null,
   agentLabel = "agent",
   pullRequest = null,
+  entry = "",
 }) {
   const navigate = useNavigate();
+  const [autoLang, setAutoLang] = useState(
+    defaultLanguage === "typescript" ? "node" : "python",
+  );
+  const [handOpen, setHandOpen] = useState(false);
   const [language, setLanguageState] = useState(defaultLanguage);
   const setLanguage = (l) => {
     setLanguageState(l);
@@ -57,6 +64,31 @@ export default function SendTracesSetup({
   const ins =
     traceAiInstrumentor(instrumentorId) || traceAiInstrumentor("openai");
   const s = traceAiSnippets({ instrumentorId: ins.id, language, project });
+  const auto = autoTracerSnippets({
+    language: autoLang,
+    project,
+    instrumentorId: ins.id,
+    entry,
+  });
+  const keysLink = (
+    <TextLink onClick={() => navigate(paths.dashboard.keys)} sx={{ mb: 1 }}>
+      Copy them from Keys
+    </TextLink>
+  );
+  const autoSteps = [
+    { title: "Install", body: auto.installNote, cmd: auto.install },
+    {
+      title: "Set the keys",
+      body: `Where the agent runs, as secrets or environment variables. FI_PROJECT_NAME sends its traces to ${project}.`,
+      extra: keysLink,
+      cmd: auto.keys,
+    },
+    {
+      title: auto.startTitle || "Start the agent with it",
+      body: auto.startNote,
+      cmd: auto.start,
+    },
+  ];
 
   /* Observe's order, the agent's own first — fixed, so a click never moves a
      tile. Folded, a pick past the first few takes the last place. */
@@ -80,11 +112,7 @@ export default function SendTracesSetup({
     {
       title: "Load API keys",
       body: "Add them where the agent is deployed, as secrets or environment variables.",
-      extra: (
-        <TextLink onClick={() => navigate(paths.dashboard.keys)} sx={{ mb: 1 }}>
-          Copy them from Keys
-        </TextLink>
-      ),
+      extra: keysLink,
       cmd: s.keys,
     },
     {
@@ -147,9 +175,7 @@ export default function SendTracesSetup({
       {pullRequest && <PullRequestRow {...pullRequest} />}
       <CodingAgentRow
         project={project}
-        ins={ins}
-        snippets={s}
-        language={s.ts ? "TypeScript" : "Python"}
+        auto={auto}
         alternative={!!pullRequest}
       />
       <Box>
@@ -157,30 +183,94 @@ export default function SendTracesSetup({
           direction="row"
           alignItems="center"
           spacing={1.5}
-          sx={{ mb: 1.5 }}
+          sx={{ mb: 0.5 }}
         >
           <Typography
             sx={{ typography: "s2", fontWeight: 600, flex: 1, minWidth: 0 }}
           >
-            Or set it up by hand
+            Or turn it on yourself
           </Typography>
           <SegmentedToggle
-            value={language}
-            onChange={setLanguage}
-            options={[
-              { value: "python", label: "Python" },
-              { value: "typescript", label: "TypeScript" },
-            ]}
+            value={autoLang}
+            onChange={setAutoLang}
+            options={AUTO_TRACER_LANGUAGES}
           />
         </Stack>
-        {language === "typescript" && !s.ts && (
-          <Typography
-            sx={{ typography: "s3", color: "text.subtitle", mb: 1.5 }}
+        <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 1.5 }}>
+          One command, no tracing code: install the auto tracer, set the keys,
+          start the agent through it.
+        </Typography>
+        <LocalSteps steps={autoSteps} />
+      </Box>
+      <Box
+        sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          role="button"
+          tabIndex={0}
+          aria-expanded={handOpen}
+          onClick={() => setHandOpen((v) => !v)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setHandOpen((v) => !v);
+            }
+          }}
+          sx={{ px: 1.5, py: 1, cursor: "pointer" }}
+        >
+          <Iconify
+            icon={
+              handOpen
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={14}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+              Set it up in code instead
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+              For custom spans. Use one way, not both.
+            </Typography>
+          </Box>
+          {handOpen && (
+            <Box onClick={(e) => e.stopPropagation()}>
+              <SegmentedToggle
+                value={language}
+                onChange={setLanguage}
+                options={[
+                  { value: "python", label: "Python" },
+                  { value: "typescript", label: "TypeScript" },
+                ]}
+              />
+            </Box>
+          )}
+        </Stack>
+        {handOpen && (
+          <Box
+            sx={{
+              px: 1.5,
+              pt: 1.5,
+              pb: 0.5,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            }}
           >
-            {`${ins.name} is instrumented in Python only — these are the Python steps.`}
-          </Typography>
+            {language === "typescript" && !s.ts && (
+              <Typography
+                sx={{ typography: "s3", color: "text.subtitle", mb: 1.5 }}
+              >
+                {`${ins.name} is instrumented in Python only — these are the Python steps.`}
+              </Typography>
+            )}
+            <LocalSteps steps={steps} />
+          </Box>
         )}
-        <LocalSteps steps={steps} />
       </Box>
       <Box>
         <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.5 }}>
@@ -220,6 +310,8 @@ SendTracesSetup.propTypes = {
     draft: PropTypes.object,
     onOpen: PropTypes.func,
   }),
+  /* The agent's entry file — names the file in the auto tracer's start command. */
+  entry: PropTypes.string,
 };
 
 /*
@@ -254,7 +346,7 @@ function PullRequestRow({ repo, draft, onOpen }) {
             Add it with a pull request
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-            {`We open a draft PR on ${repo} with steps 1, 3 and 4 (${draft.files.length} files). You add the keys and merge it. `}
+            {`We open a draft PR on ${repo} that adds traceAI (${draft.files.length} files). You add the keys and merge it. `}
             <TextLink
               onClick={() => setPreview((v) => !v)}
               sx={{ display: "inline", typography: "s3" }}
@@ -425,34 +517,24 @@ InstrumentorTile.propTypes = {
   onClick: PropTypes.func.isRequired,
 };
 
-/* The four steps as one prompt for the coding agent already in the repository. */
-const promptFor = ({ project, ins, snippets, language }) =>
+/* The auto tracer's steps as one prompt for the coding agent already in the repository. */
+const promptFor = ({ project, auto }) =>
   [
-    `Add Future AGI tracing (traceAI) to this agent so every call it makes is traced to the Observe project "${project}".`,
+    `Turn on Future AGI tracing for this agent with the traceAI auto tracer, so every model call is traced to the Observe project "${project}". Add no tracing code.`,
     "",
-    `1. Install: ${snippets.install}`,
-    "2. Read FI_API_KEY and FI_SECRET_KEY from the environment where the agent runs. Never write them into the code.",
-    `3. Before any other code runs, register the project (${language}):`,
+    `1. Install: ${auto.install}`,
+    `2. Read FI_API_KEY and FI_SECRET_KEY from the environment where the agent runs, and set FI_PROJECT_NAME="${project}". Never write the keys into the code.`,
+    `3. Wherever the agent is started (Dockerfile, Procfile, package.json scripts, deploy config), start it through the auto tracer:`,
     "",
-    snippets.register,
-    "",
-    `4. Instrument it with ${ins.name}:`,
-    "",
-    snippets.instrument,
+    auto.start,
     "",
     "Then run the agent once so its first trace is sent.",
   ].join("\n");
 
-function CodingAgentRow({
-  project,
-  ins,
-  snippets,
-  language,
-  alternative = false,
-}) {
+function CodingAgentRow({ project, auto, alternative = false }) {
   const [copied, setCopied] = useState(false);
   const [preview, setPreview] = useState(false);
-  const text = promptFor({ project, ins, snippets, language });
+  const text = promptFor({ project, auto });
   const copy = () => {
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopied(true);
@@ -486,7 +568,7 @@ function CodingAgentRow({
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
             {
-              "One prompt for Claude Code, Cursor or Codex in the agent's repository — it does the four steps below. "
+              "One prompt for Claude Code, Cursor or Codex in the agent's repository — it adds the auto tracer and changes the start command. "
             }
             <TextLink
               onClick={() => setPreview((v) => !v)}
@@ -538,9 +620,7 @@ function CodingAgentRow({
 }
 CodingAgentRow.propTypes = {
   project: PropTypes.string,
-  ins: PropTypes.object,
-  snippets: PropTypes.object,
-  language: PropTypes.string,
+  auto: PropTypes.object,
   alternative: PropTypes.bool,
 };
 
@@ -722,8 +802,7 @@ function ListeningPanel({ project, onStop }) {
             sx={{ typography: "s3", color: "text.secondary", pt: 0.5 }}
           >
             Nothing yet? Check that FI_API_KEY and FI_SECRET_KEY are set where
-            the agent runs, and that the telemetry lines run before the agent
-            starts.
+            the agent runs, and that it was started through the auto tracer.
           </Typography>
         )}
       </Stack>

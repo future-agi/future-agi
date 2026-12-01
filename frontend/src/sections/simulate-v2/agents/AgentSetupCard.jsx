@@ -597,12 +597,7 @@ export default function AgentSetupCard({
                 setChoosing(true);
               },
             }
-          : pending && !choosing && traceWait === "idle" && !prOpen
-            ? {
-                label: "Listen for traces",
-                onClick: () => setTraceWait("listening"),
-              }
-            : null,
+          : null,
     },
     {
       id: "environment",
@@ -843,6 +838,7 @@ export default function AgentSetupCard({
                 }}
                 matchedId={matched.id}
                 fallbackFor={matched.fallback}
+                entry={entry}
                 defaultLanguage={
                   /\.(ts|tsx|js)$/.test(entry.split(":")[0])
                     ? "typescript"
@@ -904,20 +900,7 @@ export default function AgentSetupCard({
             >
               {setupOnly ? "Close" : "Cancel"}
             </Button>
-            {/* New and empty: linked now, settled by its first trace. */}
-            {setupOnly ? (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                onClick={() => {
-                  setChoosing(false);
-                  setTraceWait("listening");
-                }}
-              >
-                Listen for traces
-              </Button>
-            ) : pickingExisting ? (
+            {setupOnly ? null : pickingExisting ? (
               <Button size="small" variant="contained" color="primary" disabled>
                 Pick a project
               </Button>

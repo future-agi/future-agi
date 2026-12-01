@@ -369,3 +369,88 @@ export function traceAiSnippets({ instrumentorId = "openai", language = "python"
     instrument: ins.python?.code || "",
   };
 }
+
+/*
+ * The auto tracer (traceAI zero-code tracing, traceAI docs/auto-tracing):
+ * install one package, set the keys, start the agent through one command —
+ * no tracing code in the agent. The default way to send traces; the
+ * register() + instrumentor steps above stay for custom spans.
+ */
+export const AUTO_TRACER_LANGUAGES = [
+  { value: "python", label: "Python" },
+  { value: "node", label: "Node.js" },
+  { value: "java", label: "Java" },
+  { value: "go", label: "Go" },
+  { value: "dotnet", label: ".NET" },
+  { value: "ruby", label: "Ruby" },
+];
+
+export function autoTracerSnippets({
+  language = "python",
+  project = "my-agent",
+  instrumentorId = "openai",
+  entry = "",
+} = {}) {
+  const keys = [
+    'export FI_API_KEY="your-api-key"',
+    'export FI_SECRET_KEY="your-secret-key"',
+    `export FI_PROJECT_NAME="${project}"`,
+  ].join("\n");
+  const file = String(entry || "").split(":")[0];
+  switch (language) {
+    case "node":
+      return {
+        keys,
+        install: "npm install @traceai/auto",
+        installNote: "Run it in the agent's folder. Node.js 20.6 or later.",
+        start: 'NODE_OPTIONS="--require @traceai/auto/register" npm start',
+        startNote: "Keeps your start command. Or preload it yourself: node --import @traceai/auto/register app.mjs",
+      };
+    case "java":
+      return {
+        keys,
+        install:
+          'curl -fLO "https://repo1.maven.org/maven2/com/futureagi/traceai-javaagent/1.4.1/traceai-javaagent-1.4.1.jar"',
+        installNote: "One self-contained jar from Maven Central. Java 17 or later.",
+        start: "java -javaagent:traceai-javaagent-1.4.1.jar -jar app.jar",
+        startNote: "Add the -javaagent flag to the command that starts the agent.",
+      };
+    case "go":
+      return {
+        keys,
+        install: "go get github.com/future-agi/traceAI/go/auto@v0.2.0",
+        installNote: "Go 1.26 or later.",
+        start: 'import _ "github.com/future-agi/traceAI/go/auto"',
+        startNote: "Add this one import anywhere in the program, then rebuild. Go has no start flag.",
+        startTitle: "Add one import",
+      };
+    case "dotnet":
+      return {
+        keys,
+        install:
+          "dotnet publish csharp/src/TraceAI.AutoInstrumentation/TraceAI.AutoInstrumentation.csproj -c Release -o traceai-auto",
+        installNote: "Built from the traceAI repository until it's on NuGet. .NET 8 or .NET 10.",
+        start:
+          'DOTNET_STARTUP_HOOKS="$PWD/traceai-auto/TraceAI.AutoInstrumentation.dll" dotnet YourAgent.dll',
+        startNote: "Set it on the agent's start command only, not in your shell.",
+      };
+    case "ruby":
+      return {
+        keys,
+        install: "gem 'traceai-auto', path: '/path/to/traceAI/ruby', require: false",
+        installNote: "Add it to the Gemfile — it runs from the traceAI repository until it's on RubyGems. Ruby 3.2 or later.",
+        start: 'RUBYOPT="${RUBYOPT:+$RUBYOPT }-rtraceai/auto" bundle exec ruby app.rb',
+        startNote: "Keep any RUBYOPT you already set.",
+      };
+    default: {
+      const pkgs = byId(instrumentorId)?.python?.pkgs || [];
+      return {
+        keys,
+        install: `pip install fi-instrumentation-otel ${pkgs.join(" ")}`.trim(),
+        installNote: "The core package plus the traceAI package for what the agent is built with. Python 3.10 or later.",
+        start: `fi-instrument python ${/\.py$/.test(file) ? file : "app.py"}`,
+        startNote: "Anything after fi-instrument runs as given, e.g. fi-instrument uvicorn main:app. Or keep your command and set FI_AUTO_INSTRUMENT=true.",
+      };
+    }
+  }
+}
