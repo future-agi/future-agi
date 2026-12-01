@@ -289,6 +289,11 @@ describe("NewEpochDrawer", () => {
     expect(agentField()).toHaveValue(BOOKING.name);
     expect(screen.getByText("New epoch")).toBeInTheDocument();
     expect(
+      screen.getByText(
+        "Searches for a better Booking agent, scored by this environment.",
+      ),
+    ).toBeInTheDocument();
+    expect(
       screen.getByText("Voice · Upload · runs in Booking line"),
     ).toBeInTheDocument();
 
@@ -431,6 +436,15 @@ describe("NewEpochDrawer", () => {
       "Booking agent runs outside Future AGI, so an epoch can't change it yet.",
     );
     expect(runEpoch()).toBeDisabled();
+    // No setup to start, so the header doesn't promise one.
+    expect(
+      screen.getByText(
+        "Pick the agent to improve. It runs in that agent's main environment.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Voice · Upload · 2 environments"),
+    ).toBeInTheDocument();
   });
 
   it("sends an environment that never ran to run a simulation first", async () => {

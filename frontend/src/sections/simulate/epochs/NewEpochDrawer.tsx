@@ -47,8 +47,9 @@ const TITLE = "New epoch";
 // One line either way, so the agent field below never moves.
 const SUBTITLE =
   "Pick the agent to improve. It runs in that agent's main environment.";
-const subtitleFor = (agent: AgentChoice | null) =>
-  agent
+// What it searches for, once there is a setup to start; until then, the ask.
+const subtitleFor = (agent: AgentChoice | null, ready: boolean) =>
+  agent && ready
     ? `Searches for a better ${agent.name}, scored by this environment.`
     : SUBTITLE;
 
@@ -348,14 +349,16 @@ export default function NewEpochDrawer({
 
   // "Voice · Upload · runs in Booking line · 2 more environments"
   const more = pickable.length - 1;
-  const helper =
-    agent && environment
+  // Without an environment Epoch can use, the agent's own facts.
+  const helper = !agent
+    ? null
+    : environment
       ? [
           ...agentFacts(agent),
           `runs in ${environment.name}`,
           ...(more > 0 ? [`${plural(more, "more environment")}`] : []),
         ].join(" · ")
-      : null;
+      : agentLine(agent);
 
   const lead = (
     <Stack spacing={2}>
@@ -529,7 +532,7 @@ export default function NewEpochDrawer({
         envId={ready ? environment?.id : undefined}
         sourceRunId={ready ? sourceRunId : undefined}
         title={TITLE}
-        subtitle={subtitleFor(agent)}
+        subtitle={subtitleFor(agent, ready)}
         lead={lead}
         idle={{ body, action }}
         navigateState={backTo ? { backTo } : undefined}
