@@ -380,7 +380,7 @@ def test_live_pair_uses_stored_seed_and_one_24_hour_snapshot_without_resolving_m
         built.append(
             (
                 query.version,
-                query.snapshot,
+                query.params["sp_snapshot"],
                 query.params["sp_seed"],
                 dict(query.scan_window),
                 dict(query.policy),

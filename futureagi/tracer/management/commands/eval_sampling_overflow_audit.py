@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
@@ -281,7 +281,7 @@ class Reads:
         if self.used:
             time.sleep(self.sleep_ms / 1000)
         self.used += 1
-        rows = []
+        rows: list[Any] = []
         for block in stream_query(sql, params):
             if len(rows) + len(block) > cap:
                 raise SamplingPreviewTooLarge("Audit result exceeded its row bound.")
