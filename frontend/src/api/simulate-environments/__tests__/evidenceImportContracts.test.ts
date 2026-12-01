@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as zod from "zod";
 import type { ZodTypeAny } from "zod";
 
 import {
@@ -58,7 +59,11 @@ const datasetsPage = {
   },
 };
 
-// get-dataset-table: each row holds one cell per column id.
+// get-dataset-table, as the e2e stack answers it: each row holds one cell per
+// column id. A plain text column has is_frozen, source_id and average_score
+// null, which the generated schema does not allow yet (on dev already,
+// TH-11440), so only what the panels read is parsed: a column's id, name and
+// data type, the row ids and the page counts.
 const tablePage = {
   status: true,
   result: {
@@ -71,39 +76,70 @@ const tablePage = {
       has_more: false,
       next_page_index: null,
       next_cursor: null,
+      is_exact: false,
+      snapshot_bound: false,
+      error_messages: [],
+      status: { dataset_status: "Completed" },
     },
     column_config: [
       {
         id: COLUMN,
         name: "message",
-        data_type: "text",
+        eval_tag: [],
+        is_frozen: null,
         is_visible: true,
-        is_frozen: false,
-        source_type: "OTHERS",
+        data_type: "text",
+        source_type: "text",
         origin_type: "OTHERS",
-        source_id: COLUMN,
+        source_id: null,
+        average_score: null,
         order_index: 0,
         status: "Completed",
-        average_score: 0,
+        metadata: { run_prompt: false, run_prompt_id: [] },
+        choices_map: {},
         reason_column: false,
         is_numeric_eval: false,
         is_numeric_eval_percentage: false,
-        eval_tag: [],
-        metadata: {},
-        choices_map: {},
       },
     ],
     table: [
       {
         row_id: ROW,
-        [COLUMN]: { cell_value: "I was charged twice", status: "Completed" },
+        order: 0,
+        [COLUMN]: {
+          cell_id: CASE,
+          cell_value: "I was charged twice",
+          metadata: {
+            response_time_ms: null,
+            token_count: null,
+            annotation: null,
+          },
+          status: "pass",
+          value_infos: { metadata: {} },
+          feedback_info: {},
+        },
       },
     ],
     dataset_config: {},
     synthetic_dataset: false,
     is_processing_data: false,
+    synthetic_dataset_percentage: 0,
+    synthetic_regenerate: false,
   },
 };
+const tableSchema = ModelHubDevelopsGetDatasetTableListResponse.shape.result;
+// What the dataset panel reads of a table page.
+const TableRead = zod.object({
+  result: tableSchema.pick({ metadata: true, table: true }).extend({
+    column_config: zod.array(
+      tableSchema.shape.column_config.element.pick({
+        id: true,
+        name: true,
+        data_type: true,
+      }),
+    ),
+  }),
+});
 
 const uploadStarted = {
   status: true,
@@ -118,19 +154,54 @@ const uploadStarted = {
   },
 };
 
-const uploadProgress = {
+// dataset-creation-progress, as the e2e stack answers a finished upload: the
+// times it never reached and the error are null, which the generated schema
+// does not allow yet (TH-11440). The panel reads the three states, and the
+// error once it failed.
+const uploadDone = {
   status: true,
   result: {
     dataset_id: DATASET,
     dataset_name: "refund-calls",
-    processing_status: "failed",
+    processing_status: "completed",
     is_processing: false,
+    is_completed: true,
+    is_failed: false,
+    original_filename: "refund-calls.csv",
+    estimated_rows: 2,
+    estimated_columns: 2,
+    queued_at: "2026-12-01T08:55:45.898988",
+    started_at: "2026-12-01T08:55:45.997706",
+    completed_at: "2026-12-01T08:55:46.108521",
+    failed_at: null,
+    error_message: null,
+  },
+};
+const uploadFailed = {
+  status: true,
+  result: {
+    ...uploadDone.result,
+    processing_status: "failed",
     is_completed: false,
     is_failed: true,
-    original_filename: "refund-calls.csv",
+    completed_at: null,
+    failed_at: "2026-12-01T08:55:46.108521",
     error_message: "The file has no rows.",
   },
 };
+const progressSchema =
+  ModelHubDevelopsDatasetCreationProgressReadResponse.shape.result;
+const ProgressRead = zod.object({
+  result: progressSchema.pick({
+    dataset_id: true,
+    is_processing: true,
+    is_completed: true,
+    is_failed: true,
+  }),
+});
+const ProgressFailedRead = zod.object({
+  result: progressSchema.pick({ error_message: true }),
+});
 
 const part = (status = "missing") => ({ status, reason: "" });
 
@@ -278,7 +349,7 @@ describe("the dataset panel's reads match the contract", () => {
   });
 
   it("get-dataset-table: the columns, the rows and the counts the picker pages by", () => {
-    const page = parse(ModelHubDevelopsGetDatasetTableListResponse, tablePage);
+    const page = parse(TableRead, tablePage);
     expect(page.result.column_config[0]).toMatchObject({
       id: COLUMN,
       name: "message",
@@ -310,16 +381,16 @@ describe("the upload panel's file reads match the contract", () => {
       uploadStarted,
     );
     expect(started.result.dataset_id).toBe(DATASET);
-    const progress = parse(
-      ModelHubDevelopsDatasetCreationProgressReadResponse,
-      uploadProgress,
-    );
-    expect(progress.result).toMatchObject({
+    expect(parse(ProgressRead, uploadDone).result).toEqual({
+      dataset_id: DATASET,
       is_processing: false,
-      is_completed: false,
-      is_failed: true,
-      error_message: "The file has no rows.",
+      is_completed: true,
+      is_failed: false,
     });
+    expect(parse(ProgressRead, uploadFailed).result.is_failed).toBe(true);
+    expect(parse(ProgressFailedRead, uploadFailed).result.error_message).toBe(
+      "The file has no rows.",
+    );
   });
 });
 
