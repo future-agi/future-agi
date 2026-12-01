@@ -32351,6 +32351,23 @@ export interface RunExecutionApi {
   must_pass_failed?: string[];
 }
 
+export type HarnessCompareRunComparabilityApiReasonsItem =
+  (typeof HarnessCompareRunComparabilityApiReasonsItem)[keyof typeof HarnessCompareRunComparabilityApiReasonsItem];
+
+export const HarnessCompareRunComparabilityApiReasonsItem = {
+  different_versions: "different_versions",
+  different_split: "different_split",
+} as const;
+
+/**
+ * Against the baseline; the baseline's own is always comparable.
+ */
+export interface HarnessCompareRunComparabilityApi {
+  /** False when the run or the baseline ran a split and the two differ in environment version, suite version or split. */
+  comparable: boolean;
+  reasons: HarnessCompareRunComparabilityApiReasonsItem[];
+}
+
 export interface SimulateRunV3ScoringCountsApi {
   /** @minimum 0 */
   not_applicable: number;
@@ -32384,6 +32401,7 @@ export type HarnessCompareRunApiHistograms = { [key: string]: number[] };
 export interface HarnessCompareRunApi {
   execution: RunExecutionApi;
   is_baseline: boolean;
+  comparability: HarnessCompareRunComparabilityApi;
   summary: SimulateRunV3CallsSummaryApi;
   status_counts: OutcomeCountsApi;
   /** Per evaluation, matching calls' scores in ten 10% bands. */
@@ -34537,6 +34555,7 @@ export const HarnessVerifyCreateResponseApiState = {
   finalizing: "finalizing",
   cleaning_up: "cleaning_up",
   retry_wait: "retry_wait",
+  parked: "parked",
   completed: "completed",
   failed: "failed",
   canceled: "canceled",
@@ -34559,6 +34578,7 @@ export const HarnessVerifyResultApiState = {
   finalizing: "finalizing",
   cleaning_up: "cleaning_up",
   retry_wait: "retry_wait",
+  parked: "parked",
   completed: "completed",
   failed: "failed",
   canceled: "canceled",
@@ -35723,6 +35743,18 @@ export interface HarnessReleaseCatalogueApi {
   example_requests: string[];
 }
 
+/**
+ * For a private copy, the ready environment it was customized from.
+ */
+export interface HarnessReleaseSourceApi {
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  title: string;
+}
+
 export interface HarnessReleaseApi {
   id: string;
   /** @minLength 1 */
@@ -35735,10 +35767,31 @@ export interface HarnessReleaseApi {
   policy: HarnessReleasePolicyApi;
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
+  derived_from: HarnessReleaseSourceApi;
 }
 
 export interface HarnessReleaseListResponseApi {
   results: HarnessReleaseApi[];
+}
+
+export interface HarnessReleaseCustomizeRequestApi {
+  suite_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /**
+   * What should change in the copy, in the person's words.
+   * @minLength 1
+   * @maxLength 4000
+   */
+  change: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  idempotency_key: string;
 }
 
 export type HarnessReleaseFitRequestApiPairing = { [key: string]: string };

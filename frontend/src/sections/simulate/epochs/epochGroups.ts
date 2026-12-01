@@ -10,12 +10,6 @@ export interface EpochGroup {
   fixes: AgentFixRunApi[];
 }
 
-// Where an epoch's page returns to: this page as it is, filters and all.
-export interface EpochsBack {
-  path: string;
-  search: string;
-}
-
 // The page's epochs by environment. The page is newest first, so each group
 // keeps that order and the groups follow their newest epoch.
 export function groupByEnvironment(
