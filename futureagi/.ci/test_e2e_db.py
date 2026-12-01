@@ -1346,15 +1346,25 @@ class RestoreTest(Workspace):
     def test_a_stopped_restore_is_undone_with_the_same_check(self):
         for env, code, result in (
             ({}, 0, "fell back: the restore step stopped"),
-            ({"FAKE_DOWN_FAILS": "9"}, 5, "could not be undone: the restore step stopped"),
-            ({"FAKE_DOWN_KEEPS": "9"}, 5, "could not be undone: the restore step stopped"),
+            (
+                {"FAKE_DOWN_FAILS": "9"},
+                5,
+                "could not be undone: the restore step stopped",
+            ),
+            (
+                {"FAKE_DOWN_KEEPS": "9"},
+                5,
+                "could not be undone: the restore step stopped",
+            ),
             ({"FAKE_DOWN_KEEPS": "1"}, 0, "fell back: the restore step stopped"),
         ):
             with self.subTest(env):
                 for path in self.state.iterdir():
                     path.unlink()
                 (self.state / "db-futureagi").write_text("half a restore")
-                got, _out = self.restore("undo", "the restore step stopped", code=code, **env)
+                got, _out = self.restore(
+                    "undo", "the restore step stopped", code=code, **env
+                )
                 self.assertEqual(got, result)
                 # Nothing is started or restored on the way.
                 self.assertEqual(set(self.calls()), set(self.UNDO))
@@ -1378,9 +1388,7 @@ class RestoreTest(Workspace):
 
     def test_the_names_the_bridge_adds_are_the_products_own(self):
         self.save()
-        script = self.product(
-            'A = SearchAttributeKey.for_keyword("AnotherName")\n'
-        )
+        script = self.product('A = SearchAttributeKey.for_keyword("AnotherName")\n')
         self.assertEqual(self.restore(script=script)[0], "restored")
         self.assertEqual(self.registered(), ["AnotherName"])
 
@@ -1633,9 +1641,7 @@ class WorkflowTest(unittest.TestCase):
 
     MINE = "fromJSON(needs.changes.outputs.db || '{}')[matrix.stack]"
     # The restore step ran: it failed on a leg that could not be undone.
-    RAN = (
-        "(steps.db-restore.outcome == 'success' || steps.db-restore.outcome == 'failure')"
-    )
+    RAN = "(steps.db-restore.outcome == 'success' || steps.db-restore.outcome == 'failure')"
 
     def run_block(self, step):
         """The shell of a step's `run: |`, as the runner gets it."""
@@ -1740,7 +1746,9 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn('restore="$RUNNER_TEMP/e2e-db-restore.sh"\n', step)
         self.assertIn(read, step)
-        self.assertLess(step.index(read), step.index('--restore-script "$restore" \\\n'))
+        self.assertLess(
+            step.index(read), step.index('--restore-script "$restore" \\\n')
+        )
         # After `--`: a value that starts with a dash is a value, not an option.
         self.assertIn(
             '-- "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json"\n',
@@ -2050,14 +2058,18 @@ class WorkflowTest(unittest.TestCase):
                 self.assertNotIn("E2E database dump", run.stdout)
                 kind = "error" if fails else "warning"
                 self.assertEqual(
-                    re.findall(r"^::(\w+) title=E2E database reuse::", run.stdout, re.M),
+                    re.findall(
+                        r"^::(\w+) title=E2E database reuse::", run.stdout, re.M
+                    ),
                     [kind],
                 )
                 self.assertNotIn("search-attribute list", calls)
 
     def test_a_restore_step_that_stops_is_undone(self):
         restore = self.step(self.job("e2e"), "Restore the saved database dump")
-        undo = 'if [[ $1 == undo ]]; then echo "undo: $2" >> "$CALLS"; exit "$UNDO"; fi\n'
+        undo = (
+            'if [[ $1 == undo ]]; then echo "undo: $2" >> "$CALLS"; exit "$UNDO"; fi\n'
+        )
         # The script's exit, the undo's exit, whether it is undone, the step's exit.
         for script, undone, undo_is, code in (
             ("exit 1\n", True, 0, 0),
@@ -2154,9 +2166,7 @@ class WorkflowTest(unittest.TestCase):
             f"if: ${{{{ always() && steps.db-restore.outcome == 'success' && {self.DEV_PUSH} }}}}\n",
             late,
         )
-        self.assertIn(
-            f"if: ${{{{ always() && {self.RAN} }}}}\n", upload
-        )
+        self.assertIn(f"if: ${{{{ always() && {self.RAN} }}}}\n", upload)
         self.assertIn(
             "name: db-reuse-${{ matrix.stack }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}\n",
             upload,
@@ -2183,9 +2193,7 @@ class WorkflowTest(unittest.TestCase):
         note = self.step(e2e, "Note this leg's outcome for the database count")
         self.assertLess(e2e.index("      - name: Run E2E suite\n"), e2e.index(note))
         self.assertLess(e2e.index(note), e2e.index(upload))
-        self.assertIn(
-            f"if: ${{{{ always() && {self.RAN} }}}}\n", note
-        )
+        self.assertIn(f"if: ${{{{ always() && {self.RAN} }}}}\n", note)
         self.assertIn("OUTCOME: ${{ job.status }}\n", note)
         work = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
