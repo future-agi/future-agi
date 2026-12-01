@@ -13,7 +13,6 @@ import {
   MenuItem,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import TrialsPicker from "./TrialsPicker";
 
 /**
  * Bulk-action bar for the scenario table.
@@ -23,11 +22,11 @@ import TrialsPicker from "./TrialsPicker";
  * the table never jumps when selection toggles; only the contents swap.
  *
  * Hierarchy (left → right):
- *   ✓  N scenarios selected ×  ....  [Must-pass] [edit] [delete] | Repeats [Run (N)]
+ *   ✓  N scenarios selected ×  ....  [Must-pass] [edit] [delete] | [Run selected]
  *   context                          marks on the set     edit · delete    the run
  *
- * Run + Repeats stay anchored to the workspace header (top-right); its Run
- * button reads "Run selected" while rows are checked (the bar already says how many).
+ * Trials aren't picked here: Run selected opens the run plan, whose
+ * "Trials per scenario" starts at the environment's run default.
  */
 const ICON_BTN_SX = { minWidth: 0, width: 30, px: 0 };
 const BTN_SX = {
@@ -250,12 +249,6 @@ export default function SelectionBar({
               flexShrink: 0,
             }}
           />
-          <TrialsPicker
-            trials={run.repeats}
-            onChange={run.onRepeats}
-            scenarioCount={count}
-            unit={run.unit || "conversation"}
-          />
           <Tooltip
             arrow
             title={run.disabledReason || ""}
@@ -291,9 +284,7 @@ SelectionBar.propTypes = {
   matching: PropTypes.object,
   run: PropTypes.shape({
     repeats: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    onRepeats: PropTypes.func,
     onRun: PropTypes.func,
     disabledReason: PropTypes.node,
-    unit: PropTypes.string,
   }),
 };

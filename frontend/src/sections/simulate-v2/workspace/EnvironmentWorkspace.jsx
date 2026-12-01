@@ -111,7 +111,6 @@ import {
   designSourcesSummary,
 } from "../_mock/designSources";
 import DeleteEnvironmentDialog from "../environments/DeleteEnvironmentDialog";
-import TrialsPicker from "./scenarios/TrialsPicker";
 import {
   setupGaps,
   runReadiness,
@@ -692,9 +691,10 @@ export default function EnvironmentWorkspace() {
     setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
-  const [headerTrials, setHeaderTrials] = useState(
-    () => runDefaultsOf(envState).repeats || 3,
-  );
+  /* Trials come from the environment's run defaults (Settings); the run
+     plan's "Trials per scenario" changes them for one run. There's no
+     header picker — one place per job (Nosang, 1 Dec). */
+  const headerTrials = runDefaultsOf(envState).repeats || 3;
   /* Other environments the next run also starts in — one run each, same
      agent version, read together as a group. Empty is a plain run. */
   const [alsoRunIn, setAlsoRunIn] = useState([]);
@@ -3452,12 +3452,6 @@ export default function EnvironmentWorkspace() {
               </Tooltip>
               {!runInSelectionBar && (
                 <>
-                  <TrialsPicker
-                    trials={headerTrials}
-                    onChange={setHeaderTrials}
-                    scenarioCount={meteredScenarios}
-                    unit={env.surface === "voice" ? "call" : "conversation"}
-                  />
                   {/* Who the run leaves out is said in the Run tooltip, and
                       Needs input carries the count — the header doesn't
                       grow a caption. */}
@@ -4916,8 +4910,6 @@ export default function EnvironmentWorkspace() {
                     onFork={() => setCopyOpen({})}
                     selectionRun={{
                       repeats: headerTrials,
-                      onRepeats: setHeaderTrials,
-                      unit: env.surface === "voice" ? "call" : "conversation",
                       disabledReason: !runEnabled
                         ? runBlockedReason || "Not ready to run"
                         : null,
