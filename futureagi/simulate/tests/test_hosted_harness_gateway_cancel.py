@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from django.core.cache import cache
 
-from simulate.models import HostedHarnessExecution
+from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.hosted_harness import create_hosted_job, register_attempt
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
@@ -21,7 +21,7 @@ class _InFlight:
         self.answers = list(answers)
         self.polls = 0
 
-    def filter(self, **_kwargs):
+    def filter(self, *_args, **_kwargs):
         return self
 
     def exists(self):
@@ -38,10 +38,12 @@ class _Attempt(SimpleNamespace):
 
 
 def _attempt(**fields):
+    job = HostedHarnessJob(id=uuid.uuid4(), payload={}, current_attempt_number=1)
     return _Attempt(
         **{
             "id": uuid.uuid4(),
-            "job_id": uuid.uuid4(),
+            "job_id": job.id,
+            "job": job,
             "terminal_event_received": False,
             "terminal_stage": "canceled",
             "flip_terminal_after": None,

@@ -208,5 +208,15 @@ class FailureSummaryTests(unittest.TestCase):
             'OBS-E2E-070 | cohort status=200 code=none elapsed_ms=842',
             'OBS-E2E-069 | cohort status=503 code=skills_unavailable elapsed_ms=30001'])
 
+    def test_step_timings_are_allowlisted_too(self):
+        note = lambda text: {'type': 'skills-observation', 'description': text}
+        report = {'suites': [{'specs': [{'title': 'OBS-E2E-069: correlate', 'file': 'f.ts', 'tests': [{
+            'status': 'unexpected', 'results': [{'status': 'timedOut', 'annotations': [
+                note('step obs-069.emit elapsed_ms=4210'), note('step obs-069.list-agent-a elapsed_ms=61000'),
+                note('step Bearer sk-live-x elapsed_ms=1'), note('step obs-069.emit elapsed_ms=abc')]}]}]}]}]}
+        self.assertEqual(coverage['observations'](report), [
+            'OBS-E2E-069 | step obs-069.emit elapsed_ms=4210',
+            'OBS-E2E-069 | step obs-069.list-agent-a elapsed_ms=61000'])
+
 if __name__ == '__main__':
     unittest.main()

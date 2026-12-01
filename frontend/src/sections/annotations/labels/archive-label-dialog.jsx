@@ -8,12 +8,9 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
-import { useQueryClient } from "@tanstack/react-query";
-import axios from "src/utils/axios";
 import {
   useDeleteAnnotationLabel,
-  annotationLabelEndpoints,
-  annotationLabelKeys,
+  useRestoreAnnotationLabel,
 } from "src/api/annotation-labels/annotation-labels";
 import { getAnnotationLabelUsageCount } from "./annotation-label-usage";
 
@@ -24,7 +21,7 @@ ArchiveLabelDialog.propTypes = {
 
 export default function ArchiveLabelDialog({ label, onClose }) {
   const { mutate: archiveLabel, isPending } = useDeleteAnnotationLabel();
-  const queryClient = useQueryClient();
+  const { mutate: restoreLabel } = useRestoreAnnotationLabel();
 
   if (!label) return null;
 
@@ -41,19 +38,7 @@ export default function ArchiveLabelDialog({ label, onClose }) {
             <Button
               color="inherit"
               size="small"
-              onClick={async () => {
-                try {
-                  await axios.post(annotationLabelEndpoints.restore(labelId));
-                  enqueueSnackbar("Label restored", { variant: "success" });
-                  queryClient.invalidateQueries({
-                    queryKey: annotationLabelKeys.all,
-                  });
-                } catch {
-                  enqueueSnackbar("Failed to restore label", {
-                    variant: "error",
-                  });
-                }
-              }}
+              onClick={() => restoreLabel(labelId)}
             >
               Undo
             </Button>
