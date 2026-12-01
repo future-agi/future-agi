@@ -80,14 +80,14 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, t
 
   await test.step('browser: remove notify from the design', async () => {
     await page.getByRole('button', { name: removeNamed('notify') }).click({ timeout: UI_READY });
-    const removedLine = page.getByText(removedFromPlan('notify'));
-    await expect(removedLine).toHaveCount(1, { timeout: UI_READY });
-    await expect(removedLine).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0, { timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first())
       .toBeVisible({ timeout: UI_READY });
     await expect.poll(removedListed, { timeout: UI_READY })
       .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')]);
+    const removedLine = page.getByText(removedFromPlan('notify'));
+    await expect(removedLine.first()).toBeVisible({ timeout: UI_READY });
+    expect(await removedLine.count()).toBe(1);
   });
 
   await test.step('browser: undo the first removal from the Removed list', async () => {
