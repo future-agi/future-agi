@@ -162,6 +162,46 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.default_timeout).toBe(30);
   });
 
+  it.each([
+    [-1, 0],
+    [0, 0],
+    [7, 7],
+  ])(
+    "preserves the effective stored concurrency %i on a model-only edit",
+    async (stored, expected) => {
+      renderEditDialog({
+        models: ["old-model"],
+        default_timeout: 60,
+        max_concurrent: stored,
+      });
+      await userEvent.type(
+        await screen.findByPlaceholderText(/Select models/i),
+        "new-model",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        models: ["old-model", "new-model"],
+        max_concurrent: expected,
+        default_timeout: 60,
+      });
+    },
+  );
+
+  it("does not normalize a newly entered negative concurrency on submit", async () => {
+    renderEditDialog({
+      models: ["existing"],
+      default_timeout: 60,
+      max_concurrent: 9,
+    });
+    fireEvent.change(screen.getByLabelText("Max Concurrent"), {
+      target: { value: "-5" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config.max_concurrent).toBe(-5);
+  });
+
   const saveEditedProvider = async () => {
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
@@ -1503,6 +1543,29 @@ describe("AddProviderDialog provider names", () => {
     const payload = updateMutate.mock.calls[0][0];
     expect(payload.name).toBe("perplexity");
     expect(payload.config.base_url).toBe("https://api.perplexity.ai/v1");
+    expect(payload.config.api_path_prefix).toBe("/v1");
+  });
+
+  it("offers API Route on its OpenAI-compatible endpoint with one /v1 prefix", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "API Route" }));
+
+    expect(screen.queryByLabelText(/^Name/)).toBeNull();
+    expect(screen.getByLabelText(/Base URL/).value).toBe(
+      "https://global.api-route.com/v1",
+    );
+    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe("/v1");
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const payload = updateMutate.mock.calls[0][0];
+    expect(payload.name).toBe("api-route");
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe("https://global.api-route.com/v1");
     expect(payload.config.api_path_prefix).toBe("/v1");
   });
 });

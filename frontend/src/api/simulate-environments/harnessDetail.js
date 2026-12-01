@@ -1,6 +1,5 @@
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
-  stageToStatus,
   buildStatusFor,
   envStatusFor,
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
@@ -187,7 +186,7 @@ export function harnessDetailToEnvironment(detail) {
     // UI's channel list doesn't know.
     surface: overview.agent_type || undefined,
     status: overview.status
-      ? envStatusFor(overview.stage, stageToStatus(overview.status))
+      ? envStatusFor(overview.stage, overview.status)
       : undefined,
     buildStatus: overview.status
       ? buildStatusFor(overview.status)
@@ -270,7 +269,8 @@ export function harnessDetailToEnvironment(detail) {
       seedServices: services?.length ? "real" : "mock",
       scenarios: detail.scenarios?.length ? "real" : "mock",
     },
-    detailReady: contract != null,
+    // A composition is assembled from sealed releases and has no contract of its own.
+    detailReady: contract != null || detail.composition != null,
   };
 
   const scenarios = Array.isArray(detail.scenarios)

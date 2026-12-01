@@ -368,6 +368,11 @@
       "sha256": "38c11c74bcde3785807a41421732216cb7f7e794651cb3ccb74b89e2668fa8fb"
     },
     {
+      "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
       "sha256": "674edfe923e198209e909f1579bde79d0af4028dc98c9d38a594b1f4d6e69afd"
@@ -381,6 +386,11 @@
       "pattern": "fi-collector/pkg/server/observed_integration_test.go",
       "reason": "Inspected testing.T disposable local stack fixtures, not a shipping entrypoint.",
       "sha256": "8c3c09c59b71eab7e175f0afec5dcaa9e2ad329ce5c1ef5d96077df672d74c7e"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
+      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
     },
     {
       "pattern": "futureagi/conftest.py",
@@ -425,7 +435,7 @@
     {
       "pattern": "futureagi/tfc/settings/test.py",
       "reason": "Test settings initialize disposable PostgreSQL databases, not product ClickHouse bootstrap.",
-      "sha256": "7d345e110e8f176a510cd9aa671732e9eb8d64015725562cc41b184efaabdaed"
+      "sha256": "bcfd9f8454a26c1ee2bb5f2372c273e04d746f9e097b3ee44d9d913714f49ea4"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
@@ -434,8 +444,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added Jev error mapping, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "115ee3962bcb85f75f547a521f939737c41713be26d25820077b3d49d631faf0"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -444,8 +454,8 @@
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/integration_test.go",
-      "reason": "Inspected added blob: CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
-      "sha256": "3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9"
+      "reason": "Inspected blob (re-pinned after the fixture binds 127.0.0.1:0 and reads the server's bound addresses): CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
+      "sha256": "ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d"
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
@@ -455,7 +465,27 @@
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
       "reason": "Inspected E2E seed: the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "6d8201f4f4d5f2491eccb27a2802fef6fcf72c9dc61f1e3436f2ff3675749963"
+      "sha256": "1f40a478cc25f793892be3d34ce27a6b1d8497fa7010cc02f7ba4e022ca77168"
+    },
+    {
+      "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
+      "reason": "Inspected synthetic E2E support application: a private per-run SQLite business ledger, not product PostgreSQL or ClickHouse schema.",
+      "sha256": "23eb546780624ba65a9e038a047bcd47f6d526332d628d896ec0cdb11e69df5f"
+    },
+    {
+      "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/store.py",
+      "reason": "Inspected synthetic E2E support application: a private per-run SQLite thread/receipt store, not product PostgreSQL or ClickHouse schema.",
+      "sha256": "a49bc04c12e9da1b11d72b4d105f2940200a0d482ddd601d9fa630518a2989f8"
+    },
+    {
+      "pattern": ".github/scripts/devflow_approval.py",
+      "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
+      "sha256": "c49ea7e5554640900c25cf1cf01a6579e92d5303b00c7c3e0cfae80680f1898a"
+    },
+    {
+      "pattern": ".github/scripts/test_devflow_approval.py",
+      "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
+      "sha256": "29255a8cd225a44ffabcddc9dfdce87d2ba801cf1a2edc800830cb6f45734909"
     }
   ]
 }

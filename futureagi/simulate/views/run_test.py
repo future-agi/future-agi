@@ -52,6 +52,11 @@ from simulate.models.test_execution import (
     CallExecutionSnapshot,
     EvalExplanationSummaryStatus,
 )
+from simulate.selectors.debug_failures import (
+    connected_call_count,
+    failing_call_count,
+    has_debug_failures_analysis,
+)
 from simulate.selectors.runs import user_executions
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
@@ -130,6 +135,7 @@ from simulate.serializers.test_execution import (
     TestExecutionBulkDeleteSerializer,
     TestExecutionColumnOrderResponseSerializer,
     TestExecutionColumnOrderSerializer,
+    TestExecutionDebugAnalysisErrorSerializer,
     TestExecutionDetailResponseSerializer,
     TestExecutionListQuerySerializer,
     TestExecutionRerunResponseSerializer,
@@ -153,6 +159,7 @@ from simulate.services.eval_config_edit import (
     update_eval_config,
     visible_eval_template_query,
 )
+from simulate.services.harness_cancel import stop_summaries
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
     is_harness_run_test,
@@ -233,6 +240,7 @@ from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExc
 from tracer.services.clickhouse.span_attribute_lookups import (
     spans_by_eval_attribute_call_execution_ids,
 )
+from tracer.services.simulation_investigation import SimulationInvestigationConflict
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -1918,6 +1926,13 @@ def _flat_kpi_evals(
     return {keys[metric]: value for metric, value in values.items()}
 
 
+_FINISHED_EXECUTION_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+
 class RunTestKPIsView(APIView):
     """
     API View to get combined KPI values for a specific run test
@@ -2200,6 +2215,27 @@ class RunTestKPIsView(APIView):
                 "avg_turn_count": avg_turn_count,
                 "avg_csat_score": avg_csat_score,
                 "failed_calls": failed_calls if failed_calls else 0,
+                # Debug failures' own counts, read once the run finishes; a live
+                # run's would change, so they are not counted on every poll. The
+                # connected count is the rule's: per call and live calls only,
+                # which `connected_calls` above is not.
+                "debug_failures_connected_calls": (
+                    connected_call_count(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
+                "failing_calls": (
+                    failing_call_count(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
+                # Debug failures opens a run's earlier analysis even when the rule
+                # would refuse a new one.
+                "has_debug_failures_analysis": (
+                    has_debug_failures_analysis(test_executor)
+                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    else None
+                ),
                 "total_duration": total_duration,
             }
 
@@ -5603,6 +5639,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
         "suite_version": held.get("suite_version"),
         "pinned_agent_version": held.get("agent_version"),
         "agent_differs": bool(held.get("agent_differs")),
+        "split": held.get("split"),
+        "locked_version": held.get("locked_version"),
     }
 
 
@@ -5752,12 +5790,14 @@ class RunTestExecutionsView(APIView):
                 scenario_filtered_ids = []
                 if matching_scenario_ids:
                     # Only iterate over executions if we have matching scenarios
-                    for execution in test_executions.only("id", "scenario_ids"):
-                        if execution.scenario_ids and any(
+                    for execution_id, scenario_ids in test_executions.values_list(
+                        "id", "scenario_ids"
+                    ):
+                        if scenario_ids and any(
                             str(scenario_id) in matching_scenario_ids
-                            for scenario_id in execution.scenario_ids
+                            for scenario_id in scenario_ids
                         ):
-                            scenario_filtered_ids.append(execution.id)
+                            scenario_filtered_ids.append(execution_id)
 
                 # Combine both filter results
                 combined_ids = list(
@@ -5839,6 +5879,9 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             version_labels = run_version_labels(
                 [test_execution.id for test_execution in result_page]
+            )
+            stops = stop_summaries(
+                test_execution.id for test_execution in result_page or []
             )
 
             for test_execution in result_page:
@@ -6021,6 +6064,7 @@ class RunTestExecutionsView(APIView):
                         ),
                         **trials[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
+                        "stop": stops.get(str(test_execution.id)),
                     }
                 )
 
@@ -6584,6 +6628,7 @@ class TestExecutionOptimiserAnalysisView(APIView):
         responses={
             200: OptimiserAnalysisResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: TestExecutionDebugAnalysisErrorSerializer,
             500: ApiTextErrorResponseSerializer,
         },
     )
@@ -6611,6 +6656,10 @@ class TestExecutionOptimiserAnalysisView(APIView):
 
             return self._gm.success_response(result_data)
 
+        except SimulationInvestigationConflict as refusal:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(refusal), code=refusal.code
+            )
         except (TestExecution.DoesNotExist, Http404):
             return self._gm.not_found(get_error_message("TEST_EXECUTION_NOT_FOUND"))
         except Exception:
@@ -6635,6 +6684,7 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
             200: OptimiserAnalysisRefreshResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: TestExecutionDebugAnalysisErrorSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -6676,6 +6726,10 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
                     "Unable to prepare input data. Ensure test execution has completed calls."
                 )
 
+        except SimulationInvestigationConflict as refusal:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(refusal), code=refusal.code
+            )
         except (TestExecution.DoesNotExist, Http404):
             return self._gm.not_found(get_error_message("TEST_EXECUTION_NOT_FOUND"))
         except Exception:

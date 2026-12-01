@@ -4,6 +4,7 @@ import {
   Box, Stack, Typography, Button, Tooltip, Popover, TextField,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { CompositionLabels } from "../composition/CompositionPanel";
 import { MAX_TRIALS, MIN_TRIALS, TRIALS_COPY, trialsProblem } from "./trialsLimits";
 
 // Reliability dial — pick how many times each scenario should run. 1 is the
@@ -13,7 +14,7 @@ import { MAX_TRIALS, MIN_TRIALS, TRIALS_COPY, trialsProblem } from "./trialsLimi
 const TRIAL_PRESETS = [1, 3, 5, 8];
 const DEFAULT_TRIALS_LABEL = 1;
 
-export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
+export default function TrialsPicker({ trials, onChange, scenarioCount = 0, composition = null }) {
   const [anchor, setAnchor] = useState(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customValue, setCustomValue] = useState(String(trials || 1));
@@ -72,6 +73,11 @@ export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
           <Typography sx={{ typography: "s3", color: k < 3 ? "status.warning.fg" : "text.subtitle", mt: 0.25 }}>
             Use 3 or more for a result you&apos;d base a decision on.
           </Typography>
+          {composition && (
+            <Box sx={{ mt: 1 }}>
+              <CompositionLabels composition={composition} dense />
+            </Box>
+          )}
         </Box>
         {TRIAL_PRESETS.map((v) => {
           const active = v === k;
@@ -177,6 +183,6 @@ TrialsPicker.propTypes = {
   trials: PropTypes.number,
   onChange: PropTypes.func,
   scenarioCount: PropTypes.number,
-  // Accepted for existing callers; the button now follows the theme size.
-  size: PropTypes.oneOf(["sm", "xs"]),
+  // A composition pins every run to an agent version, suite and binding; shown before Run.
+  composition: PropTypes.object,
 };

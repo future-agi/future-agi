@@ -2,7 +2,6 @@ import {
   canceledProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
-import { failureHeadline } from "../buildEnvironment/failureWords";
 import { BUILD_STOPPED_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
@@ -306,7 +305,7 @@ export function stopSentence(status, step) {
   const kind = stopCase(status, step);
   const words = BUILD_STOPPED_COPY.sentence;
   if (kind === "checks")
-    return failureHeadline(status?.failure) || words.checks;
+    return status?.failure?.person_message || words.checks;
   if (
     (kind === "world" || kind === "scenarios") &&
     step.stage === "validating_environment"

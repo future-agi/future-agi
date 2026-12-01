@@ -1,4 +1,5 @@
 import copy
+import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ import pytest
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import USER_CANCELED
-from simulate.models import HostedHarnessJob
+from simulate.models import HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.agent_contracts import contract_bytes
 from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_design_review import (
@@ -522,6 +523,114 @@ class TestSeededProviderKey:
         )
 
         material.assert_called_once()
+
+
+TARGET_SECRETS_PATH = "/run/futureagi/authoring-target-secrets.json"
+
+
+def _staged(releases, kind):
+    if kind == "release":
+        return releases.ReleaseLaunch(
+            uploads=(),
+            prepare_command="true",
+            bundle_command="true",
+            simulator={"llm": {"provider": "vertex", "model": "m"}},
+            runtime={
+                "image_name": _Daytona.runtime_name,
+                "image_digest": _Daytona.runtime_digest,
+            },
+        )
+    return releases.AdaptationLaunch(uploads=(), prepare_command="true", command="true")
+
+
+@pytest.mark.django_db
+class TestTargetSecretsRecipient:
+    """Only a build that authors from scratch, with no profile to start from, is handed
+    the target's own provider key in its control process."""
+
+    @pytest.fixture
+    def launch(self, organization, monkeypatch, settings):
+        from simulate.services import harness_releases as releases
+
+        settings.ALK_HOSTED_BUILDER_SESSION = True
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+        monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+        monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "harness-virtual-key")
+
+        def run(source):
+            payload = hosted_job_payload()
+            payload["source"] = {
+                "kind": "remote",
+                "endpoint": "https://agent.example.com",
+                "visibility": "public",
+            }
+            job, _ = create_hosted_job(
+                organization, payload, idempotency_key=f"target-secrets-{source}"
+            )
+            handed = {
+                f"{GATEWAY}._authoring_archive_for": (
+                    b"archive" if source == "archive" else None
+                ),
+                f"{GATEWAY}._seed_profile_for": (
+                    b"{}\n" if source == "seed profile" else None
+                ),
+                f"{GATEWAY}._seed_contract_for": b"{}",
+                f"{GATEWAY}._extend_command_for": None,
+                f"{GATEWAY}._platform_simulator_material": {},
+                f"{GATEWAY}._ask_harness_to_build": None,
+                f"{GATEWAY}._ask_harness_to_adapt": None,
+                f"{GATEWAY}.HostedSourceAcquirer.acquire": (b"source", ""),
+                f"{GATEWAY}.PlatformSecretResolver.resolve": {},
+                "simulate.services.harness_agent_versions.stamp_built_commit": None,
+            }
+            for name, value in handed.items():
+                monkeypatch.setattr(name, lambda *_a, _value=value, **_k: _value)
+            for kind in ("release", "adaptation"):
+                launched = _staged(releases, kind) if source == kind else None
+                monkeypatch.setattr(
+                    releases,
+                    f"{kind}_launch_for",
+                    lambda _job, _launched=launched: _launched,
+                )
+            monkeypatch.setattr(
+                f"{GATEWAY}.resolve_authored_connector",
+                lambda payload, _archive: payload,
+            )
+            material = MagicMock(return_value=({"VAPI_API_KEY": "vapi-key"}, "vapi"))
+            monkeypatch.setattr(
+                f"{GATEWAY}._provider_import_authoring_material", material
+            )
+            gateway = object.__new__(HostedHarnessGateway)
+            gateway.client = _Daytona()
+            gateway.snapshot = "alk-hosted-v1"
+            gateway.snapshot_digest = ""
+            attempt = gateway.launch(job, endpoint_base_url=BASE_URL)
+            assert attempt.state == HostedHarnessAttempt.State.RUNNING
+            return material, gateway.client.sandbox
+
+        return run
+
+    @pytest.mark.parametrize(
+        "source", ["archive", "release", "adaptation", "seed profile"]
+    )
+    def test_a_job_handed_what_it_would_author_gets_no_target_secrets(
+        self, launch, source
+    ):
+        material, sandbox = launch(source)
+
+        material.assert_not_called()
+        assert TARGET_SECRETS_PATH not in sandbox.fs.uploads
+        assert not [
+            path for path, body in sandbox.fs.uploads.items() if b"vapi-key" in body
+        ]
+
+    def test_a_job_handed_nothing_gets_the_target_secrets(self, launch):
+        material, sandbox = launch("nothing")
+
+        material.assert_called_once()
+        assert json.loads(sandbox.fs.uploads[TARGET_SECRETS_PATH]) == {
+            "VAPI_API_KEY": "vapi-key"
+        }
 
 
 def _canceled(user, workspace, *, reason=USER_CANCELED, review=None):

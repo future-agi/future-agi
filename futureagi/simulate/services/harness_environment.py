@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -40,6 +40,7 @@ from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
+    ADAPTATION_APPROVAL_PREFIX,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
@@ -56,6 +57,7 @@ from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
 from simulate.models import (
     AgentVersion,
     HarnessEnvironmentVersion,
+    HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
@@ -88,6 +90,9 @@ from simulate.services.run_reliability_v3 import trial_passes
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+    from simulate.services.agent_fix_agents import EpochPickable
     from simulate.services.harness_actor_rules import ActorRecord, ActorRules
     from simulate.services.scenario_faults import FaultTarget
 from simulate.utils.ended_reason import canonical_ended_reasons, ended_reason_groups
@@ -140,20 +145,32 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    # Count each relation separately. Joining both multiplies scenarios by runs
+    # before pagination and forces the paginator to count grouped job rows.
+    scenarios = (
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("job_id")
+        .annotate(n=Count("id"))
+        .values("n")
+    )
+    runs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), environment_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
         queryset.annotate(
-            # An annotation walks the relation directly, so the soft-delete
-            # filter the model's manager would apply has to be restated here.
-            registered_scenarios=Count(
-                "scenario_registrations",
-                filter=Q(scenario_registrations__deleted=False),
-                distinct=True,
-            ),
-            simulation_run_count=Count(
-                "simulation_runs",
-                filter=Q(simulation_runs__deleted=False)
-                & user_runs("simulation_runs__"),
-                distinct=True,
+            registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0),
+            approval_requested=Exists(
+                _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
             last_execution_id=Subquery(
                 user_executions()
@@ -191,6 +208,11 @@ def filter_for_list(
 ) -> QuerySet[HostedHarnessJob]:
     term = (search or "").strip()
     if term:
+        matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        try:
+            matches |= Q(pk=uuid.UUID(term))
+        except ValueError:
+            pass  # A name or repository, not an exact environment ID.
         queryset = queryset.annotate(
             list_name=Coalesce(
                 _blank_as_null("name"),
@@ -200,7 +222,7 @@ def filter_for_list(
                 output_field=TextField(),
             ),
             list_repository=KT("payload__source__repository"),
-        ).filter(Q(list_name__icontains=term) | Q(list_repository__icontains=term))
+        ).filter(matches)
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
@@ -232,35 +254,64 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
-    statuses = (
-        STATUS_READING,
-        STATUS_AWAITING_APPROVAL,
-        STATUS_BUILDING,
-        STATUS_RUNNING,
-        STATUS_COMPLETED,
-        STATUS_FAILED,
+    pending = ~Q(
+        state__in=_TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
     )
-    return queryset.order_by().aggregate(
-        **{status: Count("id", filter=_status_q(status)) for status in statuses}
+    counts = queryset.order_by().aggregate(
+        pending=Count("id", filter=pending),
+        reading=Count("id", filter=_status_q(STATUS_READING)),
+        awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
+        running=Count("id", filter=_status_q(STATUS_RUNNING)),
+        completed=Count("id", filter=_status_q(STATUS_COMPLETED)),
+        failed=Count("id", filter=_status_q(STATUS_FAILED)),
+    )
+    counts[STATUS_BUILDING] = (
+        counts.pop("pending")
+        - counts[STATUS_READING]
+        - counts[STATUS_AWAITING_APPROVAL]
+    )
+    return counts
+
+
+def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
+    """Conversations whose open question is the adaptation's approval: the mapping has been
+    checked on every case and the person is asked whether to build it."""
+    return HostedHarnessConversation.no_workspace_objects.filter(
+        blocking_input__prompt__startswith=ADAPTATION_APPROVAL_PREFIX
     )
 
 
 def _status_q(status: str) -> Q:
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    awaiting = Q(
+        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+        payload__metadata__adaptation__mode="review",
+    )
+    from simulate.services.harness_design_review import AWAITING_STAGE, READING
+
+    if status == STATUS_AWAITING_APPROVAL:
+        return ~Q(state__in=known) & (awaiting | Q(current_stage=AWAITING_STAGE))
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
         return Q(state__in=_TERMINAL_FAILED)
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
-    from simulate.services.harness_design_review import AWAITING_STAGE, READING_STAGE
-
-    open_jobs = ~Q(state__in=known)
+    # CASE maps a missing JSON key to false before negation.
+    unasked = (
+        ~Q(state__in=known)
+        & ~Q(Case(When(awaiting, then=True), default=False))
+        & ~Q(current_stage=AWAITING_STAGE)
+    )
+    reading = Q(
+        Case(
+            When(payload__metadata__design_review__status=READING, then=True),
+            default=False,
+        )
+    )
     if status == STATUS_READING:
-        return open_jobs & Q(current_stage=READING_STAGE)
-    if status == STATUS_AWAITING_APPROVAL:
-        return open_jobs & Q(current_stage=AWAITING_STAGE)
-    return open_jobs & ~Q(current_stage__in=(READING_STAGE, AWAITING_STAGE))
+        return unasked & reading
+    return unasked & ~reading
 
 
 def _voice_q() -> Q:
@@ -309,6 +360,22 @@ def with_version_contract(
     )
 
 
+def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
+    """The contract ``with_version_contract`` read for ``job``, else the one it records."""
+    listed = getattr(job, "version_contract", None)
+    return listed if isinstance(listed, dict) and listed else contract_data(job)
+
+
+def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
+    """What a menu of environments shows of ``job``: the list row's id, name and agent
+    type, from jobs ``with_version_contract`` annotated."""
+    return {
+        "id": str(job.id),
+        "name": environment_name(job),
+        "agent_type": agent_type(job, _listed_contract(job)),
+    }
+
+
 def environment_row(
     job: HostedHarnessJob, contract: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -317,8 +384,7 @@ def environment_row(
     from simulate.services.harness_agent_versions import environment_policy
 
     if contract is None:
-        listed = getattr(job, "version_contract", None)
-        contract = listed if isinstance(listed, dict) and listed else contract_data(job)
+        contract = _listed_contract(job)
     contract = _secret_safe(contract)
     runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
@@ -344,7 +410,10 @@ def environment_row(
     }
 
 
-def environment_rows(jobs: list[HostedHarnessJob]) -> list[dict[str, Any]]:
+def environment_rows(
+    jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
+) -> list[dict[str, Any]]:
+    """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
     executions = TestExecution.no_workspace_objects.filter(
         id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
     ).select_related("agent_version", "run_test")
@@ -355,12 +424,15 @@ def environment_rows(jobs: list[HostedHarnessJob]) -> list[dict[str, Any]]:
             **environment_row(job),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
+            "epoch_pickable": job.epoch_pickable,
         }
         for job in jobs
     ]
 
 
-def _agents_by_run_test(jobs: list[HostedHarnessJob]) -> dict[Any, dict[str, Any]]:
+def _agents_by_run_test(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
     run_tests = RunTest.objects.filter(
         id__in=[job.run_test_id for job in jobs if job.run_test_id],
         deleted=False,
@@ -536,12 +608,23 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
-    from simulate.services.harness_design_review import AWAITING_STAGE, READING_STAGE
+    adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
+    if adaptation.get("mode") == "review":
+        asked = getattr(job, "approval_requested", None)
+        if asked is None:
+            asked = _asked_to_approve().filter(job=job).exists()
+        if asked:
+            return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_design_review import (
+        AWAITING_STAGE,
+        READING,
+        stored_review,
+    )
 
-    if job.current_stage == READING_STAGE:
-        return STATUS_READING
     if job.current_stage == AWAITING_STAGE:
         return STATUS_AWAITING_APPROVAL
+    if (stored_review(job) or {}).get("status") == READING:
+        return STATUS_READING
     return STATUS_BUILDING
 
 
@@ -784,6 +867,7 @@ def environment_detail(
         },
         "settings": _settings(job),
         "actors_tab": _actors_tab(contract_section),
+        "composition": _composition_section(job),
     }
     entrypoints = (contract_section or {}).get("tool_entrypoints")
     if contract_section is not None and entrypoints:
@@ -795,6 +879,95 @@ def environment_detail(
             detail, contract.get("tool_entrypoint_details") or []
         )
     return detail
+
+
+def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """What a composition is made of (contract §7.6); None for an authored environment."""
+    from simulate.models import (
+        AgentVersion,
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+    )
+    from simulate.services.harness_releases import _visible, composition_of
+
+    composition = composition_of(job)
+    if composition is None:
+        return None
+    binding = composition["binding"]
+    suite = _visible(
+        HarnessSuiteRelease, job.organization, composition["suite"]["digest"]
+    )
+    manifest = suite.manifest if suite is not None else {}
+    profile = manifest.get("policy_profile") or {}
+    environment = _visible(
+        HarnessEnvironmentRelease,
+        job.organization,
+        composition["environment"][-1]["digest"],
+    )
+    scored = profile.get("scored_agent_rules") or {}
+    version = (
+        AgentVersion.no_workspace_objects.filter(
+            id=binding["agent"]["agent_version_id"]
+        )
+        .select_related("agent_definition")
+        .first()
+    )
+    proof = composition.get("binding_proof")
+    return {
+        "environment": [
+            {"digest": entry["digest"], "name": entry["name"]}
+            for entry in composition["environment"]
+        ],
+        "suite": {
+            "digest": composition["suite"]["digest"],
+            "name": composition["suite"]["name"],
+            "parent_digest": (manifest.get("parent") or {}).get("digest"),
+            "policy_profile": profile,
+            "unscored_agent_rules": [
+                {"id": rule["id"], "text": rule.get("text") or ""}
+                for rule in ((environment.policy if environment else {}) or {}).get(
+                    "rules"
+                )
+                or []
+                if rule.get("class") == "agent_policy" and rule["id"] not in scored
+            ],
+            "scenarios": [
+                {
+                    "key": entry["key"],
+                    "origin": entry["origin"],
+                    "derived_from": entry.get("derived_from"),
+                }
+                for entry in manifest.get("scenarios") or []
+            ],
+        },
+        "binding": {
+            "digest": binding["digest"],
+            "mode": binding["mode"],
+            "agent_tools": binding.get("agent_tools") or [],
+            "tools": binding.get("tools") or [],
+        },
+        "agent": {
+            **{
+                key: binding["agent"][key]
+                for key in ("agent_definition_id", "agent_version_id", "connector")
+            },
+            "name": (
+                version.agent_definition.agent_name or None
+                if version is not None
+                else None
+            ),
+            "version_name": (version.version_name or None) if version else None,
+        },
+        "alignment": composition.get("alignment"),
+        "binding_proof": (
+            {
+                "passed": bool(proof.get("passed")),
+                "scenarios": proof.get("scenarios") or {},
+            }
+            if isinstance(proof, dict)
+            else None
+        ),
+    }
 
 
 def _environment_evidence(job: HostedHarnessJob) -> EnvironmentEvidence:
@@ -965,19 +1138,27 @@ def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
     return index
 
 
-def sub_goal_catalogue(run_test_id) -> dict[str, dict[str, Any]]:
+def environment_sub_goals(environment: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """What each sub-goal of an environment checks, by name."""
+    return _catalogue_index(stage_output(environment, "sub_goals"))
+
+
+def sub_goal_catalogue(
+    run_test_id, *, test_execution_id=None
+) -> dict[str, dict[str, Any]]:
     """What each sub-goal of a run's environment checks, by name, for reading results."""
-    environment_ids = (
-        HostedHarnessJob.no_workspace_objects.filter(
-            run_test_id=run_test_id, environment_id__isnull=False
-        )
-        .order_by("-created_at")
-        .values_list("environment_id", flat=True)
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = jobs.order_by("-created_at").values_list(
+        "environment_id", flat=True
     )
     for environment in HostedHarnessJob.no_workspace_objects.filter(
         id__in=list(environment_ids)[:1]
     ):
-        return _catalogue_index(stage_output(environment, "sub_goals"))
+        return environment_sub_goals(environment)
     return {}
 
 

@@ -162,6 +162,34 @@ describe("ObserveListView", () => {
       expect(lastActiveCell(container, "p1")).toHaveTextContent("");
     });
 
+    it("labels the current UTC rollup hour without implying minute precision", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-01-01T00:20:00Z"));
+        respondWith([
+          project({
+            last_active: "2026-01-01T00:00:00Z",
+            activity_query_exact: false,
+          }),
+          project({
+            id: "older",
+            last_active: "2025-12-31T21:00:00Z",
+            activity_query_exact: false,
+          }),
+        ]);
+        const { container } = renderList();
+        await screen.findAllByText("Checkout Service");
+        expect(lastActiveCell(container, "older")).toHaveTextContent(
+          "about 3 hours ago",
+        );
+        const currentCell = lastActiveCell(container, "p1");
+        expect(currentCell).toHaveTextContent("Within the last hour");
+        expect(healthDotColor(currentCell)).toBe(theme.palette.success.main);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("renders a relative label for a readable date", async () => {
       respondWith([
         project({ name: "Healthy Project", last_active: minutesAgo(2) }),

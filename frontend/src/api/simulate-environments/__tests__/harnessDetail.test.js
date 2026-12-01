@@ -469,6 +469,27 @@ describe("harnessDetailToEnvironment", () => {
     expect(envState.scenarios).toBeUndefined();
   });
 
+  it.each([
+    ["reading", ENV_STATUS.READING],
+    ["building", ENV_STATUS.BUILDING],
+  ])(
+    "takes the overview's %s status for an agent being understood",
+    (status, expected) => {
+      const detail = {
+        id: "j1",
+        overview: {
+          id: "j1",
+          name: "env",
+          status,
+          stage: "understanding_agent",
+        },
+        contract: null,
+        world: null,
+      };
+      expect(harnessDetailToEnvironment(detail).env.status).toBe(expected);
+    },
+  );
+
   it("marks a failed overview as failed, not building", () => {
     const failed = {
       id: "j1",

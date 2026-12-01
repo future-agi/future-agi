@@ -13,9 +13,10 @@ import secrets
 from datetime import timedelta
 from urllib.parse import urlencode, urljoin
 
-import httpx
 import structlog
 from django.utils import timezone
+
+from ee.falcon_ai import outbound
 
 logger = structlog.get_logger(__name__)
 
@@ -65,9 +66,10 @@ def discover_oauth_metadata(server_url: str) -> dict:
     for path in well_known_paths:
         url = origin + path
         try:
-            response = httpx.get(url, timeout=HTTP_TIMEOUT, follow_redirects=True)
-            if response.status_code == 200:
-                metadata = response.json()
+            with outbound.redirecting_client(HTTP_TIMEOUT) as client:
+                response = client.get(url)
+                metadata = response.json() if response.status_code == 200 else None
+            if metadata is not None:
                 logger.info(
                     "oauth_metadata_discovered",
                     url=url,
@@ -80,7 +82,8 @@ def discover_oauth_metadata(server_url: str) -> dict:
             continue
 
     raise RuntimeError(
-        f"Could not discover OAuth metadata from {origin}. Last error: {last_error}"
+        f"Could not discover OAuth metadata from {origin}: "
+        f"{outbound.failure_message(last_error) if last_error else 'not found'}"
     )
 
 
@@ -106,13 +109,10 @@ def register_client(metadata: dict, redirect_uri: str) -> dict:
         "token_endpoint_auth_method": "client_secret_post",
     }
 
-    response = httpx.post(
-        registration_endpoint,
-        json=registration_payload,
-        timeout=HTTP_TIMEOUT,
-    )
-    response.raise_for_status()
-    result = response.json()
+    with outbound.client(HTTP_TIMEOUT) as client:
+        response = client.post(registration_endpoint, json=registration_payload)
+        response.raise_for_status()
+        result = response.json()
 
     logger.info(
         "oauth_client_registered",
@@ -227,14 +227,14 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     if client_secret:
         payload["client_secret"] = client_secret
 
-    response = httpx.post(
-        token_endpoint,
-        data=payload,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=HTTP_TIMEOUT,
-    )
-    response.raise_for_status()
-    token_data = response.json()
+    with outbound.client(HTTP_TIMEOUT) as client:
+        response = client.post(
+            token_endpoint,
+            data=payload,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response.raise_for_status()
+        token_data = response.json()
 
     # Save tokens
     connector.oauth_access_token = _encode_token(token_data.get("access_token", ""))
@@ -299,14 +299,14 @@ def refresh_access_token(connector) -> dict:
     if client_secret:
         payload["client_secret"] = client_secret
 
-    response = httpx.post(
-        token_endpoint,
-        data=payload,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=HTTP_TIMEOUT,
-    )
-    response.raise_for_status()
-    token_data = response.json()
+    with outbound.client(HTTP_TIMEOUT) as client:
+        response = client.post(
+            token_endpoint,
+            data=payload,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response.raise_for_status()
+        token_data = response.json()
 
     # Update stored tokens
     connector.oauth_access_token = _encode_token(token_data.get("access_token", ""))

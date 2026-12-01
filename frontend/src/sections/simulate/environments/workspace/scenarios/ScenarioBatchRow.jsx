@@ -10,15 +10,18 @@ import {
 
 import { relativeTime } from "src/utils/format-time";
 
-import { VersionBadge } from "../EnvVersionPin";
+import { VersionBadge } from "../versions/VersionBadge";
 import { VERSIONS_COPY } from "../workspace.constants";
+import { isRunnable } from "./lifecycleView";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 import { BATCH_SHAPE } from "./scenarios.shapes";
 
 const runnableText = (rows, total) => {
   const unique = new Map(rows.map((row) => [row.id, row]));
   if (unique.size < total) return null;
-  const blocked = [...unique.values()].filter((row) => row.doorProblem).length;
+  const blocked = [...unique.values()].filter(
+    (row) => row.doorProblem || !isRunnable(row.lifecycle),
+  ).length;
   return blocked
     ? SCENARIOS_COPY.someCanRun(total - blocked, total)
     : SCENARIOS_COPY.allCanRun(total);

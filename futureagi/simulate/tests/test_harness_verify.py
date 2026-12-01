@@ -1,6 +1,7 @@
 """Held-back cases and verify: what a coding agent may read and run, and the counts it
 gets back when it verifies an agent version on the cases it never saw."""
 
+import dataclasses
 import json
 import uuid
 from types import SimpleNamespace
@@ -14,11 +15,16 @@ from accounts.models import OrgApiKey
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
+    HarnessSuiteValidation,
     HarnessSuiteVersion,
     HostedHarnessJob,
 )
 from simulate.models import TestExecution as Execution
-from simulate.models.harness_versioning import VersionStatus
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    VersionStatus,
+)
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
@@ -56,11 +62,13 @@ from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
+    _locked_version,
     _receipt,
 )
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixture
     environment as environment,
 )
+from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_versions import _environment
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_run_compare import _done
@@ -92,6 +100,8 @@ VERIFY_FIELDS = {
     "trials",
     "held_back_pass_rate",
     "limited_validation",
+    "held_back_by",
+    "locked_version",
 }
 
 
@@ -354,12 +364,208 @@ class TestWhenTheSuiteChanges:
         HarnessSuiteVersion.no_workspace_objects.filter(id=old_suite).update(
             status=VersionStatus.DISCARDED
         )
+        candidate = _second_agent(environment)
+        # The new suite proved, with no other agent version recorded on its validation.
+        _proved_on(
+            environment, environment.environment_version, environment.suite_version
+        )
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).update(job=None)
 
-        run = _verify(environment, _second_agent(environment))
+        run = _verify(environment, candidate)
 
         assert run.suite_version_id == environment.suite_version_id
         assert KEYS[1] in run.payload["metadata"]["selected_scenario_keys"]
         assert KEYS[0] not in run.payload["metadata"]["selected_scenario_keys"]
+
+
+def _lock(environment, *, test, train, unlocked=False):
+    """A lock of the environment's default pair with ``test`` and ``train`` splits."""
+    return _locked_version(
+        SimpleNamespace(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        ),
+        test=test,
+        train=train,
+        unlocked=unlocked,
+    )
+
+
+class TestOnALockedPair:
+    """On a locked default pair, the held-back cases are the lock's test split, not the
+    hash's pick; every environment already holds a hash pick when its pair is locked."""
+
+    def test_the_test_split_replaces_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.seen_keys == (KEYS[1],)
+        assert chosen.locked_version_id == locked.id
+        environment.refresh_from_db()
+        assert held_back(environment) == chosen
+
+    def test_a_verify_runs_exactly_the_test_split(self, api_client, environment, keys):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        run = _verify(environment, _second_agent(environment))
+        read = _as(
+            api_client, keys.coder, "get", f"{BASE}/{environment.id}/verify/{run.id}/"
+        )
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+        assert read.status_code == 200, read.content
+        assert read.json()["held_back_by"] == "lock"
+        assert read.json()["locked_version"] == {
+            "id": str(locked.id),
+            "label": locked.label,
+            "locked": True,
+        }
+
+    def test_a_verify_before_the_lock_stays_a_sample(self, environment):
+        _hold(environment, [KEYS[1]])
+        candidate = _second_agent(environment)
+        before = _verify(environment, candidate)
+        HostedHarnessJob.no_workspace_objects.filter(id=before.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        again = _verify(environment, candidate)
+
+        assert again.id == before.id
+        before.refresh_from_db()
+        result = verify_result(before)
+        assert result["held_back_by"] == "sample"
+        assert result["locked_version"] is None
+
+    def test_a_held_back_case_the_suite_dropped_stays_held_back(self, environment):
+        _hold(environment, [KEYS[1], "dropped_case"])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+        run = _verify(environment, _second_agent(environment))
+
+        assert chosen.scenario_keys == tuple(sorted([KEYS[0], "dropped_case"]))
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+
+    def test_a_held_back_case_the_lock_gives_no_split_stays_held_back(
+        self, environment
+    ):
+        # KEYS[1] is in the suite but off the lock's roster: a later lock may test it.
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0], KEYS[1])
+        assert chosen.seen_keys == ()
+
+    def test_a_lock_before_any_set_holds_back_its_test_split(self, environment):
+        # The hash alone would hold back KEYS[1].
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        assert ensure_held_back(environment).scenario_keys == (KEYS[0],)
+
+    def test_a_relock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        first = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=first.id).update(
+            unlocked_at=now
+        )
+        ensure_held_back(environment)
+        # Locking the same versions again: a new lock with the same splits.
+        second = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=1,
+            test_count=1,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=second,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id == second.id
+
+    def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[1],)
+        assert chosen.locked_version_id is None
+
+    def test_an_unlock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        HarnessLockedVersion.no_workspace_objects.filter(id=locked.id).update(
+            unlocked_at=timezone.now()
+        )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id is None
+
+    def test_a_coding_agent_reads_and_runs_without_the_test_split(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        members = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+
+        detail = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/")
+        listed = _as(api_client, keys.coder, "get", members)
+        named = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": [KEYS[0]], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-test-key",
+        )
+        every = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-run-all",
+        )
+
+        assert detail.status_code == listed.status_code == 200, detail.content
+        assert [row["scenario_key"] for row in detail.json()["scenarios"]] == [KEYS[1]]
+        assert [row["scenario_key"] for row in listed.json()] == [KEYS[1]]
+        assert KEYS[0] not in detail.content.decode() + listed.content.decode()
+        assert named.status_code == 400, named.content
+        assert named.json()["error"] == "scenario_selection_unknown"
+        assert every.status_code == 202, every.content
+        run = HostedHarnessJob.no_workspace_objects.get(id=every.json()["job_id"])
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[1]]
 
 
 class TestVerify:
@@ -507,6 +713,29 @@ class TestVerify:
         assert refused.value.code == "held_back_empty"
 
 
+def test_a_held_back_trial_failed_only_by_a_check_its_proof_never_verified_is_not_counted_failed(
+    environment,
+):
+    from simulate.selectors.held_back import verify_result
+    from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY
+
+    run = _verify(environment, _second_agent(environment))
+    executions = list(_executions(run).order_by("trial_index"))
+    key = executions[0].source_scenario.scenario_key
+    _receipt(executions[0].call_execution, key, {"refunded": True})
+    unverified = executions[1].call_execution
+    _receipt(unverified, key, {"refunded": False})
+    unverified.call_metadata = {
+        **unverified.call_metadata,
+        UNVERIFIED_KEY: ["refunded"],
+    }
+    unverified.save(update_fields=["call_metadata"])
+
+    result = verify_result(run)
+
+    assert (result["passed"], result["failed"], result["total"]) == (1, 0, 2)
+
+
 class TestVerifyApi:
     def test_post_then_get_counts_only(self, api_client, environment, keys):
         candidate = _second_agent(environment)
@@ -549,6 +778,8 @@ class TestVerifyApi:
             "trials": 2,
             "held_back_pass_rate": [round(low, 4), round(high, 4)],
             "limited_validation": True,
+            "held_back_by": "sample",
+            "locked_version": None,
         }
         text = json.dumps(body)
         names = executions[0].source_scenario.scenario.name
@@ -654,6 +885,50 @@ class TestVerifyApi:
         )
 
         assert posted.status_code == 400
+
+    def test_a_coding_agent_may_not_run_a_split(self, api_client, environment, keys):
+        posted = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"split": "test", "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-split",
+        )
+
+        assert posted.status_code == 422, posted.content
+        assert posted.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            posted.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment, split__isnull=False
+        ).exists()
+
+    @pytest.mark.parametrize("scenario_keys", [None, "first", "last"])
+    def test_a_coding_agent_may_not_plan_a_split(
+        self, api_client, environment, keys, scenario_keys
+    ):
+        # One refusal for every selection: none of them says which split a case is in.
+        query = {"split": "test"}
+        if scenario_keys is not None:
+            suite = _suite_keys(environment)
+            query["scenario_keys"] = suite[0] if scenario_keys == "first" else suite[-1]
+
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            query,
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+
+        assert plan.status_code == 422, plan.content
+        assert plan.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            plan.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
 
 
 class TestVerifyRunsStayOutOfTheUsersRuns:
@@ -877,6 +1152,21 @@ class TestWithoutASuiteVersion:
         assert refused.value.code == "coding_agent_needs_suite_version"
         assert refused.value.status_code == 409
 
+    def test_a_verify_is_refused_with_nothing_held_back(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.tests.test_harness_versioning_backfill import _legacy
+
+        settings.HARNESS_VERSIONING_ENABLED = False
+        legacy = _legacy(user, workspace, "no-suite-verify", storage)
+        assert legacy.suite_version_id is None
+
+        with pytest.raises(HostedHarnessError) as refused:
+            start_verify(legacy, agent_version_id=uuid4(), trials=1)
+
+        assert refused.value.code == "held_back_empty"
+        assert refused.value.status_code == 409
+
     def test_the_reads_refuse_rather_than_hide_nothing(self, environment, keys):
         from simulate.views.harness_environment import _held_back_from
 
@@ -1044,7 +1334,10 @@ class TestWhatACodingAgentReads:
             "code": "authoring_runtime_validation_failed",
             "message": RUNTIME_VALIDATION_FAILED,
         }
-        assert person.json()["status"]["failure"] == failure
+        assert person.json()["status"]["failure"] == {
+            **failure,
+            "person_message": RUNTIME_VALIDATION_FAILED,
+        }
         assert (
             coder[job_path].json()["status"]["state"] == HostedHarnessJob.State.FAILED
         )
@@ -1167,11 +1460,25 @@ class TestWhatACodingAgentReads:
         assert reasons == (
             {f"{_cause_read(read)} ProcessRuntimeError: {detail}"} if read else {raw}
         )
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
         run.refresh_from_db()
         assert run.failure["message"] == raw
 
-    def test_a_person_s_calls_read_a_run_s_start_timeout_in_plain_words(
-        self, api_client, environment, keys
+    @pytest.mark.parametrize(
+        "code,expected",
+        [
+            ("depends_on_timeout", START_TIMEOUT_LINE),
+            (
+                "sandbox_launch_failed",
+                "Stopped — an issue occurred while running this. Run it again; "
+                "it doesn't count against the agent.",
+            ),
+        ],
+    )
+    def test_a_person_reads_the_same_infrastructure_failure_on_the_job_and_calls(
+        self, api_client, environment, keys, code, expected
     ):
         created = _as(
             api_client,
@@ -1190,7 +1497,7 @@ class TestWhatACodingAgentReads:
         run.failure = {
             "domain": "infrastructure",
             "stage": "running",
-            "code": "depends_on_timeout",
+            "code": code,
             "message": raw,
         }
         run.save(update_fields=["state", "failure", "updated_at"])
@@ -1202,7 +1509,10 @@ class TestWhatACodingAgentReads:
                 test_execution_id=created.json()["test_execution_id"]
             ).values_list("ended_reason", flat=True)
         )
-        assert reasons == {START_TIMEOUT_LINE}
+        assert reasons == {expected}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
         run.refresh_from_db()
         assert run.failure["message"] == raw
 
@@ -1261,6 +1571,69 @@ class TestWhatACodingAgentReads:
 
         environment.refresh_from_db()
         assert held_back(environment) is None
+
+
+def test_a_coding_agent_starting_a_run_reads_no_readiness_selection(
+    api_client, environment, keys
+):
+    chosen = ensure_held_back(environment)
+    hidden = chosen.scenario_keys[0]
+    shown = [key for key in _suite_keys(environment) if key not in chosen.scenario_keys]
+
+    created = _as(
+        api_client,
+        keys.coder,
+        "post",
+        f"{BASE}/{environment.id}/run/",
+        {"scenario_ids": shown, "trials": 1},
+        HTTP_IDEMPOTENCY_KEY="coder-selection",
+    )
+
+    assert created.status_code == 202, created.content
+    assert created.json()["selection"] is None
+    assert hidden not in created.content.decode()
+
+
+def test_a_coding_agent_s_verify_refused_by_readiness_names_no_case(
+    api_client, environment, keys, monkeypatch
+):
+    from simulate.services import harness_readiness
+
+    chosen = ensure_held_back(environment)
+    candidate = _second_agent(environment)
+    real = harness_readiness.select_for_run
+
+    def every_case_held(pairing, *, keys, trials, **options):
+        # Readiness holding back every case the verify sends (a Blocked start row, or
+        # a production-only tool every held-back case uses); the 409 is the PR's own.
+        plan = real(pairing, keys=keys, trials=trials, **options)
+        view = {
+            **plan.view,
+            "running": 0,
+            "held_back": {
+                "count": len(keys),
+                "keys": list(keys),
+                "truncated": False,
+                "by": {"start": len(keys)},
+            },
+            "reasons": {"start": "The agent did not start in the test sandbox"},
+        }
+        return dataclasses.replace(plan, view=view, held=frozenset(keys))
+
+    monkeypatch.setattr(harness_readiness, "select_for_run", every_case_held)
+
+    refused = _as(
+        api_client,
+        keys.coder,
+        "post",
+        f"{BASE}/{environment.id}/verify/",
+        {"agent_version_id": str(candidate.id), "trials": 1},
+    )
+
+    assert refused.status_code == 409, refused.content
+    assert refused.json()["error"] == "all_cases_blocked"
+    assert "selection" not in refused.json()
+    assert not any(key in refused.content.decode() for key in chosen.scenario_keys)
 
 
 def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
@@ -1360,3 +1733,121 @@ class TestActorRoutesRefuseACodingAgent:
         assert coder.status_code == 403, coder.content
         assert coder.json()["code"] == "coding_agent_route_refused"
         assert hidden not in coder.content.decode()
+
+
+JOBS = "/simulate/api/harness-jobs"
+
+
+class TestGenericJobReadOfAVerifyRun:
+    """The generic job read gives a verify run as its counts only, as the
+    environment's verify read does; a coding agent key does not find it."""
+
+    def test_a_person_reads_only_the_counts(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 200, read.content
+        body = read.json()
+        assert set(body) == VERIFY_FIELDS
+        text = json.dumps(body)
+        for hidden in _suite_keys(environment):
+            assert hidden not in text
+
+    def test_a_coding_agent_key_does_not_find_it(self, api_client, environment, keys):
+        verify = _verify(environment, _second_agent(environment))
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/")
+
+        assert read.status_code == 404
+
+    def test_an_ordinary_run_reads_as_before(self, api_client, environment, keys):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{run.id}/")
+
+        assert read.status_code == 200, read.content
+        assert read.json()["job"]["job_id"] == str(run.id)
+
+
+PER_CASE_ROUTES = [
+    "conversation/history/?kind=messages&before=1000",
+    "conversation/history/?kind=events&before=1000",
+    "scenarios/",
+    "scenarios/coverage/",
+]
+
+
+class TestPerCaseReadsOfAVerifyRun:
+    """Reads that show a run's cases (builder chat history, scenarios, coverage) do
+    not find a verify run, for a person or a coding agent key."""
+
+    @staticmethod
+    def _with_conversation(job):
+        from simulate.models import HostedHarnessConversation
+
+        # A run may already have its conversation; make sure one exists.
+        HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={"organization": job.organization, "workspace": job.workspace},
+        )
+        return job
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_verify_run_is_not_found_by_a_person(
+        self, api_client, environment, keys, route
+    ):
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 404, read.content
+
+    @pytest.mark.parametrize("route", PER_CASE_ROUTES)
+    def test_a_coding_agent_key_is_refused_the_route(
+        self, api_client, environment, keys, route
+    ):
+        # These routes are closed to a coding agent's key for every job (the key's
+        # route table lists only the job read), so a verify run is never reached.
+        verify = self._with_conversation(
+            _verify(environment, _second_agent(environment))
+        )
+
+        read = _as(api_client, keys.coder, "get", f"{JOBS}/{verify.id}/{route}")
+
+        assert read.status_code == 403, read.content
+        assert read.json().get("code") == "coding_agent_route_refused"
+
+    def test_an_ordinary_run_s_chat_history_reads_as_before(
+        self, api_client, environment, keys
+    ):
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=_suite_keys(environment),
+            trials=1,
+            idempotency_key="human",
+        )
+        self._with_conversation(run)
+
+        read = _as(
+            api_client,
+            keys.user,
+            "get",
+            f"{JOBS}/{run.id}/conversation/history/?kind=messages&before=1000",
+        )
+
+        assert read.status_code == 200, read.content
+
+    def test_the_environment_s_scenarios_read_as_before(
+        self, api_client, environment, keys
+    ):
+        read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
+
+        assert read.status_code == 200, read.content

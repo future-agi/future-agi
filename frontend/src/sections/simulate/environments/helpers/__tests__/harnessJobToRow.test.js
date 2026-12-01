@@ -199,7 +199,7 @@ describe("jobStatusFor", () => {
     ["failed", cancel, ENV_STATUS.FAILED],
     ["cleaning_up", null, ENV_STATUS.FINALIZING],
     ["running", null, ENV_STATUS.RUNNING],
-    ["understanding_agent", null, ENV_STATUS.READING],
+    ["understanding_agent", null, ENV_STATUS.BUILDING],
     ["acquiring_source", null, ENV_STATUS.BUILDING],
     ["generating_environment", null, ENV_STATUS.BUILDING],
     ["awaiting_approval", null, ENV_STATUS.AWAITING_APPROVAL],
@@ -212,13 +212,36 @@ describe("jobStatusFor", () => {
     },
   );
 
-  it("shows a job reading its agent as Reading in the list, while it still builds for every action", () => {
-    const row = harnessJobToRow({
-      job: { job_id: "job-1" },
-      status: { stage: "understanding_agent" },
-    });
+  it("shows a design review reading its agent as Reading in the list, while it still builds for every action", () => {
+    const row = harnessJobToRow(
+      item({
+        stage: "understanding_agent",
+        metadata: { design_review: { status: "reading" } },
+      }),
+    );
     expect(row.status).toBe(ENV_STATUS.READING);
     expect(buildStatusFor("understanding_agent")).toBe(BUILD_STATUS.BUILDING);
+  });
+
+  it.each([
+    ["a plain build", undefined],
+    ["an adaptation", { adaptation: { mode: "review" } }],
+    ["an approved design", { design_review: { status: "approved" } }],
+  ])("shows %s understanding the agent as Building", (_, metadata) => {
+    expect(
+      harnessJobToRow(item({ stage: "understanding_agent", metadata })).status,
+    ).toBe(ENV_STATUS.BUILDING);
+  });
+
+  it("lets a stopped or cancelling build win over a reading design", () => {
+    const job = { metadata: { design_review: { status: "reading" } } };
+    expect(jobStatusFor({ stage: "failed" }, job)).toBe(ENV_STATUS.FAILED);
+    expect(
+      jobStatusFor(
+        { stage: "understanding_agent", cancel_requested_at: cancel },
+        job,
+      ),
+    ).toBe(ENV_STATUS.CANCELLING);
   });
 
   it("drives the jobs-list row, so a cancel in flight reads Cancelling there too", () => {
@@ -238,7 +261,7 @@ describe("envStatusFor", () => {
     ["running", ENV_STATUS.RUNNING, ENV_STATUS.RUNNING],
     ["failed", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
     ["generating_scenarios", ENV_STATUS.BUILDING, ENV_STATUS.BUILDING],
-    ["understanding_agent", ENV_STATUS.BUILDING, ENV_STATUS.READING],
+    ["understanding_agent", ENV_STATUS.BUILDING, ENV_STATUS.BUILDING],
     ["understanding_agent", "reading", ENV_STATUS.READING],
     ["awaiting_approval", "awaiting_approval", ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],

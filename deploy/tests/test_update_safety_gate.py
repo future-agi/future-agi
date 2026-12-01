@@ -703,12 +703,14 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
     """
 
     pins = {
+        'fi-collector/pkg/auth/billingmode_pg_test.go':
+            ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
             ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':
-            ('3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9', 'CREATE TABLE', 159),
+            ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('115ee3962bcb85f75f547a521f939737c41713be26d25820077b3d49d631faf0', 'CREATE USER', 357),
+            ('97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db', 'CREATE USER', 360),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
     }
