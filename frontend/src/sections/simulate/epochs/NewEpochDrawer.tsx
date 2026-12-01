@@ -326,9 +326,26 @@ export default function NewEpochDrawer({
   const lead = (
     <Stack spacing={2}>
       <Box>
-        <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
-          Agent
-        </Typography>
+        <Stack
+          direction="row"
+          alignItems="baseline"
+          justifyContent="space-between"
+          sx={{ mb: 0.75 }}
+        >
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            Agent
+          </Typography>
+          {agent && (
+            <Link
+              component={RouterLink}
+              href={connectPath}
+              underline="hover"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              Connect a new agent
+            </Link>
+          )}
+        </Stack>
         <AgentPicker
           value={agent}
           onChange={(next) => {
@@ -396,8 +413,8 @@ export default function NewEpochDrawer({
           onClose={close}
           envId={environment.id}
           sourceRunId={sourceRunId}
+          // The setup's own subtitle: what it searches for, scored where.
           title={TITLE}
-          subtitle={SUBTITLE}
           lead={lead}
           navigateState={backTo ? { backTo } : undefined}
         />

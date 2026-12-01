@@ -223,7 +223,8 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     await expect(rows).toHaveText([name(a1), name(a2), name(b1), name(b2), name(b3)], { timeout: UI_READY });
   }, { timeout: UI_READY });
 
-  const drawer = page.getByRole('dialog').filter({ hasText: 'Pick the agent to improve.' });
+  // The New epoch drawer, before and after an agent is picked: its title stays.
+  const drawer = page.getByRole('dialog').filter({ has: page.getByText('New epoch', { exact: true }) });
   const runEpoch = drawer.getByRole('button', { name: 'Run Epoch', exact: true });
   await test.step('ui: check 9, New epoch holds Run Epoch until an agent is chosen', async () => {
     await page.getByRole('button', { name: 'New epoch', exact: true }).click();
