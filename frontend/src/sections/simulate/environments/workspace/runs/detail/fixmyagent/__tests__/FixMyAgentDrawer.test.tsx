@@ -29,9 +29,7 @@ const { default: FixMyAgentDrawer } = await import("../FixMyAgentDrawer");
 
 const TOO_FEW = "You need at least 15 connected calls to debug failures.";
 
-const renderDrawer = ({
-  onCodingAgent = null,
-}: { onCodingAgent?: (() => void) | null } = {}) => {
+const renderDrawer = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -45,7 +43,6 @@ const renderDrawer = ({
         blockedReason={null}
         onLaunch={() => {}}
         onViewCalls={() => {}}
-        onCodingAgent={onCodingAgent}
       />
     </QueryClientProvider>
   );
@@ -130,34 +127,5 @@ describe("FixMyAgentDrawer request errors", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText(TOO_FEW)).toBeNull());
-  });
-});
-
-describe("FixMyAgentDrawer: Fix with your coding agent", () => {
-  const HINT =
-    "Your coding agent (Claude Code, Cursor, Codex) gets a brief, writes the fix in your repo, and sends each attempt back. Future AGI checks every attempt and gives a verdict.";
-
-  beforeEach(() => {
-    axios.get.mockResolvedValue({ data: { status: "pending" } });
-    axios.post.mockResolvedValue({ data: {} });
-  });
-
-  it("is not offered when the run can't take a coding agent's fix", () => {
-    renderDrawer();
-    expect(
-      screen.queryByRole("button", { name: "Fix with your coding agent" }),
-    ).toBeNull();
-    expect(screen.queryByText(HINT)).toBeNull();
-  });
-
-  it("is offered next to Run Epoch before the diagnosis has finished, and says what happens", async () => {
-    const onCodingAgent = vi.fn();
-    const user = userEvent.setup();
-    renderDrawer({ onCodingAgent });
-    expect(screen.getByText(HINT)).toBeVisible();
-    await user.click(
-      screen.getByRole("button", { name: "Fix with your coding agent" }),
-    );
-    expect(onCodingAgent).toHaveBeenCalledTimes(1);
   });
 });
