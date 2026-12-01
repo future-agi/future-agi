@@ -249,6 +249,8 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
   const dialog = page.getByRole('dialog').filter({ hasText: `Run Epoch on ${AGENT_NAME}` });
   await test.step('ui: check 3, the form is for the epoch\'s own run and locks its model', async () => {
     await page.getByTestId('what-to-try-next').getByRole('button', { name: 'Run a new epoch' }).click();
+    // The model lock and the cost limit sit under More settings.
+    await dialog.getByRole('button', { name: 'More settings' }).click({ timeout: UI_READY });
     await expect(dialog.getByTestId('allowed-models').getByRole('button')).toHaveText(['gpt-4o-mini'], { timeout: UI_READY });
     expect(seen.launchSourceRunIds).toEqual([sourceRun]);
   }, { timeout: UI_READY });
