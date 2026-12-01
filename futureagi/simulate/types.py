@@ -483,9 +483,11 @@ TrialRoute = Literal[
 ]
 # Who took a step's part: a worker, the coordinator, or unknown when the record does not say.
 RouteParty = Literal["worker", "coordinator", "unknown"]
-# A trial's step in a column: answered, failed, never answered, cut short with the record, taken more than once, or
-# not taken.
-RouteCellState = Literal["step", "failed", "no_answer", "cut_off", "repeated", "absent"]
+# A trial's step in a column: answered, failed, refused by the world, never answered, cut short with the record, taken
+# more than once, or not taken.
+RouteCellState = Literal[
+    "step", "failed", "refused", "no_answer", "cut_off", "repeated", "absent"
+]
 
 
 class RouteColumn(TypedDict):
@@ -513,6 +515,8 @@ class RouteCell(TypedDict):
     count: int
     # Each occurrence's own state, in the order the trial took them.
     states: list[RouteCellState]
+    # Each occurrence's tool input as a digest, in order; null on a hand-off or when the input was not kept.
+    inputs: list[str | None]
 
 
 class RouteTrial(TypedDict):
@@ -537,6 +541,18 @@ class RouteSplit(TypedDict):
     groups: list[RouteSplitGroup]
 
 
+class RouteComparisonRow(TypedDict):
+    column: int
+    same: bool
+
+
+class RouteComparison(TypedDict):
+    """Two trials side by side: each column either took, and whether they went the same way there."""
+
+    trials: list[int]
+    rows: list[RouteComparisonRow]
+
+
 class TrialRoutes(TypedDict):
     """One scenario's trials in a run lined up by route."""
 
@@ -547,6 +563,8 @@ class TrialRoutes(TypedDict):
     # Null when every trial took the same route.
     split: RouteSplit | None
     same_route: bool
+    # Null unless two trials were asked to be compared.
+    comparison: RouteComparison | None
 
 
 class CallActorTrigger(TypedDict, total=False):

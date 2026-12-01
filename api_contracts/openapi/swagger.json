@@ -85186,6 +85186,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "description": "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -219487,7 +219495,8 @@
                 "step",
                 "steps",
                 "count",
-                "states"
+                "states",
+                "inputs"
             ],
             "type": "object",
             "properties": {
@@ -219497,6 +219506,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -219528,11 +219538,21 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
                             "absent"
                         ]
+                    }
+                },
+                "inputs": {
+                    "description": "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
                     }
                 }
             },
@@ -219682,6 +219702,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -219700,6 +219721,7 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
@@ -219742,6 +219764,50 @@
             },
             "x-nullable": true
         },
+        "RouteComparisonRow": {
+            "description": "Every column either trial took, in column order.",
+            "required": [
+                "column",
+                "same"
+            ],
+            "type": "object",
+            "properties": {
+                "column": {
+                    "title": "Column",
+                    "description": "The column's index in `columns`.",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "Both trials ended each occurrence the same way, and called a tool with the same input.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "RouteComparison": {
+            "description": "Null unless `compare` was sent.",
+            "required": [
+                "trials",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "rows": {
+                    "description": "Every column either trial took, in column order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RouteComparisonRow"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "TrialRoutesResponse": {
             "required": [
                 "scenario_key",
@@ -219749,7 +219815,8 @@
                 "trials",
                 "columns",
                 "split",
-                "same_route"
+                "same_route",
+                "comparison"
             ],
             "type": "object",
             "properties": {
@@ -219780,6 +219847,9 @@
                 "same_route": {
                     "title": "Same route",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/RouteComparison"
                 }
             }
         },

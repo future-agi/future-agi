@@ -3,15 +3,18 @@ trials first went different ways. Read from each trial's worker record; nothing 
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from simulate.services.harness_worker_text import digest
 from simulate.types import (
     CallWorkersRecord,
     RouteCell,
     RouteCellState,
     RouteColumn,
+    RouteComparison,
     RouteParty,
     RouteSplit,
     RouteSplitGroup,
@@ -32,6 +35,10 @@ _HAND_OFF_CELL: dict[str, RouteCellState] = {
     "no_return": "no_answer",
     "cut_off": "cut_off",
 }
+
+
+class TrialNotCompared(ValueError):
+    """A trial asked to be compared is not one of the scenario's compared trials."""
 
 
 @dataclass(frozen=True)
@@ -110,15 +117,29 @@ def _state(step: WorkerStep) -> RouteCellState:
     if step["kind"] == "handoff":
         return _HAND_OFF_CELL.get(str(step.get("end") or ""), "step")
     call: Mapping[str, Any] = step.get("call") or {}
+    if call.get("refusal_code"):
+        return "refused"
     return "failed" if call.get("status") == "error" else "step"
 
 
-def _route(
-    record: CallWorkersRecord, tool_calls: bool
-) -> list[tuple[RouteColumn, int, RouteCellState]]:
-    """Each step of the record that is a column, in reading order: its column, its key in the record, its state."""
+def _input(step: WorkerStep) -> str | None:
+    """A tool call's input as a digest that ignores key order and keeps types (50 is not "50"); null on a hand-off or
+    when the record did not keep the input."""
+    call: Mapping[str, Any] = step.get("call") or {}
+    text = None if call.get("input_omitted") else digest(call.get("input"))
+    if step["kind"] == "handoff" or text is None:
+        return None
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+_Step = tuple[RouteColumn, int, RouteCellState, str | None]
+
+
+def _route(record: CallWorkersRecord, tool_calls: bool) -> list[_Step]:
+    """Each step of the record that is a column, in reading order: its column, its key in the record, its state and
+    its input."""
     return [
-        (_column(step, record), step["key"], _state(step))
+        (_column(step, record), step["key"], _state(step), _input(step))
         for step in record.get("steps") or []
         if step["kind"] == "handoff" or tool_calls
     ]
@@ -165,40 +186,40 @@ def _lined_up(
     return merged, [[positions[id(one)] for one in mine] for mine in placed]
 
 
-def _cell(found: list[tuple[int, RouteCellState]]) -> RouteCell:
-    states = [state for _, state in found]
-    if not found:
-        return {
-            "state": "absent",
-            "step": None,
-            "steps": [],
-            "count": 0,
-            "states": states,
-        }
+def _cell(found: list[tuple[int, RouteCellState, str | None]]) -> RouteCell:
+    states = [state for _, state, _ in found]
+    state: RouteCellState = (
+        "repeated" if len(found) > 1 else states[0] if found else "absent"
+    )
     return {
-        "state": states[0] if len(found) == 1 else "repeated",
-        "step": found[0][0],
-        "steps": [key for key, _ in found],
+        "state": state,
+        "step": found[0][0] if found else None,
+        "steps": [key for key, _, _ in found],
         "count": len(found),
         "states": states,
+        "inputs": [kept for _, _, kept in found],
     }
+
+
+def _same_way(column: RouteColumn, one: RouteCell, other: RouteCell) -> bool:
+    """Two trials went the same way in a column: each occurrence ended the same, in order, and a tool was called with
+    the same input each time. An input the record did not keep can't be shown to match."""
+    if (one["state"], one["states"]) != (other["state"], other["states"]):
+        return False
+    if column["kind"] != "tool_call":
+        return True
+    return one["inputs"] == other["inputs"] and None not in one["inputs"]
 
 
 def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit | None:
     """The first column where the compared trials did different things, and which trials did what there."""
     compared = [one for one in trials if one["cells"] is not None]
     for index, column in enumerate(columns):
-        groups: list[RouteSplitGroup] = []
+        groups: list[tuple[RouteCell, RouteSplitGroup]] = []
         for trial in compared:
             cell = (trial["cells"] or [])[index]
-            # Each occurrence's own end, in order: two trials that asked twice split when the asks ended differently.
             group = next(
-                (
-                    one
-                    for one in groups
-                    if (one["state"], one["states"]) == (cell["state"], cell["states"])
-                ),
-                None,
+                (g for first, g in groups if _same_way(column, first, cell)), None
             )
             if group is None:
                 group = {
@@ -207,24 +228,51 @@ def _split(columns: list[RouteColumn], trials: list[RouteTrial]) -> RouteSplit |
                     "states": cell["states"],
                     "trials": [],
                 }
-                groups.append(group)
+                groups.append((cell, group))
             group["trials"].append(trial["number"])
         if len(groups) > 1:
-            return {"column": index, "key": column["key"], "groups": groups}
+            return {
+                "column": index,
+                "key": column["key"],
+                "groups": [g for _, g in groups],
+            }
     return None
 
 
+def _comparison(
+    columns: list[RouteColumn], trials: list[RouteTrial], pair: tuple[int, int]
+) -> RouteComparison:
+    """Two trials side by side: every column either of them took, and whether the two went the same way there."""
+    cells = {one["number"]: one["cells"] for one in trials}
+    first, second = (cells.get(number) for number in pair)
+    if first is None or second is None:
+        raise TrialNotCompared(pair)
+    return {
+        "trials": list(pair),
+        "rows": [
+            {"column": index, "same": _same_way(column, first[index], second[index])}
+            for index, column in enumerate(columns)
+            if first[index]["count"] or second[index]["count"]
+        ],
+    }
+
+
 def trial_routes(
-    scenario_key: str, trials: list[Trial], *, tool_calls: bool = False
+    scenario_key: str,
+    trials: list[Trial],
+    *,
+    tool_calls: bool = False,
+    compare: tuple[int, int] | None = None,
 ) -> TrialRoutes:
-    """The scenario's trials lined up: columns in order, each trial's cell in each, and the first split."""
-    routes: dict[int, list[tuple[RouteColumn, int, RouteCellState]]] = {
+    """The scenario's trials lined up: columns in order, each trial's cell in each, the first split, and the two
+    trials in `compare` side by side. Raises `TrialNotCompared` when either is not a compared trial."""
+    routes: dict[int, list[_Step]] = {
         index: _route(one.record, tool_calls) if one.record is not None else []
         for index, one in enumerate(trials)
         if one.route in COMPARED
     }
     columns, positions = _lined_up(
-        [[column for column, _, _ in route] for route in routes.values()]
+        [[step[0] for step in route] for route in routes.values()]
     )
     at = dict(zip(routes, positions, strict=True))
     lined: list[RouteTrial] = []
@@ -232,9 +280,11 @@ def trial_routes(
         route = routes.get(index)
         cells = None
         if route is not None:
-            found: dict[int, list[tuple[int, RouteCellState]]] = {}
-            for position, (_, number, state) in zip(at[index], route, strict=True):
-                found.setdefault(position, []).append((number, state))
+            found: dict[int, list[tuple[int, RouteCellState, str | None]]] = {}
+            for position, (_, number, state, kept) in zip(
+                at[index], route, strict=True
+            ):
+                found.setdefault(position, []).append((number, state, kept))
             cells = [_cell(found.get(position, [])) for position in range(len(columns))]
         lined.append(
             {
@@ -253,4 +303,5 @@ def trial_routes(
         "columns": columns,
         "split": split,
         "same_route": split is None,
+        "comparison": None if compare is None else _comparison(columns, lined, compare),
     }

@@ -9,15 +9,21 @@ import {
 
 let result;
 let routes;
+// The trial-routes response when two trials are put side by side, and the `compare` each read asked for.
+let compared;
+const comparedAsked = [];
 const asked = [];
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useCallWorkers: (...args) => {
     asked.push(args);
-    // Another trial's record, when a test gives one per call.
-    return typeof result === "function" ? result(...args) : result;
+    return result;
   },
-  useTrialRoutes: () => ({ data: routes }),
+  useTrialRoutes: (_run, _scenario, _tools, compare = null) => {
+    if (!compare) return { data: routes };
+    comparedAsked.push(compare);
+    return compared;
+  },
 }));
 
 const { default: CallWorkersPanel } = await import("../CallWorkersPanel");
@@ -521,7 +527,14 @@ describe("CallWorkersPanel, a record read again", () => {
 
 describe("CallWorkersPanel, the scenario's trials", () => {
   // Both trials asked the order-lookup worker; the API keys that hand-off as step 1 in each.
-  const asked1 = { state: "step", step: 1, steps: [1], count: 1 };
+  const asked1 = {
+    state: "step",
+    step: 1,
+    steps: [1],
+    count: 1,
+    states: ["step"],
+    inputs: [null],
+  };
   const twoTrials = {
     scenario_key: "refund",
     tool_calls: false,
@@ -585,28 +598,35 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     routes = undefined;
   });
 
-  it("draws two trials side by side where they split, and a row opens that step in the open trial", () => {
-    // Trial 2's order-lookup worker never answered.
-    const records = {
-      c1: timeline(),
-      c2: timeline({ returned: null, end: "no_return" }),
-    };
-    result = (id) => ({
-      data: id ? records[id] : undefined,
-      isLoading: false,
-      isError: false,
-    });
-    routes = {
-      ...twoTrials,
-      split: {
-        column: 0,
-        key: twoTrials.columns[0].key,
-        groups: [
-          { state: "step", count: 1, trials: [1] },
-          { state: "no_answer", count: 1, trials: [2] },
+  const splitAtFirst = {
+    ...twoTrials,
+    split: {
+      column: 0,
+      key: twoTrials.columns[0].key,
+      groups: [
+        { state: "step", count: 1, states: ["step"], trials: [1] },
+        { state: "no_answer", count: 1, states: ["no_answer"], trials: [2] },
+      ],
+    },
+    same_route: false,
+  };
+
+  it("draws the server's comparison of two trials, and a row opens that step in the open trial", () => {
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    compared = {
+      data: {
+        ...splitAtFirst,
+        trials: [
+          splitAtFirst.trials[0],
+          {
+            ...splitAtFirst.trials[1],
+            cells: [{ ...asked1, state: "no_answer", states: ["no_answer"] }],
+          },
         ],
+        comparison: { trials: [1, 2], rows: [{ column: 0, same: false }] },
       },
-      same_route: false,
+      isError: false,
     };
     render(
       <CallWorkersPanel
@@ -616,23 +636,25 @@ describe("CallWorkersPanel, the scenario's trials", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
-    expect(asked).toContainEqual(["c2"]);
+    expect(comparedAsked).toContainEqual([1, 2]);
     const compare = screen.getByTestId("compare-sequence");
     expect(compare).toHaveTextContent("Comparing trial 1 with trial 2");
+    const [row] = within(compare).getAllByTestId("compare-row");
+    // The server decided this row went differently; the client only draws it.
+    expect(row.dataset.same).toBe("false");
+    expect(row).toHaveTextContent("no answer");
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Only differences" }),
+    );
+    expect(within(compare).getAllByTestId("compare-row")).toHaveLength(1);
     fireEvent.click(
       within(compare).getByRole("button", { name: "Stop comparing" }),
     );
     expect(screen.queryByTestId("compare-sequence")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
-    const rows = within(screen.getByTestId("compare-sequence")).getAllByTestId(
-      "compare-row",
-    );
-    expect(rows.filter((one) => one.dataset.same === "false")).not.toHaveLength(
-      0,
-    );
     // From the keyboard as from a click.
     fireEvent.keyDown(
-      screen.getByRole("button", { name: "Open Step 1 in trial 1" }),
+      screen.getByRole("button", { name: "Open this step in trial 1" }),
       { key: "Enter" },
     );
     expect(screen.queryByTestId("compare-sequence")).toBeNull();
@@ -640,34 +662,10 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     routes = undefined;
   });
 
-  it("says when the other trial's record can't be read", () => {
-    result = (id) =>
-      id === "c2"
-        ? { data: undefined, isLoading: false, isError: true }
-        : {
-            data: id ? timeline() : undefined,
-            isLoading: false,
-            isError: false,
-          };
-    routes = {
-      ...twoTrials,
-      trials: [
-        twoTrials.trials[0],
-        {
-          ...twoTrials.trials[1],
-          cells: [{ state: "absent", step: null, steps: [], count: 0 }],
-        },
-      ],
-      split: {
-        column: 0,
-        key: twoTrials.columns[0].key,
-        groups: [
-          { state: "step", count: 1, trials: [1] },
-          { state: "absent", count: 1, trials: [2] },
-        ],
-      },
-      same_route: false,
-    };
+  it("says when the two trials can't be compared", () => {
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    compared = { data: undefined, isError: true };
     render(
       <CallWorkersPanel
         callExecutionId="c1"
@@ -677,7 +675,7 @@ describe("CallWorkersPanel, the scenario's trials", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
     expect(
-      screen.getByText("The other trial's record couldn't be read."),
+      screen.getByText("The two trials couldn't be compared."),
     ).toBeInTheDocument();
     routes = undefined;
   });

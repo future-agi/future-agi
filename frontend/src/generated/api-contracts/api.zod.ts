@@ -97252,6 +97252,13 @@ export const SimulateV3TestExecutionTrialRoutesQueryParams = zod.object({
     .describe(
       "Also a column for each tool called, by who called it and the tool.",
     ),
+  compare: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+    ),
 });
 
 export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
@@ -97278,6 +97285,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               state: zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97297,6 +97305,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                   zod.enum([
                     "step",
                     "failed",
+                    "refused",
                     "no_answer",
                     "cut_off",
                     "repeated",
@@ -97305,6 +97314,11 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
                 )
                 .describe(
                   "Each occurrence's own state, in the order the trial took them.",
+                ),
+              inputs: zod
+                .array(zod.string().min(1))
+                .describe(
+                  "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
                 ),
             })
             .describe(
@@ -97350,6 +97364,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
           state: zod.enum([
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -97361,6 +97376,7 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
               zod.enum([
                 "step",
                 "failed",
+                "refused",
                 "no_answer",
                 "cut_off",
                 "repeated",
@@ -97376,6 +97392,25 @@ export const SimulateV3TestExecutionTrialRoutesResponse = zod.object({
     })
     .describe("Null when every trial took the same route."),
   same_route: zod.boolean(),
+  comparison: zod
+    .object({
+      trials: zod.array(zod.number()),
+      rows: zod
+        .array(
+          zod
+            .object({
+              column: zod.number().describe("The column's index in `columns`."),
+              same: zod
+                .boolean()
+                .describe(
+                  "Both trials ended each occurrence the same way, and called a tool with the same input.",
+                ),
+            })
+            .describe("Every column either trial took, in column order."),
+        )
+        .describe("Every column either trial took, in column order."),
+    })
+    .describe("Null unless `compare` was sent."),
 });
 
 export const telemetryHeartbeatCreateBodySchemaVersionDefault = 1;

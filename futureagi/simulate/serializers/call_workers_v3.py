@@ -268,6 +268,20 @@ class TrialRoutesQuerySerializer(serializers.Serializer):
         default=False,
         help_text="Also a column for each tool called, by who called it and the tool.",
     )
+    compare = serializers.CharField(
+        required=False,
+        help_text="Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, "
+        "whether they went the same way.",
+    )
+
+    def validate_compare(self, value: str) -> tuple[int, int]:
+        parts = value.split(",")
+        if len(parts) != 2 or not all(part.strip().isdigit() for part in parts):
+            raise serializers.ValidationError("Give two trial numbers, as `3,1`.")
+        first, second = (int(part) for part in parts)
+        if first == second or min(first, second) < 1:
+            raise serializers.ValidationError("Give two different trial numbers.")
+        return first, second
 
 
 class RouteColumnSerializer(serializers.Serializer):
@@ -307,6 +321,11 @@ class RouteCellSerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=get_args(RouteCellState)),
         help_text="Each occurrence's own state, in the order the trial took them.",
     )
+    inputs = serializers.ListField(
+        child=serializers.CharField(allow_null=True),
+        help_text="Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off "
+        "or when the input was not kept.",
+    )
 
 
 class RouteTrialSerializer(serializers.Serializer):
@@ -337,6 +356,20 @@ class RouteSplitSerializer(serializers.Serializer):
     groups = RouteSplitGroupSerializer(many=True)
 
 
+class RouteComparisonRowSerializer(serializers.Serializer):
+    column = serializers.IntegerField(help_text="The column's index in `columns`.")
+    same = serializers.BooleanField(
+        help_text="Both trials ended each occurrence the same way, and called a tool with the same input."
+    )
+
+
+class RouteComparisonSerializer(serializers.Serializer):
+    trials = serializers.ListField(child=serializers.IntegerField())
+    rows = RouteComparisonRowSerializer(
+        many=True, help_text="Every column either trial took, in column order."
+    )
+
+
 class TrialRoutesResponseSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
     tool_calls = serializers.BooleanField()
@@ -346,3 +379,6 @@ class TrialRoutesResponseSerializer(serializers.Serializer):
         allow_null=True, help_text="Null when every trial took the same route."
     )
     same_route = serializers.BooleanField()
+    comparison = RouteComparisonSerializer(
+        allow_null=True, help_text="Null unless `compare` was sent."
+    )
