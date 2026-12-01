@@ -152,6 +152,7 @@ export const TRIAL_ROUTES_COPY = {
     ({
       step: kind === "tool_call" ? "Called" : "Asked",
       failed: "Failed",
+      refused: "Refused",
       no_answer: "No answer",
       cut_off: "Cut off",
       repeated: `×${count}`,
@@ -178,4 +179,39 @@ export const TRIAL_ROUTES_COPY = {
     unreadable: "Not compared: its record couldn't be read",
     no_evidence: "Not compared: nothing was recorded for its participants",
   },
+  compare: (a, b) => `Compare ${a} with ${b}`,
+  compareAnother: "Compare with another trial",
+  notComparedShort: "Not compared",
+};
+
+export const TRIAL_COMPARE_COPY = {
+  comparing: (a) => `Comparing trial ${a} `,
+  with: "with",
+  other: (b) => ` trial ${b}`,
+  legend: (a, b, hidden) =>
+    `Trial ${a} in ink, trial ${b} in colour · shaded rows went differently · grey rows: not enough was recorded to compare them${hidden ? ` · ${hidden} matching ${hidden === 1 ? "row" : "rows"} hidden` : ""}`,
+  onlyDifferences: "Only differences",
+  stop: "Stop comparing",
+  trialLabel: (n) => `TRIAL ${n}`,
+  cell: {
+    step: "done",
+    failed: "failed",
+    refused: "refused",
+    no_answer: "no answer",
+    cut_off: "cut short",
+    absent: "not taken",
+  },
+  times: (n) => `×${n}`,
+  differentInput: "different input",
+  aria: (a, b) => `Trial ${a} compared with trial ${b}`,
+  // A row read aloud: who did what, how each trial ended there, and what a click does.
+  row: (what, a, wordsA, b, wordsB, opens) =>
+    `${what}: trial ${a} ${wordsA}, trial ${b} ${wordsB}.${opens ? ` Open this step in trial ${a}.` : ""}`,
+  asked: (from, to) => `${from} to ${to}`,
+  called: (from, tool) => `${from} called ${tool}`,
+  footer: (a) =>
+    `Click a row to open that step in trial ${a}. Rows are matched by who asked whom, in order, never by what was said.`,
+  loading: "Comparing the two trials",
+  unreadable: "The two trials couldn't be compared.",
+  retry: "Try again",
 };
