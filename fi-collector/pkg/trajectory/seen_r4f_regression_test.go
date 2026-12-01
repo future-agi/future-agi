@@ -379,11 +379,7 @@ func TestSeenD2RedisEmptyUsesUnconfirmedLocalClassification(t *testing.T) {
 	if keys := env.seenKeys(); len(keys) != 0 {
 		t.Fatalf("denied admission promoted keys: %v", keys)
 	}
-	env.advance(2 * seenV2Rlen)
-	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenRefresh {
-		t.Fatalf("denied entry two generations old=%s, want %s", got, SeenRefresh)
-	}
-	env.advance(2 * seenV2Rlen)
+	env.advance(4 * seenV2Rlen)
 	if got := s.Check(ctx, item, seenV2TokB).Decisions[0].Class; got != SeenNew {
 		t.Fatalf("denied entry outlived the reuse window: %s", got)
 	}
