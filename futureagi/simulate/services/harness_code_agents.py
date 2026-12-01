@@ -75,8 +75,7 @@ def _parameters(tool: dict[str, Any], stored: dict[str, Any] | None) -> dict[str
     stored = stored or {}
     arguments = [
         str(name)
-        for name in tool.get("args")
-        or list((stored.get("properties") or {}).keys())
+        for name in tool.get("args") or list((stored.get("properties") or {}).keys())
         if name
     ]
     types = tool.get("arg_types") or {}
@@ -88,8 +87,10 @@ def _parameters(tool: dict[str, Any], stored: dict[str, Any] | None) -> dict[str
         if json_type:
             schema["type"] = json_type
         allowed = values.get(name)
-        if isinstance(allowed, list) and allowed and all(
-            isinstance(one, (str, int, float, bool)) for one in allowed
+        if (
+            isinstance(allowed, list)
+            and allowed
+            and all(isinstance(one, (str, int, float, bool)) for one in allowed)
         ):
             schema["enum"] = allowed
         properties[name] = schema
@@ -129,9 +130,7 @@ def declaration(agent_version: AgentVersion) -> dict[str, Any]:
     agent definition's, so the binding names the same agent whatever it is called."""
     contract = _contract(agent_version)
     setup = _setup(agent_version)
-    stored = (
-        {tool.name: tool.parameters for tool in setup.tools.all()} if setup else {}
-    )
+    stored = {tool.name: tool.parameters for tool in setup.tools.all()} if setup else {}
     instructions = (
         "\n\n".join(
             str(unit.instructions or "")

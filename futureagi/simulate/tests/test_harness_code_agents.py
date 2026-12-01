@@ -22,6 +22,14 @@ from simulate.tests.test_harness_release_fit import (  # noqa: F401 - fixtures
     retail,
 )
 
+
+@pytest.fixture
+def suite(request):
+    """The ready Retail suite, with how its tools are read stubbed (`fitted`)."""
+    request.getfixturevalue("fitted")
+    return request.getfixturevalue("retail")
+
+
 RUNTIME = {
     "language": "python",
     "command": ["python", "app.py"],
@@ -62,12 +70,25 @@ CONTRACT = {
     ],
     "runtime": RUNTIME,
     "tool_entrypoints": [
-        {"mode": "import", "tool": "lookup_order", "module": "tools", "callable": "lookup_order"},
-        {"mode": "import", "tool": "check_return", "module": "tools", "callable": "check_return"},
+        {
+            "mode": "import",
+            "tool": "lookup_order",
+            "module": "tools",
+            "callable": "lookup_order",
+        },
+        {
+            "mode": "import",
+            "tool": "check_return",
+            "module": "tools",
+            "callable": "check_return",
+        },
     ],
     "runtime_dependencies": [{"kind": "inference", "name": "anthropic"}],
 }
-VALUES = {"ANTHROPIC_API_KEY": "test-anthropic-key", "STORE_API_URL": "https://store.test"}
+VALUES = {
+    "ANTHROPIC_API_KEY": "test-anthropic-key",
+    "STORE_API_URL": "https://store.test",
+}
 
 
 @pytest.fixture
@@ -126,21 +147,23 @@ def northwind(organization, workspace, monkeypatch):
     monkeypatch.setattr(
         hosted_harness_gateway,
         "load_source_archive",
-        lambda organization_id, artifact: hosted_harness_gateway._empty_source_archive(),
+        lambda organization_id, artifact: (
+            hosted_harness_gateway._empty_source_archive()
+        ),
     )
     monkeypatch.setattr(
         agent_contracts,
         "stored_version_contract",
-        lambda version_id: copy.deepcopy(CONTRACT)
-        if str(version_id) == str(version.id)
-        else None,
+        lambda version_id: (
+            copy.deepcopy(CONTRACT) if str(version_id) == str(version.id) else None
+        ),
     )
     monkeypatch.setattr(
         harness_agent_versions,
         "_version_values",
-        lambda organization_id, version_id: dict(VALUES)
-        if str(version_id) == str(version.id)
-        else None,
+        lambda organization_id, version_id: (
+            dict(VALUES) if str(version_id) == str(version.id) else None
+        ),
     )
     return version
 
@@ -150,13 +173,19 @@ class TestCodeAgentFit:
     def test_its_tools_are_read_from_its_code_each_with_a_typed_schema(self, northwind):
         agent = agent_of(northwind)
 
-        assert [tool["name"] for tool in agent["tools"]] == ["lookup_order", "check_return"]
+        assert [tool["name"] for tool in agent["tools"]] == [
+            "lookup_order",
+            "check_return",
+        ]
         assert agent["platform_actions"] == []
         lookup, check = agent["tools"]
         assert lookup["kind"] == "custom"
         assert lookup["parameters"] == {
             "type": "object",
-            "properties": {"order_id": {"type": "string"}, "postal_code": {"type": "string"}},
+            "properties": {
+                "order_id": {"type": "string"},
+                "postal_code": {"type": "string"},
+            },
             "required": ["order_id", "postal_code"],
         }
         assert check["parameters"]["properties"] == {
@@ -170,17 +199,19 @@ class TestCodeAgentFit:
     def test_a_code_agent_not_read_yet_says_so(self, northwind, monkeypatch):
         from simulate.services import agent_contracts
 
-        monkeypatch.setattr(agent_contracts, "stored_version_contract", lambda version_id: None)
+        monkeypatch.setattr(
+            agent_contracts, "stored_version_contract", lambda version_id: None
+        )
         with pytest.raises(HostedHarnessError) as refused:
             agent_of(northwind)
         assert refused.value.code == "agent_tools_unavailable"
 
     def test_how_it_fits_is_served_for_a_code_agent(
-        self, auth_client, retail, northwind, fitted
+        self, auth_client, suite, northwind
     ):
         response = auth_client.post(
             "/simulate/api/harness-releases/fit/",
-            {"suite_id": str(retail.id), "agent_version_id": str(northwind.id)},
+            {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
             format="json",
         )
 
@@ -195,7 +226,7 @@ class TestCodeAgentFit:
 @pytest.mark.django_db
 class TestCodeAgentAdaptation:
     @pytest.fixture
-    def submit(self, auth_client, retail, northwind, fitted, monkeypatch):
+    def submit(self, auth_client, suite, northwind, monkeypatch):
         from simulate.services import harness_provider
         from simulate.temporal import client
 
@@ -208,14 +239,14 @@ class TestCodeAgentAdaptation:
         monkeypatch.setattr(
             harness_provider, "_validate_known_hosted_egress", lambda *args: None
         )
-        retail.personas = [{"name": "Gareth Hughes"}]
-        retail.save(update_fields=["personas"])
+        suite.personas = [{"name": "Gareth Hughes"}]
+        suite.save(update_fields=["personas"])
 
         def send(key="adapt-code", **changed):
             return auth_client.post(
                 f"{ADAPTATIONS}/",
                 {
-                    "suite_id": str(retail.id),
+                    "suite_id": str(suite.id),
                     "agent_version_id": str(northwind.id),
                     "name": "Retail",
                     "idempotency_key": key,
@@ -244,7 +275,10 @@ class TestCodeAgentAdaptation:
             "check_return",
         ]
         assert job.payload["source"]["kind"] == "archive"
-        assert job.payload["source"]["archive_artifact_id"] == "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"
+        assert (
+            job.payload["source"]["archive_artifact_id"]
+            == "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"
+        )
         code_agent = job.payload["metadata"][CODE_AGENT]
         assert code_agent["runtime"]["interface"]["path"] == "/chat"
         assert code_agent["framework"] == "claude_agent_sdk"
@@ -261,14 +295,18 @@ class TestCodeAgentAdaptation:
 
     def test_a_connection_given_for_a_code_agent_is_refused(self, submit):
         response = submit(
-            agent={"connector": "retell_chat", "mode": "provider_import", "config": {"agent_id": "x"}}
+            agent={
+                "connector": "retell_chat",
+                "mode": "provider_import",
+                "config": {"agent_id": "x"},
+            }
         )
 
         assert response.status_code == 409, response.content
         assert response.json()["error"] == "agent_connection_mismatch"
 
     def test_its_composition_keeps_its_code_and_runs_start_it(
-        self, submit, organization, workspace, northwind, retail, monkeypatch
+        self, submit, organization, workspace, northwind, suite, monkeypatch
     ):
         from simulate.services import harness_releases
         from simulate.services.hosted_harness import create_selected_harness_run
@@ -278,11 +316,11 @@ class TestCodeAgentAdaptation:
 
         assert submit().status_code == 202
         job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-code")
-        retail.manifest = {
+        suite.manifest = {
             "scenarios": [{"key": "a", "path": "scenarios/a", "origin": "base"}]
         }
-        retail.personas = _personas(["a"])
-        retail.save(update_fields=["manifest", "personas"])
+        suite.personas = _personas(["a"])
+        suite.save(update_fields=["manifest", "personas"])
         archive = _targz({"scenarios/a/scenario.json": b'{"name": "a"}'})
         monkeypatch.setattr(harness_releases, "_download", lambda key: archive)
         agent = job.payload["agent"]
@@ -291,7 +329,7 @@ class TestCodeAgentAdaptation:
                 **{
                     key: value
                     for key, value in harness_releases.hosted_agent_binding(
-                        northwind, {}, retail.environment.digest
+                        northwind, {}, suite.environment.digest
                     ).items()
                     if key != "digest"
                 },
@@ -307,7 +345,7 @@ class TestCodeAgentAdaptation:
         composition = harness_releases.create_composition(
             organization,
             workspace,
-            suite=retail,
+            suite=suite,
             agent=agent,
             agent_version=northwind,
             name="Retail",
@@ -321,24 +359,27 @@ class TestCodeAgentAdaptation:
         )
 
         for one in (composition, run):
-            assert one.payload["source"]["archive_artifact_id"] == "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"
+            assert (
+                one.payload["source"]["archive_artifact_id"]
+                == "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"
+            )
             assert one.payload["metadata"][CODE_AGENT]["runtime"] == RUNTIME
             assert PlatformSecretResolver().resolve(one) == VALUES
         launch = harness_releases.release_launch_for(run)
         assert launch.bundle_command.endswith("--source /work/source")
 
     def test_a_code_agent_is_composed_only_with_its_code(
-        self, organization, workspace, northwind, retail
+        self, organization, workspace, northwind, suite
     ):
         from simulate.services import harness_releases
 
-        retail.personas = [{"name": "Gareth Hughes"}]
-        retail.save(update_fields=["personas"])
+        suite.personas = [{"name": "Gareth Hughes"}]
+        suite.save(update_fields=["personas"])
         with pytest.raises(HostedHarnessError) as refused:
             harness_releases.create_composition(
                 organization,
                 workspace,
-                suite=retail,
+                suite=suite,
                 agent={
                     "connector": MCP_CLIENT,
                     "config": harness_code_agents.declaration(northwind),
@@ -347,7 +388,10 @@ class TestCodeAgentAdaptation:
                 name="Retail",
                 idempotency_key="no-code",
                 binding={},
-                source={"kind": "archive", "archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"},
+                source={
+                    "kind": "archive",
+                    "archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e",
+                },
             )
         assert refused.value.code == "compose_unsupported", refused.value.message
 
@@ -359,7 +403,10 @@ def test_a_code_agent_is_never_a_plain_hosted_job():
     serializer = HarnessJobCreateSerializer(
         data={
             "agent": {"connector": MCP_CLIENT, "config": {"name": "n", "tools": []}},
-            "source": {"kind": "archive", "archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"},
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e",
+            },
             "artifacts": {"level": "full"},
         }
     )
