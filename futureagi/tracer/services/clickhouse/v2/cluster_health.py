@@ -24,6 +24,7 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
+from typing import Any
 from dataclasses import asdict, dataclass, field, fields
 
 from .cluster_runtime import (
@@ -344,7 +345,7 @@ def collect(
 def _collect_schema(reader, topology, steps):
     from .cluster_apply import verify
 
-    schema = {"steps": {step.key: step.checksum for step in steps}}
+    schema: dict[str, Any] = {"steps": {step.key: step.checksum for step in steps}}
     try:
         verify(reader, topology, steps)
         schema["verify_error"] = None
@@ -577,7 +578,7 @@ def _evaluate_nodes(ctx):
             f"remote_servers has {len(expected)} replica slot(s); the declared "
             f"topology is {snapshot['shard_count']} shard(s) x {snapshot['replica_count']} replica(s)",
         )
-    answered = {}
+    answered: dict[tuple[int, int], dict[str, Any]] = {}
     for host, s, r, version, timezone, uptime in answered_rows or []:
         key = (int(s), int(r))
         if key in answered:
@@ -789,7 +790,7 @@ def _evaluate_parts(ctx):
     out.check("parts_per_partition")
     rows = ctx.rows("parts", "parts_per_partition")
     settings = ctx.rows("merge_tree_settings", "parts_per_partition")
-    limits = {}
+    limits: dict[str, dict[str, int]] = {}
     for host, name, value in settings or []:
         limits.setdefault(host, {})[name] = int(value)
     tables = []
@@ -910,7 +911,7 @@ def _evaluate_distribution(ctx):
 def _evaluate_ddl(ctx):
     out, thresholds = ctx.out, ctx.thresholds
     out.check("ddl_queue")
-    by_entry = {}
+    by_entry: dict[str, dict[str, Any]] = {}
     for entry, host, status, age in ctx.rows("ddl", "ddl_queue") or []:
         item = by_entry.setdefault(entry, {"hosts": [], "age": 0})
         item["hosts"].append(f"{host}:{status}")
@@ -968,7 +969,7 @@ def _evaluate_skew(ctx, tables):
     if routing is None or ctx.snapshot.get("parts") is None:
         return []
     shards = ctx.snapshot["shard_count"]
-    per_table = {}
+    per_table: dict[str, dict[int, int]] = {}
     for item in tables:
         if item["shard"] is None:
             continue
@@ -1039,7 +1040,7 @@ def _evaluate_schema(snapshot, out):
             f"receipt ledger unreadable: {schema['ledger_error']}",
         )
         return
-    receipts = {}
+    receipts: dict[str, str] = {}
     for identity, step, digest in schema.get("ledger") or []:
         if identity != schema["identity"]:
             out.add(
@@ -1219,6 +1220,8 @@ def diagnose_skew(
     if not keys:
         raise HealthError(f"{table}: routing key {expression!r} names no column")
     time_column = _spec_time_column(table)
+    where: str
+    parameters: dict[str, object]
     where, parameters = "", {}
     hours = None
     if time_column and int(window_hours) > 0 and time_column in columns:
@@ -1266,7 +1269,7 @@ def diagnose_skew(
         ]
         if leaders:
             clause = (" AND " if where else " WHERE ") + f"`{tenant}` IN %(leaders)s"
-            spread = {}
+            spread: dict[str, dict[int, int]] = {}
             for value, shard, n in query(
                 f"SELECT toString(`{tenant}`), _shard_num, count() FROM {source}{clause} "
                 f"GROUP BY `{tenant}`, _shard_num",
@@ -1313,7 +1316,7 @@ def explain_skew(
     kind = "local_mv" if local_mv else key_class(expression)
     total = sum(rows_per_shard.values())
 
-    def diagnosis(verdict):
+    def diagnosis(verdict: str) -> SkewDiagnosis:
         return SkewDiagnosis(
             table=table,
             routing_key=expression,

@@ -273,10 +273,15 @@ def _validate_shard_key(sql, table, key):
         raise ClusterSchemaError(
             f"{table}: shard key must hash explicit immutable columns"
         )
-    tokens = [m[0] for m in _TOKEN.finditer(sql[_CREATE.match(sql).end() :])]
+    create_match = _CREATE.match(sql)
+    if create_match is None:
+        raise ClusterSchemaError(f"{table}: invalid CREATE statement")
+    tokens = [m[0] for m in _TOKEN.finditer(sql[create_match.end() :])]
     if not tokens or tokens[0] != "(":
         raise ClusterSchemaError(f"{table}: explicit CREATE columns required")
-    columns, entry, depth = set(), [], 1
+    columns: set[str] = set()
+    entry: list[str] = []
+    depth = 1
     for token in tokens[1:]:
         if (token == "," and depth == 1) or (token == ")" and depth == 1):
             if entry and entry[0].upper() not in {"INDEX", "PROJECTION", "CONSTRAINT"}:
@@ -356,7 +361,10 @@ def compile_definitions(
                 cluster=topology.cluster,
                 zk_prefix=f"{topology.keeper_prefix}/{topology.database}",
             )
-            engine = re.search(r"ENGINE\s*=\s*(\w+)", rewritten)[1]
+            engine_match = re.search(r"ENGINE\s*=\s*(\w+)", rewritten)
+            if engine_match is None:
+                raise ClusterSchemaError(f"{name}: CREATE has no engine")
+            engine = engine_match[1]
             local.append(
                 SchemaStep(f"{version}/{physical}", physical, engine, rewritten)
             )
@@ -422,8 +430,9 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
         for path in schema_dir.glob("*.sql")
         if path.name[:3].isdigit() and int(path.name[:3]) > 27
     )
-    steps, known_tables = [], set()
-    installed_keys = {}
+    steps: list[SchemaStep] = []
+    known_tables: set[str] = set()
+    installed_keys: dict[str, str] = {}
     for path in paths:
         text = path.read_text()
         shard_keys = {}

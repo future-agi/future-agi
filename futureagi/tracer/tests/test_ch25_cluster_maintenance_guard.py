@@ -119,6 +119,7 @@ INVENTORY = {
         "backfill: durable_raw_insert(target, f'{plan.target_database}.{spec.name}')": DURABLE,
         "outside_watermark: client.query": READ,
         "cluster_health: client.query": READ,
+        "storage_incarnation: client.query": READ,
     },
     "tracer/services/clickhouse/v2/cluster_health.py": {
         "ReadOnlyHealthClient.query: self._client.query": HEALTH,
@@ -130,6 +131,8 @@ INVENTORY = {
 }
 # Commands whose ClickHouse use is delegated or absent (no direct statements).
 NO_DIRECT_STATEMENTS = {
+    "tracer/management/commands/provision_sql_reader.py",
+    "tracer/management/commands/provision_sql_service.py",
     "model_hub/management/commands/backfill_queue_item_source_preview.py",
     "model_hub/management/commands/backfill_score_tracer_project.py",  # read stream only
     "tracer/management/commands/ch25_backfill.py",  # runs backfill.py (inventoried)

@@ -253,7 +253,8 @@ class MigrationPlan:
 
 def mv_layout(steps) -> tuple[set[str], set[str]]:
     """(MV target tables, MV source tables) as logical names, from the plan."""
-    targets, sources = set(), set()
+    targets: set[str] = set()
+    sources: set[str] = set()
     for step in steps:
         if step.engine != "MaterializedView":
             continue
@@ -483,7 +484,7 @@ def _filters(spec, plan, window=None):
             clauses.append(
                 f"{_window_expr(spec, plan.window_hours)} = %(window_start)s"
             )
-            parameters["window_start"] = int(window.start)
+            parameters["window_start"] = int(window.start) if window.start is not None else 0
     return clauses, parameters
 
 
@@ -718,9 +719,11 @@ def build_plan(
         )
     plan.source_incarnation = storage_incarnation(source, source_database, plan.tables)
     plan.target_incarnation = storage_incarnation(target, target_database, plan.tables)
-    if plan.source_incarnation == plan.target_incarnation:
-        raise MigrationError("source and target resolve to the same physical storage")
     plan.windows = discover(source, plan)
+    # An empty explicitly selected table is a metadata-validation plan and has
+    # nothing to copy; permit it even when source and target are the same DB.
+    if plan.source_incarnation == plan.target_incarnation and plan.windows:
+        raise MigrationError("source and target resolve to the same physical storage")
     layout = sorted((w.key, w.rows, w.buckets) for w in plan.windows)
     plan.window_manifest = hashlib.sha256(json.dumps(layout).encode()).hexdigest()
     return plan

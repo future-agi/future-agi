@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z_0-9]{0,127}$")
 
@@ -53,15 +54,15 @@ class ClusterModeUnsupported(ClusterModeError):
     """The operation has no reviewed cluster-aware form."""
 
 
-def _env(env):
+def _env(env: Mapping[str, str] | None) -> Mapping[str, str]:
     return os.environ if env is None else env
 
 
 def cluster_enabled(env=None) -> bool:
-    return _env(env).get("CH_CLUSTER_ENABLED", "false").lower() in {"1", "true", "yes"}
+    return str(_env(env).get("CH_CLUSTER_ENABLED", "false")).lower() in {"1", "true", "yes"}
 
 
-def _positive_int(env, key, default):
+def _positive_int(env, key, default) -> int:
     raw = _env(env).get(key, str(default))
     try:
         value = int(raw)
@@ -82,7 +83,7 @@ def insert_quorum(env=None) -> int:
     return quorum
 
 
-def validate_cluster_name(name) -> str:
+def validate_cluster_name(name: object) -> str:
     """One contract for cluster planning, health and maintenance identifiers."""
     if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
         raise ClusterModeError(
@@ -285,7 +286,7 @@ def reload_dictionary_statement(name, *, database, env=None) -> str:
     )
 
 
-def maintenance_settings(settings=None, *, mutation=False, env=None) -> dict | None:
+def maintenance_settings(settings: dict | None = None, *, mutation: bool = False, env=None) -> dict | None:
     """DDL-queue settings in cluster mode; the caller's settings otherwise."""
     if not cluster_enabled(env):
         return settings

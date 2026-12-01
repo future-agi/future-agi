@@ -71,7 +71,7 @@ def verify_columns(client, topology, steps, *, allow_missing_additions=False):
             physical[step.name] = replace(
                 original, sql=head + "(" + ",".join(entries) + ")" + tail
             )
-    columns = {}
+    columns: dict[tuple[str, str], dict[str, tuple[str, str, str]]] = {}
     for host, table, name, data_type, kind, expression in client.query(
         f"SELECT hostName(), table, name, type, default_kind, default_expression FROM clusterAllReplicas('{topology.cluster}', system.columns) WHERE database = %(database)s AND table IN %(tables)s",
         parameters={

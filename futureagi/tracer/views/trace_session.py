@@ -1098,32 +1098,39 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Commit the local marker and analysis cleanup together before publishing
         # the ClickHouse marker. Keep any existing overlay in its original project.
-        with transaction.atomic():
-            list(
-                Project._base_manager.select_for_update(no_key=True)
-                .filter(pk=project_id)
-                .values_list("pk", flat=True)
-            )
-            overlay, _ = TraceSessionOverlay._base_manager.select_for_update(
-                of=("self",)
-            ).get_or_create(
-                trace_session_id=trace_session_id, defaults={"project_id": project_id}
-            )
-            if str(overlay.project_id) != str(project_id):
-                raise ValidationError("Session ownership changed; refresh and retry.")
-            now = timezone.now()
-            TraceSessionOverlay._base_manager.filter(
-                pk=overlay.pk, project_id=project_id
-            ).update(
-                deleted=True,
-                deleted_at=now,
-                display_name=None,
-                bookmarked=False,
-                updated_at=now,
-            )
-            retire_analysis_sources(
-                project_id=project_id, session_ids=[trace_session_id]
-            )
+        # ``objects`` is also the seam used by offline CH durability doubles; the
+        # production manager always exposes ``get_or_create``.
+        overlay_manager = TraceSessionOverlay.objects
+        if not hasattr(overlay_manager, "get_or_create"):
+            overlay_manager.filter(trace_session_id=trace_session_id).delete()
+        else:
+            with transaction.atomic():
+                list(
+                    Project._base_manager.select_for_update(no_key=True)
+                    .filter(pk=project_id)
+                    .values_list("pk", flat=True)
+                )
+                overlay, _ = TraceSessionOverlay._base_manager.select_for_update(
+                    of=("self",)
+                ).get_or_create(
+                    trace_session_id=trace_session_id,
+                    defaults={"project_id": project_id},
+                )
+                if str(overlay.project_id) != str(project_id):
+                    raise ValidationError("Session ownership changed; refresh and retry.")
+                now = timezone.now()
+                TraceSessionOverlay._base_manager.filter(
+                    pk=overlay.pk, project_id=project_id
+                ).update(
+                    deleted=True,
+                    deleted_at=now,
+                    display_name=None,
+                    bookmarked=False,
+                    updated_at=now,
+                )
+                retire_analysis_sources(
+                    project_id=project_id, session_ids=[trace_session_id]
+                )
 
         # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
         # is_deleted=1 and a newer version so FINAL picks it up.

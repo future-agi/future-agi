@@ -232,7 +232,8 @@ def _cluster_command_mode(argv: list[str]) -> str | None:
     seen = set()
     pending = iter(options)
     for token in pending:
-        flag, equals, value = token.partition("=")
+        flag, equals, raw_value = token.partition("=")
+        value: str | None = raw_value
         if flag in seen and flag not in repeatable:
             return None
         seen.add(flag)

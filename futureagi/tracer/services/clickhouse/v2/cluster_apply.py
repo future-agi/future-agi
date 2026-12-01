@@ -177,7 +177,7 @@ def preflight(
         client,
         f"SELECT hostName(), macro, substitution FROM clusterAllReplicas('{topology.cluster}', system.macros) WHERE macro IN ('shard', 'replica')",
     )
-    hosts = {}
+    hosts: dict[str, dict[str, str]] = {}
     for host, key, value in macros:
         hosts.setdefault(host, {})[key] = value
     identities = {(m.get("shard"), m.get("replica")) for m in hosts.values()}
@@ -189,7 +189,7 @@ def preflight(
         raise ClusterSchemaError(
             "all nodes must be reachable with unique (shard, replica) macros"
         )
-    by_shard = {}
+    by_shard: dict[str, set[str]] = {}
     for shard, replica in identities:
         by_shard.setdefault(shard, set()).add(replica)
     if len(by_shard) != topology.shards or any(
@@ -215,7 +215,7 @@ def preflight(
         f"SELECT hostName(), name, value FROM clusterAllReplicas('{topology.cluster}', system.settings) WHERE name IN %(names)s",
         {"names": tuple(required)},
     )
-    by_host = {}
+    by_host: dict[str, dict[str, str]] = {}
     for host, name, value in settings:
         by_host.setdefault(host, {})[name] = str(value)
     if (
@@ -290,7 +290,7 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
         f"SELECT hostName(), name FROM clusterAllReplicas('{topology.cluster}', system.users) WHERE name IN %(names)s",
         {"names": tuple(sorted(merged))},
     )
-    present = {}
+    present: dict[str, set[str]] = {}
     for host, name in users:
         present.setdefault(name, set()).add(host)
     observed = set().union(*present.values()) if present else set()
@@ -309,7 +309,7 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
         "min, max, writability, inherit_profile FROM "
         f"clusterAllReplicas('{topology.cluster}', system.settings_profile_elements)",
     )
-    access = {host: [] for host in observed}
+    access: dict[str, list[str]] = {host: [] for host in observed}
     for host, *element in elements:
         access.setdefault(host, []).append(repr(tuple(element)))
     if (
@@ -422,7 +422,7 @@ def live_objects(client, topology):
 
 def verify(client, topology, steps, *, complete=True):
     expected = {step.name: step for step in steps if step.engine}
-    found = {}
+    found: dict[str, set[str]] = {}
     for host, name, engine, engine_full in live_objects(client, topology):
         if name not in expected:
             continue
@@ -458,7 +458,7 @@ def verify(client, topology, steps, *, complete=True):
 def executed_sql(step: SchemaStep, collection: str) -> str:
     """The statement actually sent for ``step`` (checksums cover ``step.sql``)."""
     if step.engine == "Dictionary":
-        return with_dictionary_collection(step.sql, collection)
+        return str(with_dictionary_collection(step.sql, collection))
     return step.sql
 
 
@@ -513,7 +513,7 @@ def apply_plan(
     history = _rows(
         client, f"SELECT identity, step, sha256 FROM {topology.database}.{_LEDGER}"
     )
-    applied = {}
+    applied: dict[str, str] = {}
     for identity, step, digest in history:
         if identity != topology.identity:
             raise ClusterSchemaError(

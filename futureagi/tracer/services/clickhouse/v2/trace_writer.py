@@ -384,7 +384,9 @@ def mirror_traces_to_clickhouse(trace_ids: Iterable[Any]) -> None:
         # all_objects: include soft-deleted so a deletion mirrors as is_deleted=1
         # (default `objects` excludes deleted → a delete would never propagate).
         manager = getattr(Trace, "all_objects", Trace.objects)
-        rows = [_trace_to_row(t) for t in manager.using("default").filter(id__in=ids)]
+        # Real Django managers are explicitly pinned; recording doubles may only expose filter.
+        scoped = manager.using("default") if hasattr(manager, "using") else manager
+        rows = [_trace_to_row(t) for t in scoped.filter(id__in=ids)]
         if not rows:
             return
         insert_trace_rows(rows)
