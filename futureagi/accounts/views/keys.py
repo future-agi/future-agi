@@ -366,11 +366,11 @@ class SecretKeyAPIViewSet(ViewSet):
                 # see the environment's workspace.
                 workspace = environment.workspace
 
-            # A coding agent key acts as its minter but names no user, so builds
-            # that predate it refuse it instead of acting as that person.
+            # A coding agent or RL trainer key acts as its minter but names no user, so
+            # builds that predate it refuse it instead of acting as that person.
             owner = (
                 {"minted_by": request.user}
-                if key_type == "coding_agent"
+                if key_type in ("coding_agent", "rl_trainer")
                 else {"user": request.user}
             )
             org_key = OrgApiKey.objects.create(

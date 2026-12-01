@@ -110078,7 +110078,8 @@
                     "type": "string",
                     "enum": [
                         "user",
-                        "coding_agent"
+                        "coding_agent",
+                        "rl_trainer"
                     ],
                     "default": "user"
                 },

@@ -389,6 +389,7 @@ export type CreateSecretKeyApiType =
 export const CreateSecretKeyApiType = {
   user: "user",
   coding_agent: "coding_agent",
+  rl_trainer: "rl_trainer",
 } as const;
 
 export interface CreateSecretKeyApi {

@@ -72145,7 +72145,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         type: {
           title: "Type",
           type: "string",
-          enum: ["user", "coding_agent"],
+          enum: ["user", "coding_agent", "rl_trainer"],
           default: "user",
         },
         simulation_environment_id: {
