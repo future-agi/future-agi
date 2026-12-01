@@ -98,11 +98,12 @@ class FakeSandbox:
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
-        if headers.get("Authorization") != f"Bearer {self.token}":
-            return _Response(401, {"detail": "invalid token"})
         path = url.removeprefix(self.URL + "/")
+        # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
             return _Response(200, {"status": "ok"})
+        if headers.get("Authorization") != f"Bearer {self.token}":
+            return _Response(401, {"detail": "invalid token"})
         if path == "rl/serve":
             request = json.loads(body)
             self.served = request
