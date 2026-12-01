@@ -1,4 +1,3 @@
-// Not yet proven: written without a managed run or a fallibility proof (the local e2e stack could not run).
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedDesignReview } from '../../lib/design-review-seed';
