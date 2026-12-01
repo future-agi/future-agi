@@ -411,21 +411,17 @@ def summary(directory, stack, total):
                 "",
             )
             last[shard] = (attempt, lines_[0] if lines_ else "", outcome)
-    counts = {"restored": [], "fell back": [], "miss": [], "zero": [], "no result": []}
+    counts = {kind: [] for kind in ROLES}
     reasons = []
     failed = []
     for shard in range(1, total + 1):
         _attempt, result, outcome = last.get(shard, (0, "", ""))
         kind = next(
-            (
-                k
-                for k in ("restored", "fell back", "miss", "zero")
-                if result.startswith(k)
-            ),
+            (k for k in ROLES if k != "no result" and result.startswith(k)),
             "no result",
         )
         counts[kind].append(shard)
-        if kind in ("fell back", "miss"):
+        if kind in ("fell back", "could not be undone", "miss"):
             reasons.append(f"- shard {shard}: {result}")
         if outcome == "failure":
             failed.append((shard, kind))
@@ -436,7 +432,7 @@ def summary(directory, stack, total):
         "|---|---|---|",
     ]
     for kind, shards in counts.items():
-        if shards or kind != "no result":
+        if shards or kind not in ("no result", "could not be undone"):
             lines.append(
                 f"| {kind} | {len(shards)} | {', '.join(map(str, shards)) or '-'} |"
             )
@@ -454,9 +450,12 @@ ROLES = {
         "restored the saved dump"
         + (", and compared it with a fresh migrate" if shard == CONTROL_SHARD else "")
     ),
-    "zero": lambda shard: "migrated from zero, by design",
     "fell back": lambda shard: "migrated from zero after its restore fell back",
+    "could not be undone": lambda shard: (
+        "stopped before its boot: its restore could not be undone"
+    ),
     "miss": lambda shard: "migrated from zero: the dump was not for its Postgres",
+    "zero": lambda shard: "migrated from zero, by design",
     "no result": lambda shard: (
         "no database result (it stopped before or during the restore)"
     ),

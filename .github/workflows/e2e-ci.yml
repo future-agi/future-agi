@@ -321,7 +321,7 @@ jobs:
             echo "The policy commit cannot plan a restore yet: every leg migrates from zero."
             exit 0
           fi
-          named=" $(python3 -I "$tools/e2e_db.py" named "$E2E_DB_REUSE") "
+          named=" $(python3 -I "$tools/e2e_db.py" named -- "$E2E_DB_REUSE") "
           # Every stack's key is written before any fetch. The timeout can cut
           # a fetch off: on a dev push a leg with a key and nothing found saves
           # a fresh dump, a leg with no key cannot run its control and fails.
@@ -352,8 +352,8 @@ jobs:
           # commit from before it) means no bridge.
           restore="$RUNNER_TEMP/e2e-db-restore.sh"
           git show "HEAD:futureagi/.ci/e2e-db-restore.sh" > "$restore" 2> /dev/null || : > "$restore"
-          python3 -I "$tools/e2e_db.py" plan "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json" \
-            --restore-script "$restore"
+          python3 -I "$tools/e2e_db.py" plan --restore-script "$restore" \
+            -- "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json"
           echo "db=$(cat "$RUNNER_TEMP/e2e-db-plan.json")" >> "$GITHUB_OUTPUT"
       - name: Hand the saved database dumps to the legs that use them
         if: steps.db.outputs.artifact != ''
@@ -365,7 +365,9 @@ jobs:
           name: ${{ steps.db.outputs.artifact }}
           path: ${{ runner.temp }}/e2e-db-record
           if-no-files-found: error
-          retention-days: 1
+          # As long as the run's other receipts: a re-run of failed jobs
+          # keeps the plan's answer and downloads this copy again.
+          retention-days: 14
       - name: Select the registered Skills journeys this change can affect
         id: journeys
         env:
@@ -882,9 +884,11 @@ jobs:
         id: db-restore
         # Only Postgres is up: the stack's own database gets the saved dump,
         # and the boot's migrate below has nothing to apply. Shard 2 always
-        # boots from zero, so every run still shows that path. Never fails
-        # the leg: on any failure, or after ten minutes, the stack is taken
-        # down with its volumes and the boot migrates from zero.
+        # boots from zero, so every run still shows that path. On any
+        # failure, or after ten minutes, the stack is taken down with its
+        # volumes and the boot migrates from zero. The leg fails here only
+        # when a volume is left after that (exit 5): its boot would run on
+        # the database that was refused.
         if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
@@ -894,11 +898,13 @@ jobs:
           RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
           RESULT: ${{ runner.temp }}/e2e-db-result
         run: |
-          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || {
-            bin/e2e compose down -v > /dev/null 2>&1 || true
-            echo "fell back: the restore step stopped" > "$RESULT"
-            echo "::warning title=E2E database reuse::The restore step stopped. This leg migrates from zero."
-          }
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
 
       - name: Boot the e2e stack
         id: boot
@@ -964,9 +970,32 @@ jobs:
         # legs. After the suite, and whatever its outcome: a red leg says too.
         if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.stack == 'distributed' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         timeout-minutes: 3
+        env:
+          RESULT: ${{ runner.temp }}/e2e-db-result
         run: |
-          names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py)
-          listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default)
+          if ! names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py); then
+            # A leg whose restore read the same file fell back for it and
+            # registered nothing; only a leg that restored cannot be trusted.
+            reason=${names#*::error title=E2E database dump::}
+            if [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]]; then
+              echo "::error title=E2E database reuse::Cannot check Temporal's eval-task search attributes on a leg that restored: ${reason//$'\n'/ }"
+              exit 1
+            fi
+            echo "::warning title=E2E database reuse::Temporal's eval-task search attributes were not checked on this leg: ${reason//$'\n'/ }"
+            exit 0
+          fi
+          errors=$(mktemp)
+          for try in 1 2 3; do
+            if listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default 2> "$errors"); then
+              break
+            fi
+            if [[ $try == 3 ]]; then
+              echo "::error title=E2E database reuse::Could not list Temporal's search attributes in 3 tries. The last one printed:"
+              tail -n 20 "$errors"
+              exit 1
+            fi
+            sleep 5
+          done
           missing=()
           for name in $names; do
             line=$(grep -w -- "$name" <<< "$listed" || true)
@@ -1206,8 +1235,10 @@ jobs:
       - name: Compare the saved database dump with a fresh migrate, and save one
         id: db-control
         if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true) }}
-        # Two migrates from zero when there is no saved dump yet (about 6
-        # minutes each), one when there is.
+        # Two migrates from zero when there is no saved dump yet, one when
+        # there is. Measured on dev pushes (1 Dec): 758 to 1085 s to save (9
+        # legs), 509 s to compare. The limit below ends the script before
+        # this step's own, so its exit code decides what a run does with it.
         timeout-minutes: 30
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
@@ -1220,7 +1251,7 @@ jobs:
         # dev push, a warning on a pull request or queue entry.
         run: |
           status=0
-          timeout 1500 bash futureagi/.ci/e2e-db-control.sh || status=$?
+          timeout 1700 bash futureagi/.ci/e2e-db-control.sh || status=$?
           if [[ $status == 0 || $status == 3 || $PRODUCE == true ]]; then exit "$status"; fi
           echo "::warning title=E2E database dump::The check of the saved dump could not run (exit $status). This run's legs restored a dump that was not compared."
       - name: Save the database dump for later dev runs
@@ -1236,16 +1267,17 @@ jobs:
           overwrite: true
       - name: Note this leg's outcome for the database count
         # The count names each failed leg's role (restored, from zero, ...).
-        if: ${{ always() && steps.db-restore.outcome == 'success' }}
+        # The step fails on a leg whose restore could not be undone.
+        if: ${{ always() && (steps.db-restore.outcome == 'success' || steps.db-restore.outcome == 'failure') }}
         continue-on-error: true
         env:
           OUTCOME: ${{ job.status }}
         run: |
           echo "suite: $OUTCOME" >> "$RUNNER_TEMP/e2e-db-result"
       - name: Upload this leg's database result
-        # For the report job's count of restored, fell-back, missed and
-        # zero legs.
-        if: ${{ always() && steps.db-restore.outcome == 'success' }}
+        # For the report job's count of restored, fell-back, not undone,
+        # missed and zero legs.
+        if: ${{ always() && (steps.db-restore.outcome == 'success' || steps.db-restore.outcome == 'failure') }}
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -2052,8 +2084,9 @@ jobs:
     name: e2e saved database (${{ matrix.stack }})
     needs: [changes, e2e]
     # A job's condition cannot read its matrix: any stack restoring starts
-    # the job, and each stack's steps check their own.
-    if: ${{ !cancelled() && contains(needs.changes.outputs.db || '', '"restore":true') }}
+    # the job, and each stack's steps check their own. Not when the change
+    # needs no E2E: no leg ran.
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && contains(needs.changes.outputs.db || '', '"restore":true') }}
     strategy:
       fail-fast: false
       matrix:

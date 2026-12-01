@@ -121,6 +121,52 @@ test("a starting load takes tests off that shard and keeps every file once", () 
   assert.deepEqual(planShards(files, durations, 4, [0, 0, 0, 0]), even);
 });
 
+test("a starting load never leaves a leg of a small suite without a file", () => {
+  for (const [stack, total] of [["distributed", 8], ["standalone", 6]]) {
+    const loads = startingLoads(total, stack, "true");
+    for (const count of [total, total + 1, 20, 40]) {
+      const files = Array.from({ length: count }, (_, i) => `flows/${String(i).padStart(2, "0")}.spec.ts`);
+      const durations = Object.fromEntries(files.map((file) => [file, 10]));
+      const groups = planShards(files, durations, total, loads);
+      assert.ok(groups.every((group) => group.length), `${stack} ${count}`);
+      assert.deepEqual(flat(groups), files);
+      // The same for every leg, whatever the order the files are listed in.
+      assert.deepEqual(planShards([...files].reverse(), durations, total, loads), groups);
+    }
+    // Fewer files than legs: some leg has none, as without a load.
+    assert.ok(planShards(["flows/a.spec.ts"], {}, total, loads).some((group) => !group.length));
+  }
+});
+
+test("a leg's share carries the starting loads only in a run that restores", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
+  const { E2E_STACK, E2E_DB_RESTORES } = process.env;
+  try {
+    const { files, durations } = suite();
+    for (const file of files) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), "");
+    }
+    const recorded = path.join(dir, "durations.json");
+    writeFileSync(recorded, JSON.stringify(durations));
+    const share = (index) => shardTestMatch(`${index}/4`, dir, recorded);
+    const legs = [1, 2, 3, 4];
+    process.env.E2E_STACK = "distributed";
+    process.env.E2E_DB_RESTORES = "true";
+    const loads = startingLoads(4, "distributed", "true");
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4, loads));
+    assert.notDeepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+  } finally {
+    for (const [name, value] of Object.entries({ E2E_STACK, E2E_DB_RESTORES })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the plan does not depend on the order the files are listed in", () => {
   const { files, durations } = suite();
   assert.deepEqual(

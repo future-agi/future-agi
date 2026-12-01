@@ -11,6 +11,7 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -31,9 +32,12 @@ shift
 tool=$(basename "$1") folder=$(basename "$2")
 case "$tool $2" in
   "e2e_db.py key") echo "key-$3" ;;
-  "e2e_db.py named") echo "$3" ;;
+  "e2e_db.py named") shift; exec "$REAL_PYTHON" -I "$REAL_TOOL" "$@" ;;
   "e2e_db.py plan")
-    [ "$3" = --help ] || echo "$5" | jq -c 'map_values(. + {planned: true})' > "$6" ;;
+    [ "$3" = --help ] && exit 0
+    # As the real command reads its line; its answer is not what is tested.
+    [ "$3 $5" = "--restore-script --" ] || { echo "unexpected: $*" >&2; exit 2; }
+    echo "$8" | jq -c 'map_values(. + {planned: true})' > "$9" ;;
   "e2e_db.py verify") case " $FAKE_REFUSED " in *" $(basename "$3") "*) exit 1 ;; esac ;;
   fetch_migrated_db.py*)
     if [ "$FAKE_CUT_OFF" = "$folder" ]; then kill -9 "$PPID"; exit 1; fi
@@ -126,8 +130,18 @@ if args == ["compose", "up", "-d", "--wait", "postgres"]:
         db("futureagi").write_text("")
     sys.exit(0)
 if args == ["compose", "down", "-v"]:
-    for path in state.glob("db-*"):
-        path.unlink()
+    tries = state / "down-tries"
+    count = int(tries.read_text()) + 1 if tries.exists() else 1
+    tries.write_text(str(count))
+    # It fails, or it ends well and leaves a volume that is still in use.
+    if count <= int(os.environ.get("FAKE_DOWN_FAILS", "0")):
+        sys.exit(1)
+    if count > int(os.environ.get("FAKE_DOWN_KEEPS", "0")):
+        for path in state.glob("db-*"):
+            path.unlink()
+    sys.exit(0)
+if args == ["compose", "config", "--format", "json"]:
+    print('{"name": "e2e-project", "volumes": {"postgres-data": {}}}')
     sys.exit(0)
 assert args[:4] == ["compose", "exec", "-T", "postgres"], args
 program, rest = args[4], args[5:]
@@ -137,6 +151,8 @@ if program == "createdb":
 elif program == "dropdb":
     db(rest[-1]).unlink(missing_ok=True)
 elif program == "pg_dump":
+    if os.environ.get("FAKE_ROWS_FAIL"):
+        sys.exit(1)
     sys.stdout.write(db(rest[-1]).read_text())
 elif program == "psql":
     name = rest[rest.index("-d") + 1]
@@ -156,6 +172,15 @@ elif program == "psql":
             sys.exit(3)
 else:
     sys.exit(f"unexpected program {program}")
+"""
+
+
+# Stands in for `docker volume ls`: the volume is there while a database is.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_PG/calls"
+[[ $* == "volume ls -q --filter label=com.docker.compose.project=e2e-project" ]] || exit 9
+[[ -z ${FAKE_LIST_FAILS:-} ]] || exit 1
+if compgen -G "$FAKE_PG/db-*" > /dev/null; then echo e2e-project_postgres-data; fi
 """
 
 
@@ -680,7 +705,7 @@ class OutsideTest(unittest.TestCase):
         at = "--address temporal:7233 --namespace default"
         self.assertIn("at=(" + at + ")", RESTORE.read_text())
         workflow = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
-        self.assertIn("search-attribute list " + at + ")", workflow)
+        self.assertIn("search-attribute list " + at + ' 2> "$errors"); then', workflow)
 
     def test_the_bridge_only_lists_and_creates(self):
         verbs = re.findall(r'"\$\{cli\[@\]\}" (\S+)', RESTORE.read_text())
@@ -954,11 +979,29 @@ class SummaryTest(Workspace):
         self.assertIn("| zero | 1 | 2 |", table)
         self.assertIn("| fell back | 1 | 4 |", table)
         self.assertIn("| miss | 1 | 5 |", table)
+        # Only a run that has one shows a leg that could not be undone.
+        self.assertNotIn("could not be undone", table)
         # A leg that left no result (it failed before the step, or was
         # cancelled) is shown, never counted as restored.
         self.assertIn("| no result | 1 | 6 |", table)
         self.assertIn("- shard 4: fell back: the restore failed", table)
         self.assertIn("- shard 5: miss: Postgres version", table)
+
+    def test_a_leg_that_could_not_be_undone_is_counted_apart(self):
+        self.leg(1, "restored", suite="success")
+        self.leg(2, "fell back: the restore failed", suite="success")
+        self.leg(3, "could not be undone: the restore failed", suite="failure")
+        table = e2e_db.summary(self.dir, "distributed", 3)
+        self.assertIn("| restored | 1 | 1 |", table)
+        self.assertIn("| fell back | 1 | 2 |", table)
+        self.assertIn("| could not be undone | 1 | 3 |", table)
+        self.assertIn("- shard 3: could not be undone: the restore failed", table)
+        self.assertIn(
+            "- shard 3: stopped before its boot: its restore could not be undone",
+            table,
+        )
+        self.assertNotIn("no result", table)
+        self.assertNotIn(e2e_db.RESTORED_FAILED, table)
 
     def test_the_last_attempt_of_a_shard_counts(self):
         self.leg(1, "fell back: Postgres did not start", attempt=1)
@@ -1073,7 +1116,7 @@ class RestoreTest(Workspace):
         digest = rows or e2e_db.db_dump.fingerprint_rows(self.dump.encode())
         e2e_db.write_record(self.record, dump, digest, recipe)
 
-    def restore(self, **env):
+    def restore(self, *args, code=0, script=RESTORE, **env):
         # `sleep` between tries: noted, not waited for.
         stubs = self.dir / "stubs"
         stubs.mkdir(exist_ok=True)
@@ -1081,16 +1124,18 @@ class RestoreTest(Workspace):
             '#!/usr/bin/env bash\necho "sleep $*" >> "$FAKE_PG/calls"\n'
         )
         (stubs / "sleep").chmod(0o755)
+        (stubs / "docker").write_text(FAKE_DOCKER)
+        (stubs / "docker").chmod(0o755)
         path = f"{stubs}:{os.environ['PATH']}"
         run = subprocess.run(
-            ["bash", str(RESTORE)],
+            ["bash", str(script), *args],
             cwd=self.work,
             env={**self.env, "PATH": path, **env},
             capture_output=True,
             text=True,
         )
-        # Whatever happens, the leg goes on: the script never fails it.
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # Whatever happens, the leg goes on, unless the undo did not work.
+        self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         return self.result.read_text().strip(), run.stdout
 
     def calls(self):
@@ -1227,7 +1272,7 @@ class RestoreTest(Workspace):
         self.assertEqual(calls.count(self.LIST), 12)
         # No wait after the last try.
         self.assertEqual(calls.count("sleep 10"), 11)
-        self.assertEqual(calls[-1], "compose down -v")
+        self.assertEqual(calls[-3:], self.UNDO)
         self.assertIsNone(self.database())
         # The last try's output, in the log and in the one-line warning.
         self.assertIn("try 12: Error: unable to list search attributes:\n", out)
@@ -1238,6 +1283,116 @@ class RestoreTest(Workspace):
             warning,
         )
         self.assertNotIn("try 11:", out)
+
+    # One take-down, and the list that says whether it left a volume.
+    UNDO = [
+        "compose down -v",
+        "compose config --format json",
+        "docker volume ls -q --filter label=com.docker.compose.project=e2e-project",
+    ]
+
+    def test_a_take_down_that_leaves_a_volume_fails_the_leg(self):
+        # The list of volumes decides, not the take-down's exit code.
+        reason = "the restored rows are not the ones the dump was made from"
+        for env in (
+            {"FAKE_DOWN_FAILS": "9"},
+            {"FAKE_DOWN_KEEPS": "9"},
+            # Cleared or not: a list that cannot be read is not an empty one.
+            {"FAKE_LIST_FAILS": "1"},
+        ):
+            with self.subTest(env):
+                shutil.rmtree(self.record, ignore_errors=True)
+                for path in self.state.iterdir():
+                    path.unlink()
+                self.save(rows="0" * 64)
+                result, out = self.restore(code=5, **env)
+                self.assertEqual(result, f"could not be undone: {reason}")
+                self.assertIn("::error title=E2E database reuse::", out)
+                self.assertNotIn("::warning", out)
+                self.assertNotIn("migrates from zero", out)
+                # The log names what was left, for the one who reads it.
+                if "FAKE_LIST_FAILS" not in env:
+                    self.assertIn(
+                        "Volumes left after two take-downs: e2e-project_postgres-data",
+                        out,
+                    )
+                # Twice, and no more.
+                self.assertEqual(self.calls()[-6:], self.UNDO * 2)
+                self.assertEqual(self.calls().count("compose down -v"), 2)
+
+    def test_a_second_take_down_that_clears_the_volume_falls_back(self):
+        for env in ({"FAKE_DOWN_FAILS": "1"}, {"FAKE_DOWN_KEEPS": "1"}):
+            with self.subTest(env):
+                shutil.rmtree(self.record, ignore_errors=True)
+                for path in self.state.iterdir():
+                    path.unlink()
+                self.save(rows="0" * 64)
+                result, out = self.restore(**env)
+                self.assertEqual(
+                    result,
+                    "fell back: the restored rows are not the ones the dump was made from",
+                )
+                self.assertIn("::warning title=E2E database reuse::", out)
+                self.assertNotIn("::error", out)
+                self.assertIsNone(self.database())
+                self.assertEqual(self.calls()[-6:], self.UNDO * 2)
+
+    def test_an_ordinary_fall_back_takes_the_stack_down_once(self):
+        self.save(rows="0" * 64)
+        self.restore()
+        self.assertEqual(self.calls()[-3:], self.UNDO)
+        self.assertEqual(self.calls().count("compose down -v"), 1)
+
+    def test_a_stopped_restore_is_undone_with_the_same_check(self):
+        for env, code, result in (
+            ({}, 0, "fell back: the restore step stopped"),
+            ({"FAKE_DOWN_FAILS": "9"}, 5, "could not be undone: the restore step stopped"),
+            ({"FAKE_DOWN_KEEPS": "9"}, 5, "could not be undone: the restore step stopped"),
+            ({"FAKE_DOWN_KEEPS": "1"}, 0, "fell back: the restore step stopped"),
+        ):
+            with self.subTest(env):
+                for path in self.state.iterdir():
+                    path.unlink()
+                (self.state / "db-futureagi").write_text("half a restore")
+                got, _out = self.restore("undo", "the restore step stopped", code=code, **env)
+                self.assertEqual(got, result)
+                # Nothing is started or restored on the way.
+                self.assertEqual(set(self.calls()), set(self.UNDO))
+
+    def test_rows_that_cannot_be_read_back_fall_back(self):
+        self.save()
+        result, _out = self.restore(FAKE_ROWS_FAIL="1")
+        self.assertEqual(result, "fell back: could not read the restored rows")
+        self.assertIsNone(self.database())
+
+    def product(self, text):
+        """The restore script in a tree whose search attributes are `text`."""
+        ci = self.dir / "tree/futureagi/.ci"
+        ci.mkdir(parents=True, exist_ok=True)
+        for name in ("e2e-db-restore.sh", "e2e_db.py", "db_dump.py"):
+            shutil.copy(RESTORE.with_name(name), ci / name)
+        attributes = ci.parent / e2e_db.SEARCH_ATTRIBUTES
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text(text)
+        return ci / "e2e-db-restore.sh"
+
+    def test_the_names_the_bridge_adds_are_the_products_own(self):
+        self.save()
+        script = self.product(
+            'A = SearchAttributeKey.for_keyword("AnotherName")\n'
+        )
+        self.assertEqual(self.restore(script=script)[0], "restored")
+        self.assertEqual(self.registered(), ["AnotherName"])
+
+    def test_attributes_the_bridge_cannot_read_fall_back(self):
+        self.save()
+        script = self.product('A = SearchAttributeKey.for_datetime("When")\n')
+        result, _out = self.restore(script=script)
+        self.assertEqual(
+            result, "fell back: could not read the eval-task search attributes"
+        )
+        self.assertIsNone(self.database())
+        self.assertNotIn(self.UP, self.calls())
 
     def test_a_leg_with_no_stack_falls_back(self):
         self.save()
@@ -1477,6 +1632,10 @@ class WorkflowTest(unittest.TestCase):
         return job[start : end + 1 if end != -1 else len(job)]
 
     MINE = "fromJSON(needs.changes.outputs.db || '{}')[matrix.stack]"
+    # The restore step ran: it failed on a leg that could not be undone.
+    RAN = (
+        "(steps.db-restore.outcome == 'success' || steps.db-restore.outcome == 'failure')"
+    )
 
     def run_block(self, step):
         """The shell of a step's `run: |`, as the runner gets it."""
@@ -1497,8 +1656,9 @@ class WorkflowTest(unittest.TestCase):
         stubs = {
             "bin/e2e": 'echo "$*" >> "$CALLS"\n',
             "stubs/timeout": 'shift\nexec "$@"\n',
+            "stubs/sleep": 'echo "sleep $*" >> "$CALLS"\n',
         }
-        for path, text in {**scripts, **stubs}.items():
+        for path, text in {**stubs, **scripts}.items():
             target = work / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("#!/usr/bin/env bash\n" + text)
@@ -1533,6 +1693,8 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn("continue-on-error: true\n", hand)
         self.assertIn("if: steps.db.outputs.artifact != ''\n", hand)
+        # A re-run of failed jobs downloads the copy again, days later.
+        self.assertIn("retention-days: 14\n", hand)
         # After the plan: its outputs exist whatever happens here.
         self.assertLess(changes.index("      - id: shards\n"), changes.index(step))
         # The scripts come out of Git at the policy commit: the pushed commit,
@@ -1553,13 +1715,12 @@ class WorkflowTest(unittest.TestCase):
             re.findall(r"python3 .*", step),
             [
                 'python3 -I "$tools/e2e_db.py" plan --help > /dev/null 2>&1; then',
-                'python3 -I "$tools/e2e_db.py" named "$E2E_DB_REUSE") "',
+                'python3 -I "$tools/e2e_db.py" named -- "$E2E_DB_REUSE") "',
                 'python3 -I "$tools/e2e_db.py" key "$stack" --root "$GITHUB_WORKSPACE")',
                 'python3 -I "$tools/fetch_migrated_db.py" "$records/$stack"'
                 ' --workflow .github/workflows/e2e-ci.yml --name "$key" &&',
                 'python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then',
-                'python3 -I "$tools/e2e_db.py" plan "$E2E_DB_REUSE" "$TOTALS" "$db"'
-                ' "$RUNNER_TEMP/e2e-db-plan.json" \\',
+                'python3 -I "$tools/e2e_db.py" plan --restore-script "$restore" \\',
             ],
         )
         # The bridges are read from the restore step the legs run. This job's
@@ -1579,7 +1740,12 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn('restore="$RUNNER_TEMP/e2e-db-restore.sh"\n', step)
         self.assertIn(read, step)
-        self.assertLess(step.index(read), step.index('  --restore-script "$restore"\n'))
+        self.assertLess(step.index(read), step.index('--restore-script "$restore" \\\n'))
+        # After `--`: a value that starts with a dash is a value, not an option.
+        self.assertIn(
+            '-- "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json"\n',
+            step,
+        )
         self.assertNotIn('bash "$restore"', step)
         self.assertNotIn('source "$restore"', step)
         # A dev push fetches for every stack; any other run only for a named one.
@@ -1630,6 +1796,8 @@ class WorkflowTest(unittest.TestCase):
                 "E2E_DB_REUSE": "",
                 "TOTALS": "{}",
                 "STACKS": '["distributed", "standalone"]',
+                "REAL_PYTHON": sys.executable,
+                "REAL_TOOL": str(ROOT / "futureagi/.ci/e2e_db.py"),
                 **fake,
             }
             ran = subprocess.run(
@@ -1687,7 +1855,14 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_run_that_is_no_dev_push_fetches_for_the_named_stacks_alone(self):
         pull = {"DEV_PUSH": "false"}
-        for named, found in (("", set()), ("standalone", {"standalone"})):
+        both = {"distributed", "standalone"}
+        for named, found in (
+            ("", set()),
+            ("standalone", {"standalone"}),
+            ("distributed,standalone", both),
+            (" standalone , distributed", both),
+            ("distributed,other", {"distributed"}),
+        ):
             with self.subTest(named=named):
                 ran, db, _ = self.fetch_step(E2E_DB_REUSE=named, **pull)
                 self.assertEqual(ran.returncode, 0, ran.stderr)
@@ -1705,6 +1880,27 @@ class WorkflowTest(unittest.TestCase):
             },
         )
         self.assertIsNone(handed)
+
+    def test_a_switch_that_starts_with_a_dash_is_read_as_a_value(self):
+        for value in ("-distributed", "--help", "-h", "--"):
+            with self.subTest(value):
+                for push in ("true", "false"):
+                    ran, db, _ = self.fetch_step(E2E_DB_REUSE=value, DEV_PUSH=push)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+                    self.assertEqual(
+                        {s: db[s]["key"] for s in db},
+                        {s: f"key-{s}" for s in ("distributed", "standalone")},
+                    )
+                # The real command, as the step calls it.
+                with tempfile.TemporaryDirectory() as folder:
+                    out = pathlib.Path(folder) / "plan.json"
+                    code, _text = run_tool(
+                        "plan", "--", value, '{"distributed": 8}', "{}", str(out)
+                    )
+                    self.assertEqual(code, 0)
+                    self.assertIs(
+                        json.loads(out.read_text())["distributed"]["restore"], False
+                    )
 
     def test_a_leg_restores_before_its_boot_and_shard_2_never_does(self):
         e2e = self.job("e2e")
@@ -1794,25 +1990,104 @@ class WorkflowTest(unittest.TestCase):
                         ],
                     )
 
-    def test_a_restore_step_that_stops_falls_back_and_never_fails_the_leg(self):
+    def attribute_check(self, listing, result=None, product=None):
+        """The check's own shell; `listing` is the body of `bin/e2e`."""
+        check = self.step(
+            self.job("e2e"), "Check Temporal's eval-task search attributes"
+        )
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        path = work / "result"
+        if result:
+            path.write_text(result + "\nsuite: success\n")
+        ci = ROOT / "futureagi/.ci"
+        scripts = {"bin/e2e": 'echo "$*" >> "$CALLS"\n' + listing}
+        tool = f'exec "{sys.executable}" -I "{ci}/e2e_db.py"'
+        source = ROOT / "futureagi" / e2e_db.SEARCH_ATTRIBUTES
+        if product:
+            source = work / "product.py"
+            source.write_text(product)
+        scripts["stubs/python3"] = f'{tool} search-attributes "{source}"\n'
+        return self.run_step(check, scripts, {"RESULT": str(path)})
+
+    def test_the_attribute_check_tries_to_list_three_times(self):
+        names = [
+            n
+            for n, _ in e2e_db.search_attributes(
+                ROOT / "futureagi" / e2e_db.SEARCH_ATTRIBUTES
+            )
+        ]
+        listed = "".join(f"echo '  {n}  Keyword'\n" for n in names)
+        for failures, fails in ((0, False), (1, False), (2, False), (3, True)):
+            with self.subTest(failures=failures):
+                run, calls = self.attribute_check(
+                    f'if (( $(grep -c "attribute list" "$CALLS") <= {failures} )); then\n'
+                    "  echo 'Namespace default is not found' >&2; exit 1\nfi\n" + listed
+                )
+                self.assertEqual(run.returncode != 0, fails, run.stdout + run.stderr)
+                self.assertEqual(
+                    calls.count("search-attribute list"), min(failures + 1, 3)
+                )
+                # It waits between tries, and not after the last one.
+                self.assertEqual(calls.count("sleep 5"), min(failures, 2))
+                if fails:
+                    self.assertIn("::error title=E2E database reuse::", run.stdout)
+                    self.assertIn("Namespace default is not found", run.stdout)
+
+    def test_the_attribute_check_says_why_it_cannot_read_the_products_file(self):
+        refused = 'A = SearchAttributeKey.for_datetime("When")\n'
+        for result, fails in (
+            ("fell back: could not read the eval-task search attributes", False),
+            ("zero", False),
+            (None, False),
+            # A leg that restored has nothing but the bridge: it is not trusted.
+            ("restored", True),
+        ):
+            with self.subTest(result):
+                run, calls = self.attribute_check("exit 9\n", result, refused)
+                self.assertEqual(run.returncode != 0, fails, run.stdout + run.stderr)
+                self.assertIn("SearchAttributeKey.for_datetime(...)", run.stdout)
+                self.assertNotIn("E2E database dump", run.stdout)
+                kind = "error" if fails else "warning"
+                self.assertEqual(
+                    re.findall(r"^::(\w+) title=E2E database reuse::", run.stdout, re.M),
+                    [kind],
+                )
+                self.assertNotIn("search-attribute list", calls)
+
+    def test_a_restore_step_that_stops_is_undone(self):
         restore = self.step(self.job("e2e"), "Restore the saved database dump")
-        for script in ("exit 1\n", "kill -TERM $$\n", 'echo restored > "$RESULT"\n'):
-            with self.subTest(script=script):
+        undo = 'if [[ $1 == undo ]]; then echo "undo: $2" >> "$CALLS"; exit "$UNDO"; fi\n'
+        # The script's exit, the undo's exit, whether it is undone, the step's exit.
+        for script, undone, undo_is, code in (
+            ("exit 1\n", True, 0, 0),
+            ("kill -TERM $$\n", True, 0, 0),
+            ("exit 124\n", True, 0, 0),
+            ("exit 1\n", True, 5, 5),
+            ("kill -TERM $$\n", True, 5, 5),
+            ('echo restored > "$RESULT"\n', False, 0, 0),
+            # The script could not undo its own restore: nothing more is tried.
+            ("exit 5\n", False, 0, 5),
+        ):
+            with self.subTest(script=script, undo=undo_is):
                 work = pathlib.Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, work, ignore_errors=True)
                 run, calls = self.run_step(
                     restore,
-                    {"futureagi/.ci/e2e-db-restore.sh": script},
-                    {"RESULT": str(work / "result")},
+                    {"futureagi/.ci/e2e-db-restore.sh": undo + script},
+                    {"RESULT": str(work / "result"), "UNDO": str(undo_is)},
                 )
-                self.assertEqual(run.returncode, 0, run.stderr)
-                result = (work / "result").read_text().strip()
-                if script.startswith("echo"):
-                    self.assertEqual(result, "restored")
-                    self.assertEqual(calls, "")
-                else:
-                    self.assertEqual(result, "fell back: the restore step stopped")
-                    self.assertEqual(calls, "compose down -v\n")
+                self.assertEqual(run.returncode, code, run.stderr)
+                self.assertEqual(
+                    calls, "undo: the restore step stopped\n" if undone else ""
+                )
+        # A step that fails here ends the leg before its boot: the boot and the
+        # suite run only on success, and nothing lets this step's failure pass.
+        e2e = self.job("e2e")
+        for name in ("Boot the e2e stack", "Run E2E suite"):
+            self.assertNotIn("\n        if:", self.step(e2e, name))
+        self.assertNotIn("continue-on-error", restore)
+        self.assertNotIn("|| true", restore)
 
     def test_the_control_fails_every_run_on_a_difference_and_a_dev_push_on_any_failure(
         self,
@@ -1827,6 +2102,11 @@ class WorkflowTest(unittest.TestCase):
             f"if: ${{{{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3"
             f" && ({self.DEV_PUSH} || {self.MINE}.restore == true) }}}}\n",
             control,
+        )
+        # Below the step's own limit, or the script's exit code is not read.
+        self.assertIn("timeout-minutes: 30\n", control)
+        self.assertIn(
+            "timeout 1700 bash futureagi/.ci/e2e-db-control.sh || status=$?\n", control
         )
         # On a hit it compares even when this leg's own restore fell back:
         # nothing in its condition reads the leg's result.
@@ -1875,7 +2155,7 @@ class WorkflowTest(unittest.TestCase):
             late,
         )
         self.assertIn(
-            "if: ${{ always() && steps.db-restore.outcome == 'success' }}\n", upload
+            f"if: ${{{{ always() && {self.RAN} }}}}\n", upload
         )
         self.assertIn(
             "name: db-reuse-${{ matrix.stack }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}\n",
@@ -1904,7 +2184,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(e2e.index("      - name: Run E2E suite\n"), e2e.index(note))
         self.assertLess(e2e.index(note), e2e.index(upload))
         self.assertIn(
-            "if: ${{ always() && steps.db-restore.outcome == 'success' }}\n", note
+            f"if: ${{{{ always() && {self.RAN} }}}}\n", note
         )
         self.assertIn("OUTCOME: ${{ job.status }}\n", note)
         work = pathlib.Path(tempfile.mkdtemp())
@@ -1949,7 +2229,8 @@ class WorkflowTest(unittest.TestCase):
         job = self.job("db-reuse")
         self.assertIn("    needs: [changes, e2e]\n", job)
         self.assertIn(
-            "    if: ${{ !cancelled() && contains(needs.changes.outputs.db || '',"
+            "    if: ${{ !cancelled() && needs.changes.outputs.any == 'true'"
+            " && contains(needs.changes.outputs.db || '',"
             """ '"restore":true') }}\n""",
             job,
         )

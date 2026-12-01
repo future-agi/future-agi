@@ -81,7 +81,9 @@ export function startingLoads(total: number, stack: string | undefined = process
  * Splits `files` into `total` groups of similar duration. Every file lands in
  * exactly one group. A file without a recorded duration (a new spec) counts as
  * the median file, so it runs without waiting for the durations to be refreshed.
- * `starting` is load a group carries before any file (see startingLoads).
+ * `starting` is load a group carries before any file (see startingLoads). It
+ * is halved until every group has a file, if there are enough files: loads
+ * measured on today's suite must not leave a leg of a smaller one empty.
  */
 export function planShards(files: string[], durations: Record<string, number>, total: number,
   starting: number[] = []): string[][] {
@@ -97,12 +99,21 @@ export function planShards(files: string[], durations: Record<string, number>, t
   // Longest first, each to the least loaded group. Ties break by path and by
   // group index, so the result does not depend on the input order.
   const ordered = [...files].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0));
-  const groups: string[][] = Array.from({ length: total }, () => []);
-  const load: number[] = Array.from({ length: total }, (_, index) => starting[index] ?? 0);
-  for (const file of ordered) {
-    const target = load.indexOf(Math.min(...load));
-    groups[target].push(file);
-    load[target] += weight(file);
+  const split = (loads: number[]) => {
+    const groups: string[][] = Array.from({ length: total }, () => []);
+    const load: number[] = Array.from({ length: total }, (_, index) => loads[index] ?? 0);
+    for (const file of ordered) {
+      const target = load.indexOf(Math.min(...load));
+      groups[target].push(file);
+      load[target] += weight(file);
+    }
+    return groups;
+  };
+  let loads = starting;
+  let groups = split(loads);
+  while (files.length >= total && groups.some(group => !group.length) && loads.some(value => value > 0)) {
+    loads = loads.map(value => (value < 1 ? 0 : value / 2));
+    groups = split(loads);
   }
   return groups.map(group => group.sort());
 }

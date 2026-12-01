@@ -6,10 +6,16 @@
 # own migrate as always: it applies nothing and sends post_migrate, so the
 # seed rows come from the code under test.
 #
-# It never fails the leg. Anything that goes wrong puts the leg back where a
-# leg with no dump starts (`compose down -v`: no container, no volume), and
-# the boot migrates from zero. RESULT then says why; a later step turns a
-# fall-back into a red leg on a dev push, after the suite has run.
+# Anything that goes wrong puts the leg back where a leg with no dump starts
+# (`compose down -v`: no container, no volume), and the boot migrates from
+# zero: a restore that fails does not fail the leg. RESULT then says why; a
+# later step turns a fall-back into a red leg on a dev push, after the suite
+# has run. One case fails the leg, before its boot and on every event: a
+# volume is left after the take-down (exit 5). The boot would run on the
+# database that was just refused.
+#
+# `e2e-db-restore.sh undo REASON` only takes the stack down, for a restore
+# that was stopped: the same check, the same result lines and exit codes.
 #
 # RESULT gets one line:
 #   restored             the stack's database is the saved dump
@@ -17,6 +23,7 @@
 #   off                  this run restores nothing for this stack
 #   miss: <reason>       the dump is not for this leg; nothing was written
 #   fell back: <reason>  a restore was tried and undone
+#   could not be undone: <reason>  a volume is left: the leg stops here
 set -uo pipefail
 : "${KEY?}" "${STACK?}" "${RESTORE:?}" "${ROLE:?}" "${RECORD:?}" "${RESULT:?}"
 
@@ -31,6 +38,22 @@ say() {
   echo "Database for this leg: $1"
 }
 
+# The stack gone, and no volume of it left. The list of volumes decides, not
+# the take-down's exit code: `down -v` can fail, and it can end well and leave
+# a volume that is still in use. Twice, and a list that cannot be read is not
+# an empty one.
+take_down() {
+  local try project left=""
+  for try in 1 2; do
+    bin/e2e compose down -v > /dev/null 2>&1
+    project=$(bin/e2e compose config --format json 2> /dev/null | jq -er .name) &&
+      left=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") &&
+      [[ -z $left ]] && return 0
+  done
+  echo "Volumes left after two take-downs: $(tr '\n' ' ' <<< "${left:-}")"
+  return 1
+}
+
 # fall_back REASON [LOG]: LOG's last lines go into the warning too.
 fall_back() {
   local detail=""
@@ -41,12 +64,17 @@ fall_back() {
     detail=$(tail -n 5 "$2" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}')
     detail=" Its last try printed:%0A$detail"
   fi
+  if ! take_down; then
+    echo "::error title=E2E database reuse::The saved dump was not restored ($1) and could not be undone: the stack's volumes are still there, or could not be listed, after two take-downs. This leg stops before its boot, which would run on them.$detail"
+    say "could not be undone: $1"
+    exit 5
+  fi
   echo "::warning title=E2E database reuse::The saved dump was not restored ($1). This leg migrates from zero.$detail"
-  bin/e2e compose down -v > /dev/null 2>&1 || true
   say "fell back: $1"
   exit 0
 }
 
+if [[ ${1:-} == undo ]]; then fall_back "${2:?}"; fi
 if [[ $RESTORE != true ]]; then say off; exit 0; fi
 if [[ $ROLE == zero ]]; then say zero; exit 0; fi
 
