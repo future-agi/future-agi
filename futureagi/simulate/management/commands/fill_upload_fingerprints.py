@@ -1,5 +1,6 @@
 """
-Fill the fingerprint of an uploaded agent's code on versions made before uploads were hashed.
+Fill the fingerprint of an uploaded agent's code on the versions that have none: their upload
+was stored before uploads were hashed, or could not be asked for it when they were made.
 
 A version whose fingerprint is unknown (null) gets the one of its stored archive, by the rule
 a new upload is hashed with. One whose upload is gone, can't be hashed, or disagrees with the
@@ -12,16 +13,18 @@ to: 768 MB with the default upload limit.
 from __future__ import annotations
 
 import errno
+import re
 import shutil
 import tempfile
 import uuid
 from collections import Counter
 from typing import IO, Any
+from xml.etree.ElementTree import ParseError
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from minio.error import MinioException, S3Error
-from urllib3.exceptions import HTTPError
+from urllib3.exceptions import HTTPError, ResponseError
 
 from simulate.models import HarnessAgentVersionRuntime
 from simulate.services.harness_versioning.archives import MAX_ARCHIVE_INFLATED_BYTES
@@ -38,8 +41,9 @@ from simulate.services.source_fingerprint import (
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
+_CODE = re.compile("[A-Za-z]{1,40}")
+UNANSWERED_MAX = 3
 UNPACKED_MAX = MAX_ARCHIVE_INFLATED_BYTES
-BATCH = 500
 _LEFT = (
     "gone",
     "storage errors",
@@ -65,13 +69,17 @@ def _unfilled() -> Any:
 
 class Command(BaseCommand):
     help = (
-        "Fill the fingerprint of an uploaded agent's code on versions made before uploads"
-        " were hashed. A dry run unless --apply is given."
+        "Fill the fingerprint of an uploaded agent's code on the versions that have none."
+        " A dry run unless --apply is given."
     )
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true", help="Write the values.")
-        parser.add_argument("--limit", type=int, help="Stop after filling this many.")
+        parser.add_argument(
+            "--limit",
+            type=int,
+            help="Stop after filling this many uploads, of as many as it has to read.",
+        )
         parser.add_argument(
             "--organization", type=uuid.UUID, help="Limit to this organization's id."
         )
@@ -81,6 +89,8 @@ class Command(BaseCommand):
         if limit is not None and limit < 1:
             raise CommandError("--limit must be at least 1.")
         self.counts: Counter[str] = Counter()
+        self.errors: Counter[str] = Counter()
+        self.unanswered = 0  # Reads in a row that storage said nothing to.
         uploads = self._uploads(options["organization"])
         self._print("versions found", "versions that name no upload", "uploads to read")
         filled = "versions filled" if apply else "versions that would be filled"
@@ -93,6 +103,8 @@ class Command(BaseCommand):
                     value = self._value(organization_id, source_id)
                 except NoFingerprint as why:
                     self.counts[str(why)] += 1
+                    if self.unanswered == UNANSWERED_MAX:
+                        break
                     continue
                 wrote = len(rows)
                 if apply:
@@ -112,7 +124,10 @@ class Command(BaseCommand):
         finally:
             self._print(filled, *_LEFT)
         if failed := self.counts["storage errors"]:
-            raise CommandError(f"Storage gave {failed} errors: run it again.")
+            kinds = ", ".join(f"{kind} {n}" for kind, n in sorted(self.errors.items()))
+            raise CommandError(
+                f"Storage errors: {failed} ({kinds}). When storage answers, run it again."
+            )
 
     def _print(self, *names: str) -> None:
         for name in names:
@@ -122,16 +137,18 @@ class Command(BaseCommand):
     def _uploads(
         self, organization_id: uuid.UUID | None
     ) -> dict[tuple[Any, str], list[uuid.UUID]]:
-        """The rows to fill, by their upload."""
+        """The rows to fill, by their upload's id as it is written there."""
         rows = _unfilled().order_by("id")
         if organization_id is not None:
             rows = rows.filter(organization_id=organization_id)
         uploads: dict[tuple[Any, str], list[uuid.UUID]] = {}
-        found = rows.values_list("id", "organization_id", "source")
-        for row_id, owner, source in found.iterator(chunk_size=BATCH):
+        for row_id, owner, source in rows.values_list(
+            "id", "organization_id", "source"
+        ):
             self.counts["versions found"] += 1
             try:
-                source_id = str(uuid.UUID((source or {}).get("archive_artifact_id")))
+                source_id = source.get("archive_artifact_id")
+                uuid.UUID(source_id)
             except (AttributeError, TypeError, ValueError):
                 self.counts["versions that name no upload"] += 1
                 continue
@@ -153,6 +170,8 @@ class Command(BaseCommand):
                 stored = self._download(organization_id, source_id, packed)
                 unpack(packed, room, UNPACKED_MAX)
                 value = archive_fingerprint(room)
+        except MemoryError as exc:
+            raise NoFingerprint("too large") from exc
         except OSError as exc:
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise no_room from exc
@@ -161,28 +180,45 @@ class Command(BaseCommand):
             raise NoFingerprint("disagrees")
         return value
 
+    def _storage_error(self, what: Exception | str) -> NoFingerprint:
+        """Counts it by its kind: storage's own word for it, never one of a page's."""
+        kind = what if isinstance(what, str) else type(what).__name__
+        code = (what.code or "") if isinstance(what, S3Error) else ""
+        self.errors[code if _CODE.fullmatch(code) else kind] += 1
+        return NoFingerprint("storage errors")
+
     def _download(self, organization_id: Any, source_id: str, packed: IO[bytes]) -> str:
         """Write the archive to ``packed``; the fingerprint stored with it, or ""."""
-        key = _source_object_key(organization_id, source_id)
+        key = _source_object_key(organization_id, str(uuid.UUID(source_id)))
+        client = get_storage_client()
         response: Any = None
         size = 0
         try:
-            response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+            response = client.get_object(UPLOAD_BUCKET_NAME, key)
+            self.unanswered = 0
             while chunk := response.read(1 << 20):
                 size += len(chunk)
                 if size > packed_max():
                     raise NoFingerprint("too large")
                 packed.write(chunk)
             headers = {str(k).lower(): str(v) for k, v in response.headers.items()}
-        except (MinioException, HTTPError) as exc:
-            gone = isinstance(exc, S3Error) and exc.code == "NoSuchKey"
-            raise NoFingerprint("gone" if gone else "storage errors") from exc
+        except (MinioException, HTTPError, ValueError, ParseError) as exc:
+            silent = response is None and isinstance(exc, HTTPError)
+            # Tried again and again and refused each time is an answer.
+            silent = silent and not isinstance(getattr(exc, "reason", 0), ResponseError)
+            self.unanswered = self.unanswered + 1 if silent else 0
+            unreadable = not isinstance(exc, (MinioException, HTTPError))
+            if unreadable and response is not None:
+                raise  # minio's own come from the answer's head, before there is one.
+            if isinstance(exc, S3Error) and exc.code == "NoSuchKey":
+                raise NoFingerprint("gone") from exc
+            raise self._storage_error(exc) from exc
         finally:
             self.counts["bytes read"] += size
             if response is not None:
                 response.close()
                 response.release_conn()
         if headers.get("content-length", str(size)) != str(size):
-            raise NoFingerprint("storage errors")
+            raise self._storage_error("cut short")
         packed.seek(0)
         return headers.get(f"x-amz-meta-{_FINGERPRINT_METADATA}", "")
