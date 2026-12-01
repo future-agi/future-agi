@@ -265,10 +265,19 @@ export default function EnvironmentWorkspace() {
     const request = runRequests.current;
     setRunDialog((open) => open && { ...open, request, collapsed: false });
   };
-  // Only one drawer shows at a time: the run plan waits as its tab.
+  // Only one drawer shows at a time: the run plan waits as its tab, and comes back when the review closes if the
+  // review folded it.
+  const [reviewFoldedPlan, setReviewFoldedPlan] = useState(false);
   const openReview = () => {
+    setReviewFoldedPlan(Boolean(runDialog && !runDialog.collapsed));
     setRunDialog((open) => open && { ...open, collapsed: true });
     setReviewOpen(true);
+  };
+  const closeReview = () => {
+    setReviewOpen(false);
+    if (reviewFoldedPlan)
+      setRunDialog((open) => open && { ...open, collapsed: false });
+    setReviewFoldedPlan(false);
   };
   const fixChat = useFixInChat(env?.id, {
     enabled: planned,
@@ -848,7 +857,7 @@ export default function EnvironmentWorkspace() {
         canEdit={!locked && roleCanEdit}
         busy={Boolean(chat.running || chat.draftsBlocked || chatSaving)}
         rebuilding={chat.rebuildHold}
-        onClose={() => setReviewOpen(false)}
+        onClose={closeReview}
         onOpenTab={setTab}
       />
     </Box>

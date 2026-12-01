@@ -1149,6 +1149,34 @@ describe("EnvironmentWorkspace unsaved changes", () => {
     ).toBeInTheDocument();
   });
 
+  it("brings the run plan back when a review opened over it closes", async () => {
+    const user = userEvent.setup();
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await saveButton();
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    await screen.findByRole("complementary", { name: "Run plan" });
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Review changes",
+    });
+    expect(
+      screen.getByRole("button", { name: "Expand run plan" }),
+    ).toBeInTheDocument();
+    expect(review).toBeInTheDocument();
+    // The review's own Close, not the folded plan's.
+    await user.click(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .find((one) => !one.closest('[aria-label="Run plan"]')),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Expand run plan" }),
+      ).toBeNull(),
+    );
+  });
+
   it("shows no bar without drafts", async () => {
     serve({ environment: null, suite: null, set_aside: [] });
     getHarnessJob.mockResolvedValue(VERSIONED);
