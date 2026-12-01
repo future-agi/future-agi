@@ -35,7 +35,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
-from simulate.selectors.agent_environments import in_scope
+from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -312,6 +312,15 @@ def request_workspace(request):
 def scope_jobs(queryset, request):
     """Apply the exact tenant scope captured by the submitting request."""
     return queryset.filter(in_scope(request_workspace(request)))
+
+
+def listed_environments(request):
+    """The environments the caller's Environments list shows: what any list of them, or of
+    what belongs to them, reads."""
+    return scope_jobs(
+        listed_environment_jobs().filter(organization=request_organization(request)),
+        request,
+    )
 
 
 def _scoped_job(request, pk):
@@ -2591,6 +2600,7 @@ class HostedHarnessProvider:
             HostedHarnessError,
             VersionPicks,
             create_selected_harness_run,
+            requested_scenario_keys,
         )
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2629,7 +2639,7 @@ class HostedHarnessProvider:
 
         environment = job.environment or job
         prior_metadata = (job.payload or {}).get("metadata") or {}
-        scenario_keys = list(prior_metadata.get("selected_scenario_keys") or [])
+        scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
             scenario_keys = list(
                 environment.scenario_registrations.order_by(
