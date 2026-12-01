@@ -8,6 +8,7 @@ import copy
 import hashlib
 import json
 import re
+import time
 from collections.abc import Mapping
 from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -25,6 +26,9 @@ RETELL = "retell"
 PROVIDERS = (VAPI, RETELL)
 _BASE_URLS = {VAPI: "https://api.vapi.ai", RETELL: "https://api.retellai.com"}
 _TIMEOUT = (5, 30)
+READ_DEADLINE_SECONDS = 30
+_MAX_BODY_BYTES = 2 * 1024 * 1024
+_CHUNK_BYTES = 64 * 1024
 _REDACTED = "[redacted]"
 _SECRET_WORDS = frozenset(
     {
@@ -118,7 +122,53 @@ def _safe_schema(value: Any, *, secret: bool = False) -> Any:
     return kept
 
 
-def _get(url: str, api_key: str) -> dict[str, Any]:
+def _unreachable(error: str) -> HostedHarnessError:
+    return HostedHarnessError(
+        "provider_unreachable",
+        "The provider could not be reached; try again",
+        status_code=503,
+        retryable=True,
+        details={"error": error},
+    )
+
+
+def _key_rejected() -> HostedHarnessError:
+    return HostedHarnessError(
+        "provider_key_rejected",
+        "The provider refused the agent's API key; update the key first",
+        status_code=422,
+    )
+
+
+def _too_large() -> HostedHarnessError:
+    return HostedHarnessError(
+        "provider_response_invalid",
+        "The provider's answer was too large to read",
+        status_code=503,
+    )
+
+
+def _body(response: requests.Response, deadline: float) -> bytes:
+    declared = str(response.headers.get("Content-Length") or "")
+    if declared.isdigit() and int(declared) > _MAX_BODY_BYTES:
+        raise _too_large()
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_content(chunk_size=_CHUNK_BYTES):
+        size += len(chunk)
+        if size > _MAX_BODY_BYTES:
+            raise _too_large()
+        if time.monotonic() > deadline:
+            raise _unreachable("Timeout")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _get(url: str, api_key: str, deadline: float) -> dict[str, Any]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _unreachable("Timeout")
+    response = None
     try:
         response = requests.get(
             url,
@@ -127,38 +177,43 @@ def _get(url: str, api_key: str) -> dict[str, Any]:
                 "Accept": "application/json",
                 "User-Agent": "futureagi-harness",
             },
-            timeout=_TIMEOUT,
+            timeout=(min(_TIMEOUT[0], remaining), min(_TIMEOUT[1], remaining)),
+            stream=True,
         )
+        if response.status_code in (401, 403):
+            raise _key_rejected()
+        if response.status_code == 404:
+            raise HostedHarnessError(
+                "provider_agent_not_found",
+                "The agent no longer exists at the provider",
+                status_code=422,
+            )
+        if response.status_code == 429:
+            raise HostedHarnessError(
+                "provider_rate_limited",
+                "The provider is limiting requests right now; try again in a minute",
+                status_code=503,
+                retryable=True,
+                details={"status": 429},
+            )
+        if response.status_code >= 400:
+            raise HostedHarnessError(
+                "provider_unreachable",
+                f"The provider answered {response.status_code}",
+                status_code=503,
+                retryable=response.status_code >= 500,
+                details={"status": response.status_code},
+            )
+        raw = _body(response, deadline)
+    except (UnicodeEncodeError, requests.exceptions.InvalidHeader) as exc:
+        raise _key_rejected() from exc
     except requests.RequestException as exc:
-        raise HostedHarnessError(
-            "provider_unreachable",
-            "The provider could not be reached; try again",
-            status_code=503,
-            retryable=True,
-            details={"error": type(exc).__name__},
-        ) from exc
-    if response.status_code in (401, 403):
-        raise HostedHarnessError(
-            "provider_key_rejected",
-            "The provider refused the agent's API key; update the key first",
-            status_code=422,
-        )
-    if response.status_code == 404:
-        raise HostedHarnessError(
-            "provider_agent_not_found",
-            "The agent no longer exists at the provider",
-            status_code=422,
-        )
-    if response.status_code >= 400:
-        raise HostedHarnessError(
-            "provider_unreachable",
-            f"The provider answered {response.status_code}",
-            status_code=503,
-            retryable=response.status_code >= 500,
-            details={"status": response.status_code},
-        )
+        raise _unreachable(type(exc).__name__) from exc
+    finally:
+        if response is not None:
+            response.close()
     try:
-        body = response.json()
+        body = json.loads(raw)
     except ValueError as exc:
         raise HostedHarnessError(
             "provider_response_invalid",
@@ -176,11 +231,44 @@ def _get(url: str, api_key: str) -> dict[str, Any]:
     return body
 
 
+def _get_part(url: str, api_key: str, deadline: float) -> dict[str, Any]:
+    try:
+        return _get(url, api_key, deadline)
+    except HostedHarnessError as exc:
+        status = (exc.details or {}).get("status")
+        if (
+            exc.code in ("provider_key_rejected", "provider_agent_not_found")
+            or status in _ID_REFUSED_STATUSES
+        ):
+            raise HostedHarnessError(
+                "provider_part_unreadable",
+                "The provider refused to read a tool, LLM or flow this agent "
+                "uses; check it at the provider",
+                status_code=422,
+            ) from exc
+        raise
+
+
+def _tool_ids(model: Any) -> list[str]:
+    if not isinstance(model, Mapping):
+        return []
+    listed = model.get("toolIds")
+    if not isinstance(listed, list):
+        return []
+    return [item.strip() for item in listed if isinstance(item, str) and item.strip()]
+
+
 def read_profile(
-    provider: str, *, assistant_id: str, api_key: str, modality: str
+    provider: str,
+    *,
+    assistant_id: str,
+    api_key: str,
+    modality: str,
+    deadline_seconds: float = READ_DEADLINE_SECONDS,
 ) -> dict[str, Any]:
     """The agent's behavioural profile as agent-learning-kit reads it at build
     time: the same endpoints and fields, so both sides see one agent."""
+    deadline = time.monotonic() + deadline_seconds
     if provider not in PROVIDERS:
         raise HostedHarnessError(
             "sync_unsupported",
@@ -204,12 +292,12 @@ def read_profile(
         or _BASE_URLS[provider]
     ).rstrip("/")
     if provider == VAPI:
-        assistant = _get(f"{base}/assistant/{assistant_id}", api_key)
+        assistant = _get(f"{base}/assistant/{assistant_id}", api_key, deadline)
         model = assistant.get("model")
-        reusable = []
-        if isinstance(model, Mapping):
-            for tool_id in model.get("toolIds") or []:
-                reusable.append(_get(f"{base}/tool/{tool_id}", api_key))
+        reusable = [
+            _get_part(f"{base}/tool/{tool_id}", api_key, deadline)
+            for tool_id in _tool_ids(model)
+        ]
         profile = {
             "provider": VAPI,
             "source_target_id": assistant_id,
@@ -225,7 +313,7 @@ def read_profile(
         }
         return cast(dict[str, Any], _safe(profile))
     path = "get-chat-agent" if modality == "chat" else "get-agent"
-    agent = _get(f"{base}/{path}/{assistant_id}", api_key)
+    agent = _get(f"{base}/{path}/{assistant_id}", api_key, deadline)
     engine = _mapping(agent.get("response_engine"))
     engine_type = str(engine.get("type") or "").strip()
     profile = {
@@ -244,7 +332,7 @@ def read_profile(
         llm_id = str(engine.get("llm_id") or "").strip()
         if not llm_id:
             raise _engine_unsupported("the response engine names no llm_id")
-        llm = _get(f"{base}/get-retell-llm/{llm_id}", api_key)
+        llm = _get_part(f"{base}/get-retell-llm/{llm_id}", api_key, deadline)
         profile.update(
             {
                 "begin_message": llm.get("begin_message"),
@@ -258,8 +346,8 @@ def read_profile(
         flow_id = str(engine.get("conversation_flow_id") or "").strip()
         if not flow_id:
             raise _engine_unsupported("the response engine names no conversation flow")
-        profile["conversation_flow"] = _get(
-            f"{base}/get-conversation-flow/{flow_id}", api_key
+        profile["conversation_flow"] = _get_part(
+            f"{base}/get-conversation-flow/{flow_id}", api_key, deadline
         )
     else:
         raise _engine_unsupported(
@@ -272,10 +360,17 @@ def read_profile(
 CONNECTOR_PROVIDERS = {"vapi": VAPI, "retell": RETELL, "retell_chat": RETELL}
 _PROVIDER_LABELS = {VAPI: ("Vapi", "assistant"), RETELL: ("Retell", "agent")}
 _ID_REFUSED_STATUSES = frozenset({400, 404, 422})
+_PROFILE_UNREADABLE = frozenset(
+    {"retell_response_engine_unsupported", "provider_part_unreadable"}
+)
 
 
 def _modality(connector: str, agent_type: str) -> str:
     return "chat" if connector == "retell_chat" or agent_type != "voice" else "voice"
+
+
+def reads_at_connect(connector: str, assistant_id: str, api_key: str) -> bool:
+    return connector in CONNECTOR_PROVIDERS and bool(assistant_id) and bool(api_key)
 
 
 def connect_document(
@@ -284,12 +379,13 @@ def connect_document(
     """The agent document of a Vapi or Retell agent about to be connected, read from
     its provider so an ID the provider does not know, or a key it refuses, is
     refused before anything is made. None for any other connector, when the ID or
-    the key is missing, and for a Retell agent whose response engine can't be read
-    (the agent exists, its profile just isn't readable). An unreachable provider
-    raises ``provider_unreachable``, which the caller can try again."""
-    provider = CONNECTOR_PROVIDERS.get(connector)
-    if provider is None or not assistant_id or not api_key:
+    the key is missing, for a Retell agent whose response engine can't be read,
+    and when a tool, LLM or flow it names is refused (the agent exists, its
+    profile just isn't readable). An unreachable provider raises
+    ``provider_unreachable``, which the caller can try again."""
+    if not reads_at_connect(connector, assistant_id, api_key):
         return None
+    provider = CONNECTOR_PROVIDERS[connector]
     modality = _modality(connector, agent_type)
     name, noun = _PROVIDER_LABELS[provider]
     try:
@@ -297,7 +393,8 @@ def connect_document(
             provider, assistant_id=assistant_id, api_key=api_key, modality=modality
         )
     except HostedHarnessError as exc:
-        if exc.code == "retell_response_engine_unsupported":
+        if exc.code in _PROFILE_UNREADABLE:
+            logger.info("provider_document_skipped", provider=provider, code=exc.code)
             return None
         status = (exc.details or {}).get("status")
         if exc.code == "provider_agent_not_found" or status in _ID_REFUSED_STATUSES:
