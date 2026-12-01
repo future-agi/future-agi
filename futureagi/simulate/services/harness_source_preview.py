@@ -49,7 +49,7 @@ _RULE_TITLES = {
 def _rule_title(rule: dict) -> str | None:
     """A short, plain title for a checkable rule, built from its check."""
     value = (rule.get("check_arguments") or {}).get("value")
-    template = _RULE_TITLES.get(rule.get("check_type"))
+    template = _RULE_TITLES.get(str(rule.get("check_type")))
     if rule.get("status") != "supported" or not template or not isinstance(value, str):
         return None
     return template.format(value[:160])

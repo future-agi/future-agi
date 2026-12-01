@@ -460,7 +460,7 @@ def _stage(
             for key in ("destination_tables", "suggested_target_table")
             if key in row.basis
         }
-        record_shapes = {}
+        record_shapes: dict[str, dict[str, int]] = {}
         if row.owner_kind == Owner.ENVIRONMENT and (
             row.basis.get("target_table") or row.basis.get("destination_tables")
         ):

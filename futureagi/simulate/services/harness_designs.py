@@ -366,11 +366,9 @@ _ENDED = frozenset(
 )
 
 
-def _proposal_open(job_ref) -> Exists:
-    return Exists(
-        HostedHarnessConversation.no_workspace_objects.filter(
-            job=job_ref, blocking_input__has_key="design_proposal"
-        )
+def _proposals(job_ref) -> QuerySet[HostedHarnessConversation]:
+    return HostedHarnessConversation.no_workspace_objects.filter(
+        job=job_ref, blocking_input__has_key="design_proposal"
     )
 
 
@@ -388,7 +386,7 @@ def annotate_design_phase(
 ) -> QuerySet[HostedHarnessJob]:
     """What `design_phase` reads, for a page of jobs in the same query."""
     return queryset.annotate(
-        design_proposal_open=_proposal_open(OuterRef("pk")),
+        design_proposal_open=Exists(_proposals(OuterRef("pk"))),
         design_approved=Exists(_approvals(OuterRef("pk"))),
     )
 
@@ -411,13 +409,10 @@ def design_phase(job: HostedHarnessJob) -> str | None:
         return None
     proposal_open = getattr(job, "design_proposal_open", None)
     approved = getattr(job, "design_approved", None)
-    if proposal_open is None or approved is None:
-        row = annotate_design_phase(
-            HostedHarnessJob.no_workspace_objects.filter(pk=job.pk)
-        )
-        proposal_open, approved = row.values_list(
-            "design_proposal_open", "design_approved"
-        ).get()
+    if proposal_open is None:
+        proposal_open = _proposals(job.pk).exists()
+    if approved is None:
+        approved = _approvals(job.pk).exists()
     if proposal_open:
         return STATUS_AWAITING_APPROVAL
     return None if approved or design.get("approved") else STATUS_DESIGNING
@@ -425,7 +420,7 @@ def design_phase(job: HostedHarnessJob) -> str | None:
 
 def _was_approved(job: HostedHarnessJob) -> bool:
     """Whether the person approved this design here or in the design it continues."""
-    return bool(design_of(job).get("approved")) or _approvals(job).exists()
+    return bool((design_of(job) or {}).get("approved")) or _approvals(job).exists()
 
 
 def design_slug(name: str) -> str:

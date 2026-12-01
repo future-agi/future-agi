@@ -173,7 +173,7 @@ def _source_changes(
     old_manifest, new_manifest = manifest_of(before), manifest_of(after)
     old = [one["source_id"] for one in old_manifest.get("sources") or []]
     new = [one["source_id"] for one in new_manifest.get("sources") or []]
-    actions = {
+    actions: dict[str, Literal["added", "removed"]] = {
         **{sid: "removed" for sid in old if sid not in new},
         **{sid: "added" for sid in new if sid not in old},
     }
