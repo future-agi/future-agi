@@ -35,6 +35,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
+from simulate.selectors.agent_environments import in_scope
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -310,10 +311,7 @@ def request_workspace(request):
 
 def scope_jobs(queryset, request):
     """Apply the exact tenant scope captured by the submitting request."""
-    workspace = request_workspace(request)
-    if workspace is None:
-        return queryset.filter(workspace__isnull=True)
-    return queryset.filter(workspace=workspace)
+    return queryset.filter(in_scope(request_workspace(request)))
 
 
 def _scoped_job(request, pk):
@@ -2203,7 +2201,11 @@ class HostedHarnessProvider:
     def run(self, request, pk) -> Response:
         """Create and dispatch one immutable selected-scenario simulation Run."""
 
-        from simulate.selectors.held_back import coding_agent_key, refusal_body
+        from simulate.selectors.held_back import (
+            coding_agent_key,
+            refusal_body,
+            refuse_coding_agent_split,
+        )
         from simulate.services.harness_verify import require_default_suite
         from simulate.services.harness_versioning.run_warnings import created_run
         from simulate.services.hosted_harness import (
@@ -2236,7 +2238,9 @@ class HostedHarnessProvider:
                 return response
             raise
         coder = coding_agent_key(request)
+        split = request.validated_data.get("split")
         try:
+            refuse_coding_agent_split(request, split)
             if coder is not None:
                 # The cases a coding agent may not run are chosen before its first run,
                 # and it runs only the default suite.
@@ -2252,6 +2256,9 @@ class HostedHarnessProvider:
             )
             if "scenario_ids" in request.validated_data:
                 scenario_keys = list(request.validated_data["scenario_ids"])
+            elif split is not None:
+                # A split's scenarios are its lock's: the run resolves them.
+                scenario_keys = []
             else:
                 # Run all: every scenario of the chosen suite, resolved here, then
                 # planned and checked as a list.
@@ -2267,6 +2274,7 @@ class HostedHarnessProvider:
             child, created = create_selected_harness_run(
                 environment,
                 scenario_keys=scenario_keys,
+                split=split,
                 trials=request.validated_data["trials"],
                 idempotency_key=idempotency_key,
                 seed=request.validated_data.get("seed"),
@@ -2583,6 +2591,7 @@ class HostedHarnessProvider:
             HostedHarnessError,
             VersionPicks,
             create_selected_harness_run,
+            requested_scenario_keys,
         )
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2621,7 +2630,7 @@ class HostedHarnessProvider:
 
         environment = job.environment or job
         prior_metadata = (job.payload or {}).get("metadata") or {}
-        scenario_keys = list(prior_metadata.get("selected_scenario_keys") or [])
+        scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
             scenario_keys = list(
                 environment.scenario_registrations.order_by(
@@ -2643,6 +2652,7 @@ class HostedHarnessProvider:
             trials=trials,
             idempotency_key=str(uuid4()),
             rerun_of=job if job.environment_id is not None else None,
+            split=job.split,
             picks=(
                 VersionPicks(agent_version_id=credentials_agent.id)
                 if credentials_agent is not None
