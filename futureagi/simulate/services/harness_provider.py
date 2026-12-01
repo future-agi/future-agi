@@ -220,6 +220,7 @@ def _connected_build_runtime(
     if runtime is None or runtime.source_kind not in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         return None
     return runtime
@@ -1849,6 +1850,10 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and source.get("kind") == "bundle":
+                from simulate.services.harness_bundle_upload import prepare_bundle_job
+
+                prepare_bundle_job(organization.id, getattr(workspace, "id", None), payload)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -1934,7 +1939,7 @@ class HostedHarnessProvider:
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
-                job, _ = create_hosted_job(
+                job, created = create_hosted_job(
                     organization,
                     payload,
                     idempotency_key=idempotency_key,
@@ -1942,6 +1947,9 @@ class HostedHarnessProvider:
                     on_create=on_create,
                     request_digest=client_digest,
                 )
+                if created and source.get("kind") == "bundle":
+                    job.bundle_digest = payload["metadata"]["bundle_digest"]
+                    job.save(update_fields=["bundle_digest", "updated_at"])
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         except Exception as exc:

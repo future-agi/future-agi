@@ -106,3 +106,25 @@ def load_uploaded_bundle(organization_id, workspace_id, artifact_id) -> bytes:
         return archives.get_archive(index["object_key"].decode())
     except (ValueError, KeyError, S3Error):
         raise HostedHarnessError("bundle_not_found", "Uploaded bundle not found", status_code=404) from None
+
+
+def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> UploadedBundle:
+    """Resolve only this workspace's upload and pack the existing authoring layout."""
+    body = load_uploaded_bundle(organization_id, workspace_id, payload["source"]["bundle_artifact_id"])
+    bundle = check_uploaded_bundle(body)
+    expected = str(getattr(settings, "ALK_SANDBOX_VERSION", "") or "")
+    if not expected:
+        raise HostedHarnessError("bundle_version_unconfigured", "The sandbox ALK version is not configured", status_code=503)
+    if bundle.generator_version != expected:
+        raise HostedHarnessError("bundle_version_mismatch", "Rebuild the bundle with the sandbox ALK version", status_code=409,
+                                 details={"expected": expected, "got": bundle.generator_version})
+    tree = {f"environment-bundle/{path}": data for path, data in archives.read_archive(body).items()
+            if path != "runtime-validation.json"}
+    authoring = archives.pack_archive(tree)
+    key = archives.pair_key(organization_id, workspace_id or "none", authoring)
+    archives.put_archive(key, authoring)
+    payload["metadata"] = {**(payload.get("metadata") or {}), "authoring_object_key": key,
+                           "provided_bundle": True, "bundle_digest": bundle.digest,
+                           "generator_version": bundle.generator_version,
+                           "bundle_source_digest": bundle.source_digest}
+    return bundle

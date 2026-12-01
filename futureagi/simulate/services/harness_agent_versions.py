@@ -317,6 +317,7 @@ _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first
 _RUN_SOURCE_KINDS = (
     HarnessAgentVersionRuntime.SourceKind.GITHUB,
     HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    HarnessAgentVersionRuntime.SourceKind.BUNDLE,
 )
 
 
@@ -1443,6 +1444,7 @@ def _payload_source(runtime: HarnessAgentVersionRuntime) -> dict[str, Any]:
     if kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         reach = {
             name: access[name]
@@ -3222,6 +3224,7 @@ def _bind_connected_agent(
     if runtime is not None and runtime.source_kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         access = (runtime.agent_payload or {}).get("source_access") or {}
         source = {

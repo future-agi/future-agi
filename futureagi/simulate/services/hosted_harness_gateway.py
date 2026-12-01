@@ -1403,7 +1403,7 @@ def acquire_source_archive(
     kind = source["kind"]
     if kind in {"remote", "provider"}:
         return _empty_source_archive(), ""
-    if kind == "archive":
+    if kind in {"archive", "bundle"}:
         return (
             load_source_archive(organization_id, source.get("archive_artifact_id")),
             "",
