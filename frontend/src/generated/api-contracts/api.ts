@@ -654,6 +654,7 @@ import type {
   HarnessActorValidationApi,
   HarnessActorViewApi,
   HarnessActorWriteApi,
+  HarnessActorWrittenApi,
   HarnessAdaptationApprovedApi,
   HarnessAdaptationDesignApi,
   HarnessAgentCredentialsResponseApi,
@@ -667,7 +668,7 @@ import type {
   HarnessCapabilitySelectionApi,
   HarnessCapabilitySelectionReportApi,
   HarnessCertifiedPairingPageApi,
-  HarnessCompareApi,
+  HarnessCompareRunsApi,
   HarnessConversationAdjustmentApi,
   HarnessConversationAdjustmentResponseApi,
   HarnessConversationEventAckApi,
@@ -726,6 +727,8 @@ import type {
   HarnessNudgeApi,
   HarnessPreflightApi,
   HarnessPreflightResponseApi,
+  HarnessReadinessFixResponseApi,
+  HarnessReadinessFixStartApi,
   HarnessReleaseAgentRequestApi,
   HarnessReleaseFitRequestApi,
   HarnessReleaseFitResponseApi,
@@ -1408,7 +1411,7 @@ import type {
   SimulateApiHarnessEnvironmentsCapabilitiesParams,
   SimulateApiHarnessEnvironmentsCapabilityCasesParams,
   SimulateApiHarnessEnvironmentsCapabilityHistoryParams,
-  SimulateApiHarnessEnvironmentsCompareParams,
+  SimulateApiHarnessEnvironmentsCompareRunsParams,
   SimulateApiHarnessEnvironmentsDeleteActorParams,
   SimulateApiHarnessEnvironmentsListParams,
   SimulateApiHarnessEnvironmentsNudgesParams,
@@ -19159,10 +19162,14 @@ export const getApiHealthClickhouseListUrl = () => {
  * Returns JSON with:
 - status: healthy | degraded | unhealthy | disabled
 - clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 is unverified, even if empty
-- cdc_lag_verified: optional per-table boolean; true only for complete coverage
-  with an observed sync timestamp on every relevant destination. Incomplete
-  coverage alone does not degrade health; metadata-denial failures still do.
+- cdc_lag: per-table replication lag in seconds; -1 means unverified
+- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
+  outbox, every ready mirror reports lag 0 and verified true, even if the
+  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
+  In PeerDB mode or with a non-empty outbox, verification requires complete
+  coverage and an observed sync timestamp on every relevant destination.
+  Incomplete coverage alone does not degrade health; metadata denial during
+  sampling does.
 - routing: per-query-type routing configuration
 
 No authentication required (intended for infrastructure monitoring).
@@ -80814,7 +80821,7 @@ export type simulateApiAgentFixRunsListResponse =
   | simulateApiAgentFixRunsListResponseError;
 
 export const getSimulateApiAgentFixRunsListUrl = (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -80836,11 +80843,11 @@ export const getSimulateApiAgentFixRunsListUrl = (
 };
 
 /**
- * A user's epochs: start one from a finished run, follow it, stop it,
-and ship its winner: the environment's default, or a GitHub pull request.
+ * A user's epochs: an environment's, or without ``environment_id``, those
+of every environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsList = async (
-  params: SimulateApiAgentFixRunsListParams,
+  params?: SimulateApiAgentFixRunsListParams,
   options?: RequestInit,
 ): Promise<simulateApiAgentFixRunsListResponse> => {
   return apiMutator<simulateApiAgentFixRunsListResponse>(
@@ -83268,7 +83275,7 @@ export const simulateApiHarnessEnvironmentsActors = async (
 };
 
 export type simulateApiHarnessEnvironmentsCreateActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83379,7 +83386,7 @@ export const simulateApiHarnessEnvironmentsActorView = async (
 };
 
 export type simulateApiHarnessEnvironmentsReplaceActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83429,7 +83436,7 @@ export const simulateApiHarnessEnvironmentsReplaceActor = async (
 };
 
 export type simulateApiHarnessEnvironmentsDeleteActorResponse200 = {
-  data: HarnessActorListApi;
+  data: HarnessActorWrittenApi;
   status: 200;
 };
 
@@ -83753,6 +83760,101 @@ export const simulateApiHarnessEnvironmentsCapabilityCases = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsCapabilitiesFixReadResponse200 = {
+  data: HarnessReadinessFixResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseSuccess =
+  simulateApiHarnessEnvironmentsCapabilitiesFixReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseError =
+  simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixReadResponse =
+  | simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseSuccess
+  | simulateApiHarnessEnvironmentsCapabilitiesFixReadResponseError;
+
+export const getSimulateApiHarnessEnvironmentsCapabilitiesFixReadUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/capabilities/fix/`;
+};
+
+/**
+ * The environment's latest run readiness fix, or null. No writes.
+ */
+export const simulateApiHarnessEnvironmentsCapabilitiesFixRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsCapabilitiesFixReadResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsCapabilitiesFixReadResponse>(
+    getSimulateApiHarnessEnvironmentsCapabilitiesFixReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponse202 = {
+  data: HarnessReadinessFixResponseApi;
+  status: 202;
+};
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 202>;
+  };
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseSuccess =
+  simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseError =
+  simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponse =
+  | simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseSuccess
+  | simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsCapabilitiesFixCreateUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/capabilities/fix/`;
+};
+
+/**
+ * Fix a group's rows in the builder chat on the current versions, or add
+them to the running fix; a repeated idempotency key returns its run.
+ */
+export const simulateApiHarnessEnvironmentsCapabilitiesFixCreate = async (
+  id: string,
+  harnessReadinessFixStartApi: HarnessReadinessFixStartApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsCapabilitiesFixCreateResponse>(
+    getSimulateApiHarnessEnvironmentsCapabilitiesFixCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessReadinessFixStartApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsCapabilityHistoryResponse200 = {
   data: HarnessCertifiedPairingPageApi;
   status: 200;
@@ -83869,32 +83971,32 @@ export const simulateApiHarnessEnvironmentsCapabilitiesRecheckCapabilities =
     );
   };
 
-export type simulateApiHarnessEnvironmentsCompareResponse200 = {
-  data: HarnessCompareApi;
+export type simulateApiHarnessEnvironmentsCompareRunsResponse200 = {
+  data: HarnessCompareRunsApi;
   status: 200;
 };
 
-export type simulateApiHarnessEnvironmentsCompareResponseDefault = {
+export type simulateApiHarnessEnvironmentsCompareRunsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<HTTPStatusCodes, 200>;
 };
 
-export type simulateApiHarnessEnvironmentsCompareResponseSuccess =
-  simulateApiHarnessEnvironmentsCompareResponse200 & {
+export type simulateApiHarnessEnvironmentsCompareRunsResponseSuccess =
+  simulateApiHarnessEnvironmentsCompareRunsResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsCompareResponseError =
-  simulateApiHarnessEnvironmentsCompareResponseDefault & {
+export type simulateApiHarnessEnvironmentsCompareRunsResponseError =
+  simulateApiHarnessEnvironmentsCompareRunsResponseDefault & {
     headers: ApiResponseHeaders;
   };
 
-export type simulateApiHarnessEnvironmentsCompareResponse =
-  | simulateApiHarnessEnvironmentsCompareResponseSuccess
-  | simulateApiHarnessEnvironmentsCompareResponseError;
+export type simulateApiHarnessEnvironmentsCompareRunsResponse =
+  | simulateApiHarnessEnvironmentsCompareRunsResponseSuccess
+  | simulateApiHarnessEnvironmentsCompareRunsResponseError;
 
-export const getSimulateApiHarnessEnvironmentsCompareUrl = (
+export const getSimulateApiHarnessEnvironmentsCompareRunsUrl = (
   id: string,
-  params: SimulateApiHarnessEnvironmentsCompareParams,
+  params: SimulateApiHarnessEnvironmentsCompareRunsParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -83911,22 +84013,22 @@ export const getSimulateApiHarnessEnvironmentsCompareUrl = (
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/simulate/api/harness-environments/${id}/compare/?${stringifiedParams}`
-    : `/simulate/api/harness-environments/${id}/compare/`;
+    ? `/simulate/api/harness-environments/${id}/compare-runs/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/compare-runs/`;
 };
 
 /**
- * Two runs of this environment, scenario by scenario; against defaults to
-the previous completed run. Not gated on versioning: a run from before
-versioning compares too, with null versions.
+ * 2-8 finished runs of this environment, scenario version by scenario
+version, with the run detail's search, filters and grouping. The first
+run is the baseline. Not gated on versioning.
  */
-export const simulateApiHarnessEnvironmentsCompare = async (
+export const simulateApiHarnessEnvironmentsCompareRuns = async (
   id: string,
-  params: SimulateApiHarnessEnvironmentsCompareParams,
+  params: SimulateApiHarnessEnvironmentsCompareRunsParams,
   options?: RequestInit,
-): Promise<simulateApiHarnessEnvironmentsCompareResponse> => {
-  return apiMutator<simulateApiHarnessEnvironmentsCompareResponse>(
-    getSimulateApiHarnessEnvironmentsCompareUrl(id, params),
+): Promise<simulateApiHarnessEnvironmentsCompareRunsResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsCompareRunsResponse>(
+    getSimulateApiHarnessEnvironmentsCompareRunsUrl(id, params),
     {
       ...options,
       method: "GET",
