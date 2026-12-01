@@ -96,7 +96,9 @@ def _suite_keys(suite_version_id: UUID) -> list[str]:
 
 
 def _carried(
-    environment: HostedHarnessJob, chosen: HeldBack | None, shown: frozenset[str]
+    environment: HostedHarnessJob,
+    chosen: HeldBack | None,
+    shown: frozenset[str] = frozenset(),
 ) -> HeldBack:
     """The held-back cases for the environment's default suite. A case held back stays
     held back, even once a suite drops it. A case of any suite the set was carried to,
@@ -126,11 +128,15 @@ def require_held_back(
     suite they are added to later holds one back; a held-back case stays held back."""
     keys = frozenset(shown)
     chosen = held_back(environment)
-    if _behind(chosen, environment.suite_version_id) or (
-        chosen is not None
-        and not keys.issubset({*chosen.scenario_keys, *chosen.seen_keys})
+    if keys and (
+        chosen is None
+        or _behind(chosen, environment.suite_version_id)
+        or not keys.issubset({*chosen.scenario_keys, *chosen.seen_keys})
     ):
+        # Marked under the lock before any carry, so the carry cannot hold one back.
         chosen = _stored(environment, keys)
+    else:
+        chosen = ensure_held_back(environment)
     if chosen is None:
         raise no_held_back()
     return chosen
