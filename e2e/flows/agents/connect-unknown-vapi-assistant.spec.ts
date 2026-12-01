@@ -17,6 +17,8 @@ const FAKE_KEY = 'e2e-vapi-key-not-real';
 // A phone agent is saved without any provider read (provider_profile.py reads_at_connect), so it
 // gives the no-row check a row it must find in the same table and organization.
 const CONTROL_NUMBER = '+14155551234';
+// PlatformConnectFlow.jsx COMMIT_MESSAGE and payload(): the body the phone form posts.
+const FORM_COMMIT_MESSAGE = 'Connected from Agents';
 // futureagi/simulate/services/provider_profile.py connect_document: the refusal and its code.
 const REFUSAL = 'Vapi has no assistant with this ID; check the ID and try again';
 const REFUSAL_CODE = 'provider_agent_not_found';
@@ -26,6 +28,11 @@ const UI_READY = 60_000;
 interface RefusalBody {
   code: string;
   error: string;
+}
+
+// futureagi/simulate/views/agent_definition.py CreateAgentDefinitionView: the 201 body.
+interface CreatedAgent {
+  agent: { id: string };
 }
 
 test(
@@ -40,7 +47,8 @@ test(
         'open Agents › New agent › Vapi',
         'name the agent, enter an assistant id Vapi does not know and an API key',
         'press Connect agent',
-        'see the refusal on the Assistant ID field and stay on the Vapi form',
+        'see the refusal once, on the Assistant ID field, and stay on the Vapi form',
+        'save a phone-number agent through the create API, with the body the phone form posts, as the control row',
       ],
       backendChecks: [
         'the create response the page received is 422 with code provider_agent_not_found',
@@ -61,7 +69,7 @@ test(
     }, { timeout: UI_READY });
 
     let refusal: RefusalBody | undefined;
-    await test.step('connect is refused with the reason', async () => {
+    await test.step('connect is refused', async () => {
       const created = page.waitForResponse(
         (r) => r.url().endsWith(CREATE_PATH) && r.request().method() === 'POST', { timeout: UI_READY });
       const connect = page.getByRole('button', { name: 'Connect agent' });
@@ -72,8 +80,15 @@ test(
       await testInfo.attach('create-response', { contentType: 'application/json', body });
       expect(response.status(), body).toBe(422);
       refusal = JSON.parse(body);
-      await expect(page.getByLabel(ID_LABEL, { exact: true })).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
-      await expect(page.getByText(REFUSAL, { exact: true })).toHaveCount(1, { timeout: UI_READY });
+    }, { timeout: UI_READY });
+
+    await test.step('the refusal shows once, on the Assistant ID field', async () => {
+      const idField = page.getByLabel(ID_LABEL, { exact: true });
+      await expect(idField).toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
+      await expect(idField).toHaveAccessibleDescription(REFUSAL, { timeout: UI_READY });
+      const shown = page.getByText(REFUSAL, { exact: true });
+      await expect(shown).toHaveCount(1, { timeout: UI_READY });
+      await expect(shown).toBeVisible({ timeout: UI_READY });
       await expect(page).toHaveURL(/\/dashboard\/agents\/connect\?source=vapi$/, { timeout: UI_READY });
       await expect(page.getByLabel(NAME_LABEL, { exact: true })).toHaveValue(agentName, { timeout: UI_READY });
     }, { timeout: UI_READY });
@@ -85,19 +100,22 @@ test(
 
     await test.step('no agent definition was saved', async () => {
       const controlName = `${agentName}-control`;
-      await actor.api.post(CREATE_PATH, {
+      const control = await actor.api.post<CreatedAgent>(CREATE_PATH, {
         agent_type: 'voice',
         agent_name: controlName,
         provider: 'others',
         languages: ['en'],
-        commit_message: 'e2e control',
+        commit_message: FORM_COMMIT_MESSAGE,
         inbound: true,
         target_speaks_first: false,
         contact_number: CONTROL_NUMBER,
       });
+      await testInfo.attach('control', { contentType: 'application/json',
+        body: JSON.stringify({ controlName, controlId: control.agent.id }) });
       const rows = await probe.pg<{ agent_name: string }>(
         `SELECT agent_name FROM simulate_agent_definition
-          WHERE organization_id = $1 AND agent_name = ANY($2::text[])`,
+          WHERE organization_id = $1 AND agent_name = ANY($2::text[])
+          ORDER BY agent_name`,
         [actor.organizationId, [agentName, controlName]]);
       expect(rows.map((r) => r.agent_name)).toEqual([controlName]);
     });
