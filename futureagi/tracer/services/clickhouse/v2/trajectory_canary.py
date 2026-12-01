@@ -58,6 +58,7 @@ import math
 import socket
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -76,7 +77,6 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
     hydrate_span_dicts,
 )
-from tracer.services.trajectory_seen_contract import canonical_project_id
 
 logger = structlog.get_logger(__name__)
 
@@ -171,6 +171,12 @@ class CanaryReport:
         }
 
 
+def canonical_project_id(project_id: str | uuid.UUID) -> str:
+    """The lowercase hyphenated form the collector uses; ValueError for
+    anything that is not a UUID."""
+    return str(uuid.UUID(str(project_id)))
+
+
 def parse_projects(value: str | Iterable[str]) -> list[str]:
     """Canonical project UUIDs from a comma list; raises ValueError on junk."""
     items = value.split(",") if isinstance(value, str) else list(value)
@@ -192,8 +198,8 @@ def open_readonly_executor() -> tuple[Execute, Callable[[], None]]:
 
 
 def _span_refs(project_id: str, scope_id: str, hashes: Sequence[str]):
-    """(project, scope, hash) of every reference, as readers and GC resolve
-    them: ``p:`` hashes live under ``__project__``."""
+    """(project, scope, hash) of every reference, as readers resolve them:
+    ``p:`` hashes live under ``__project__``."""
     for value in hashes or ():
         text = str(value or "")
         if not text:

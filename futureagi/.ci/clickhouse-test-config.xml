@@ -42,8 +42,8 @@
   </keeper_server>
 
   <!-- A single-shard, single-replica cluster over this server, added to the
-       image's own clusters. The trajectory lifecycle tests pin it
-       (FI_TRAJECTORY_CH_CLUSTER) so their replicated path, which counts rows
+       image's own clusters. The trajectory audit tests pin it
+       (FI_TRAJECTORY_CH_CLUSTER) so the audit's replicated path, which reads
        with clusterAllReplicas, always runs instead of refusing for want of a
        cluster. -->
   <remote_servers>

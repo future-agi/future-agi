@@ -369,7 +369,7 @@ def test_scheduled_report_is_noop_without_projects():
     ):
         assert canary.run_scheduled() == {"status": "disabled"}
 
-    from tracer.tasks.trajectory_lifecycle import trajectory_canary_report
+    from tracer.tasks.trajectory_canary import trajectory_canary_report
 
     with (
         override_settings(FI_TRAJECTORY_CANARY_PROJECTS=""),

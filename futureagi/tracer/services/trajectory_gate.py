@@ -15,7 +15,7 @@ deploy. Rows already written keep hydrating.
   not ``false`` and the hydration kill switch is off;
 - at least ``expect_collectors`` collectors wrote their field of the reuse
   contract (``traj:contract:v2``) within ``CONTRACT_FRESHNESS``, each with
-  contract version 2 and a reuse age within the GC bound;
+  contract version 2 and a reuse age within ``MAX_REUSE_AGE_CAP``;
 - no collector on the legacy seen-store layout is running (a legacy key
   would mean an unbounded reuse age).
 
@@ -44,12 +44,20 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     probe_trajectory_schema,
 )
 from tracer.services.trajectory_seen_contract import (
-    CONTRACT_KEY,
     MAX_REUSE_AGE_CAP,
-    legacy_seen_keys_present,
+    SCAN_COUNT,
+    SEEN_KEY_PREFIX,
 )
 
 logger = structlog.get_logger(__name__)
+
+# Go: trajectory.SeenContractKey. Each collector with the bounded seen store
+# writes its field (contract version, reuse age) here; the gate only reads it.
+CONTRACT_KEY = "traj:contract:v2"
+# Legacy seen-store layout traj:seen:<project uuid>:<scope>. The first eight
+# characters of a UUID are hex followed by "-", which no v2 key
+# ("traj:seen:v2:...") has.
+LEGACY_SEEN_KEYS_PATTERN = SEEN_KEY_PREFIX + "[0-9a-f]" * 8 + "-*"
 
 # Go: trajectory.DefaultGateKey.
 GATE_KEY = "fi:trajectory:dedup_allowed"
@@ -100,6 +108,25 @@ def backend_read_probe() -> ReadStateProbe:
         return probe.run(sql, params, names)
 
     return ReadStateProbe(DEFAULT_PROBE_ENDPOINT, run)
+
+
+def legacy_seen_keys_present(client) -> bool:
+    """Whether any collector wrote a legacy ``traj:seen:<pid>:<scope>`` key.
+
+    A legacy collector may reuse an item for as long as its key lives, with no
+    bound on the reuse age. Reads only (SCAN, never KEYS) and stops at the first
+    match. A missing client or any Redis error counts as present, which keeps
+    the gate closed.
+    """
+    if client is None:
+        return True
+    from redis.exceptions import RedisError
+
+    try:
+        keys = client.scan_iter(match=LEGACY_SEEN_KEYS_PATTERN, count=SCAN_COUNT)
+        return next(iter(keys), None) is not None
+    except (RedisError, OSError):
+        return True
 
 
 def read_contract_writers(
@@ -275,15 +302,18 @@ def gate_status(
 
 __all__ = [
     "CONTRACT_FRESHNESS",
+    "CONTRACT_KEY",
     "CONTRACT_VERSION",
     "ContractWriter",
     "GATE_INTERVAL",
     "GATE_KEY",
     "GateReport",
+    "LEGACY_SEEN_KEYS_PATTERN",
     "backend_read_probe",
     "close_gate",
     "gate_open",
     "gate_status",
+    "legacy_seen_keys_present",
     "open_gate",
     "read_contract_writers",
 ]

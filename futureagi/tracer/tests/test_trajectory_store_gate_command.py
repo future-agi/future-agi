@@ -22,7 +22,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     client_read_state_probe,
     reset_read_state_cache,
 )
-from tracer.services.trajectory_seen_contract import CONTRACT_KEY
+from tracer.services.trajectory_gate import CONTRACT_KEY
 from tracer.tests.trajectory_ops_support import (
     FakeRedis,
     contract_field,
