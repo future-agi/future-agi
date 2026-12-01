@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/indirect"
 )
 
 // runGatewayEnv makes this test binary run the gateway's main instead of the
@@ -291,5 +293,36 @@ func TestShutdown_SecondSignalStopsTheGatewayAtOnce(t *testing.T) {
 	status, _ := g.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if !status.Signaled() || status.Signal() != syscall.SIGTERM {
 		t.Errorf("gateway exit status %v, want killed by SIGTERM", g.cmd.ProcessState)
+	}
+}
+
+// A custom rule that already uses the indirect-prompt-injection name keeps its
+// own implementation in both the static registry and the dynamic factory.
+func TestIndirectBuiltinDoesNotReplaceACustomRuleOfTheSameName(t *testing.T) {
+	for name, cfg := range map[string]map[string]interface{}{
+		"webhook":         {"url": "https://guard.example/check"},
+		"expression":      {"expression": "true"},
+		"futureagi":       {"provider": "futureagi"},
+		"external":        {"provider": "lakera"},
+		"tool permission": {"provider": "tool_permission"},
+		"mcp security":    {"provider": "mcp_security"},
+	} {
+		if g := newIndirectGuardrail(cfg); g != nil {
+			t.Errorf("%s config was replaced by the built-in", name)
+		}
+	}
+
+	for name, cfg := range map[string]map[string]interface{}{
+		"no config":      nil,
+		"builtin config": {"sensitivity": "high", "scan_roles": []interface{}{"tool"}},
+		"invalid config": {"scan_roles": []interface{}{"tools"}},
+	} {
+		g, ok := newIndirectGuardrail(cfg).(*indirect.IndirectInjectionGuardrail)
+		if !ok {
+			t.Fatalf("%s: built-in not created", name)
+		}
+		if (g.ValidateConfig() != nil) != (name == "invalid config") {
+			t.Errorf("%s: ValidateConfig() = %v", name, g.ValidateConfig())
+		}
 	}
 }
