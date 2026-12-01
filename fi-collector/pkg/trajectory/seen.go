@@ -985,8 +985,20 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 		return
 	}
 	if s.ll.Len() >= s.cap {
-		if oldest := s.ll.Back(); oldest != nil {
-			s.removeLocked(oldest)
+		// Unconfirmed local fallbacks are evicted before confirmed entries, so
+		// denied admissions cannot displace durable shared state indefinitely.
+		var victim *list.Element
+		for elem := s.ll.Back(); elem != nil; elem = elem.Prev() {
+			if !elem.Value.(*lruEntry).confirmed {
+				victim = elem
+				break
+			}
+		}
+		if victim == nil {
+			victim = s.ll.Back()
+		}
+		if victim != nil {
+			s.removeLocked(victim)
 		}
 	}
 	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe, confirmed: s.rdb == nil || authoritative})
