@@ -12,19 +12,21 @@ import {
   onEnter,
   useWidth,
 } from "./sequenceLayout";
+import CompareLanes from "./CompareLanes";
 import { Toggle } from "./SequenceParts";
 
 const GUT = 170;
 const PAD = 64;
+// Room right of the last lane for its head, so the head is never cut.
+const RPAD = 84;
 const ROW = 44;
 const TWO = 62;
 const TOP = 76;
 
 /*
-  Two trials of one scenario side by side, as the trial-routes endpoint lines them up: one row per caller turn, hand-off
-  or tool call either trial made, each trial's end in the gutter and its own arrow (trial A in ink, trial B in the
-  accent), rows the server says went differently shaded and rows it can't tell apart greyed. Red keeps meaning a
-  problem in either trial.
+  Two trials side by side as the trial-routes endpoint lines them up: one row per caller turn, hand-off or tool call
+  either made, each trial's end and own arrow (A in ink, B in the accent, a problem red), rows the server says went
+  differently shaded and rows it can't tell apart greyed.
 */
 export default function CompareSequence({ routes, onStop, onPick }) {
   const theme = useTheme();
@@ -47,13 +49,13 @@ export default function CompareSequence({ routes, onStop, onPick }) {
     110,
     Math.min(
       230,
-      (Math.max(240, width - GUT) - 2 * PAD) / Math.max(1, lanes.length - 1),
+      (Math.max(240, width - GUT) - PAD - RPAD) / Math.max(1, lanes.length - 1),
     ),
   );
   const X = Object.fromEntries(
     lanes.map((l, i) => [l.id, GUT + PAD + i * gap]),
   );
-  const svgW = Math.max(width, GUT + 2 * PAD + gap * (lanes.length - 1));
+  const svgW = Math.max(width, GUT + PAD + RPAD + gap * (lanes.length - 1));
   const headW = Math.min(150, gap - 8);
   // A row the trials did not take the same way draws each trial's own step, one above the other.
   let next = TOP;
@@ -210,37 +212,7 @@ export default function CompareSequence({ routes, onStop, onPick }) {
           >
             {C.trialLabel(b)}
           </text>
-          {lanes.map((l) => (
-            <g key={l.id}>
-              <line
-                x1={X[l.id]}
-                y1={52}
-                x2={X[l.id]}
-                y2={H - 4}
-                stroke={c.line}
-                strokeWidth="1.2"
-              />
-              <rect
-                x={X[l.id] - headW / 2}
-                y={10}
-                width={headW}
-                height={40}
-                rx={6}
-                fill={c.paper}
-                stroke={c.line}
-              />
-              <text
-                x={X[l.id]}
-                y={34}
-                textAnchor="middle"
-                fontSize={SVG_TYPE.md}
-                fontWeight="600"
-                fill={c.fg}
-              >
-                {cut(l.name, Math.floor((headW - 12) / 6.6))}
-              </text>
-            </g>
-          ))}
+          <CompareLanes lanes={lanes} X={X} headW={headW} height={H} c={c} />
           {placed.map((r) => {
             const y = r.top + r.h / 2;
             const open = r.a.step !== null;
