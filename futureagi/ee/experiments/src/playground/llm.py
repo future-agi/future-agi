@@ -14,10 +14,11 @@ class QualitativeEvaluator:
         api_key=None,
         model_name="anthropic/claude-3-opus",
     ):
-        self.client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=required_provider_key("openrouter", api_key, "OPENROUTER_API_KEY"),
-        )
+        # An explicit api_key argument is used as given, as before; otherwise
+        # OPENROUTER_API_KEY, and never OPENAI_API_KEY.
+        if not (isinstance(api_key, str) and api_key.strip()):
+            api_key = required_provider_key("openrouter", None, "OPENROUTER_API_KEY")
+        self.client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
         self.model_name = model_name
 
     def get_qualitative_eval_parameter_prompt(self, criteria):
