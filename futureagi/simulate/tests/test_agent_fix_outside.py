@@ -45,6 +45,10 @@ from simulate.models import (
     EvidenceImportCase,
     HostedHarnessJob,
 )
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+)
 from simulate.pydantic_schemas.agent_fix import (
     EngineReport,
     FixRequest,
@@ -69,6 +73,7 @@ from simulate.selectors.held_back import (
     CODING_AGENT_TOOL_GROUPS,
     HELD_BACK_METADATA_KEY,
     held_back,
+    verify_result,
 )
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
@@ -84,7 +89,7 @@ from simulate.services.agent_versions import set_production
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.evidence_import import TranscriptInput, create_transcript_import
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
-from simulate.services.harness_verify import ensure_held_back
+from simulate.services.harness_verify import ensure_held_back, start_verify
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.harness_validation import settle_validations
@@ -100,6 +105,7 @@ from simulate.tests.test_agent_fix_services import (
     _executions,
     _finished_and_sealed,
     _fix_run,
+    _locked_version,
     _receipts,
     _run,
     _runtime,
@@ -135,6 +141,7 @@ from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_picks import _second_agent
 from simulate.tests.test_harness_versioning_record import _authoring
 
 pytestmark = pytest.mark.django_db
@@ -3656,6 +3663,184 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         assert not EvidenceImport.no_workspace_objects.filter(
             environment=legacy
         ).exists()
+
+
+def _lock(environment, *, test, train):
+    """A lock of the environment's default pair with ``test`` and ``train`` splits."""
+    environment.refresh_from_db()
+    return _locked_version(
+        SimpleNamespace(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        ),
+        test=test,
+        train=train,
+    )
+
+
+def _verify(environment):
+    with patch("simulate.services.harness_verify.require_harness_call_usage"):
+        return start_verify(
+            environment, agent_version_id=_second_agent(environment).id, trials=1
+        )
+
+
+class TestALockNeverHoldsBackACaseACodingAgentRead:
+    """A case a coding agent read before its pair was locked stays readable when the
+    lock tests it: no attempt holds it back, and a verify leaves it out and counts it,
+    never naming it. A person's own verify holds back the whole test split."""
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    def _read_by_key(self, user, environment):
+        """A coding agent key reads the environment, which names SEEN; its client."""
+        client = _key_client(_coding_key(user, environment))
+        read = client.get(f"/simulate/api/harness-environments/{environment.id}/")
+        assert read.status_code == 200, read.content
+        assert SEEN in read.content.decode()
+        return client
+
+    def test_a_case_its_key_read_is_not_held_back_by_a_lock_that_tests_it(
+        self, user, environment, both_failing
+    ):
+        self._read_by_key(user, environment)
+        _lock(environment, test=[SEEN], train=[HELD])
+
+        chosen = ensure_held_back(environment)
+        request = outside_attempt_request(
+            both_failing,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_key",
+        )
+
+        assert chosen.scenario_keys == ()
+        assert SEEN in readable_cases(both_failing, reader="coding_agent_key")
+        assert request.held_back_scenario_keys == []
+        # Its only test case was read, so a verify has nothing held back to run.
+        with pytest.raises(HostedHarnessError) as refused:
+            _verify(environment)
+        assert refused.value.code == "held_back_empty"
+
+    def test_an_unlock_and_a_relock_still_do_not_hold_it_back(self, user, environment):
+        self._read_by_key(user, environment)
+        first = _lock(environment, test=[SEEN], train=[HELD])
+        ensure_held_back(environment)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=first.id).update(
+            unlocked_at=now
+        )
+        assert SEEN not in ensure_held_back(environment).scenario_keys
+
+        # Locking the same versions again: a new lock with the same splits.
+        second = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=1,
+            test_count=1,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=second,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+        chosen = ensure_held_back(environment)
+
+        assert chosen.locked_version_id == second.id
+        assert SEEN not in chosen.scenario_keys
+        assert SEEN in chosen.seen_keys
+
+    def test_a_case_an_epoch_only_sign_in_read_in_launch_options_stays_readable(
+        self, user, workspace, environment, both_failing
+    ):
+        options = _tool(
+            user,
+            workspace,
+            "get_epoch_launch_options",
+            _grant(),
+            source_run_id=str(both_failing.test_execution_id),
+        )
+        assert SEEN in json.dumps(options, default=str)
+        _lock(environment, test=[SEEN], train=[HELD])
+
+        assert SEEN not in ensure_held_back(environment).scenario_keys
+        assert SEEN in readable_cases(both_failing, reader="coding_agent_mcp")
+
+    def test_an_import_read_before_the_lock_is_applied_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        """A person's import, then a lock, then a coding agent's first read: the one
+        read applies the lock and marks the case it serves."""
+        _key_holds_back(environment, [])
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+        lock = _lock(environment, test=[], train=list(KEYS))
+
+        read = _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=made.json()["id"],
+        )
+        environment.refresh_from_db()
+        stored = held_back(environment)
+
+        assert str(case.id) in json.dumps(read, default=str)
+        assert stored.locked_version_id == lock.id
+        assert scenario_key_for(case) in stored.seen_keys
+        key = _added(user, environment, case)
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_a_verify_leaves_out_the_test_cases_read_and_counts_them(
+        self, user, environment
+    ):
+        client = self._read_by_key(user, environment)
+        _lock(environment, test=[HELD, SEEN], train=[])
+
+        run = _verify(environment)
+        read = client.get(
+            f"/simulate/api/harness-environments/{environment.id}/verify/{run.id}/"
+        )
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == [HELD]
+        assert verify_result(run)["read_cases_left_out"] == 1
+        assert read.status_code == 200, read.content
+        assert read.json()["read_cases_left_out"] == 1
+        assert read.json()["held_back_by"] == "lock"
+        assert SEEN not in read.content.decode()
+
+    def test_a_persons_verify_before_the_lock_holds_back_the_whole_test_split(
+        self, environment
+    ):
+        before = _verify(environment)
+        assert before.payload["metadata"]["selected_scenario_keys"] == [HELD]
+        _lock(environment, test=[HELD, SEEN], train=[])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (HELD, SEEN)
+        assert chosen.seen_keys == ()
 
 
 class TestACallerThatReadsEveryCase:

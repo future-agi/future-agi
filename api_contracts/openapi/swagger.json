@@ -202560,7 +202560,10 @@
                 "total",
                 "trials",
                 "held_back_pass_rate",
-                "limited_validation"
+                "limited_validation",
+                "held_back_by",
+                "locked_version",
+                "read_cases_left_out"
             ],
             "type": "object",
             "properties": {
@@ -202618,6 +202621,24 @@
                     "title": "Limited validation",
                     "description": "Too few cases were held back to call a version verified.",
                     "type": "boolean"
+                },
+                "held_back_by": {
+                    "title": "Held back by",
+                    "description": "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+                    "type": "string",
+                    "enum": [
+                        "sample",
+                        "lock"
+                    ]
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "read_cases_left_out": {
+                    "title": "Read cases left out",
+                    "description": "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },

@@ -433,12 +433,20 @@ class LockedVersionSplits:
 
     id: UUID
     label: str
+    # The suite version of its pair, whose members the splits key.
+    suite_version_id: UUID
     splits: Mapping[str, str]
 
     @property
     def test_keys(self) -> frozenset[str]:
         return frozenset(
             key for key, split in self.splits.items() if split == TaskSplit.TEST
+        )
+
+    @property
+    def train_keys(self) -> frozenset[str]:
+        return frozenset(
+            key for key, split in self.splits.items() if split == TaskSplit.TRAIN
         )
 
 
@@ -450,27 +458,37 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     its test split: its check runs use the same pair. The launch reads it once and
     records it, so an unlock mid-Epoch changes nothing."""
     if run.locked_version_id is not None:
-        locked_version = HarnessLockedVersion.no_workspace_objects.get(
-            id=run.locked_version_id
-        )
-        suite_version_id = locked_version.suite_version_id
-    else:
-        if run.environment_version_id is None or run.suite_version_id is None:
-            return None
-        found = _locked_version(run.environment_version_id, run.suite_version_id)
-        if found is None:
-            return None
-        locked_version = found
-        suite_version_id = run.suite_version_id
+        return locked_version_splits(run.locked_version_id)
+    if run.environment_version_id is None or run.suite_version_id is None:
+        return None
+    return pair_locked_version(run.environment_version_id, run.suite_version_id)
+
+
+def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
+    """The locked version, with its splits."""
+    return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
+
+
+def pair_locked_version(
+    environment_version_id: UUID, suite_version_id: UUID
+) -> LockedVersionSplits | None:
+    """The pair's locked version, with its splits; None when the pair isn't locked,
+    and an unlocked one doesn't count."""
+    found = _locked_version(environment_version_id, suite_version_id)
+    return _splits(found) if found is not None else None
+
+
+def _splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
     # The lock's roster, as it locked them: a later rule, an edit or a new default
     # never moves a scenario into or out of its test split.
     members = locked_version_members(locked_version.id)
     keys = HarnessSuiteMember.no_workspace_objects.filter(
-        suite_version_id=suite_version_id, scenario_id__in=members
+        suite_version_id=locked_version.suite_version_id, scenario_id__in=members
     ).values_list("scenario_id", "scenario_key")
     return LockedVersionSplits(
         id=locked_version.id,
         label=locked_version.label,
+        suite_version_id=locked_version.suite_version_id,
         splits={key: members[scenario_id] for scenario_id, key in keys},
     )
 

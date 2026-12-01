@@ -34545,6 +34545,17 @@ export const HarnessVerifyResultApiState = {
   canceled: "canceled",
 } as const;
 
+/**
+ * How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.
+ */
+export type HarnessVerifyResultApiHeldBackBy =
+  (typeof HarnessVerifyResultApiHeldBackBy)[keyof typeof HarnessVerifyResultApiHeldBackBy];
+
+export const HarnessVerifyResultApiHeldBackBy = {
+  sample: "sample",
+  lock: "lock",
+} as const;
+
 export interface HarnessVerifyResultApi {
   state: HarnessVerifyResultApiState;
   /** @minimum 0 */
@@ -34566,6 +34577,14 @@ export interface HarnessVerifyResultApi {
   held_back_pass_rate: number[];
   /** Too few cases were held back to call a version verified. */
   limited_validation: boolean;
+  /** How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample. */
+  held_back_by: HarnessVerifyResultApiHeldBackBy;
+  locked_version: RunLockedVersionLabelApi | null;
+  /**
+   * Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.
+   * @minimum 0
+   */
+  read_cases_left_out: number;
 }
 
 export interface HarnessAgentPayloadChangeApi {

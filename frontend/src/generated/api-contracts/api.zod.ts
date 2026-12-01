@@ -78478,6 +78478,8 @@ export const simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateI
 export const simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMin = 2;
 export const simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMax = 2;
 
+export const simulateApiHarnessEnvironmentsVerifyDetailResponseReadCasesLeftOutMin = 0;
+
 export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   state: zod.enum([
     "received",
@@ -78524,6 +78526,27 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
   limited_validation: zod
     .boolean()
     .describe("Too few cases were held back to call a version verified."),
+  held_back_by: zod
+    .enum(["sample", "lock"])
+    .describe(
+      "How the held-back cases were chosen: a sample of the scenarios, or the test split of the locked versions. A verify from before a lock stays a sample.",
+    ),
+  locked_version: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      label: zod.string().min(1).optional(),
+      locked: zod.boolean().optional(),
+    })
+    .nullable()
+    .describe(
+      "The locked version the run of a split ran under; null without a split.",
+    ),
+  read_cases_left_out: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsVerifyDetailResponseReadCasesLeftOutMin)
+    .describe(
+      "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+    ),
 });
 
 /**

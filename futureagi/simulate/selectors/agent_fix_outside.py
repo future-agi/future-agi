@@ -70,7 +70,7 @@ from simulate.services.agent_fix_engine import (
 )
 from simulate.services.agent_fix_runs import split_held_back
 from simulate.services.evidence_drafts import scenario_key_for
-from simulate.services.harness_verify import ensure_held_back, require_held_back
+from simulate.services.harness_verify import read_held_back, require_held_back
 from simulate.services.hosted_harness import HostedHarnessError
 
 HELD_BACK_RULE = (
@@ -165,7 +165,7 @@ def cases_readable(request: Any, environment: HostedHarnessJob) -> Readable | No
     holds nothing back, so a coding agent reads none of its cases."""
     if coding_agent_reader(request) is None:
         return None
-    chosen = ensure_held_back(environment)
+    chosen = read_held_back(environment)
     return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
 
 
