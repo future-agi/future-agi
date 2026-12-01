@@ -229,8 +229,7 @@ def _head_utf8(text: str, limit: int) -> str:
     if len(encoded) <= limit:
         return encoded.decode("utf-8")
     return (
-        encoded[:limit].decode("utf-8", errors="ignore")
-        + "\n[later output truncated]"
+        encoded[:limit].decode("utf-8", errors="ignore") + "\n[later output truncated]"
     )
 
 
