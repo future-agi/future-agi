@@ -3118,6 +3118,7 @@ class HostedHarnessGateway:
         certify = assembled is not None and not assembled.hit
         authoring_archive = _authoring_archive_for(job)
         from simulate.services.harness_releases import (
+            CODE_AGENT,
             adaptation_launch_for,
             adaptation_of,
             apply_frozen_simulator,
@@ -3210,6 +3211,19 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        ):
+            # A code agent's run installs and starts its own code beside the world, so it
+            # reaches the package indexes and source hosts a build does.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
