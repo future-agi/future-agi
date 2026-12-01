@@ -38,10 +38,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     build_trajectory_items_query,
     hydrate_chspans,
     hydrate_span_dicts,
-    payload_checksum,
     reconstruct_payload,
     restore_promoted_in_attributes_extra,
 )
+from tracer.tests.trajectory_envelope_fixtures import envelope as _envelope
+from tracer.tests.trajectory_envelope_fixtures import side as _side
 from tracer.tests.trajectory_read_state_support import install_default_schema_probe
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
@@ -62,26 +63,6 @@ def _scripted_read_state(monkeypatch):
 def _h(tag: str) -> str:
     """Deterministic 32-char lowercase hex hash for test fixtures."""
     return (tag.encode().hex() + "0" * 32)[:32]
-
-
-def _side(
-    gaps: list[str], slots: str, contents: list[str], **extra
-) -> tuple[dict, str]:
-    """A v2 side template plus the original text it rebuilds to."""
-    assert len(gaps) == len(slots) + 1 == len(contents) + 1
-    original = gaps[0] + "".join(c + g for c, g in zip(contents, gaps[1:], strict=True))
-    shape = {
-        "g": gaps,
-        "r": slots,
-        **extra,
-        "il": len(original),
-        "x": payload_checksum(original),
-    }
-    return shape, original
-
-
-def _envelope(**sides) -> str:
-    return json.dumps({"v": 2, **sides})
 
 
 CONTRACT_DIR = Path(__file__).parent / "fixtures" / "trajectory_contract"
@@ -451,9 +432,12 @@ def test_reconstruct_payload_v2_golden():
     # JSON escapes reach the reader as the six-character sequences and come
     # back unchanged (fixture case unicode_escape_sequences).
     escaped = [c for c in payloads if c["case"] == "unicode_escape_sequences"]
-    assert len(escaped) == 1 and escaped[0]["input_extracted"]
-    for escape in ("\\u00e9", "\\ud83d\\ude80", "\\u2028"):
-        assert escape in escaped[0]["input"], escape
+    assert len(escaped) == 1
+    for side, pair in (("input", rb"\ud83d\ude80"), ("output", rb"\ud83d\ude00")):
+        assert escaped[0][f"{side}_extracted"]
+        wire = escaped[0][side].encode("utf-8")
+        for escape in (rb"\u00e9", pair, rb"\u2028"):
+            assert escape in wire, (side, escape)
     assert {c["case"] for c in payloads if not c["input_extracted"]} >= {
         "non_utf8_stays_inline",
         "plain_text_both_sides",

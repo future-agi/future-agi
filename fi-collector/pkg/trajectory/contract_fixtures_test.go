@@ -58,21 +58,26 @@ func TestTrajectoryContractFixturesUpToDate(t *testing.T) {
 	}
 }
 
-// TestTrajectoryContractCorpusCarriesUnicodeEscapes keeps the shared corpus
-// honest about JSON escapes: at least one payload must carry an escaped
-// accent, an escaped surrogate pair and an escaped U+2028 as the six-character
-// sequences, which the reader must return unchanged.
+// Check the original JSON bytes, not the characters produced by decoding them.
 func TestTrajectoryContractCorpusCarriesUnicodeEscapes(t *testing.T) {
-	for _, escape := range []string{`é`, `🚀`, ` `} {
-		found := false
-		for _, c := range trajectorycontract.Corpus() {
-			if (c.WantInput && strings.Contains(c.Input, escape)) || (c.WantOutput && strings.Contains(c.Output, escape)) {
-				found = true
-				break
+	for _, c := range trajectorycontract.Corpus() {
+		if c.Name != "unicode_escape_sequences" {
+			continue
+		}
+		if !c.WantInput || !c.WantOutput {
+			t.Fatal("both sides of the unicode escape case must be extracted")
+		}
+		for _, escape := range []string{`\u00e9`, `\u00C9`, `\ud83d\ude80`, `\u2028`, `\u2029`, `\u0041\u002f`} {
+			if !strings.Contains(c.Input, escape) {
+				t.Errorf("input lost original JSON escape %q: %s", escape, c.Input)
 			}
 		}
-		if !found {
-			t.Errorf("no extracted corpus payload carries the escape %s", escape)
+		for _, escape := range []string{`\u00e9`, `\ud83d\ude00`, `\u2028`} {
+			if !strings.Contains(c.Output, escape) {
+				t.Errorf("output lost original JSON escape %q: %s", escape, c.Output)
+			}
 		}
+		return
 	}
+	t.Fatal("missing unicode_escape_sequences corpus case")
 }

@@ -39,6 +39,10 @@ test("every code-evaluation worker can reach the isolated executor without local
   );
   assert.equal(result.status, 0, result.stderr);
   const config = JSON.parse(result.stdout);
+  for (const service of ["link-canary", "link-worker-canary"]) {
+    assert.ok(config.services[service].healthcheck?.test.includes("http://127.0.0.1/health"),
+      `${service} must serve its journal before the managed stack is ready`);
+  }
   for (const [name, service] of Object.entries(config.services)) {
     assert.equal(
       Object.hasOwn(service.environment ?? {}, "LINK_EVAL_ALLOWED_HOSTS"),
@@ -120,6 +124,10 @@ test("standalone supplies the same listeners and source-selected internal execut
   );
   assert.equal(result.status, 0, result.stderr);
   const config = JSON.parse(result.stdout);
+  for (const service of ["link-canary", "link-worker-canary"]) {
+    assert.ok(config.services[service].healthcheck?.test.includes("http://127.0.0.1/health"),
+      `${service} must serve its journal before the managed stack is ready`);
+  }
   const executor = config.services["code-executor"];
   assert.equal(executor.image, "futureagi/code-executor:source-witness");
   assert.deepEqual(
