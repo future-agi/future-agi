@@ -191,7 +191,8 @@ def preflight(
         )
     by_shard: dict[str, set[str]] = {}
     for shard, replica in identities:
-        by_shard.setdefault(shard, set()).add(replica)
+        # None and "" were refused above; macros are text.
+        by_shard.setdefault(str(shard), set()).add(str(replica))
     if len(by_shard) != topology.shards or any(
         len(rs) != topology.replicas for rs in by_shard.values()
     ):
@@ -351,7 +352,7 @@ def validate_principals(client, topology, principals, connect, *, hosts=None):
             client,
             f"SELECT hostName(), {columns} FROM clusterAllReplicas('{topology.cluster}', {catalog})",
         )
-        by_host = {host: [] for host in observed}
+        by_host: dict[str, list[str]] = {host: [] for host in observed}
         for host, *values in rows:
             by_host.setdefault(host, []).append(repr(tuple(values)))
         if (

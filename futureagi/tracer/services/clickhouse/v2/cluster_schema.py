@@ -479,9 +479,12 @@ def native_plan(topology, *, baseline_dir=None, schema_dir=None):
                 "shard-key declaration has no matching CREATE TABLE in the cumulative schema"
             )
         for name in declared:
-            installed_keys[name] = shard_keys.get(
-                name, installed_keys.get(name, SHARD_KEYS.get(name))
-            )
+            key = shard_keys.get(name, installed_keys.get(name, SHARD_KEYS.get(name)))
+            if key is None:  # compile refuses this first; keep the map total
+                raise ClusterSchemaError(
+                    f"explicit immutable shard key required for {name}"
+                )
+            installed_keys[name] = key
         # Added columns must exist before views that reference them are analyzed.
         deferred_views = [
             step for step in created if step.engine in {"View", "MaterializedView"}

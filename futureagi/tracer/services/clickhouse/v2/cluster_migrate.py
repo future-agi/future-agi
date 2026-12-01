@@ -466,7 +466,8 @@ def _window_expr(spec, hours):
 
 
 def _filters(spec, plan, window=None):
-    clauses, parameters = [], {}
+    clauses: list[str] = []
+    parameters: dict[str, object] = {}
     if spec.project_column and plan.projects:
         clauses.append(f"`{spec.project_column}` IN %(projects)s")
         parameters["projects"] = tuple(plan.projects)

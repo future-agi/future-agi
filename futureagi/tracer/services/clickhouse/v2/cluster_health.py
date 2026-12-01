@@ -1044,7 +1044,7 @@ def _evaluate_schema(snapshot, out):
             f"receipt ledger unreadable: {schema['ledger_error']}",
         )
         return
-    receipts: dict[str, str] = {}
+    receipts: dict[str, set[str]] = {}
     for identity, step, digest in schema.get("ledger") or []:
         if identity != schema["identity"]:
             out.add(

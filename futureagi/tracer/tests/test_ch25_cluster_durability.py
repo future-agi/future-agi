@@ -954,64 +954,33 @@ def test_single_node_reads_are_unchanged(monkeypatch):
     assert "max_replica_delay_for_distributed_queries" not in settings
 
 
+@pytest.mark.django_db
 def test_session_delete_tombstone_routes_through_the_durable_helper(
-    monkeypatch, cluster_mode
+    monkeypatch, cluster_mode, project
 ):
-    """The CH-only session delete marker is a cluster write (quorum, foreground)."""
+    """The CH-only session delete marker is a cluster write (quorum, foreground).
+
+    The PostgreSQL overlay marker is committed first, for real; only the
+    ClickHouse client that follows is recorded.
+    """
     import uuid
 
-    from tracer.models import trace_session as session_models
+    from tracer.models.trace_session import TraceSessionOverlay
     from tracer.services.clickhouse.v2 import curated_writer
     from tracer.views import trace_session
 
     client = Recorder()
-    deleted = []
     monkeypatch.setattr(curated_writer, "_get_client", lambda: client)
     monkeypatch.setattr(
         trace_session,
         "_resolve_ch_session_fields",
-        lambda request, pk: {"project_id": uuid.uuid4(), "external_session_id": "e"},
-    )
-    import contextlib
-
-    from tracer.services import analysis_retention
-
-    project_id = uuid.uuid4()
-    monkeypatch.setattr(
-        trace_session,
-        "_resolve_ch_session_fields",
-        lambda request, pk: {"project_id": project_id, "external_session_id": "e"},
-    )
-    # The PostgreSQL overlay marker is committed first; only the ClickHouse
-    # marker that follows is under test here.
-    monkeypatch.setattr(trace_session.transaction, "atomic", contextlib.nullcontext)
-    locked = SimpleNamespace(
-        filter=lambda **kw: SimpleNamespace(values_list=lambda *a, **k: [project_id])
-    )
-    monkeypatch.setattr(
-        trace_session.Project,
-        "_base_manager",
-        SimpleNamespace(select_for_update=lambda **kw: locked),
-    )
-    overlay = SimpleNamespace(pk=1, project_id=project_id)
-    monkeypatch.setattr(
-        session_models.TraceSessionOverlay,
-        "_base_manager",
-        SimpleNamespace(
-            select_for_update=lambda **kw: SimpleNamespace(
-                get_or_create=lambda **kw: (overlay, True)
-            ),
-            filter=lambda **kw: SimpleNamespace(
-                update=lambda **fields: deleted.append(fields)
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        analysis_retention, "retire_analysis_sources", lambda **kw: None
+        lambda request, pk: {"project_id": project.id, "external_session_id": "e"},
     )
     view = SimpleNamespace(kwargs={"pk": str(uuid.uuid4())})
     response = trace_session.TraceSessionView._destroy_ch_only_session(view, None)
-    assert response.status_code == 204 and deleted and deleted[0]["deleted"] is True
+    assert response.status_code == 204
+    overlay = TraceSessionOverlay._base_manager.get(trace_session_id=view.kwargs["pk"])
+    assert overlay.deleted is True
     ((kind, table, kwargs),) = client.calls
     assert (kind, table) == ("insert", "trace_sessions")
     assert kwargs["settings"]["insert_quorum"] == 2

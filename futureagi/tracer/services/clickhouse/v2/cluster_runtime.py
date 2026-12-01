@@ -257,7 +257,7 @@ def refuse_in_cluster_mode(operation, reason, env=None) -> None:
         )
 
 
-def maintenance_target(table, *, database, env=None) -> str:
+def maintenance_target(table: str, *, database, env=None) -> str:
     """``<db>.<table>_local ON CLUSTER '<c>'`` in cluster mode, else ``table``."""
     if not cluster_enabled(env):
         return table

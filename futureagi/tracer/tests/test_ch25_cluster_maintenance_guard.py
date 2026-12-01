@@ -286,6 +286,13 @@ SQL_EXEMPT = {
     # get_backfill_statements(): legacy single-node PeerDB seed SQL with no
     # production caller; the cluster database is filled by ch25_cluster_migrate.
     ("tracer/services/clickhouse/schema.py", "INSERT INTO", "spans"),
+    # SQL workbench capability corpus: statements the read-only workbench must
+    # *reject*; they are inputs to its compiler, never executed as writes.
+    ("scripts/sql_workbench/capability_check.py", "DROP TABLE", "spans"),
+    ("scripts/sql_workbench/capability_check.py", "INSERT INTO", "spans"),
+    # Benchmark seed for an owned, disposable single-node test database that
+    # the script drops on exit; it never runs against a deployment.
+    ("tracer/benchmarks/skills_cohort_summary_benchmark.py", "INSERT INTO", "spans"),
 }
 
 
