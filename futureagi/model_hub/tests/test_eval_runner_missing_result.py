@@ -238,9 +238,7 @@ def test_batch_without_a_result_stores_an_errored_cell(run_row, result):
     ],
 )
 @pytest.mark.requires_ee
-def test_no_result_errors_the_cell_and_refunds_the_api_call(
-    run_row, metering, result
-):
+def test_no_result_errors_the_cell_and_refunds_the_api_call(run_row, metering, result):
     evaluator = StubEvaluator(result)
 
     cell = run_row(evaluator)
