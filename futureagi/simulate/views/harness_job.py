@@ -22,6 +22,7 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HarnessBundleUploadResponseSerializer,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -112,6 +113,32 @@ class HarnessJobViewSet(viewsets.ViewSet):
     )
     def source_upload(self, request):
         return get_harness_provider().source_upload(request)
+
+    @viewer_denied("upload an environment bundle")
+    @action(detail=False, methods=["post"], url_path="bundles", parser_classes=[MultiPartParser])
+    @swagger_auto_schema(
+        manual_parameters=[openapi.Parameter("file", openapi.IN_FORM, type=openapi.TYPE_FILE, required=True)],
+        responses={201: HarnessBundleUploadResponseSerializer},
+    )
+    def bundle_upload(self, request):
+        from django.conf import settings
+        from simulate.services.harness_bundle_upload import store_uploaded_bundle
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return Response({"detail": "Organization not found"}, status=404)
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            return Response({"detail": "file is required"}, status=400)
+        limit = getattr(settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024)
+        if uploaded.size > limit:
+            return Response({"error": "bundle_too_large"}, status=422)
+        try:
+            result = store_uploaded_bundle(organization.id, getattr(workspace, "id", None), uploaded.read(limit + 1))
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        return Response(result, status=201)
 
     @viewer_denied("add or change secrets")
     @action(

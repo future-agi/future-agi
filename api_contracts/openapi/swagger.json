@@ -109035,6 +109035,48 @@
                 ]
             },
             "parameters": []
+        },
+        "/simulate/api/harness-jobs/bundles/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_bundle_upload",
+                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
+                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "required": true,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBundleUploadResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": []
         }
     },
     "definitions": {
@@ -251558,6 +251600,37 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "HarnessBundleUploadResponse": {
+            "required": [
+                "bundle_artifact_id",
+                "digest",
+                "source_digest",
+                "generator_version"
+            ],
+            "type": "object",
+            "properties": {
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_digest": {
+                    "title": "Source digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generator_version": {
+                    "title": "Generator version",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         }

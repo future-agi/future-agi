@@ -1528,3 +1528,10 @@ class RunStopSerializer(serializers.Serializer):
     cleanup_grace_minutes = serializers.IntegerField(
         help_text="How long a stop stays unverified before it reads cleanup_failed."
     )
+
+
+class HarnessBundleUploadResponseSerializer(serializers.Serializer):
+    bundle_artifact_id = serializers.UUIDField()
+    digest = serializers.CharField()
+    source_digest = serializers.CharField()
+    generator_version = serializers.CharField()
