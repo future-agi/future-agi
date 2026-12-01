@@ -82218,7 +82218,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },
@@ -171866,7 +171866,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },

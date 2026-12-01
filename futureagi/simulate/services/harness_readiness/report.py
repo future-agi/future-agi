@@ -88,7 +88,7 @@ class ReadinessReport(TypedDict):
     # One row per declared worker: which of its tools the world holds it to. Never Supported.
     workers: list[WorkerBoundaryView]
     counts: dict[Status, int]
-    # Blocked rows plus blocked workers: what the run plan's header counts as blockers.
+    # Blocked rows plus blocked workers; not a failed check that names no row.
     blockers: int
     catalog_version: str
     rules_version: str
@@ -198,7 +198,7 @@ def _validation(
         if "failed_actions" in error:
             shown["failed_actions"] = error["failed_actions"]
         if not failed_actions(bundle):
-            shown["fix"] = pair_failed_fix(pairing)
+            shown["fix"] = pair_failed_fix(pairing, recheckable=_recheckable(pairing))
     elif state == "check_unavailable":
         shown = {
             "code": validation.CHECK_UNAVAILABLE,
@@ -218,6 +218,16 @@ def _validation(
         ),
         "error": shown,
     }
+
+
+def _recheckable(pairing: Pairing) -> bool:
+    """Whether ``recheck`` can start a check of the pairing."""
+    environment, agent = pairing.environment, pairing.agent_version
+    return (
+        agent is not None
+        and validation.can_validate(environment, agent.id)
+        and agent_version_pickable(environment, agent.id)
+    )
 
 
 def recheck(pairing: Pairing) -> validation.ValidationView:

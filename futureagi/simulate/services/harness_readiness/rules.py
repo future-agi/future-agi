@@ -765,9 +765,9 @@ def _pair_recheck(pairing: Pairing) -> FixRecheck:
     }
 
 
-def pair_failed_fix(pairing: Pairing) -> Fix:
+def pair_failed_fix(pairing: Pairing, *, recheckable: bool) -> Fix:
     """What to do about a failed check that names no row: it holds every case, and no
-    row can say so."""
+    row can say so. It asks for a re-check only where one can start."""
     return {
         "type": "pair_failed",
         "category": None,
@@ -776,9 +776,12 @@ def pair_failed_fix(pairing: Pairing) -> Fix:
             "The check did not name what to change. Re-check these versions. If it"
             " fails again, rebuild this environment from this agent version, or pick"
             " the versions that last passed."
+            if recheckable
+            else "The check did not name what to change. Rebuild this environment from"
+            " this agent version, or pick the versions that last passed."
         ),
         "would": "These versions pass their check together and runs go ahead",
-        "recheck": _pair_recheck(pairing),
+        "recheck": _pair_recheck(pairing) if recheckable else None,
     }
 
 

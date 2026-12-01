@@ -32,10 +32,13 @@ const HOLDS_RUN = new Set(["checking", "failed"]);
 // A row nothing measures yet (browser, sub-agents) would keep its area "not checked" forever; it counts only once
 // it affects a scenario. So does a block: one that blocks none of the picked scenarios stops nothing, unless a fix
 // is working on it, or it names what failed the check that holds them all.
-const counts = (row, checkFailed) =>
+const namesFailed = (row, failed) =>
+  (row.targets || []).some(
+    ({ kind, name }) => kind === "action" && failed.has(name),
+  );
+const counts = (row, failed) =>
   row.status === "blocked" && row.affected && !row.fix_progress
-    ? row.affected.count > 0 ||
-      (checkFailed && (row.targets || []).some(({ kind }) => kind === "action"))
+    ? row.affected.count > 0 || namesFailed(row, failed)
     : row.measured || (row.affected?.count ?? 0) > 0;
 
 // A fix someone makes on the agent: new credentials, or a new version that changes how a tool is served.
@@ -46,11 +49,16 @@ export const isAgentFix = (fix) =>
 const isFixed = (line) =>
   line.status === "supported" && line.progress?.state === "fixed";
 
-const areaLine = (area, rowsById, checkFailed) => {
+// An area reads as its worst row; of two alike, the one that names what failed the check.
+const areaLine = (area, rowsById, failed) => {
   const rows = (area.rows || []).map((id) => rowsById.get(id)).filter(Boolean);
   const [worst] = rows
-    .filter((row) => counts(row, checkFailed))
-    .sort((a, b) => rank(a.status) - rank(b.status));
+    .filter((row) => counts(row, failed))
+    .sort(
+      (a, b) =>
+        rank(a.status) - rank(b.status) ||
+        namesFailed(b, failed) - namesFailed(a, failed),
+    );
   if (!worst || worst.status === "supported") {
     // A supported area a fix just mended still reads "Fixed".
     const fixed = rows.find((row) => row.fix_progress?.state === "fixed");
@@ -84,12 +92,15 @@ const areaLine = (area, rowsById, checkFailed) => {
   };
 };
 
+// A reason of the server's, as the page starts a line.
+export const asLine = (text) => text && text[0].toUpperCase() + text.slice(1);
+
 // A failed check that blames no row holds every picked scenario, so it is a line of its own.
 const failedCheckLine = ({ error, finished_at: checkedAt }, requested) => ({
   area: "pair_check",
   status: "blocked",
   rowId: null,
-  reason: error.reason && error.reason[0].toUpperCase() + error.reason.slice(1),
+  reason: asLine(error.reason),
   checkedAt: checkedAt ?? null,
   affected: requested,
   fix: error.fix,
@@ -125,8 +136,11 @@ export function readinessView(report) {
       : report?.answer?.kind) ||
     "unchecked";
   const rowsById = new Map((report?.rows || []).map((row) => [row.id, row]));
+  // The actions the server says failed the check.
+  const named = state === "failed" && validation.error?.failed_actions;
+  const failed = new Set((named || []).map((one) => one?.action));
   const lines = (report?.areas || []).map((area) =>
-    areaLine(area, rowsById, state === "failed"),
+    areaLine(area, rowsById, failed),
   );
   const { requested = 0, grading } = report?.selection || {};
   // The server sends fix_groups only while Fix is on.

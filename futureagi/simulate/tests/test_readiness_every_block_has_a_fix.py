@@ -4,9 +4,23 @@ row, and an answer of blocked."""
 from typing import Any
 
 import pytest
+from django.core.cache import cache
+from django.utils import timezone
 
-from simulate.models import HarnessAgentVersionRuntime, HarnessAssembledBundle
-from simulate.services.harness_readiness import catalogue, rules, selection, workers
+from simulate.models import (
+    HarnessAgentVersionRuntime,
+    HarnessAssembledBundle,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+)
+from simulate.services.harness_readiness import (
+    catalogue,
+    evidence,
+    rules,
+    selection,
+    workers,
+)
+from simulate.services.harness_readiness import report as report_module
 from simulate.services.harness_versioning import validation
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_affected_scenarios import (
@@ -23,6 +37,7 @@ from simulate.tests.test_harness_readiness import (
     _environment,
     _pairing,
     _report,
+    _stopped,
     _tool,
     _with_a2,
 )
@@ -34,9 +49,7 @@ from simulate.tests.test_harness_readiness_workers import (
 )
 from simulate.tests.test_harness_readiness_workers import _pairing as _worker_pairing
 from simulate.tests.test_harness_versioning_assembly import _row
-from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
-    storage as storage,
-)
+from simulate.tests.test_harness_versioning_backfill import storage as storage
 from simulate.tests.test_harness_versioning_runs import _run
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("readiness_on")]
@@ -116,6 +129,41 @@ class TestAFailedCheckThatNamesNoRow:
         assert after["validation"]["error"] is None
         assert after["answer"]["kind"] == "validating"
 
+    @pytest.mark.parametrize("why", ["switched_off", "the_agent_cannot_start"])
+    def test_where_no_check_can_start_it_asks_for_none(
+        self, user, workspace, storage, settings, auth_client, why
+    ):
+        environment, a2 = _with_a2(user, workspace, storage, "fx-no-recheck")
+        _built(environment)
+        _certify(environment, storage, agent=a2)
+        HarnessAssembledBundle._base_manager.filter(
+            job_id=environment.id, agent_version_id=a2.id
+        ).update(state="failed", object_key=None, error=FAILED)
+        before = _report(environment, a2)["validation"]["error"]["fix"]
+        assert before["recheck"] is not None
+        if why == "switched_off":
+            settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+        else:
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version=a2
+            ).update(preflight_status="failed")
+        cache.clear()
+
+        checked = _report(environment, a2)["validation"]
+        started = auth_client.post(
+            f"{BASE}/{environment.id}/capabilities/recheck/",
+            {"agent_version_id": str(a2.id)},
+            format="json",
+        )
+
+        assert started.json()["validation"]["state"] == "unavailable"
+        assert checked["state"] == "failed"
+        assert checked["error"]["fix"]["recheck"] is None
+        assert checked["error"]["fix"]["action"] == (
+            "The check did not name what to change. Rebuild this environment from this"
+            " agent version, or pick the versions that last passed."
+        )
+
     def test_a_check_that_named_an_action_leaves_it_to_that_row(
         self, user, workspace, storage
     ):
@@ -184,8 +232,18 @@ class TestAFailedCheckThatNamesNoRow:
         environment = _ten_certified(user, workspace, storage, "fx-fine")
         assert "pair_failed" not in _select(environment)["selection"]["reasons"]
 
-    def test_a_report_kept_under_the_older_rules_is_read_again(self):
-        assert catalogue.RULES_VERSION == "16"
+    def test_a_report_kept_under_the_older_rules_is_read_again(
+        self, user, workspace, storage, monkeypatch
+    ):
+        environment = _environment(user, workspace, storage, "fx-kept")
+        _fail(environment)
+        monkeypatch.setattr(report_module, "RULES_VERSION", "15")
+        older = _report(environment)["computed_at"]
+        assert _report(environment)["computed_at"] == older
+
+        monkeypatch.setattr(report_module, "RULES_VERSION", catalogue.RULES_VERSION)
+
+        assert _report(environment)["computed_at"] != older
 
 
 # Every code a reading, a preflight or a contract gives a row that can be Blocked, and
@@ -194,6 +252,7 @@ _CODES = [
     "action_failed",
     "agent_tools_unread",
     "blocked_by",
+    "message_failed",
     "new_code",
     "not_run",
     "preflight_failed",
@@ -242,14 +301,26 @@ class TestEveryBlockedRow:
                 assert fix["action"].strip() and fix["would"].strip()
                 assert "{" not in fix["action"] + fix["would"], (capability.id, code)
 
-    def test_a_stop_is_never_blocked(self, user, workspace, storage):
-        """The one measured row without a fix of its own."""
-        for finding in ("passed", "limited", "not_applicable", "not_run"):
-            assert rules._status(rules.Reading(finding, None, None))[0] != "blocked"
+    def test_a_stop_is_never_blocked(self, user, workspace, storage, monkeypatch):
+        """The one measured row without a fix of its own, however a Stop ended."""
         environment = _environment(user, workspace, storage, "fx-stop")
-        _fail(environment)
-        (stop,) = [row for row in _report(environment)["rows"] if row["id"] == "cancel"]
-        assert stop["status"] != "blocked"
+        pairing = _pairing(environment)
+        read = [evidence._cancel(pairing)]
+        job = _stopped(environment, key="fx-stop-run")
+        for where in ("sandbox", "provider", "remote"):
+            monkeypatch.setattr(evidence, "connection", lambda _, one=where: one)
+            for gone in (None, timezone.now()):
+                HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
+                    cleanup_verified_at=gone
+                )
+                for confirmed in ("", *HostedHarnessJob.CancelConfirmation.values):
+                    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                        cancel_confirmed_by=confirmed
+                    )
+                    read.append(evidence._cancel(pairing))
+
+        assert {one.finding for one in read} == {"passed", "limited", "not_run"}
+        assert "blocked" not in {rules._status(one)[0] for one in read}
 
     # Blocked with no fix today: what a person is told there is not decided yet.
     _KNOWN = {
@@ -359,6 +430,21 @@ class TestAnAnswerOfBlocked:
             {"kind": "action", "name": "issue_refund", "result": "failed"}
         ]
         assert self._fixes(report)
+
+    def test_for_a_blocked_worker_alone(self, user, workspace, storage, monkeypatch):
+        """A worker is no row: the answer can be blocked by it alone."""
+        blocked = workers.worker_boundaries(
+            _worker_pairing(), _evidence(door_outcome={"present": False}), []
+        )
+        environment = _environment(user, workspace, storage, "fx-answer-worker")
+        _certify(environment, storage)
+        monkeypatch.setattr(report_module, "worker_boundaries", lambda *_: blocked)
+
+        report = _report(environment)
+
+        assert self._fixes(report) == []
+        assert {one["status"] for one in report["workers"]} == {"blocked"}
+        assert report["blockers"] == len(blocked)
 
     def test_with_both_a_blocked_row_and_a_failed_check(self, user, workspace, storage):
         environment = _environment(user, workspace, storage, "fx-answer-both")

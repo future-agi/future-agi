@@ -112,15 +112,38 @@ describe("readinessView", () => {
       fix: { type: "tool_routing", action: "Point issue_refund" },
       targets: [{ kind: "action", name: "issue_refund", result: "failed" }],
     };
-    const open = (state, one = row) =>
-      readinessView(report([one], { state, error: { reason: "r" } })).open;
-    expect(open("failed")).toEqual([
-      expect.objectContaining({ rowId: "tool_routing", fix: row.fix }),
+    const failed = (failed_actions) => ({
+      state: "failed",
+      error: { reason: "r", failed_actions },
+    });
+    const named = failed([{ action: "issue_refund" }]);
+    const open = (rows, validation = named) =>
+      readinessView(report(rows, validation)).open;
+    const line = expect.objectContaining({
+      rowId: "tool_routing",
+      fix: row.fix,
+    });
+    expect(open([row])).toEqual([line]);
+    expect(open([row], { ...named, state: "ready" })).toEqual([]);
+    const tool = { kind: "tool", name: "issue_refund" };
+    expect(open([{ ...row, targets: [tool] }])).toEqual([]);
+
+    // A blocked action the check did not name stops nothing here.
+    [undefined, [], ["issue_refund"], [{ action: "other" }]].forEach(
+      (actions) => expect(open([row], failed(actions))).toEqual([]),
+    );
+
+    // The area reads as the named row, though another blocked row of it comes first.
+    const discovery = {
+      id: "tool_discovery",
+      status: "blocked",
+      measured: true,
+      affected: { count: 2 },
+    };
+    expect(open([discovery, row])).toEqual([line]);
+    expect(open([discovery, row], failed([]))).toEqual([
+      expect.objectContaining({ rowId: "tool_discovery" }),
     ]);
-    expect(open("ready")).toEqual([]);
-    expect(
-      open("failed", { ...row, targets: [{ kind: "tool", name: "x" }] }),
-    ).toEqual([]);
   });
 
   it("sends fixes made on the agent to its versions", () => {

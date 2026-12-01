@@ -1479,7 +1479,9 @@ class TestReviewFollowUps:
         shown = {"code": code}
         if state == "failed":
             shown["reason"] = "the agent did not pass this environment's checks"
-            shown["fix"] = rules_module.pair_failed_fix(_pairing(environment))
+            shown["fix"] = rules_module.pair_failed_fix(
+                _pairing(environment), recheckable=True
+            )
         assert report["validation"]["error"] == shown
         assert report["answer"]["kind"] == answer
 
