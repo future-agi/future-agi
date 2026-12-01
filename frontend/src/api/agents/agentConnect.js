@@ -35,6 +35,7 @@ export const mapScan = (raw) => ({
 
 export function useStartScan() {
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (source) =>
       unwrap((await axios.post(endpoints.agentDefinitions.scan, source)).data),
   });
@@ -75,6 +76,7 @@ export function useConnectAvailability() {
 export function useConnectAgent() {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (body) =>
       unwrap((await axios.post(endpoints.agentDefinitions.connect, body)).data),
     onSuccess: () =>

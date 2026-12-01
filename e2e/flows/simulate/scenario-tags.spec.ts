@@ -1,4 +1,3 @@
-// Not yet proven: written without a managed run or a fallibility proof (the local e2e stack could not run).
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
@@ -34,7 +33,7 @@ test('SIM-E2E-052: a person tags one scenario of an environment, an over-long ta
     backendChecks: ['one tag row exists, on the selected scenario, holding only the new tag',
                     'the environment\'s tags are exactly the new tag'],
     browserChecks: ['a 65-character tag says a tag can be at most 64 characters and sends no tag change',
-                    'the page confirms the tag was added to one scenario',
+                    'the page confirms, once, that the tag was added to one scenario',
                     'the tagged row shows the tag and the other row does not'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -62,10 +61,13 @@ test('SIM-E2E-052: a person tags one scenario of an environment, an over-long ta
     await input.fill(tag);
     await expect(page.getByText(TAG_TOO_LONG, { exact: true })).toHaveCount(0);
     await input.press('Enter');
-    await expect(page.getByText(added(tag, 1))).toBeVisible({ timeout: UI_READY });
+    const confirmation = page.getByText(added(tag, 1));
+    await expect(confirmation).toHaveCount(1, { timeout: UI_READY });
+    await expect(confirmation).toBeVisible({ timeout: UI_READY });
     await expect(row.getByText(tag, { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(page.getByRole('row', { name: openRow(untagged) }).getByText(tag, { exact: true }))
-      .toHaveCount(0);
+    const otherRow = page.getByRole('row', { name: openRow(untagged) });
+    await expect(otherRow).toBeVisible({ timeout: UI_READY });
+    await expect(otherRow.getByText(tag, { exact: true })).toHaveCount(0, { timeout: UI_READY });
   });
 
   await test.step('storage: only the selected scenario holds the tag', async () => {

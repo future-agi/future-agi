@@ -1969,6 +1969,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.selectors.debug_failures import connected_call_counts
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare import run_versions
         from simulate.services.run_compare_page import build_compare_page
         from simulate.views.run_results_v3 import _execution_payload
 
@@ -2019,7 +2020,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 "Compare this run once it finishes",
                 details=details,
             )
-        page = build_compare_page(runs, query)
+        pinned = run_version_labels(wanted, readiness=True)
+        page = build_compare_page(runs, query, run_versions(wanted, pinned))
         # The run detail's ordinal: its place among the run test's runs.
         ordinals = (
             user_executions()
@@ -2033,7 +2035,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
-        pinned = run_version_labels(wanted, readiness=True)
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):

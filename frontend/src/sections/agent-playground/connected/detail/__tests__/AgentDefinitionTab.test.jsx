@@ -120,6 +120,30 @@ const renderAt = (agent, search = "") =>
     </QueryClientProvider>,
   );
 
+const renderPlatformAgent = (source, agentKind, origin) => {
+  const agent = {
+    ...HOSTED_AGENT_DETAIL,
+    provider: source,
+    source,
+    agent_kind: agentKind,
+  };
+  serve(
+    agent,
+    {
+      "v2-id": {
+        ...HOSTED_VERSION_DETAIL,
+        agent_kind: agentKind,
+        configuration_snapshot: {
+          ...HOSTED_VERSION_DETAIL.configuration_snapshot,
+          provider: source,
+        },
+      },
+    },
+    { "v2-id": { ...STORED_AGENT, origin, sdk_version: "platform" } },
+  );
+  renderAt(agent);
+};
+
 beforeEach(() => {
   auth.role = "Owner";
   environments.current = AGENT_ENVIRONMENTS;
@@ -462,6 +486,63 @@ describe("AgentDefinitionTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/SDK platform/)).toBeNull();
     expect(screen.queryByText(/from the code/)).toBeNull();
+  });
+
+  it.each([
+    [
+      "a Retell",
+      "retell",
+      "hosted",
+      "reading",
+      "Read from Retell on 14-10-2026",
+    ],
+    [
+      "a LiveKit",
+      "livekit",
+      "endpoint",
+      "reading",
+      "Read from LiveKit on 14-10-2026",
+    ],
+    [
+      "a rebuilt LiveKit",
+      "livekit",
+      "endpoint",
+      "build",
+      "Read from LiveKit on 14-10-2026",
+    ],
+  ])(
+    "says %s agent's platform setup came from its platform",
+    async (_kind, source, agentKind, origin, note) => {
+      renderPlatformAgent(source, agentKind, origin);
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      expect(screen.queryByText(/SDK platform/)).toBeNull();
+      expect(screen.queryByText(/from the code/)).toBeNull();
+    },
+  );
+
+  it.each(["reading", "build"])(
+    "says a Phone agent's setup (%s) was entered by the user",
+    async (origin) => {
+      renderPlatformAgent("phone", "endpoint", origin);
+      expect(
+        await screen.findByText("Entered by you on 14-10-2026"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Read from/)).toBeNull();
+      expect(screen.queryByText(/SDK platform/)).toBeNull();
+    },
+  );
+
+  it("keeps the SDK on a hosted agent's setup its SDK stored", async () => {
+    const hosted = { ...HOSTED_AGENT_DETAIL, agent_kind: "hosted" };
+    serve(
+      hosted,
+      { "v2-id": { ...HOSTED_VERSION_DETAIL, agent_kind: "hosted" } },
+      { "v2-id": STORED_AGENT },
+    );
+    renderAt(hosted);
+    expect(
+      await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026"),
+    ).toBeInTheDocument();
   });
 
   it("warns when the stored setup is stale", async () => {

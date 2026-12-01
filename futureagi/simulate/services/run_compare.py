@@ -29,6 +29,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_PASSED,
     judged_by_required_evals,
 )
+from simulate.types import is_worker_subject
 
 # Two-sided 95%.
 Z = 1.959963984540054
@@ -147,7 +148,9 @@ def trial_passed(
     whatever its sub-goals say."""
     if required_eval_failed:
         return False
-    checks = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    goals = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    # A worker's own check sits beside the task's verdict, never in it.
+    checks = [one for one in goals if not is_worker_subject(one.get("subject"))]
     results = [sub_goal_result(dict(one)) for one in checks]
     status = str(harness_status or "").lower()
     if status in HARNESS_ERROR:
@@ -159,6 +162,9 @@ def trial_passed(
         )
     if "fail" in results or status in HARNESS_FAILED:
         return False
+    if goals and not checks:
+        # Only worker checks: nothing measured the task itself.
+        return None
     if checks:
         # A check nothing decided, or one never verified for this scenario, leaves the trial undecided: never a pass.
         if any(result in (None, "unmeasured") for result in results):
@@ -358,10 +364,15 @@ def _summary(
     }
 
 
-def run_versions(execution_ids: Iterable[Any]) -> dict[str, dict[str, Any]]:
+def run_versions(
+    execution_ids: Iterable[Any], labels: Mapping[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
     """Each run's pinned ``{agent, environment, suite}`` with its ``split`` and
-    ``locked_version``; an unpinned run's are null."""
-    labels = run_version_labels(execution_ids)
+    ``locked_version``; an unpinned run's are null. ``labels`` are
+    ``run_version_labels`` already read for these runs."""
+    execution_ids = list(execution_ids)
+    if labels is None:
+        labels = run_version_labels(execution_ids)
 
     def pinned(held: Mapping[str, Any]) -> dict[str, Any]:
         return {

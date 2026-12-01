@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { enqueueSnackbar } from "notistack";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
 import { REVIEW_STATUS } from "../designReview.constants";
 
@@ -24,19 +25,27 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => vi.fn(),
 }));
-vi.mock("src/api/simulate-environments/designReview", () => ({
-  getDesignImpact: vi.fn(),
-  useDesignReview: () => ({
-    data: current,
-    isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
-  }),
-  useAddDesignEdit: () => mutation,
-  useUndoDesignEdit: () => mutation,
-  useApproveDesign: () => mutation,
-  useDiscardDesign: () => discard,
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
+vi.mock(
+  "src/api/simulate-environments/designReview",
+  async (importOriginal) => ({
+    isDesignClosed: (await importOriginal()).isDesignClosed,
+    getDesignImpact: vi.fn(),
+    useDesignReview: () => ({
+      data: current,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    }),
+    useAddDesignEdit: () => mutation,
+    useUndoDesignEdit: () => mutation,
+    useApproveDesign: () => mutation,
+    useDiscardDesign: () => discard,
+  }),
+);
 
 vi.mock("../../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
@@ -61,6 +70,26 @@ describe("DesignReviewStage with no tools or records", () => {
     expect(mutation.mutate).toHaveBeenCalledWith(
       review.revision,
       expect.any(Object),
+    );
+  });
+
+  it("says so when someone approved a different design first", async () => {
+    current = review;
+    const changed =
+      "Someone approved a different version of this design; that one is being built";
+    mutation.mutate.mockImplementationOnce((revision, { onError }) =>
+      onError({
+        statusCode: 409,
+        error: "design_review_changed",
+        message: changed,
+      }),
+    );
+    render(<DesignReviewStage envId="e1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve and build" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(changed, {
+        variant: "error",
+      }),
     );
   });
 
