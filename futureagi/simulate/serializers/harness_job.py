@@ -133,7 +133,7 @@ class SecretReferenceSerializer(serializers.Serializer):
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "remote", "provider"))
+    kind = serializers.ChoiceField(choices=("github", "archive", "bundle", "remote", "provider"))
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -155,6 +155,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_blank=True,
     )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
+    bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
@@ -188,6 +189,14 @@ class HarnessSourceSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"installation_id": "required for private github sources"}
                 )
+        elif kind == "bundle":
+            missing = {
+                field: "required for bundle sources"
+                for field in ("bundle_artifact_id", "archive_artifact_id")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         elif kind == "archive" and not attrs.get("archive_artifact_id"):
             raise serializers.ValidationError(
                 {"archive_artifact_id": "required for archive sources"}
@@ -679,6 +688,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            "authoring_object_key",
+            "simulation_only",
+            "provided_bundle",
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",

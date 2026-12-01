@@ -203176,6 +203176,7 @@
                     "enum": [
                         "github",
                         "archive",
+                        "bundle",
                         "remote",
                         "provider"
                     ]
@@ -203222,6 +203223,12 @@
                 },
                 "archive_artifact_id": {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
