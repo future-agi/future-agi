@@ -583,12 +583,12 @@ def test_remap_retires_a_committed_unit_with_a_tombstone_at_its_old_anchor(unit_
 
 def test_late_earlier_span_has_no_cached_bound_and_all_deleted_is_tombstone(unit_ch):
     scope, wall_now = scope_now()
-    # Keep the synthetic window just after the month boundary so the previous
-    # month's final minute is inside the one-day read window and precedes the
-    # recent span even when the test runs at 00:00–02:00 UTC on day one.
-    now = wall_now.replace(day=1, hour=3, minute=0, second=0)
+    # Pin the scenario to day 3 of the current month. The late span starts in the
+    # previous month's final minute, before this read's one-day window: unit
+    # membership has no start bound, so it must still count and set unit_start.
+    now = wall_now.replace(day=3, hour=3, minute=0, second=0)
     session, trace = uuid4(), uuid4()
-    earlier = now.replace(hour=0) - timedelta(minutes=1)
+    earlier = now.replace(day=1, hour=0) - timedelta(minutes=1)
     seed_typed(
         unit_ch,
         scope,
