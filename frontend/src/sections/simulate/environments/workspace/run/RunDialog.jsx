@@ -235,7 +235,8 @@ export default function RunDialog({
   // The last answers stay on screen, dimmed, until the new pick's land; Run waits for them.
   const refreshing =
     keysPending || readiness.isPlaceholderData || plan.isPlaceholderData;
-  const selection = readiness.data?.selection;
+  // An answer about earlier picks says nothing once none is picked.
+  const selection = selectionSettled ? readiness.data?.selection : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],

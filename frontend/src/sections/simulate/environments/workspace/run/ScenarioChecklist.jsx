@@ -303,7 +303,8 @@ export default function ScenarioChecklist({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {COPY.willRunOf(picked, asked)}
+              {/* Of the picked; with none picked, of every one listed. */}
+              {COPY.willRunOf(picked, asked || all.length)}
               {heldPicked > 0 && (
                 <Box
                   component="span"

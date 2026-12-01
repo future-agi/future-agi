@@ -1288,6 +1288,28 @@ describe("RunDialog", () => {
       expect(runButton()).toHaveTextContent("Run 1 scenario");
     });
 
+    it("counts nothing from the last answer once every scenario is unticked", async () => {
+      const user = userEvent.setup();
+      state.selection = selection({
+        requested: 3,
+        running: 3,
+        held_back: { count: 0, keys: [] },
+      });
+      renderDialog();
+      expect(runButton()).toHaveTextContent("Run 3 scenarios");
+      const every = screen.getByRole("checkbox", {
+        name: "Select every scenario that can run",
+      });
+      await user.click(every);
+      await user.click(every);
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "0 of 3 will run",
+      );
+      await waitFor(() =>
+        expect(runButton()).not.toHaveTextContent(/Run \d+ scenario/),
+      );
+    });
+
     it("gives each held scenario its own reason, not the ones joined for its row", async () => {
       const user = userEvent.setup();
       state.selection = selection({
