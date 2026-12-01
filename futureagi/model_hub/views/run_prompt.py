@@ -28,6 +28,10 @@ from model_hub.serializers.decision_models import (
     ModelListQuerySerializer,
     ModelListResponseSerializer,
 )
+from model_hub.utils.custom_model_credentials import (
+    DISALLOWED_CREDENTIAL_FIELDS,
+    disallowed_credential_fields,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
@@ -89,10 +93,6 @@ from model_hub.services.column_service import (
 )
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
-)
-from model_hub.utils.custom_model_credentials import (
-    DISALLOWED_CREDENTIAL_FIELDS,
-    disallowed_credential_fields,
 )
 from model_hub.utils.utils import (
     get_model_mode,
