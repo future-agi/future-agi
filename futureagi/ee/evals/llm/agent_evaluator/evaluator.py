@@ -157,6 +157,10 @@ _AUTO_CONTEXT_PATTERN = re.compile(
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
 _MAX_CONTEXT_CHARS = 200000
 
+# Requested-but-absent contexts that are logged and surfaced. Row data is
+# left out: its flags also mean "inject the row when there is one".
+_WARN_IF_MISSING_ROOTS = ("span", "trace", "session", "call")
+
 
 def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
     """Return the set of auto-context roots referenced in the prompt.
@@ -231,7 +235,9 @@ from ee.evals.llm.agent_evaluator.prompts import (
     EXPLICIT_PATH_BY_ROOT,
     EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
+    MISSING_CONTEXT_NOTE,
     TRAVERSAL_BY_ROOT,
+    render_span_io_section,
 )
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -1092,6 +1098,12 @@ class AgentEvaluator:
         self._last_eval_kwargs = kwargs
         _has_trace_data = False
         self._has_context_data = False
+        # Roots whose data was requested (flag or prompt reference) but never
+        # arrived, and roots actually loaded; both feed the judge-visible
+        # sections appended to the user message below.
+        self._context_warnings = []
+        _missing_context_roots: list[str] = []
+        _loaded_context_roots: list[str] = []
 
         # Auto-context: load every root the prompt references into the
         # shared context store so the agent can call `explore_trace` with
@@ -1110,9 +1122,12 @@ class AgentEvaluator:
                 if _data is None and _root == "row":
                     _data = kwargs.get("row_context")
                 if _data is None:
+                    if _root in _WARN_IF_MISSING_ROOTS:
+                        _missing_context_roots.append(_root)
                     continue
                 load_context_data(self._current_eval_id, _root, _data)
                 self._has_context_data = True
+                _loaded_context_roots.append(_root)
                 try:
                     _size = len(_json.dumps(_data, default=str))
                 except Exception:
@@ -1190,26 +1205,38 @@ class AgentEvaluator:
         # in the template, still load the data and enable tools so the agent
         # can explore context alongside mapped variables. Flag → kwarg / root
         # maps live at module level (EXPLICIT_FLAG_TO_KWARG / EXPLICIT_FLAG_TO_ROOT).
-        if not auto_roots:
-            # Only do this if auto-context didn't already handle it
+        # Runs alongside auto-context too: a prompt that references only
+        # `{{span.output}}` must still load a toggled-on session context.
+        # Roots the prompt references were handled by the auto-context branch.
+        if self.data_injection:
             import json as _json_explicit
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
 
             _explicit_loaded: list[tuple[str, int]] = []
+            _explicit_seen: set[str] = set(auto_roots)
+            if auto_roots:
+                # Row flags keep their previous behaviour next to auto-context
+                # (the row is inlined by the full-row path further down).
+                _explicit_seen.add("row")
             for _flag, _kwarg_key in EXPLICIT_FLAG_TO_KWARG.items():
                 if self.data_injection.get(_flag):
+                    _root = EXPLICIT_FLAG_TO_ROOT[_flag]
+                    # snake_case and camelCase flags name the same root, and
+                    # roots already handled by auto-context are not reloaded.
+                    if _root in _explicit_seen:
+                        continue
+                    _explicit_seen.add(_root)
                     _data = kwargs.get(_kwarg_key)
                     if _data is None:
-                        continue
-                    _root = EXPLICIT_FLAG_TO_ROOT[_flag]
-                    # Don't double-load if auto_roots already handled this
-                    if (_root,) in [
-                        (r,) for r, _ in getattr(self, "_loaded_roots_info", [])
-                    ]:
+                        # Requested but never supplied: record it so the
+                        # absence is logged and shown, never passed silently.
+                        if _root in _WARN_IF_MISSING_ROOTS:
+                            _missing_context_roots.append(_root)
                         continue
                     _load_ctx(self._current_eval_id, _root, _data)
                     self._has_context_data = True
+                    _loaded_context_roots.append(_root)
                     try:
                         _size = len(_json_explicit.dumps(_data, default=str))
                     except Exception:
@@ -1220,7 +1247,9 @@ class AgentEvaluator:
                 # Context definitions for explicit flags. Same CONTEXT_REF
                 # strings as the auto-context branch — one source of truth.
                 _explicit_root_names = {r for r, _ in _explicit_loaded}
-                tool_scaffolding += "## Context Reference\n"
+                _auto_scaffolded = "## Context Reference\n" in tool_scaffolding
+                if not _auto_scaffolded:
+                    tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _explicit_root_names:
                         tool_scaffolding += CONTEXT_REF_BY_ROOT[_root]
@@ -1229,36 +1258,85 @@ class AgentEvaluator:
                     f"\n## How to Use the `explore_trace` Tool\n"
                     f'eval_id="{self._current_eval_id}". The tool reads the '
                     f"context loaded above AND fetches full span content from the "
-                    f"database on demand. The summaries below carry only counts "
-                    f"and metadata — for actual conversation content (user "
-                    f"messages, agent replies, tool I/O) you MUST call "
-                    f"`span_detail` on the relevant span_id. Metadata alone is "
-                    f"rarely sufficient to judge quality.\n\n"
+                    f"database on demand. Trace and session contexts carry span "
+                    f"metadata plus a clipped span input/output digest (shown in "
+                    f"the user message); for anything clipped, omitted or not "
+                    f"shown (user messages, agent replies, tool I/O) you MUST "
+                    f"call `span_detail` on the relevant span_id. Paths given to "
+                    f"`get` are relative to the root, e.g. `spans[0]` or "
+                    f"`traces[0].spans[0]`.\n\n"
                 )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
                     _rd = kwargs.get(_kwarg, {})
                     tool_scaffolding += f"**{_root}**:\n"
                     if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
+                        if _root == "trace":
                             tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
+                                f"  Spans: {_rd.get('span_count', 0)}, "
                                 f"Errors: {_rd.get('error_count', 0)}\n"
-                                f"  Path: iterate `trace_context.spans[N]` (each has "
-                                f"`id`, `name`, `observation_type`, `status`) → "
-                                f'`span_detail` query="<id>" for input/output.\n'
                             )
-                        elif _root == "session" and _rd.get("trace_count"):
+                        elif _root == "session":
                             tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
+                                f"  Traces: {_rd.get('trace_count', 0)}, "
                                 f"Spans: {_rd.get('total_spans', 0)}\n"
-                                f"  Path: iterate `session_context.traces[N].spans[M]` "
-                                f'(IDs already inlined) → `span_detail` query="<id>" '
-                                f"for actual user/agent messages. Drill into multiple "
-                                f"traces when judging multi-turn behavior.\n"
                             )
                         elif _root in EXPLICIT_PATH_BY_ROOT:
                             tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
+
+                # Same action menu and per-root traversal recipes as the
+                # auto-context branch, so both paths guide the agent alike
+                # (the menu once, when auto-context already listed it).
+                if EXPLORE_TRACE_ACTIONS_MENU not in tool_scaffolding:
+                    tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
+                for _root in _AUTO_CONTEXT_ROOTS:
+                    if _root in _explicit_root_names:
+                        tool_scaffolding += TRAVERSAL_BY_ROOT[_root]
+
+        # Span input/output evidence goes into the judge-visible user message,
+        # not only the internal scaffolding: deterministic and size-bounded at
+        # build time (tracer.utils.eval.build_span_io_digest), so the verdict
+        # never depends on the agent choosing to drill into the right span.
+        # The trace section comes first; the session section then skips the
+        # spans the trace section already showed, so no entry is sent twice.
+        _shown_span_ids: set[str] = set()
+        for _root in ("trace", "session"):
+            if _root not in _loaded_context_roots:
+                continue
+            _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+            if isinstance(_rd, dict):
+                _span_io = _rd.get("span_io")
+                _section = render_span_io_section(
+                    _root, _span_io, skip_span_ids=_shown_span_ids
+                )
+                if _section:
+                    rendered_prompt += "\n\n" + _section
+                if isinstance(_span_io, dict) and isinstance(
+                    _span_io.get("entries"), list
+                ):
+                    _shown_span_ids.update(
+                        str(_e["span_id"])
+                        for _e in _span_io["entries"]
+                        if isinstance(_e, dict) and _e.get("span_id")
+                    )
+
+        if _missing_context_roots:
+            _missing = [
+                r for r in _WARN_IF_MISSING_ROOTS if r in _missing_context_roots
+            ]
+            self._context_warnings = [
+                f"{_root}_context was requested but not provided" for _root in _missing
+            ]
+            # Flag names only; never context content.
+            logger.warning(
+                "agent_eval_context_missing",
+                eval_id=self._current_eval_id,
+                missing_roots=_missing,
+                target_type=getattr(self, "_target_type", None),
+            )
+            rendered_prompt += "\n\n" + MISSING_CONTEXT_NOTE.format(
+                roots=" and ".join(_missing)
+            )
 
         if row_context and has_full_row:
             import json as _json
@@ -2001,10 +2079,18 @@ class AgentEvaluator:
             # For bare `{{root}}`, substitute a size-aware string BEFORE
             # Jinja runs, so rendering doesn't produce a Python repr.
             if bare_pattern_by_root[root].search(prompt_to_render):
+                # The span input/output digest is shown in its own section of
+                # the user message; leave it out here so it neither repeats
+                # nor pushes the bare value past the inline threshold.
+                inline_data = (
+                    {k: v for k, v in data.items() if k != "span_io"}
+                    if isinstance(data, dict)
+                    else data
+                )
                 try:
-                    as_json = _json.dumps(data, default=str, ensure_ascii=False)
+                    as_json = _json.dumps(inline_data, default=str, ensure_ascii=False)
                 except Exception:
-                    as_json = str(data)
+                    as_json = str(inline_data)
                 if len(as_json) <= BARE_INLINE_THRESHOLD:
                     replacement = as_json
                 else:
@@ -2679,27 +2765,30 @@ class AgentEvaluator:
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
-        metadata = json.dumps(
-            {
-                "usage": self.token_usage,
-                "cost": self.cost,
-                "response_time": runtime_ms,
-                "explanation": explanation,
-                "agent_metadata": {
-                    "model_used": self._model,
-                    "mode": agent_result.get("mode", ""),
-                    "iterations": agent_result.get("_iterations", 0),
-                    "tool_calls_count": agent_result.get("_tool_calls_count", 0),
-                    "tools_used": list(
-                        {
-                            tc.get("tool_name", "")
-                            for tc in tool_calls
-                            if tc.get("tool_name")
-                        }
-                    ),
-                },
-            }
-        )
+        _metadata = {
+            "usage": self.token_usage,
+            "cost": self.cost,
+            "response_time": runtime_ms,
+            "explanation": explanation,
+            "agent_metadata": {
+                "model_used": self._model,
+                "mode": agent_result.get("mode", ""),
+                "iterations": agent_result.get("_iterations", 0),
+                "tool_calls_count": agent_result.get("_tool_calls_count", 0),
+                "tools_used": list(
+                    {
+                        tc.get("tool_name", "")
+                        for tc in tool_calls
+                        if tc.get("tool_name")
+                    }
+                ),
+            },
+        }
+        # Requested data-injection contexts that never arrived (names only).
+        _context_warnings = getattr(self, "_context_warnings", None)
+        if _context_warnings:
+            _metadata["context_warnings"] = list(_context_warnings)
+        metadata = json.dumps(_metadata)
 
         # Determine failure based on output type
         if self._output_type == "Pass/Fail":

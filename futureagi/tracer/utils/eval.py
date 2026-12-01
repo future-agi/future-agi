@@ -1,4 +1,5 @@
 import json
+import re
 import traceback
 import uuid
 from contextvars import ContextVar
@@ -395,14 +396,214 @@ _ATTRIBUTE_ALIASES: dict[str, list[str]] = {
 }
 
 
+# ── Span input/output digest ────────────────────────────────────────────────
+#
+# ``trace_context`` and ``session_context`` list span ids and metadata only.
+# The agent judge could read span content solely by calling ``span_detail``
+# on the right ids, and when it did not, a reply that a tool output
+# contradicts could pass. The digest below puts the clipped input/output of
+# the context's spans into the payload itself (key ``span_io``), so the
+# evidence reaches the judge without depending on tool calls.
+#
+# Size bound (documented contract, also stated in the digest's ``note``):
+#   * the serialized ``entries`` stay within SPAN_IO_DIGEST_MAX_CHARS;
+#   * spans are kept in priority order: TOOL spans first, then spans with
+#     status ERROR, then other non-LLM spans (agent, chain, retriever, ...),
+#     then LLM spans. Within a tier the most recent span wins (undated
+#     spans last), so trimming removes long LLM chatter before tool evidence;
+#   * each input/output/status_message is clipped to at most
+#     SPAN_IO_FIELD_MAX_CHARS. Tiers are fitted in priority order: a tier
+#     gets the largest clip step at which all of it fits the budget still
+#     left, shrinking down to SPAN_IO_FIELD_MIN_CHARS (then dropping its
+#     oldest spans) only when it cannot. Lower tiers never force a tool
+#     span to be clipped harder;
+#   * every clipped value carries an explicit "[clipped ...]" marker, and
+#     dropped spans are counted and listed by id (``omitted_span_ids``) so
+#     the judge knows where to call ``span_detail`` for the rest.
+# The judge prompt resends this text on every agent iteration, so the bound
+# is deliberately small (about 3k tokens).
+SPAN_IO_DIGEST_MAX_CHARS = 12_000
+SPAN_IO_FIELD_MAX_CHARS = 600
+SPAN_IO_FIELD_MIN_CHARS = 160
+SPAN_IO_OMITTED_IDS_LIMIT = 50
+_SPAN_IO_FIELD_STEPS = (
+    SPAN_IO_FIELD_MAX_CHARS,
+    400,
+    280,
+    200,
+    SPAN_IO_FIELD_MIN_CHARS,
+)
+_SPAN_IO_LLM_TYPES = frozenset({"llm", "embedding"})
+SPAN_IO_DIGEST_NOTE = (
+    "Clipped span inputs/outputs from this context, chosen deterministically "
+    f"within {SPAN_IO_DIGEST_MAX_CHARS} characters: tool spans first, then "
+    "error spans, then other non-LLM spans, then LLM spans. Values marked "
+    "'[clipped' and spans listed in omitted_span_ids are incomplete; read "
+    "them in full with explore_trace span_detail."
+)
+# Cap for the input/output carried inside ``span_context`` itself.
+SPAN_CONTEXT_IO_MAX_CHARS = 4_000
+
+
+def _span_io_text(value) -> str:
+    """A span input/output as plain text: JSON strings stay as they are."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, default=str, ensure_ascii=False)
+    except Exception:
+        return str(value)
+
+
+def _clip_span_io(text: str, limit: int) -> tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    return f"{text[:limit]} [clipped, {len(text)} chars total]", True
+
+
+def _span_io_tier(span) -> int:
+    kind = str(getattr(span, "observation_type", "") or "").lower()
+    if kind == "tool":
+        return 0
+    if str(getattr(span, "status", "") or "").upper() == "ERROR":
+        return 1
+    if kind not in _SPAN_IO_LLM_TYPES:
+        return 2
+    return 3
+
+
+def _span_sort_time(span) -> tuple[bool, datetime]:
+    start = getattr(span, "start_time", None)
+    return _created_sort_key(start if isinstance(start, datetime) else None)
+
+
+def _span_newest_first_key(span) -> tuple[bool, datetime]:
+    """Sort key for ``reverse=True``: dated spans newest first, undated last."""
+    undated, start = _span_sort_time(span)
+    return (not undated, start)
+
+
+def build_span_io_digest(spans) -> dict:
+    """Bounded, deterministic digest of span inputs/outputs for the eval judge.
+
+    ``spans`` are span rows (ClickHouse ``CHSpan`` or span-shaped objects)
+    already read for the context; no extra read happens here. See the
+    module comment above SPAN_IO_DIGEST_MAX_CHARS for the size contract.
+    """
+    candidates = []
+    for span in spans or ():
+        raw_input = _span_io_text(getattr(span, "input", None))
+        raw_output = _span_io_text(getattr(span, "output", None))
+        is_error = str(getattr(span, "status", "") or "").upper() == "ERROR"
+        if not (raw_input or raw_output or is_error):
+            continue
+        candidates.append((span, raw_input, raw_output))
+
+    # Priority order: tier, then newest first inside a tier, undated spans
+    # last (the stable sort keeps the read order for equal start times).
+    by_tier: dict[int, list] = {}
+    for cand in candidates:
+        by_tier.setdefault(_span_io_tier(cand[0]), []).append(cand)
+    ranked_tiers = [
+        sorted(
+            by_tier[tier],
+            key=lambda c: _span_newest_first_key(c[0]),
+            reverse=True,
+        )
+        for tier in sorted(by_tier)
+    ]
+
+    def _entry(span, raw_input, raw_output, limit):
+        clipped_any = False
+        entry = {
+            "span_id": str(getattr(span, "id", "") or ""),
+            "trace_id": str(getattr(span, "trace_id", "") or "") or None,
+            "name": getattr(span, "name", None),
+            "type": str(getattr(span, "observation_type", "") or "") or None,
+            "status": getattr(span, "status", None) or None,
+        }
+        status_message = _span_io_text(getattr(span, "status_message", None))
+        if status_message:
+            entry["status_message"], c = _clip_span_io(status_message, limit)
+            clipped_any = clipped_any or c
+        entry["input"], c = _clip_span_io(raw_input, limit)
+        clipped_any = clipped_any or c
+        entry["output"], c = _clip_span_io(raw_output, limit)
+        clipped_any = clipped_any or c
+        if clipped_any:
+            entry["clipped"] = True
+        return entry
+
+    def _size(entry) -> int:
+        return len(json.dumps(entry, default=str, ensure_ascii=False)) + 2
+
+    # Tiers are fitted in priority order, each at the largest per-field clip
+    # at which the whole tier fits the budget still left (else the smallest,
+    # newest first). Tool spans are therefore clipped only when tool spans
+    # alone exceed the budget; lower tiers shrink or are dropped first.
+    kept: list = []
+    omitted: list = []
+    used = 0
+    largest_limit_used = None
+    for tier_cands in ranked_tiers:
+        remaining = SPAN_IO_DIGEST_MAX_CHARS - used
+        tier_limit = _SPAN_IO_FIELD_STEPS[-1]
+        for limit in _SPAN_IO_FIELD_STEPS:
+            total = 0
+            for cand in tier_cands:
+                total += _size(_entry(*cand, limit))
+                if total > remaining:
+                    break
+            else:
+                tier_limit = limit
+                break
+        for cand in tier_cands:
+            entry = _entry(*cand, tier_limit)
+            size = _size(entry)
+            if used + size <= SPAN_IO_DIGEST_MAX_CHARS:
+                kept.append((cand[0], entry))
+                used += size
+                if largest_limit_used is None or tier_limit > largest_limit_used:
+                    largest_limit_used = tier_limit
+            else:
+                omitted.append(entry["span_id"])
+
+    # Present the kept spans in time order so the judge reads them as a story.
+    kept.sort(key=lambda pair: _span_sort_time(pair[0]))
+    entries = [entry for _span, entry in kept]
+    return {
+        "note": SPAN_IO_DIGEST_NOTE,
+        "max_chars": SPAN_IO_DIGEST_MAX_CHARS,
+        # No shown field is longer than this (plus the clip marker); lower
+        # tiers may be clipped harder.
+        "field_max_chars": largest_limit_used or SPAN_IO_FIELD_MAX_CHARS,
+        "spans_considered": len(candidates),
+        "spans_included": len(entries),
+        "spans_omitted": len(omitted),
+        "omitted_span_ids": omitted[:SPAN_IO_OMITTED_IDS_LIMIT],
+        "truncated": bool(omitted) or any(e.get("clipped") for e in entries),
+        "entries": entries,
+    }
+
+
 def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
     """Build the ``span_context`` payload that AgentEvaluator receives.
 
     Identical shape across span / trace / session handlers so the agent
     sees a consistent dict regardless of which surface triggered the eval.
     ``cost`` is float-coerced because the ORM returns a Decimal — JSON
-    serialization would otherwise fail.
+    serialization would otherwise fail. ``input`` / ``output`` carry the
+    span's own content, clipped to SPAN_CONTEXT_IO_MAX_CHARS with an
+    explicit marker.
     """
+    span_input, _ = _clip_span_io(
+        _span_io_text(getattr(span, "input", None)), SPAN_CONTEXT_IO_MAX_CHARS
+    )
+    span_output, _ = _clip_span_io(
+        _span_io_text(getattr(span, "output", None)), SPAN_CONTEXT_IO_MAX_CHARS
+    )
     return {
         "id": str(getattr(span, "id", "") or ""),
         "name": getattr(span, "name", None),
@@ -413,6 +614,8 @@ def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
         "latency_ms": getattr(span, "latency_ms", None),
         "total_tokens": getattr(span, "total_tokens", None),
         "cost": (float(span.cost) if getattr(span, "cost", None) is not None else None),
+        "input": span_input or None,
+        "output": span_output or None,
     }
 
 
@@ -445,6 +648,7 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
+        _ch_spans = []
         if trace_id is None or not project_id:
             # Without the trace's project there is no tenant to read in: the
             # same trace id can exist in another project or organization.
@@ -481,7 +685,7 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
                 for s in _ch_spans[:200]
             ]
     except Exception:
-        _agg, _spans = {}, []
+        _agg, _spans, _ch_spans = {}, [], []
 
     _created_at = getattr(trace, "created_at", None)
     payload = {
@@ -505,6 +709,9 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
             }
             for s in _spans
         ],
+        # Clipped span inputs/outputs (tool spans first), bounded; see
+        # build_span_io_digest.
+        "span_io": build_span_io_digest(_ch_spans),
     }
     if anchor_span_id is not None:
         payload["span_id"] = anchor_span_id
@@ -868,12 +1075,126 @@ def build_session_context(session) -> dict | None:
             "end_time": str(end) if end else None,
             "duration_seconds": duration,
             "traces": trace_summaries,
+            # Clipped span inputs/outputs across every trace of the session
+            # (not only the inline-listed ones), tool spans first, bounded;
+            # see build_span_io_digest.
+            "span_io": build_span_io_digest(_ch_spans),
         }
     except Exception as e:
         logger.warning(
             "build_session_context_failed",
             session_id=str(getattr(session, "id", None)),
             error=str(e),
+        )
+        return None
+
+
+_CONTEXT_FLAG_KEYS = ("span_context", "trace_context", "session_context")
+_PROMPT_CONTEXT_ROOT = re.compile(
+    r"\{\{\s*(span|trace|session)(?:\.[A-Za-z_]\w*)*\s*\}\}"
+)
+
+
+def eval_context_flags(eval_template, binding_config) -> dict[str, bool]:
+    """Which Data Injection contexts the evaluator will ask for.
+
+    Only the agent evaluator reads these contexts. Its effective flags are
+    the binding's ``run_config.data_injection`` when set, else the
+    template's ``data_injection`` (the runtime override in
+    evaluations/engine/instance.py replaces the template value), and every
+    ``{{span...}}`` / ``{{trace...}}`` / ``{{session...}}`` reference in the
+    template prompt switches its flag on (auto-context). Other evaluators
+    keep the binding flags only, as before.
+    """
+    from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
+
+    binding = binding_config if isinstance(binding_config, dict) else {}
+    run_config = binding.get("run_config")
+    run_config = run_config if isinstance(run_config, dict) else {}
+    template_config = getattr(eval_template, "config", None)
+    template_config = template_config if isinstance(template_config, dict) else {}
+    is_agent = template_config.get("eval_type_id") == AGENT_EVALUATOR_TYPE_ID
+
+    raw = run_config.get("data_injection")
+    if raw is None and is_agent:
+        raw = template_config.get("data_injection")
+    normalized = _di_normalize(raw if isinstance(raw, dict) else {})
+    flags = {key: bool(normalized[key]) for key in _CONTEXT_FLAG_KEYS}
+    if is_agent:
+        for text in (
+            template_config.get("rule_prompt"),
+            getattr(eval_template, "criteria", None),
+        ):
+            if isinstance(text, str):
+                for match in _PROMPT_CONTEXT_ROOT.finditer(text):
+                    flags[f"{match.group(1)}_context"] = True
+    return flags
+
+
+class _TraceRef:
+    """A trace known only by id and project, as ``build_trace_context`` reads it."""
+
+    name = None
+    created_at = None
+
+    def __init__(self, id, project_id):
+        self.id = id
+        self.project_id = project_id
+
+
+def _session_fk(obj):
+    """``obj.session`` (a Postgres FK), or None when unset or unloadable."""
+    try:
+        return getattr(obj, "session", None)
+    except Exception:
+        return None
+
+
+def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
+    """The session a span- or trace-level eval runs in, for ``session_context``.
+
+    Prefers a loaded Postgres ``Trace.session``. Post-flip that FK is None for
+    every trace, and collector-ingested traces have no Postgres row at all, so
+    otherwise the session id is read from the trace's root span in ClickHouse
+    (remap-resolved) within the trace's project, and an unsaved
+    ``TraceSession`` vehicle is built from the curated CH session fields,
+    the same shape the session-level handler uses. Returns None when the
+    trace has no session or the read fails.
+    """
+    if fk_session is not None:
+        return fk_session
+    if not trace_id or not project_id:
+        return None
+    try:
+        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+            resolve_session_fields,
+        )
+
+        with get_reader() as reader:
+            session_id = reader.trace_session_ids_by_trace_ids(
+                [str(trace_id)], project_ids=[str(project_id)]
+            ).get(str(trace_id))
+        if not session_id:
+            return None
+        fields = resolve_session_fields(
+            [str(session_id)], project_id=str(project_id)
+        ).get(str(session_id))
+        owner = str(fields.get("project_id") or project_id) if fields else None
+        if owner != str(project_id):
+            return None
+        return TraceSession(
+            id=str(session_id),
+            project_id=project_id,
+            name=fields.get("display_name") or fields.get("external_session_id") or "",
+            bookmarked=bool(fields.get("bookmarked")),
+            created_at=fields.get("first_seen"),
+        )
+    except Exception as e:
+        logger.warning(
+            "eval_session_for_trace_failed",
+            trace_id=str(trace_id),
+            error_type=type(e).__name__,
         )
         return None
 
@@ -1790,26 +2111,39 @@ def _execute_evaluation(
 
     # --- Build context for data_injection support ---
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    # Same flag source as the evaluator: binding, else template, plus roots
+    # the prompt references; see eval_context_flags.
+    _di = eval_context_flags(eval_model, custom_eval_config.config)
     if _di["span_context"]:
         _eval_inputs["span_context"] = build_span_context(observation_span)
     if _di["trace_context"]:
-        # Span-handler trace_context stays minimal — the agent already has
-        # span_context for the originating span; trace-level aggregates are
-        # only built when the eval is at trace/session level.
-        _eval_inputs["trace_context"] = {
-            "id": str(observation_span.trace_id),
-            "span_id": str(observation_span.id),
-        }
+        # The originating span's trace, read from ClickHouse in the span's
+        # project: span list plus the clipped span input/output digest, with
+        # the span pinned as ``span_id``. The ids-only payload this replaces
+        # gave the agent nothing to judge sibling tool spans by.
+        _span_trace_id = getattr(observation_span, "trace_id", None)
+        _eval_inputs["trace_context"] = build_trace_context(
+            _TraceRef(
+                id=str(_span_trace_id) if _span_trace_id else None,
+                project_id=getattr(observation_span, "project_id", None),
+            ),
+            anchor_span_id=str(observation_span.id),
+        )
     if _di["session_context"]:
-        # Trace.session is nullable (orphan traces aren't bound to a
-        # session) — when missing, skip the kwarg entirely so the agent
-        # sees no session_context at all rather than partial / null data.
-        _session = getattr(getattr(observation_span, "trace", None), "session", None)
+        # Sessions are resolved from ClickHouse when the Postgres
+        # ``Trace.session`` FK is absent (always, post-flip; collector traces
+        # have no Postgres row). A trace with no session skips the kwarg so
+        # the agent sees no session_context rather than partial data.
+        _span_trace = None
+        try:
+            _span_trace = getattr(observation_span, "trace", None)
+        except Exception:
+            _span_trace = None
+        _session = eval_session_for_trace(
+            getattr(observation_span, "trace_id", None),
+            getattr(observation_span, "project_id", None),
+            fk_session=_session_fk(_span_trace),
+        )
         _session_ctx = build_session_context(_session) if _session else None
         if _session_ctx is not None:
             _eval_inputs["session_context"] = _session_ctx
@@ -4041,15 +4375,17 @@ def _execute_evaluation_for_trace(
     #                     handler. Useful when the eval is conceptually
     #                     trace-scoped but the anchor span has rich detail.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = eval_context_flags(eval_template, custom_eval_config.config)
     if _di["trace_context"]:
         _eval_inputs["trace_context"] = build_trace_context(trace)
     if _di["session_context"]:
-        _session = getattr(trace, "session", None)
+        # ClickHouse-resolved when the Postgres ``Trace.session`` FK is absent
+        # (always, post-flip); see eval_session_for_trace.
+        _session = eval_session_for_trace(
+            getattr(trace, "id", None),
+            getattr(trace, "project_id", None),
+            fk_session=_session_fk(trace),
+        )
         _session_ctx = build_session_context(_session) if _session else None
         if _session_ctx is not None:
             _eval_inputs["session_context"] = _session_ctx
@@ -4304,11 +4640,7 @@ def _execute_evaluation_for_session(
     #                     session_context.traces[] summaries + explore_trace.
     #   span_context    → not applicable at session-level.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = eval_context_flags(eval_template, custom_eval_config.config)
     if _di["session_context"]:
         _session_ctx = build_session_context(trace_session)
         if _session_ctx is not None:

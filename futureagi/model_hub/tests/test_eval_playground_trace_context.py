@@ -121,6 +121,10 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
 
     _, context = preview(trace.id)
     assert context is not None
+    # The span input/output digest is additive; only the caller's span is in it.
+    span_io = context.pop("span_io")
+    assert [e["span_id"] for e in span_io["entries"]] == [span_id]
+    assert span_io["spans_omitted"] == 0
     # Both stores must retain the PG payload contract, including decoded JSON.
     assert (
         datetime.fromisoformat(context["created_at"]).replace(tzinfo=UTC)
