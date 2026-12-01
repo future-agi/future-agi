@@ -37360,7 +37360,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
+          422: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
           500: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           default: {
