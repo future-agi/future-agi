@@ -31,12 +31,12 @@ import { seedEnvironment } from '../../lib/environment-seed';
 // One browser action's first-paint budget (see README "UI_READY").
 const UI_READY = 60_000;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js
-// (EVIDENCE_COPY.action, datasetDialogBody, continue) and importCopy.ts (DATASET_COPY.pickRows,
+// (EVIDENCE_COPY.action, datasetDialogBody, continue) and importCopy.ts (DATASET_COPY.continue,
 // roleFor, ROLE_LABELS, SETTINGS_COPY.create).
 const ACTION = 'Create environment test';
 const DIALOG_BODY = 'Pick the environment these rows test. You set what each column becomes there.';
 const CONTINUE = 'Continue';
-const PICK_ROWS = 'Pick rows';
+const PICK_ROWS = 'Continue with 2 rows';
 const CREATE = 'Create 2 drafts';
 const roleFor = (column: string) => `What ${column} becomes`;
 // The drawer's subtitle, pinned from AddScenariosDrawer.jsx: on screen while the drawer is open.

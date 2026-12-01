@@ -438,7 +438,8 @@ describe("Draft settings' create and draft match the contract", () => {
   ])("the create body %s sends", (_name, picks) => {
     parse(
       SimulateApiHarnessEnvironmentsEvidenceImportsBody,
-      createBody({ ...settings, ...picks }),
+      // createBody is JS: its untyped destructure reads every field as required.
+      createBody({ ...settings, ...picks } as Parameters<typeof createBody>[0]),
     );
   });
 
