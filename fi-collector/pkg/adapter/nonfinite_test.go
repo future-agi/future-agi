@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"math"
+	"strconv"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -109,5 +110,51 @@ func TestFirstNumber_FiniteTextStillParses(t *testing.T) {
 	// Out of range parses to ±Inf with an error: absent as before.
 	if _, ok := firstNumber(map[string]string{"k": "1e400"}, nil, []string{"k"}); ok {
 		t.Error("1e400 must be absent")
+	}
+}
+
+// Two finite sides whose sum overflows to ±Inf (1e308 + 1e308) count as
+// absent too, in the same fallback order: the sender's cost, else unpriced.
+// Text and typed values alike.
+func TestDeriveHotKeys_OverflowingCostSumIsAbsent(t *testing.T) {
+	for _, sign := range []string{"", "-"} {
+		big := sign + "1e308"
+		bigNum, _ := strconv.ParseFloat(big, 64)
+		t.Run("text"+sign, func(t *testing.T) {
+			// Django keys only: unpriced.
+			hk := DeriveHotKeys(map[string]string{"gen_ai.cost.input": big, "gen_ai.cost.output": big}, nil)
+			if hk.CostUserSet || hk.Cost != 0 {
+				t.Fatalf("overflowing sum alone: %+v, want unpriced", hk)
+			}
+			// Then the sender's total.
+			hk = DeriveHotKeys(map[string]string{"gen_ai.cost.input": big, "llm.cost.completion": big, "gen_ai.usage.total_cost": "0.7"}, nil)
+			if !hk.CostUserSet || hk.Cost != 0.7 {
+				t.Fatalf("sender cost after an overflowing sum: %+v, want 0.7", hk)
+			}
+			// The sender's own input + output overflowing: unpriced.
+			hk = DeriveHotKeys(map[string]string{"gen_ai.usage.input_cost": big, "gen_ai.usage.output_cost": big}, nil)
+			if hk.CostUserSet || hk.Cost != 0 {
+				t.Fatalf("overflowing sender sum: %+v, want unpriced", hk)
+			}
+		})
+		t.Run("typed"+sign, func(t *testing.T) {
+			hk := DeriveHotKeys(nil, map[string]float64{"gen_ai.cost.input": bigNum, "gen_ai.cost.output": bigNum})
+			if hk.CostUserSet || hk.Cost != 0 {
+				t.Fatalf("overflowing typed sum: %+v, want unpriced", hk)
+			}
+			hk = DeriveHotKeys(nil, map[string]float64{"gen_ai.cost.input": bigNum, "gen_ai.cost.output": bigNum, "gen_ai.usage.input_cost": 0.25})
+			if !hk.CostUserSet || hk.Cost != 0.25 {
+				t.Fatalf("sender input after an overflowing typed sum: %+v, want 0.25", hk)
+			}
+		})
+	}
+	// A large sum that stays finite is kept.
+	hk := DeriveHotKeys(map[string]string{"gen_ai.cost.input": "1e308", "gen_ai.cost.output": "-1e308"}, nil)
+	if !hk.CostUserSet || hk.Cost != 0 {
+		t.Fatalf("finite large sum: %+v, want user-set 0", hk)
+	}
+	hk = DeriveHotKeys(map[string]string{"gen_ai.cost.input": "1e308", "gen_ai.cost.output": "1"}, nil)
+	if !hk.CostUserSet || hk.Cost != 1e308 {
+		t.Fatalf("finite large sum: %+v, want 1e308", hk)
 	}
 }

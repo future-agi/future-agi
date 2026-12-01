@@ -246,7 +246,8 @@ func DeriveHotKeys(
 	// firstNumber returning ok=false on an unparseable string instead of
 	// Django's int()/float() coercion (which raised and was caught to 0).
 	// A string that parses to NaN/±Inf also counts as unparseable (see
-	// firstNumber), so it takes the same paths:
+	// firstNumber), so it takes the same paths, and so does an input + output
+	// sum of finite sides that overflows to ±Inf (see userCost):
 	//
 	//  1. Unparseable cost string on BOTH sides, or on the only side present
 	//     (e.g. cost.total alone is garbage): we fall through to token-based
@@ -284,7 +285,10 @@ func ProviderIs(attrsString map[string]string, provider string) bool {
 }
 
 // userCost applies the cost rule to one set of keys: the first total key
-// present wins; else input + output when either side is present.
+// present wins; else input + output when either side is present. Each side is
+// finite (firstNumber), but their sum can still overflow to ±Inf (1e308 +
+// 1e308): a non-finite sum counts as absent too, so the caller falls through
+// to the next set of keys, then to token pricing.
 func userCost(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
@@ -296,7 +300,9 @@ func userCost(
 	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
 	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
 	if okIn || okOut {
-		return in + out, true
+		if sum := in + out; isFinite(sum) {
+			return sum, true
+		}
 	}
 	return 0, false
 }

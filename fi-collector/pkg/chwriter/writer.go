@@ -19,13 +19,15 @@
 //     replay it later via `clickhouse-client -q "INSERT INTO spans FORMAT
 //     JSONEachRow" < dead_letter.jsonl`.
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
-//     type) is left out of its insert, counted (Stats.RowsUnencodable),
-//     logged by trace and span id, and dead-lettered with those values as
-//     null (left out of a float map) plus a `_dead_letter_reason` field
-//     naming the columns. On replay
-//     ClickHouse skips the unknown reason field (input_format_skip_unknown_
-//     fields, on by default) and stores a column's default for each null.
-//     The other rows of the batch are inserted as usual.
+//     type) is left out of its insert, counted (Stats.RowsUnencodable), and
+//     dead-lettered with those values as null (left out of a float map) plus
+//     a `_dead_letter_reason` field naming the columns: one dead-letter write
+//     per insert for all such rows of it. Each is then logged by trace and
+//     span id (rate-limited; Stats.UnencodableLogsSuppressed counts the lines
+//     left out). On replay ClickHouse skips the unknown reason field
+//     (input_format_skip_unknown_fields, on by default) and stores a
+//     column's default for each null. The other rows of the batch are
+//     inserted as usual.
 //   - No silent drops. Dead-letter writes are flushed before the error
 //     surface back to the caller — at-least-once semantics are violated only
 //     if the disk write fails too, which itself is a hard error.
@@ -105,6 +107,10 @@ type Stats struct {
 	// CuratedRowsUnencodable counts curated rows left out of their insert
 	// because they could not be JSON-encoded (never dead-lettered).
 	CuratedRowsUnencodable uint64
+	// UnencodableLogsSuppressed counts the per-row log lines about
+	// unencodable rows (span or curated) left out by the log rate limit. The
+	// rows themselves are still counted above.
+	UnencodableLogsSuppressed uint64
 
 	// Durable trajectory_items path (Phase 1 content-addressed dedup).
 	TrajectoryBatchesInserted uint64
@@ -135,6 +141,55 @@ type Writer struct {
 	// log receives one line per row that cannot be encoded (SetLogger);
 	// nil means slog.Default().
 	log *slog.Logger
+	// unencodableLog and deadLetterFailLog rate-limit those lines: the
+	// first unencodableLogBurst of each unencodableLogInterval are logged.
+	unencodableLog    logLimiter
+	deadLetterFailLog logLimiter
+	// now is the limiters' clock; nil means time.Now (tests set it).
+	now func() time.Time
+}
+
+// The per-row log lines about unencodable rows are rate-limited: at most
+// unencodableLogBurst lines per unencodableLogInterval for rows left out, and
+// as many again for dead-letter write failures. A line logged after some were
+// suppressed carries their number ("suppressed"); every suppressed line is
+// counted in Stats.UnencodableLogsSuppressed.
+const (
+	unencodableLogBurst    = 20
+	unencodableLogInterval = time.Minute
+)
+
+// logLimiter lets up to unencodableLogBurst lines through per
+// unencodableLogInterval. The zero value is ready to use.
+type logLimiter struct {
+	mu         sync.Mutex
+	window     time.Time
+	n          int
+	suppressed uint64
+}
+
+// allow reports whether a line may be logged at now, and when it may, how
+// many lines were suppressed since the last one logged.
+func (l *logLimiter) allow(now time.Time) (ok bool, suppressed uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.window.IsZero() || now.Sub(l.window) >= unencodableLogInterval || now.Before(l.window) {
+		l.window, l.n = now, 0
+	}
+	if l.n >= unencodableLogBurst {
+		l.suppressed++
+		return false, 0
+	}
+	l.n++
+	suppressed, l.suppressed = l.suppressed, 0
+	return true, suppressed
+}
+
+func (w *Writer) clock() time.Time {
+	if w.now != nil {
+		return w.now()
+	}
+	return time.Now()
 }
 
 // SetLogger sets the logger for rows that cannot be JSON-encoded. Call it
@@ -360,7 +415,7 @@ func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[
 	if len(skipped) > 0 {
 		atomic.AddUint64(&w.stats.CuratedRowsUnencodable, uint64(len(skipped)))
 		for _, i := range skipped {
-			w.logUnencodable(table, rows[i], unencodableColumns(rows[i]), "curated row left out of the insert")
+			w.logUnencodable(table, rows[i], unencodableColumns(rows[i]), "curated row left out of the insert", nil)
 		}
 		skipErr = fmt.Errorf("chwriter: curated insert into %s: %d rows could not be encoded and were left out", table, len(skipped))
 	}
@@ -513,18 +568,26 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // CH treats &, <, > as plain text; escaping bloats
 	// firstErr is the first insert's failure; dropErr collects the rows left
-	// out as unencodable (Encode writes nothing to buf on error), and skipped
-	// their positions in the current insert.
+	// out as unencodable (Encode writes nothing to buf on error), skipped
+	// their positions in the current insert, and excluded the rows themselves
+	// until the insert's one dead-letter write.
 	var firstErr, dropErr error
 	var skipped []int
+	var excluded []unencodableRow
 	start := 0
 	for i, r := range rows {
 		if err := enc.Encode(r); err != nil {
 			skipped = append(skipped, i)
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(r, i))
+			excluded = append(excluded, newUnencodableRow(r, i))
 		}
 		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
 			continue
+		}
+		// The insert's rows are encoded: dead-letter its unencodable ones in
+		// one write before it is sent (or the batch stops).
+		if len(excluded) > 0 {
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			excluded = nil
 		}
 		if buf.Len() == 0 {
 			// Every row of this insert was left out: nothing to send.
@@ -597,19 +660,25 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 	buf.Grow(size)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	// As in insert: dropErr collects the rows left out as unencodable, and
-	// skipped their positions in the current insert. Only this goroutine
-	// touches them; each insert's goroutine gets its own skipped slice.
+	// As in insert: dropErr collects the rows left out as unencodable,
+	// skipped their positions in the current insert, and excluded the rows
+	// until the insert's one dead-letter write. Only this goroutine touches
+	// them; each insert's goroutine gets its own skipped slice.
 	var dropErr error
 	var skipped []int
+	var excluded []unencodableRow
 	start := 0
 	for i, r := range rows {
 		if err := enc.Encode(r); err != nil {
 			skipped = append(skipped, i)
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(r, i))
+			excluded = append(excluded, newUnencodableRow(r, i))
 		}
 		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
 			continue
+		}
+		if len(excluded) > 0 {
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			excluded = nil
 		}
 		if buf.Len() == 0 {
 			// Every row of this insert was left out: nothing to send.
@@ -700,29 +769,101 @@ func (w *Writer) deadLetterUnsent(rows []map[string]any) error {
 // spans column: a replay skips it (input_format_skip_unknown_fields).
 const deadLetterReasonKey = "_dead_letter_reason"
 
-// excludeUnencodable records row i of a span batch, which could not be
-// JSON-encoded and is left out of its insert, and dead-letters it with the
-// values that could not be encoded as null. The rest of the batch is sent as
-// usual. The returned error names the row's position and columns only.
-func (w *Writer) excludeUnencodable(r map[string]any, i int) error {
-	safe, columns := deadLetterSafe(r)
-	atomic.AddUint64(&w.stats.RowsUnencodable, 1)
-	w.logUnencodable(w.cfg.Table, r, columns, "span row left out of the insert and dead-lettered with those values as null")
-	if err := w.appendDeadLetter([]map[string]any{safe}); err != nil {
-		return fmt.Errorf("chwriter: row %d could not be encoded (columns %s) and its dead-letter write failed: %w", i, strings.Join(columns, ","), err)
-	}
-	atomic.AddUint64(&w.stats.RowsDeadLettered, 1)
-	return fmt.Errorf("chwriter: row %d could not be encoded (columns %s); left out of the insert and dead-lettered", i, strings.Join(columns, ","))
+// unencodableRow is a span row that could not be JSON-encoded: its position
+// (in the batch, or in a dead-letter write), the row, its dead-letter copy
+// (deadLetterSafe) and the columns changed in it.
+type unencodableRow struct {
+	pos     int
+	row     map[string]any
+	safe    map[string]any
+	columns []string
 }
 
-// logUnencodable logs a row that could not be JSON-encoded: its table, trace
-// and span ids, and the columns holding the values. Never the values.
-func (w *Writer) logUnencodable(table string, r map[string]any, columns []string, what string) {
-	traceID, _ := r["trace_id"].(string)
-	spanID, _ := r["id"].(string)
-	w.logger().Warn("chwriter: row cannot be JSON-encoded: "+what,
-		"event", "chwriter_row_unencodable", "table", table,
-		"trace_id", traceID, "span_id", spanID, "columns", columns)
+func newUnencodableRow(r map[string]any, pos int) unencodableRow {
+	safe, columns := deadLetterSafe(r)
+	return unencodableRow{pos: pos, row: r, safe: safe, columns: columns}
+}
+
+// excludeUnencodable records the rows of one insert of a span batch that
+// could not be JSON-encoded and are left out of it, and dead-letters them in
+// one write with the values that could not be encoded as null. Each is logged
+// once that write is done: as dead-lettered, or as lost with the write's
+// failure. The rest of the batch is sent as usual. The returned error names
+// positions and columns only.
+func (w *Writer) excludeUnencodable(excluded []unencodableRow) error {
+	atomic.AddUint64(&w.stats.RowsUnencodable, uint64(len(excluded)))
+	safe := make([]map[string]any, len(excluded))
+	for i, u := range excluded {
+		safe[i] = u.safe
+	}
+	if err := w.appendDeadLetter(safe); err != nil {
+		for _, u := range excluded {
+			w.logUnencodable(w.cfg.Table, u.row, u.columns, "span row left out of the insert; its dead-letter write failed", err)
+		}
+		return fmt.Errorf("chwriter: %s could not be encoded and were left out of the insert; their dead-letter write failed: %w", describeUnencodable(excluded), err)
+	}
+	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(excluded)))
+	for _, u := range excluded {
+		w.logUnencodable(w.cfg.Table, u.row, u.columns, "span row left out of the insert and dead-lettered with those values as null", nil)
+	}
+	return fmt.Errorf("chwriter: %s could not be encoded; left out of the insert and dead-lettered", describeUnencodable(excluded))
+}
+
+// describeUnencodable names the positions and columns of rows that could not
+// be encoded, at most the first five.
+func describeUnencodable(excluded []unencodableRow) string {
+	const listed = 5
+	parts := make([]string, 0, min(len(excluded), listed))
+	for _, u := range excluded[:min(len(excluded), listed)] {
+		parts = append(parts, fmt.Sprintf("row %d (columns %s)", u.pos, strings.Join(u.columns, ",")))
+	}
+	desc := strings.Join(parts, ", ")
+	if n := len(excluded) - listed; n > 0 {
+		desc += fmt.Sprintf(" and %d more rows", n)
+	}
+	return desc
+}
+
+// logUnencodable logs a row that could not be JSON-encoded: its table, the
+// identity keys of that table (rowIDs), and the columns holding the values.
+// Never the values. A non-nil dlErr means the row's dead-letter write
+// failed: that is logged at error level as its own event. Rate-limited (see
+// unencodableLogBurst).
+func (w *Writer) logUnencodable(table string, r map[string]any, columns []string, what string, dlErr error) {
+	limiter, level, event := &w.unencodableLog, slog.LevelWarn, "chwriter_row_unencodable"
+	if dlErr != nil {
+		limiter, level, event = &w.deadLetterFailLog, slog.LevelError, "chwriter_row_unencodable_dead_letter_failed"
+	}
+	ok, suppressed := limiter.allow(w.clock())
+	if !ok {
+		atomic.AddUint64(&w.stats.UnencodableLogsSuppressed, 1)
+		return
+	}
+	args := append([]any{"event", event, "table", table}, rowIDs(table, r)...)
+	args = append(args, "columns", columns)
+	if dlErr != nil {
+		args = append(args, "err", dlErr)
+	}
+	if suppressed > 0 {
+		args = append(args, "suppressed", suppressed)
+	}
+	w.logger().Log(context.Background(), level, "chwriter: row cannot be JSON-encoded: "+what, args...)
+}
+
+// rowIDs returns the log attributes identifying a row of table: for spans
+// its trace and span ids, for the curated tables their own identity keys
+// (traces: the row's id is the trace id).
+func rowIDs(table string, r map[string]any) []any {
+	str := func(k string) string { s, _ := r[k].(string); return s }
+	switch table {
+	case "end_users":
+		return []any{"project_id", str("project_id"), "end_user_id", str("end_user_id")}
+	case "trace_sessions":
+		return []any{"project_id", str("project_id"), "trace_session_id", str("trace_session_id")}
+	case "traces":
+		return []any{"project_id", str("project_id"), "trace_id", str("id")}
+	}
+	return []any{"trace_id", str("trace_id"), "span_id", str("id")}
 }
 
 // unencodableColumns lists, sorted, the columns of r whose value cannot be
@@ -956,7 +1097,26 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // dead-letter file. Atomicity is per-line; concurrent batches are serialized
 // behind dlMu so two batches' rows don't interleave mid-line. On disk we
 // keep this file uncompressed for grep-ability; rotation is left to logrotate.
+//
+// A row that cannot be encoded (an unsent row of a batch given up on) is
+// written with those values as null instead of ending the file write there;
+// it is counted in Stats.RowsUnencodable and logged once the write is done
+// (or its failure is).
 func (w *Writer) appendDeadLetter(rows []map[string]any) error {
+	converted, err := w.writeDeadLetter(rows)
+	for _, u := range converted {
+		if err != nil {
+			w.logUnencodable(w.cfg.Table, u.row, u.columns, "unsent row could not be dead-lettered", err)
+		} else {
+			w.logUnencodable(w.cfg.Table, u.row, u.columns, "unsent row dead-lettered with those values as null", nil)
+		}
+	}
+	return err
+}
+
+// writeDeadLetter is appendDeadLetter under dlMu, without the logging. It
+// returns the rows it wrote with values replaced by null.
+func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodableRow, err error) {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
@@ -964,32 +1124,30 @@ func (w *Writer) appendDeadLetter(rows []map[string]any) error {
 		f, err := os.OpenFile(w.cfg.DeadLetterFile,
 			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		w.dlFile = f
 	}
 
-	for _, r := range rows {
-		// One line per row, as json.Encoder writes it. A row that cannot be
-		// encoded (an unsent row of a batch given up on) is written with
-		// those values as null instead of ending the file write there.
+	for i, r := range rows {
+		// One line per row, as json.Encoder writes it.
 		b, err := json.Marshal(r)
 		if err != nil {
-			safe, columns := deadLetterSafe(r)
-			if b, err = json.Marshal(safe); err != nil {
-				return err
+			u := newUnencodableRow(r, i)
+			if b, err = json.Marshal(u.safe); err != nil {
+				return converted, err
 			}
 			atomic.AddUint64(&w.stats.RowsUnencodable, 1)
-			w.logUnencodable(w.cfg.Table, r, columns, "unsent row dead-lettered with those values as null")
+			converted = append(converted, u)
 		}
 		if _, err := w.dlFile.Write(append(b, '\n')); err != nil {
-			return err
+			return converted, err
 		}
 	}
 	// Sync the dead-letter before reporting the upstream error. A crash before
 	// this completes can lose these rows; this is not a durable pre-ack queue
 	// and does not provide automatic replay or an exactly-once guarantee.
-	return w.dlFile.Sync()
+	return converted, w.dlFile.Sync()
 }
 
 // Close flushes the dead-letter file. The HTTP client transport doesn't
@@ -1043,6 +1201,7 @@ func (w *Writer) Snapshot() Stats {
 		CuratedBatchesInserted:    atomic.LoadUint64(&w.stats.CuratedBatchesInserted),
 		CuratedBatchesFailed:      atomic.LoadUint64(&w.stats.CuratedBatchesFailed),
 		CuratedRowsUnencodable:    atomic.LoadUint64(&w.stats.CuratedRowsUnencodable),
+		UnencodableLogsSuppressed: atomic.LoadUint64(&w.stats.UnencodableLogsSuppressed),
 		TrajectoryBatchesInserted: atomic.LoadUint64(&w.stats.TrajectoryBatchesInserted),
 		TrajectoryItemsInserted:   atomic.LoadUint64(&w.stats.TrajectoryItemsInserted),
 		TrajectoryBatchesFailed:   atomic.LoadUint64(&w.stats.TrajectoryBatchesFailed),
