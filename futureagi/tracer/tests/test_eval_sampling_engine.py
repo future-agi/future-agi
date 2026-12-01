@@ -1389,16 +1389,22 @@ def test_preview_rejects_a_statement_over_its_compiler_budget_as_a_client_error(
 ):
     from django.core.cache import cache
 
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
     from tracer.services.clickhouse.v2.trajectory_sql import pinned_compacted_scope
     from tracer.services.eval_tasks.sampling import query
 
     cache.clear()
     # The real compiler and stream_query run; only the byte budget is lowered
     # so an ordinary policy exceeds it. No statement may reach ClickHouse.
-    # The trajectory scope gate is pinned: whatever read state an earlier test
-    # left cached, its own probe is not the statement under test.
+    # The trajectory read state and scope gate are pinned: whatever an earlier
+    # test left cached (or nothing, when no earlier test in this process
+    # probed), their probes are not the statement under test.
     monkeypatch.setitem(query.READ_SETTINGS, "max_query_size", 64)
     with (
+        pinned_read_state(TrajectoryReadState.READY),
         pinned_compacted_scope(True),
         patch(
             "tracer.services.clickhouse.v2.query_service.get_v2_query_client"
