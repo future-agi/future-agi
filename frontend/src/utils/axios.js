@@ -19,7 +19,7 @@ import {
   checkResponseContract,
 } from "src/api/contracts/openapi-contract-lazy";
 import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
-import { resetUser } from "./Mixpanel";
+import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -204,7 +204,7 @@ axiosInstance.interceptors.response.use(
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !refreshToken) {
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
       }
@@ -269,7 +269,7 @@ axiosInstance.interceptors.response.use(
         // A failed refresh request is not necessarily a refused credential.
         if (isTransientRefreshError(err)) return Promise.reject(err);
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
 
         // Check if the user was deactivated and pass message to login page
@@ -316,7 +316,7 @@ axiosInstance.interceptors.response.use(
     if (isAuthError && !avoid) {
       logger.warn("Authentication error detected, logging out user");
       setSession(null);
-      resetUser();
+      resetPostHogUser();
       clearTokens();
       window.location.href = "/auth/jwt/login";
     }
