@@ -6,6 +6,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+import requests
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -894,6 +895,47 @@ class TestRelayBounds:
         events = _events(_content(response))
         assert events[-1] == ("error", "response_too_large")
         assert "end" not in dict(events)
+
+
+class TestSandboxLost:
+    """RL plan, decision 11: no cross-worker recovery; a lost sandbox ends the episode."""
+
+    def _ready(self, trainer):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        return sid
+
+    def _calls_fail(self, monkeypatch):
+        def down(method, url, **kw):
+            raise requests.ConnectionError("connection refused")
+
+        monkeypatch.setattr(rl_sessions.requests, "request", down)
+
+    def test_a_sandbox_that_is_gone_ends_the_session_with_no_reward(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = self._ready(trainer)
+        self._calls_fail(monkeypatch)
+        monkeypatch.setattr(
+            rl_sessions.requests,
+            "get",
+            lambda url, **kw: (_ for _ in ()).throw(requests.ConnectionError("gone")),
+        )
+        lost = _call(trainer, "get", "/prompt", sid)
+        assert (lost.status_code, lost.json()["error"]) == (410, "sandbox_lost")
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.FAILED
+        later = _call(trainer, "get", "/prompt", sid)
+        assert (later.status_code, later.json()["error"]) == (410, "sandbox_lost")
+
+    def test_a_blip_to_a_live_sandbox_is_retryable_and_keeps_the_session(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = self._ready(trainer)
+        self._calls_fail(monkeypatch)
+        blip = _call(trainer, "get", "/prompt", sid)
+        assert (blip.status_code, blip.json()["error"]) == (502, "sandbox_unavailable")
+        assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.READY
 
 
 class TestWorkspaceScope:
