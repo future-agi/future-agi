@@ -38,6 +38,16 @@ say() {
   echo "Database for this leg: $1"
 }
 
+# PROOF ONLY, never merged: what the runner holds, for the log.
+proof_list() {
+  local project
+  project=$(bin/e2e compose config --format json 2> /dev/null | jq -er .name) || project="?"
+  echo "PROOF $1: project=$project"
+  echo "PROOF $1: volumes with the project's label: [$(docker volume ls -q --filter "label=com.docker.compose.project=$project" 2>&1 | tr '\n' ' ')]"
+  echo "PROOF $1: all volumes: [$(docker volume ls -q 2>&1 | tr '\n' ' ')]"
+  return 0
+}
+
 # The stack gone, and no volume of it left. The list of volumes decides, not
 # the take-down's exit code: `down -v` can fail, and it can end well and leave
 # a volume that is still in use. Twice, and a list that cannot be read is not
@@ -49,6 +59,7 @@ take_down() {
     project=$(bin/e2e compose config --format json 2> /dev/null | jq -er .name) &&
       left=$(docker volume ls -q --filter "label=com.docker.compose.project=$project") &&
       [[ -z $left ]] && return 0
+    echo "PROOF take-down $try did not clear: [$(tr '\n' ' ' <<< "${left:-}")]" || true
   done
   echo "Volumes left after two take-downs: $(tr '\n' ' ' <<< "${left:-}")"
   return 1
@@ -66,9 +77,11 @@ fall_back() {
   fi
   if ! take_down; then
     echo "::error title=E2E database reuse::The saved dump was not restored ($1) and could not be undone: the stack's volumes are still there, or could not be listed, after two take-downs. This leg stops before its boot, which would run on them.$detail"
+    proof_list "after two take-downs" || true
     say "could not be undone: $1"
     exit 5
   fi
+  proof_list "after the take-down" || true
   echo "::warning title=E2E database reuse::The saved dump was not restored ($1). This leg migrates from zero.$detail"
   say "fell back: $1"
   exit 0
@@ -144,4 +157,11 @@ case $STACK in
   standalone) ;; # its bootstrap registers them on every start
   *) fall_back "no stack was named" ;;
 esac
+# PROOF ONLY, never merged: one leg per stack falls back after everything
+# above has been restored, so the take-down has the stack's volumes to remove.
+if [[ ${PROOF_FALL_BACK:-} == true ]]; then
+  proof_list "before the take-down" || true
+  echo "PROOF before the take-down: Postgres mounts: $(docker inspect --format '{{json .Mounts}}' "$(bin/e2e compose ps -q postgres 2> /dev/null)" 2>&1)" || true
+  fall_back "proof: forced after the dump was restored"
+fi
 say restored
