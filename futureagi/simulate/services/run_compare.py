@@ -25,6 +25,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_FAILED,
     HARNESS_PASSED,
 )
+from simulate.types import is_worker_subject
 
 # Two-sided 95%.
 Z = 1.959963984540054
@@ -123,7 +124,9 @@ def trial_passed(
     """Whether a trial passed: every sub-goal held. A failed check, or a trial graded failed with none (the world
     committed a write twice), fails it; else a check undecided or never verified leaves it undecided. Not applicable
     and inconclusive sub-goals are left out; no sub-goals reads the status."""
-    checks = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    goals = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    # A worker's own check sits beside the task's verdict, never in it.
+    checks = [one for one in goals if not is_worker_subject(one.get("subject"))]
     results = [sub_goal_result(dict(one)) for one in checks]
     status = str(harness_status or "").lower()
     if status in HARNESS_ERROR:
@@ -135,6 +138,9 @@ def trial_passed(
         )
     if "fail" in results or status in HARNESS_FAILED:
         return False
+    if goals and not checks:
+        # Only worker checks: nothing measured the task itself.
+        return None
     if checks:
         # A check nothing decided, or one never verified for this scenario, leaves the trial undecided: never a pass.
         if any(result in (None, "unmeasured") for result in results):
