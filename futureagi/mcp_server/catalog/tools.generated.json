@@ -11957,6 +11957,14 @@
           "scenario_keys": {
             "type": "string",
             "description": "The scenarios the run would select, comma-separated; absent or blank selects every scenario."
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "train",
+              "test"
+            ],
+            "description": "The split of the locked version the run would run; absent previews the scenarios selected."
           }
         },
         "additionalProperties": false,
@@ -11981,7 +11989,8 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
-            "scenario_keys"
+            "scenario_keys",
+            "split"
           ],
           "body": []
         }
@@ -12004,7 +12013,7 @@
             "type": "string"
           },
           "scenario_ids": {
-            "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+            "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
             "type": "array",
             "items": {
               "type": "string",
@@ -12012,6 +12021,22 @@
               "minLength": 1
             },
             "maxItems": 1000
+          },
+          "split": {
+            "anyOf": [
+              {
+                "title": "Split",
+                "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
+                "type": "string",
+                "enum": [
+                  "train",
+                  "test"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trials": {
             "title": "Trials",
@@ -12098,6 +12123,7 @@
           "query": [],
           "body": [
             "scenario_ids",
+            "split",
             "trials",
             "seed",
             "agent_version_id",
