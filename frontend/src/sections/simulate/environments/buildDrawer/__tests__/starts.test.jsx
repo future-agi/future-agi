@@ -1,3 +1,6 @@
+vi.mock("src/pages/dashboard/harness/DesignForm", () => ({
+  default: () => <div>Server environment design form</div>,
+}));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -114,11 +117,12 @@ beforeEach(() => {
 });
 
 describe("Build environment header", () => {
-  it("offers no Build from scratch until it builds a real environment", () => {
+  it("opens the live design form from Build from scratch", () => {
     render();
+    click("Build from scratch");
     expect(
-      screen.queryByRole("button", { name: /Build from scratch/ }),
-    ).toBeNull();
+      screen.getByText("Server environment design form"),
+    ).toBeInTheDocument();
   });
 });
 

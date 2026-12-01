@@ -116,7 +116,7 @@ describe("BuilderConsole", () => {
       screen.queryByRole("button", { name: "Stop" }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(onSend).toHaveBeenCalledWith("try again");
+    expect(onSend).toHaveBeenCalledWith("try again", []);
 
     // Sending clears the draft, so Stop is back while the turn is still in flight.
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
@@ -207,6 +207,22 @@ describe("BuilderConsole", () => {
       expect(scrollTo).toHaveBeenCalledTimes(1);
       scrollList(1497);
       expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("scrolls to a message a card asks for and keeps following the latest", () => {
+      const scrollRef = { current: null };
+      const turns = [{ id: "u1", role: "user", text: "Add files" }, toolTurn(1)];
+      const { rerender } = render(<BuilderConsole turns={turns} running={false} canStop scrollRef={scrollRef} />);
+      scrollList(1500);
+      scrollTo.mockClear();
+      act(() => scrollRef.current.show("u1"));
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+      // The list on its way up to the message isn't the person scrolling away.
+      scrollList(800);
+      rerender(
+        <BuilderConsole turns={[turns[0], toolTurn(2)]} running={false} canStop scrollRef={scrollRef} />,
+      );
+      expect(jump(CONSOLE_COPY.jumpWorking)).not.toBeInTheDocument();
     });
 
     it("follows new events at the bottom", () => {
@@ -566,7 +582,7 @@ describe("BuilderConsole", () => {
     const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
     fireEvent.change(field, { target: { value: "hello" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("hello");
+    expect(onSend).toHaveBeenCalledWith("hello", []);
     expect(field).toHaveValue("");
   });
 
@@ -637,6 +653,7 @@ describe("BuilderConsole", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith(
       "Rework the rushed-caller persona. make it harder",
+      [],
     );
 
     // The pins clear after send.
