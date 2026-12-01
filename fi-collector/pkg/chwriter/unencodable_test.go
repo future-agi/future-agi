@@ -122,8 +122,10 @@ func TestInsertLeavesOutUnencodableRow(t *testing.T) {
 					if v, ok := got["cost"]; !ok || v != nil {
 						t.Errorf("cost %v, want null", v)
 					}
-					if m, _ := got["attrs_number"].(map[string]any); m == nil || m["x"] != nil || m["y"] != 2.0 {
-						t.Errorf("attrs_number %v, want x null and y kept", got["attrs_number"])
+					if m, _ := got["attrs_number"].(map[string]any); m == nil || m["y"] != 2.0 {
+						t.Errorf("attrs_number %v, want y kept", got["attrs_number"])
+					} else if _, ok := m["x"]; ok {
+						t.Errorf("attrs_number %v, want the non-finite x left out", m)
 					}
 					if reason, _ := got[deadLetterReasonKey].(string); !strings.Contains(reason, "attrs_number,cost") {
 						t.Errorf("reason %q, want the columns named", reason)

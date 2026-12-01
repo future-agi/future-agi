@@ -21,7 +21,8 @@
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable),
 //     logged by trace and span id, and dead-lettered with those values as
-//     null plus a `_dead_letter_reason` field naming the columns. On replay
+//     null (left out of a float map) plus a `_dead_letter_reason` field
+//     naming the columns. On replay
 //     ClickHouse skips the unknown reason field (input_format_skip_unknown_
 //     fields, on by default) and stores a column's default for each null.
 //     The other rows of the batch are inserted as usual.
@@ -376,7 +377,7 @@ func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[
 	if err == nil {
 		err = fmt.Errorf("chwriter: curated insert into %s: HTTP %d", table, status)
 	}
-	return errors.Join(err, skipErr)
+	return joinDropped(err, skipErr)
 }
 
 // InsertTable inserts `rows` durably (chunked by maxInsertBytes, with full
@@ -542,7 +543,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			// insert of the batch would be refused too. Hold the rest
 			// unsent for the caller.
 			markHeld(held, start, len(rows), skipped)
-			return errors.Join(firstErr, dropErr)
+			return joinDropped(firstErr, dropErr)
 		}
 		if unavailable && i < len(rows)-1 {
 			// ClickHouse did not take this insert after every retry
@@ -560,7 +561,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		}
 		start, skipped = i+1, nil
 	}
-	return errors.Join(firstErr, dropErr)
+	return joinDropped(firstErr, dropErr)
 }
 
 // insertConcurrently is insert with SetMaxConcurrentInserts: each insert of
@@ -630,7 +631,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 				// An earlier insert of the batch was refused because of
 				// the table's columns: hold what is left for the caller.
 				markHeld(held, start, len(rows), skipped)
-				return errors.Join(firstErr, dropErr)
+				return joinDropped(firstErr, dropErr)
 			}
 			// ClickHouse did not take an earlier insert of the batch after
 			// every retry, or the drain was cancelled: dead-letter what is
@@ -672,7 +673,16 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 	wg.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	return errors.Join(firstErr, dropErr)
+	return joinDropped(firstErr, dropErr)
+}
+
+// joinDropped adds the errors of rows left out as unencodable to an insert
+// error. Without any it returns err itself, as before such rows existed.
+func joinDropped(err, dropped error) error {
+	if dropped == nil {
+		return err
+	}
+	return errors.Join(err, dropped)
 }
 
 // deadLetterUnsent dead-letters rows that were never sent.
@@ -746,8 +756,9 @@ func deadLetterSafe(r map[string]any) (map[string]any, []string) {
 }
 
 // encodableValue returns v with every NaN/±Inf float in it (also inside
-// maps and slices) replaced by nil, copying rather than modifying. Any other
-// value that still cannot be JSON-encoded becomes nil as a whole.
+// maps and slices) replaced by nil, or left out of a map[string]float64,
+// copying rather than modifying. Any other value that still cannot be
+// JSON-encoded becomes nil as a whole.
 func encodableValue(v any) any {
 	switch x := v.(type) {
 	case float64:
@@ -770,9 +781,13 @@ func encodableValue(v any) any {
 		}
 		return out
 	case map[string]float64:
-		out := make(map[string]any, len(x))
+		// A Map(String, Float64) column: leave the non-finite entries out
+		// rather than writing a null value inside the map.
+		out := make(map[string]float64, len(x))
 		for k, e := range x {
-			out[k] = encodableValue(e)
+			if !math.IsNaN(e) && !math.IsInf(e, 0) {
+				out[k] = e
+			}
 		}
 		return out
 	case []float64:
