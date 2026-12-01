@@ -121,6 +121,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                         organization,
                         request_workspace(request),
                         data["agent_version_id"],
+                        for_adaptation=True,
                     ),
                     data.get("pairing"),
                 )

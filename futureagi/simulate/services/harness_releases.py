@@ -42,6 +42,7 @@ from simulate.models import (
     AgentDefinition,
     AgentVersion,
     HarnessAgentBinding,
+    HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
     HarnessSuiteRelease,
@@ -301,16 +302,27 @@ def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
     return suite
 
 
-def organization_agent_version(organization, workspace, version_id) -> AgentVersion:
-    """A version of an agent in `workspace`, as the Agents page lists them: the default
-    workspace also holds the organization's agents that name none."""
+def _discarded_agent_version(version: AgentVersion) -> bool:
+    runtime = getattr(version, "harness_runtime", None)
+    return (
+        runtime is not None
+        and runtime.preflight_status
+        == HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+    )
+
+
+def organization_agent_version(
+    organization, workspace, version_id, *, for_adaptation: bool = False
+) -> AgentVersion:
+    """Find the version in its workspace. Discarded versions remain readable in historical
+    designs but cannot be selected for a new adaptation."""
     where = Q(agent_definition__workspace=workspace)
     if workspace is None or workspace.is_default:
         where |= Q(agent_definition__workspace__isnull=True)
     version = AgentVersion.no_workspace_objects.filter(
         where, id=version_id, organization=organization, deleted=False
     ).first()
-    if version is None:
+    if version is None or (for_adaptation and _discarded_agent_version(version)):
         raise _error("agent_version_not_found", "agent version not found", 404)
     return version
 
@@ -792,6 +804,7 @@ def create_composition(
     binding_proof: dict[str, Any] | None = None,
     trajectories: dict[str, Any] | None = None,
     parallelism: int | None = None,
+    request_digest: str | None = None,
 ) -> HostedHarnessJob:
     """A completed environment that runs `agent` against `suite` and its environment.
 
@@ -891,6 +904,7 @@ def create_composition(
         organization,
         json.loads(json.dumps(payload, default=str)),
         idempotency_key=idempotency_key,
+        request_digest=request_digest,
         workspace=workspace,
     )
     if not created:
@@ -1002,24 +1016,31 @@ def create_hosted_agent_composition(
     """Our own agent (a new text agent definition and version holding its spec) composed with
     `suite` through the binding the platform builds for it."""
     config = {"name": name, "instructions": instructions, "model": model}
-    existing = HostedHarnessJob.no_workspace_objects.filter(
-        organization=organization, idempotency_key=idempotency_key
-    ).first()
+    # The expanded job payload holds generated IDs and can change after a suite edit.
+    # Compare the submitted request instead, before creating an agent or version.
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+    from simulate.services.hosted_harness import (
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    request = {
+        "connector": HOSTED_AGENT,
+        "suite_id": str(suite.id),
+        "config": config,
+        "parallelism": parallelism,
+    }
+    request_digest = canonical_digest(request)
+    advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+    existing = find_replayed_job(
+        organization,
+        request,
+        idempotency_key=idempotency_key,
+        workspace=workspace,
+        lock=True,
+        request_digest=request_digest,
+    )
     if existing is not None:
-        payload = existing.payload or {}
-        if (
-            existing.workspace_id != getattr(workspace, "id", None)
-            or (payload.get("agent") or {}).get("config") != config
-            or (
-                parallelism
-                and (payload.get("runtime") or {}).get("parallelism") != parallelism
-            )
-        ):
-            raise _error(
-                "idempotency_conflict",
-                "the idempotency key was already used for a different request",
-                409,
-            )
         return existing
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
@@ -1051,6 +1072,7 @@ def create_hosted_agent_composition(
         name=name,
         idempotency_key=idempotency_key,
         parallelism=parallelism,
+        request_digest=request_digest,
         binding=hosted_agent_binding(version, config, chain[-1].digest),
         # It calls the environment's tools by their own names (attached servers' tools too).
         alignment={
@@ -1662,7 +1684,7 @@ def _adapt(
     agent_version = AgentVersion.no_workspace_objects.filter(
         id=adaptation["agent_version_id"], organization=organization, deleted=False
     ).first()
-    if base is None or agent_version is None:
+    if base is None or agent_version is None or _discarded_agent_version(agent_version):
         raise _error(
             "adaptation_inputs_missing",
             "the base suite or agent version of this adaptation no longer exists",
