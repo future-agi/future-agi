@@ -29,8 +29,8 @@ from model_hub.utils.custom_model_credentials import (
     AZURE_CREDENTIALS_REQUIRED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
+    check_litellm_payload_credentials,
     custom_model_credential_error,
-    require_api_key_with_api_base,
 )
 
 CREATE_URL = "/model-hub/custom_models/create/"
@@ -43,6 +43,17 @@ AWS_CONFIG = {
     "aws_access_key_id": "AKIAEXAMPLE",
     "aws_secret_access_key": "secret-example",
     "aws_region_name": "us-east-1",
+}
+# A synthetic Vertex AI service account key; the private key is a plain
+# placeholder string.
+SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "synthetic-project",
+    "private_key_id": "synthetic-private-key-id",
+    "private_key": "synthetic-private-key",
+    "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
+    "client_id": "000000000000000000000",
+    "token_uri": "https://oauth2.googleapis.com/token",
 }
 
 
@@ -117,10 +128,54 @@ def _saved_model(organization, workspace, user, provider, key_config, name):
         ("sagemaker", {"aws_access_key_id": "AKIAEXAMPLE"}, AWS_CREDENTIALS_REQUIRED),
         # SageMaker takes no API key, so a lone "key" is not enough.
         ("sagemaker", {"key": USER_KEY}, AWS_CREDENTIALS_REQUIRED),
+        # Bedrock takes a saved key only when it is the sole field.
+        (
+            "bedrock",
+            {"key": USER_KEY, "aws_region_name": "us-east-1"},
+            AWS_CREDENTIALS_REQUIRED,
+        ),
+        ("bedrock", {"key": USER_KEY, "api_base": API_BASE}, AWS_CREDENTIALS_REQUIRED),
+        ("bedrock", {"key": "   "}, API_KEY_REQUIRED),
         ("vertex_ai", {}, VERTEX_CREDENTIALS_REQUIRED),
         ("vertex_ai", {"location": "us-central1"}, VERTEX_CREDENTIALS_REQUIRED),
         ("vertex_ai", {"config_json": {}}, VERTEX_CREDENTIALS_REQUIRED),
+        # Vertex AI runs only on a full service account key.
+        (
+            "vertex_ai",
+            {"project_id": "synthetic", "location": "us-central1"},
+            VERTEX_CREDENTIALS_REQUIRED,
+        ),
+        (
+            "vertex_ai",
+            {"config_json": {"project_id": "synthetic"}},
+            VERTEX_CREDENTIALS_REQUIRED,
+        ),
+        (
+            "vertex_ai",
+            {
+                "config_json": {
+                    k: v for k, v in SERVICE_ACCOUNT.items() if k != "private_key"
+                }
+            },
+            VERTEX_CREDENTIALS_REQUIRED,
+        ),
+        (
+            "vertex_ai",
+            {**SERVICE_ACCOUNT, "private_key": "   "},
+            VERTEX_CREDENTIALS_REQUIRED,
+        ),
+        (
+            "vertex_ai",
+            {**SERVICE_ACCOUNT, "type": "authorized_user"},
+            VERTEX_CREDENTIALS_REQUIRED,
+        ),
+        ("vertex_ai", {"key": USER_KEY}, VERTEX_CREDENTIALS_REQUIRED),
+        ("vertex_ai", {"api_key": USER_KEY}, VERTEX_CREDENTIALS_REQUIRED),
+        ("vertex_ai", {"api_base": API_BASE}, VERTEX_CREDENTIALS_REQUIRED),
         ("openai", ["not", "a", "dict"], "Model credentials must be a JSON object."),
+        # Custom endpoint rows must still be a JSON object.
+        ("custom", ["not", "a", "dict"], "Model credentials must be a JSON object."),
+        ("custom", None, "Model credentials must be a JSON object."),
     ],
 )
 def test_incomplete_credentials_are_named(provider, config, expected):
@@ -138,9 +193,13 @@ def test_incomplete_credentials_are_named(provider, config, expected):
         ("azure", {"api_base": AZURE_BASE, "api_key": USER_KEY}),
         ("bedrock", AWS_CONFIG),
         ("bedrock", {"key": USER_KEY}),
+        # A key next to full AWS credentials still signs with those keys.
+        ("bedrock", {"key": USER_KEY, **AWS_CONFIG}),
         ("sagemaker", AWS_CONFIG),
-        ("vertex_ai", {"project_id": "synthetic", "location": "us-central1"}),
-        ("vertex_ai", {"config_json": {"project_id": "synthetic"}}),
+        ("vertex_ai", dict(SERVICE_ACCOUNT)),
+        ("vertex_ai", {**SERVICE_ACCOUNT, "location": "us-central1"}),
+        ("vertex_ai", {"config_json": dict(SERVICE_ACCOUNT)}),
+        ("vertex_ai", {"config_json": {**SERVICE_ACCOUNT, "location": "us-central1"}}),
         # Custom HTTP endpoints never go through LiteLLM.
         ("custom", {"api_base": API_BASE, "headers": {}}),
         ("custom", {}),
@@ -152,14 +211,28 @@ def test_complete_credentials_pass(provider, config):
 
 @pytest.mark.parametrize("api_key", [None, "", "   ", 7])
 def test_payload_with_api_base_needs_its_own_key(api_key):
-    with pytest.raises(CustomModelCredentialError):
-        require_api_key_with_api_base({"api_base": API_BASE, "api_key": api_key})
+    with pytest.raises(CustomModelCredentialError, match=API_KEY_REQUIRED):
+        check_litellm_payload_credentials(
+            {"api_base": API_BASE, "api_key": api_key}, "openai"
+        )
 
 
 def test_payload_with_its_own_credentials_is_left_alone():
-    require_api_key_with_api_base({"model": "gpt-4o"})
-    require_api_key_with_api_base({"api_base": API_BASE, "api_key": USER_KEY})
-    require_api_key_with_api_base({"api_base": API_BASE, **AWS_CONFIG})
+    check_litellm_payload_credentials({"model": "gpt-4o"}, "openai")
+    check_litellm_payload_credentials(
+        {"api_base": API_BASE, "api_key": USER_KEY}, "openai"
+    )
+    # AWS providers sign with their own access keys, which count as the key.
+    check_litellm_payload_credentials({"api_base": API_BASE, **AWS_CONFIG}, "bedrock")
+    check_litellm_payload_credentials({"api_base": API_BASE, **AWS_CONFIG}, "sagemaker")
+
+
+def test_payload_with_api_base_and_only_aws_keys_needs_a_key_off_aws():
+    # AWS access keys are not an API key for any other provider.
+    with pytest.raises(CustomModelCredentialError, match=API_KEY_REQUIRED):
+        check_litellm_payload_credentials(
+            {"api_base": API_BASE, **AWS_CONFIG}, "openai"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +499,8 @@ def test_edit_bedrock_without_usable_credentials_is_refused(
         # Rows saved from a create that sent only "key" hold no credentials.
         ("bedrock", None),
         ("vertex_ai", {"location": "us-central1"}),
+        ("vertex_ai", {"project_id": "synthetic", "location": "us-central1"}),
+        ("vertex_ai", {**SERVICE_ACCOUNT, "key": USER_KEY}),
     ],
 )
 def test_saved_model_without_usable_key_is_refused_before_any_call(
@@ -450,6 +525,7 @@ def test_saved_model_without_usable_key_is_refused_before_any_call(
         ("openai", {"key": USER_KEY, "api_base": API_BASE}),
         ("openai", {"api_key": USER_KEY}),
         ("bedrock", dict(AWS_CONFIG)),
+        ("vertex_ai", {**SERVICE_ACCOUNT, "location": "us-central1"}),
         ("custom", {"api_base": API_BASE, "headers": {}}),
     ],
 )
@@ -694,17 +770,18 @@ def test_evaluator_azure_call_with_blank_key_never_reaches_the_provider(
     completion.assert_not_called()
 
 
-def _image_handler(api_key):
+def _image_handler(api_key, provider="openai"):
     context = ModelHandlerContext(
         model="dall-e-3",
         messages=[{"role": "user", "content": "Draw a lighthouse"}],
         organization_id="synthetic-org",
         api_key=api_key,
-        provider="custom",
+        provider=provider,
     )
     return ImageHandler(context)
 
 
+@pytest.mark.parametrize("provider", ["openai", "custom"])
 @pytest.mark.parametrize(
     "api_key",
     [
@@ -714,13 +791,13 @@ def _image_handler(api_key):
     ids=["no-key", "blank-key"],
 )
 def test_image_run_with_api_base_and_no_key_never_reaches_the_provider(
-    monkeypatch, api_key
+    monkeypatch, api_key, provider
 ):
     generate = Mock()
     monkeypatch.setattr(litellm, "image_generation", generate)
 
-    with pytest.raises(CustomModelCredentialError):
-        _image_handler(api_key)._image_generation_response(start_time=0.0)
+    with pytest.raises(CustomModelCredentialError, match=API_KEY_REQUIRED):
+        _image_handler(api_key, provider)._image_generation_response(start_time=0.0)
 
     generate.assert_not_called()
 

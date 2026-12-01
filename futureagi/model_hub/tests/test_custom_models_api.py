@@ -39,6 +39,17 @@ from tfc.middleware.workspace_context import (
 
 # Base URL prefix for model_hub endpoints
 BASE_URL = "/model-hub"
+# A synthetic Vertex AI service account key; the private key is a plain
+# placeholder string.
+VERTEX_SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "my-gcp-project",
+    "private_key_id": "synthetic-private-key-id",
+    "private_key": "synthetic-private-key",
+    "client_email": "synthetic@my-gcp-project.iam.gserviceaccount.com",
+    "client_id": "000000000000000000000",
+    "token_uri": "https://oauth2.googleapis.com/token",
+}
 
 
 @pytest.mark.django_db
@@ -616,11 +627,9 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "model_name": "gemini-pro",
             "input_token_cost": 0.00025,
             "output_token_cost": 0.0005,
-            "config_json": {
-                "project_id": "my-gcp-project",
-                "location": "us-central1",
-                "credentials": {"type": "service_account"},
-            },
+            # A flat service account key; a nested "credentials" object is
+            # not a service account key and is refused.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-central1"},
         }
 
         response = self.client.post(
@@ -646,11 +655,8 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "model_name": "claude-3-5-sonnet-v2@20241022",
             "input_token_cost": 0.003,
             "output_token_cost": 0.015,
-            "config_json": {
-                "project_id": "my-gcp-project",
-                "location": "us-east5",
-                "credentials": {"type": "service_account"},
-            },
+            # Valid credentials, so the refusal can only come from the SDK check.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-east5"},
         }
 
         response = self.client.post(
@@ -1453,7 +1459,7 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
             {
                 "id": str(model.id),
                 "input_token_cost": 0.05,
-                "config_json": {"project_id": "my-gcp-project"},
+                "config_json": dict(VERTEX_SERVICE_ACCOUNT),
             },
             format="json",
         )

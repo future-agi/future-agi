@@ -90,6 +90,10 @@ from model_hub.services.column_service import (
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
+from model_hub.utils.custom_model_credentials import (
+    DISALLOWED_CREDENTIAL_FIELDS,
+    disallowed_credential_fields,
+)
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
@@ -217,6 +221,11 @@ def _resolve_tools_for_request(request, tools):
 
 PROVIDERS_WITH_JSON = ["vertex_ai", "azure", "bedrock", "sagemaker"]
 
+
+class _DisallowedProviderKeyFields(Exception):
+    """A provider key config carries a setting that is refused on save."""
+
+
 # Re-export for backward compatibility - prefer importing from column_utils directly
 from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
 from model_hub.utils.column_utils import (
@@ -289,6 +298,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             isinstance(value, dict) for value in config_json.values()
         ):
             raise ValidationError("Invalid JSON format for config_json")
+        # Settings that would pick the platform's identity or reroute the call
+        # are refused when saved; run time drops them from older keys.
+        if disallowed_credential_fields(config_json):
+            raise _DisallowedProviderKeyFields()
 
         payload["config_json"] = config_json
         payload["key"] = None
@@ -307,6 +320,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         try:
             payload = self._normalize_provider_key_payload(request.data)
+        except _DisallowedProviderKeyFields:
+            return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -393,6 +408,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=False)
+        except _DisallowedProviderKeyFields:
+            return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -404,6 +421,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         try:
             return self._update_provider_key(request, partial=True)
+        except _DisallowedProviderKeyFields:
+            return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 

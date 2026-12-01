@@ -24,6 +24,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.adapters import
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
     AudioProcessor,
 )
+from model_hub.utils.custom_model_credentials import audio_api_key
 
 logger = structlog.get_logger(__name__)
 
@@ -76,7 +77,10 @@ class StandardSTTHandler(BaseModelHandler):
 
         # Call litellm.transcription with drop_params=True
         response = litellm.transcription(
-            model=self.context.model, file=buf, api_key=api_key, drop_params=True
+            model=self.context.model,
+            file=buf,
+            api_key=audio_api_key(api_key, self.context.provider, self.context.model),
+            drop_params=True,
         )
 
         # Validate response is not None

@@ -28,6 +28,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
     AudioProcessor,
 )
+from model_hub.utils.custom_model_credentials import audio_api_key
 
 logger = structlog.get_logger(__name__)
 
@@ -74,7 +75,9 @@ class SpeechAPIHandler(BaseModelHandler):
         return AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=self.context.api_key,
+            api_key=audio_api_key(
+                self.context.api_key, self.context.provider, self.context.model
+            ),
             run_prompt_config=self.context.run_prompt_config,
         )
 

@@ -31,10 +31,16 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
+    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
+    api_key_kwargs,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
     has_aws_credentials,
     is_filled_secret,
-    require_api_key_with_api_base,
+    log_dropped_credential_fields,
+    service_account_info,
+    vertex_location,
 )
 
 logger = structlog.get_logger(__name__)
@@ -2270,70 +2276,60 @@ class LLM:
             # Handle API key scenarios
             if isinstance(self.api_key, dict):
                 provider_str = provider or ""
+                log_dropped_credential_fields(self.api_key, provider_str, "call_llm")
                 payload["custom_llm_provider"] = provider_str
+                # Only the caller's own credential fields are copied from the
+                # saved dict; profile, endpoint and routing settings never
+                # reach LiteLLM. A blank credential is refused rather than
+                # left for LiteLLM to fill in from the environment.
                 if provider_str in ("bedrock", "sagemaker"):
                     # AWS rows sign with their own keys; Bedrock also takes a
-                    # saved {"key"} as its API key. Anything else is refused
-                    # rather than left on the environment's AWS credentials.
-                    payload.update(self.api_key)
-                    saved_key = payload.pop("key", None)
+                    # saved {"key"} as its API key.
+                    payload.update(aws_credential_kwargs(self.api_key, provider_str))
                     is_bedrock = provider_str == "bedrock"
-                    if is_bedrock and saved_key and not payload.get("api_key"):
-                        payload["api_key"] = saved_key
                     has_key = is_bedrock and is_filled_secret(payload.get("api_key"))
                     if not (has_key or has_aws_credentials(payload)):
                         raise CustomModelCredentialError(AWS_CREDENTIALS_REQUIRED)
                 elif provider_str.startswith("azure"):
-                    # LiteLLM reads only api_key, api_base and api_version, so
-                    # camelCase or {"key"} rows are mapped onto them; a blank
-                    # key is refused rather than left for LiteLLM to fill in.
-                    payload.update(self.api_key)
-                    for alias in ("apiKey", "apiBase", "apiVersion"):
-                        payload.pop(alias, None)
-                    saved_key = payload.pop("key", None)
+                    # LiteLLM reads api_key, api_base and api_version, so
+                    # camelCase or {"key"} rows are mapped onto them.
                     normalized = normalize_azure_custom_model_config(self.api_key)
-                    fallbacks = {
-                        "api_key": normalized["api_key"] or saved_key,
-                        "api_base": normalized["api_base"],
-                        "api_version": self.api_key.get("apiVersion"),
+                    saved = self.api_key
+                    azure_fields = {
+                        "api_key": saved.get("api_key")
+                        or normalized["api_key"]
+                        or saved.get("key"),
+                        "api_base": saved.get("api_base") or normalized["api_base"],
+                        "api_version": saved.get("api_version")
+                        or saved.get("apiVersion"),
+                        "azure_ad_token": saved.get("azure_ad_token"),
                     }
-                    for field, value in fallbacks.items():
-                        if not payload.get(field) and value:
-                            payload[field] = value
+                    payload.update(
+                        {field: value for field, value in azure_fields.items() if value}
+                    )
                     if not is_filled_secret(payload.get("api_key")):
                         raise CustomModelCredentialError(API_KEY_REQUIRED)
                 elif provider_str.startswith("vertex_ai"):
-                    vertex_location = (
-                        self.api_key.get("location")
-                        if isinstance(self.api_key, dict)
-                        else None
-                    )
-                    creds = (
-                        {k: v for k, v in self.api_key.items() if k != "location"}
-                        if isinstance(self.api_key, dict)
-                        else self.api_key
-                    )
+                    # Only a service account key; anything else would leave
+                    # LiteLLM on the platform's Google identity.
+                    creds = service_account_info(self.api_key)
+                    if creds is None:
+                        raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                     payload["vertex_credentials"] = json.dumps(creds)
-                    if vertex_location:
-                        payload["vertex_location"] = vertex_location
+                    location = vertex_location(self.api_key)
+                    if location:
+                        payload["vertex_location"] = location
                 else:
                     # OpenAI-style and every other provider: saved as
-                    # {"key", "api_base"} or {"api_key", "api_base"}. A blank
-                    # key is refused rather than left for LiteLLM to fill in.
-                    api_key_dict = self.api_key.copy()
-                    if "key" in api_key_dict:
-                        api_key_dict["api_key"] = api_key_dict.pop("key")
-                    if not is_filled_secret(api_key_dict.get("api_key")):
+                    # {"key", "api_base"} or {"api_key", "api_base"}.
+                    key_fields = api_key_kwargs(self.api_key)
+                    if not is_filled_secret(key_fields.get("api_key")):
                         raise CustomModelCredentialError(API_KEY_REQUIRED)
-                    if provider_str == "openai" and "api_base" in api_key_dict:
-                        payload.update(api_key_dict)
-                    else:
-                        payload["api_key"] = api_key_dict["api_key"]
-                        if api_key_dict.get("api_base"):
-                            payload["api_base"] = api_key_dict["api_base"]
+                    payload.update(key_fields)
 
-                # A user-supplied API base never goes out without its own key.
-                require_api_key_with_api_base(payload)
+                # Last check on what LiteLLM receives, by the provider it
+                # will use; a custom endpoint model never goes through here.
+                check_litellm_payload_credentials(payload, provider_str)
                 response = litellm.completion(
                     **payload,
                     num_retries=LITELLM_NUM_RETRIES,
@@ -2341,6 +2337,11 @@ class LLM:
                     drop_params=True,
                 )
             else:
+                # A plain string or no key: the same check, on the provider
+                # the evaluator resolved for this model.
+                check_litellm_payload_credentials(
+                    {**payload, "api_key": self.api_key}, provider
+                )
                 response = litellm.completion(
                     **payload,
                     api_key=self.api_key,

@@ -39,7 +39,11 @@ from model_hub.serializers.custom_models import (
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
-from model_hub.utils.custom_model_credentials import custom_model_credential_error
+from model_hub.utils.custom_model_credentials import (
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+)
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 from tfc.utils.api_contracts import validated_request
@@ -229,6 +233,9 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            # Every check below, validation and the saved row use one spelling,
+            # so "Vertex_AI" cannot skip the Vertex AI branch.
+            model_provider = str(model_provider).strip().lower()
 
             if (
                 str(model_provider).strip().lower() == "bedrock"
@@ -323,6 +330,8 @@ class CustomAIModelCreateView(APIView):
                 )
                 if credential_error:
                     return self._gm.bad_request(credential_error)
+                if disallowed_credential_fields(credentials):
+                    return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
 
             res = validate_model_working(
                 model_name=model_name, api_key=api_key_params, provider=model_provider
@@ -681,6 +690,8 @@ class EditCustomModel(APIView):
                     )
                     if credential_error:
                         return self._gm.bad_request(credential_error)
+                    if disallowed_credential_fields(credentials):
+                        return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:
                     res = validate_model_working(
                         model_name=model_name,
