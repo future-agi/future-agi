@@ -1129,7 +1129,11 @@ def change_agent_source(
     checked next, then made this environment's default. Without ``make_default`` it
     is only checked: a run can pick it once it passes, and a move makes it the
     default."""
-    from simulate.services.harness_versioning.archives import archive_exists
+    from simulate.services.harness_versioning.archives import (
+        archive_exists,
+        get_archive,
+        sha256_hex,
+    )
     from simulate.services.harness_versioning.assembly import certify_enabled
     from simulate.services.harness_versioning.versions import versioning_enabled
     from simulate.services.hosted_harness_gateway import _source_object_key
@@ -1188,10 +1192,6 @@ def change_agent_source(
     if archive_artifact_id is not None:
         if kind != SourceKind.ARCHIVE:
             raise _unsupported("archive_artifact_id")
-        if str(archive_artifact_id) == str(
-            (facts.source or {}).get("archive_artifact_id") or ""
-        ):
-            raise _unchanged()
         if not archive_exists(
             _source_object_key(environment.organization_id, str(archive_artifact_id))
         ):
@@ -1209,6 +1209,23 @@ def change_agent_source(
                 organization_id=environment.organization_id,
                 archive_artifact_id=archive_artifact_id,
             )
+        previous_id = (facts.source or {}).get("archive_artifact_id")
+        previous_key = _source_object_key(environment.organization_id, str(previous_id))
+        # Uploads inherit this parent's entire credential set. Matching archive
+        # bytes therefore mean the source and credentials are both unchanged,
+        # even when a fresh upload has a different artifact ID. Return before
+        # _made so an outstanding check is neither restarted nor queued again.
+        if str(archive_artifact_id) == str(previous_id) or (
+            previous_id
+            and archive_exists(previous_key)
+            and sha256_hex(get_archive(previous_key))
+            == sha256_hex(
+                get_archive(_source_object_key(
+                    environment.organization_id, str(archive_artifact_id)
+                ))
+            )
+        ):
+            return parent
         return _made(
             parent,
             environment,
