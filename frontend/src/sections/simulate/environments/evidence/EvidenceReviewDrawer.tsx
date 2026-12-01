@@ -7,12 +7,12 @@ import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import SelectionBar from "src/components/selection-bar";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
-import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { useAddEvidenceCases } from "src/api/simulate-environments/evidenceImports";
 import {
   draftingLeft,
   evidenceReviewKey,
+  runnableCases,
   useEvidenceReview,
   useMergeCases,
   type EvidenceReview,
@@ -22,10 +22,10 @@ import { useDrafts } from "src/api/simulate-environments/versions";
 import SideDrawer from "../components/SideDrawer";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
-import type { LaunchDefaults } from "../workspace/improvements/useLaunchForm";
 import DraftDetail from "./DraftDetail";
 import DraftList from "./DraftList";
 import { mergeSets } from "./draftGroups";
+import EpochStatus, { baselineHref } from "./EpochStatus";
 import RunEpochConfirm from "./RunEpochConfirm";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
 import { REVIEW_COPY } from "./reviewCopy";
@@ -40,16 +40,6 @@ interface EvidenceReviewDrawerProps {
 // A drafted case is open first; else a blocked one, whose reason is the news.
 const firstOpen = (cases: ReviewCase[]) =>
   (cases.find((one) => one.status === "drafted") ?? cases[0])?.id ?? null;
-
-// The run page of the baseline, in a new tab: the review stays.
-const runHref = (envId: string, review: EvidenceReview) =>
-  review.epoch?.baseline_run_test_id
-    ? paths.dashboard.simulate.environments.execution(
-        envId,
-        review.epoch.baseline_run_test_id,
-        review.epoch.baseline_run_id,
-      )
-    : paths.dashboard.simulate.environments.workspaceTab(envId, "runs");
 
 // The notice for evidence that is not plainly production: a Simulator's
 // calls, or transcripts and rows nobody marked as production.
@@ -98,9 +88,10 @@ export default function EvidenceReviewDrawer({
 
   const data = review.data;
   const cases = useMemo(() => data?.cases ?? [], [data]);
-  const drafted = useMemo(
-    () => cases.filter((one) => one.status === "drafted"),
-    [cases],
+  const drafted = useMemo(() => runnableCases(cases), [cases]);
+  const tickable = useMemo(
+    () => new Set(drafted.map((one) => one.id)),
+    [drafted],
   );
   const ticked = useMemo(
     () =>
@@ -170,37 +161,44 @@ export default function EvidenceReviewDrawer({
     );
   };
 
+  // The baseline's run has no page id at first: the Epoch block links it
+  // once a later read carries it.
   const onStarted = (next: EvidenceReview) => {
     setConfirming(false);
+    const href = baselineHref(envId, next);
     enqueueSnackbar(REVIEW_COPY.epochStarted(k), {
       variant: "success",
-      action: (
-        <Button
-          color="inherit"
-          size="small"
-          href={runHref(envId, next)}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {REVIEW_COPY.viewRun}
-        </Button>
-      ),
+      ...(href
+        ? {
+            action: (
+              <Button
+                color="inherit"
+                size="small"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {REVIEW_COPY.viewRun}
+              </Button>
+            ),
+          }
+        : {}),
     });
   };
 
-  // One reason per disabled button, in the order a person can fix them.
-  const addReason = !canEdit
-    ? WORKSPACE_COPY.viewer.scenarios
-    : k === 0
-      ? REVIEW_COPY.tickOne
-      : null;
+  // One reason per disabled button. The backend's refusal comes before
+  // "tick one": after an Epoch nothing is left to tick, and its message says
+  // what to do next.
+  const viewer = canEdit ? null : WORKSPACE_COPY.viewer.scenarios;
+  const tickOne = k === 0 ? REVIEW_COPY.tickOne : null;
+  const addReason = viewer ?? tickOne;
   const epochReason =
-    addReason ??
+    viewer ??
     (!epochFeature.allowed
       ? REVIEW_COPY.noEpoch
       : running
         ? REVIEW_COPY.waitDrafting
-        : data?.epoch_blocker?.message || null);
+        : data?.epoch_blocker?.message || tickOne);
 
   const kind = data?.source_kind ?? "session";
   return (
@@ -253,6 +251,7 @@ export default function EvidenceReviewDrawer({
         {data ? (
           <>
             <Provenance review={data} />
+            <EpochStatus envId={envId} review={data} />
             {data.progress.blocked > 0 ? (
               <Alert
                 severity="warning"
@@ -298,6 +297,8 @@ export default function EvidenceReviewDrawer({
                   kind={kind}
                   cases={cases}
                   ticked={ticked}
+                  tickable={tickable}
+                  batchSize={data.progress.batch_size}
                   openId={openId}
                   drafting={running}
                   canEdit={canEdit}
@@ -378,7 +379,7 @@ export default function EvidenceReviewDrawer({
                     size="small"
                     variant="contained"
                     color="primary"
-                    disabled={Boolean(epochReason) || !data.epoch_defaults}
+                    disabled={Boolean(epochReason)}
                     onClick={() => setConfirming(true)}
                   >
                     {REVIEW_COPY.addAndRun(k)}
@@ -394,7 +395,7 @@ export default function EvidenceReviewDrawer({
           envId={envId}
           importId={importId}
           caseIds={[...ticked]}
-          defaults={data.epoch_defaults as LaunchDefaults}
+          defaults={data.epoch_defaults}
           onClose={() => setConfirming(false)}
           onStarted={onStarted}
         />

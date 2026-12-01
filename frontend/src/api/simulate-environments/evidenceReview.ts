@@ -16,6 +16,17 @@ import type {
   ObserveKind,
   ObserveSelection as PanelSelection,
 } from "src/sections/simulate/environments/evidence/sourcePanel";
+import type {
+  AgentFixIssueDefaultsApi,
+  EvidenceEpochApi,
+  EvidenceImportCaseDetailApi,
+  EvidenceImportReviewApi,
+  EvidenceImportRunEpochApi,
+  EvidencePeekApi,
+  EvidenceProgressApi,
+  EvidenceReviewCaseApi,
+} from "src/generated/api-contracts/api.schemas";
+import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import { evidenceImportKey, evidenceImportsKey } from "./evidenceImports";
 
 export type { ObserveKind };
@@ -25,178 +36,28 @@ export type { ObserveKind };
 // review opens it (simulate/serializers/evidence_import.py). Also the Observe
 // reads the in-drawer picker makes: the rows, one source's peek and the
 // environments a project's traffic tests.
-//
-// The new routes are written in their final form: apiPath() throws until the
-// contracts are generated with them, then they work with no code change.
 
-export type CaseStatus =
-  | "pending"
-  | "queued"
-  | "drafted"
-  | "blocked"
-  | "rejected"
-  | "merged"
-  | "added"
-  | "duplicate"
-  | "unavailable"
-  | "discarded";
-export type ReasonCode =
-  | "no_starting_state"
-  | "not_drafted"
-  | "builder_changed_environment"
-  | "drafting_failed"
-  | "timed_out"
-  | "unreadable_draft"
-  | "no_version"
-  | "";
-export type Shows = "failure" | "success" | "partial" | "";
-
-export interface ReviewProgress {
-  total: number;
-  pending: number;
-  queued: number;
-  drafting: number;
-  drafted: number;
-  blocked: number;
-  rejected: number;
-  merged: number;
-  added: number;
-  batch_size: number;
-  batches_done: number;
-  batches_total: number;
-  stopped: boolean;
-}
-
-export interface ReviewCase {
-  id: string;
-  source_id: string;
-  source_ref: string;
-  name: string;
-  status: CaseStatus;
-  reason_code: ReasonCode;
-  reason: string;
-  scenario_name: string;
-  shows: Shows;
-  variant: number;
-  variant_of: string | null;
-  merged_into: string | null;
-  sources: { case_id: string; source_id: string; source_ref: string }[];
-}
-
-export interface ReviewEpoch {
-  state: "measuring" | "launched" | "ended";
-  job_id: string;
-  baseline_run_id: string;
-  baseline_run_test_id: string | null;
-  fix_run_id: string | null;
-  ending: { code: string; message: string } | null;
-}
-
-export interface EvidenceReview {
-  id: string;
-  source_kind: ObserveKind | "transcript" | "dataset";
-  source_name: string | null;
-  created_at: string;
-  production: boolean;
-  simulated: boolean;
-  drafting: boolean;
-  project_id?: string | null;
-  dataset_id?: string | null;
-  goal: "reproduce" | "preserve" | "variants";
-  starting_data: "synthetic" | "conversation" | "blocked";
-  suite: string;
-  tags: string[];
-  progress: ReviewProgress;
-  epoch_blocker: { code: string; message: string } | null;
-  epoch_defaults: EpochDefaults | null;
-  epoch: ReviewEpoch | null;
-  cases: ReviewCase[];
-}
-
+export type ReviewProgress = EvidenceProgressApi;
+export type ReviewCase = EvidenceReviewCaseApi;
+export type CaseStatus = ReviewCase["status"];
+export type ReasonCode = ReviewCase["reason_code"];
+export type ReviewEpoch = EvidenceEpochApi;
+export type EvidenceReview = EvidenceImportReviewApi;
 // What Run Epoch may change and its limits (the Error Feed's defaults shape).
-export interface EpochDefaults {
-  surfaces: { id: string; label: string; allowed: boolean; reason?: string }[];
-  reply_latency_margin_pct: number;
-  cost_margin_pct: number;
-  budget_credits: number;
-  [key: string]: unknown;
-}
-
-export type PartStatus =
-  | "present"
-  | "partial"
-  | "truncated"
-  | "missing"
-  | string;
-
-export interface CaseDraft {
-  name: string;
-  instruction: string;
-  tests: string;
-  use_case: string;
-  fixture: Record<string, unknown>;
-  sub_goals: { name: string; what: string; critical: boolean; new: boolean }[];
-  actors: { name?: string; role?: string }[];
-  door_problem: unknown;
-}
-
-export type RedactionEntity =
-  | "names"
-  | "phone_numbers"
-  | "emails"
-  | "addresses"
-  | "account_numbers"
-  | "other";
-
+export type EpochDefaults = AgentFixIssueDefaultsApi;
 // One case, read when the review opens it: its source's parts, read now, and
 // the builder's draft.
-export interface EvidenceCaseDetail {
-  id: string;
-  source_id: string;
-  status: CaseStatus;
-  source_available?: boolean;
-  transcript?: { status: PartStatus; reason?: string };
-  tool_calls?: { status: PartStatus; reason?: string };
-  tool_inputs?: { status: PartStatus; reason?: string };
-  tool_outputs?: { status: PartStatus; reason?: string };
-  starting_state?: { status: PartStatus; reason?: string };
-  draft: CaseDraft | null;
-  notes: { happened: string; assumptions: string[] } | null;
-  evidence_class: "observed" | "synthetic" | "conversation";
-  redaction_counts: {
-    entity: RedactionEntity;
-    count: number;
-    example: string;
-  }[];
-  tools: { name: string; in_world: boolean }[];
-  [key: string]: unknown;
-}
-
-export interface EvidencePeek {
-  turns: { role: "user" | "agent"; text: string }[];
-  turns_more: number;
-  tool_calls: { name: string; failed: boolean }[];
-  starting_state: "recorded" | "not_recorded";
-  outcome: "failed" | "passed" | "unknown";
-}
-
+export type EvidenceCaseDetail = EvidenceImportCaseDetailApi;
+export type CaseDraft = NonNullable<EvidenceCaseDetail["draft"]>;
+export type EvidencePeek = EvidencePeekApi;
 // The flat Error Feed launch body Run Epoch sends beside the kept cases.
-export interface EpochLaunchBody {
-  surfaces: string[];
-  locked_paths: string[];
-  budget_credits: number;
-  max_minutes?: number;
-  reply_latency_margin_pct: number;
-  cost_margin_pct: number;
-  cost_limit_usd?: number;
-}
+export type EpochLaunchBody = Omit<EvidenceImportRunEpochApi, "case_ids">;
 
 // How often drafting is read again while a batch runs.
 export const REVIEW_POLL_MS = 10_000;
-// One builder turn drafts this many cases; an import takes at most the cap.
-export const DRAFT_BATCH = 20;
-export const MAX_IMPORT_CASES = 2000;
-export const batchesOf = (count: number) => Math.ceil(count / DRAFT_BATCH);
+// The most sources one import takes: sessions, traces or calls.
+export const MAX_IMPORT_SOURCES =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
 
 const importRoute = (envId: string, importId: string, tail: string) =>
   apiPath(
@@ -213,10 +74,11 @@ const peekPath = (envId: string) =>
     id: envId,
   });
 
+// Under the import's key, so a new import that moves another's cases (a retry
+// of a blocked case) reads every review of the environment again.
 export const evidenceReviewKey = (envId: string, importId?: string | null) => [
-  "harness-evidence-review",
-  envId,
-  importId,
+  ...evidenceImportKey(envId, importId),
+  "review",
 ];
 export const evidenceCaseKey = (
   envId: string,
@@ -227,6 +89,16 @@ export const evidenceCaseKey = (
 // Cases still to draft: queued, or in the batch drafting now.
 export const draftingLeft = (review?: EvidenceReview | null) =>
   (review?.progress?.queued ?? 0) + (review?.progress?.drafting ?? 0);
+
+// Read again while batches draft, or while the baseline of Run Epoch runs:
+// its run's id and the Epoch's start or ending arrive in a later read.
+export const reviewMoving = (review?: EvidenceReview | null) =>
+  draftingLeft(review) > 0 || review?.epoch?.state === "measuring";
+
+// The cases Run Epoch keeps and runs. Today these are the drafts; a case
+// already added by an earlier Epoch is not run again.
+export const runnableCases = (cases: ReviewCase[]) =>
+  cases.filter((one) => one.status === "drafted");
 
 export const getEvidenceReview = async (envId: string, importId: string) =>
   (await axios.get<EvidenceReview>(importRoute(envId, importId, "review/")))
@@ -244,7 +116,7 @@ export function useEvidenceReview(
     enabled: Boolean(enabled && envId && importId),
     refetchOnWindowFocus: false,
     refetchInterval: (query) =>
-      draftingLeft(query.state.data as EvidenceReview | undefined) > 0
+      reviewMoving(query.state.data as EvidenceReview | undefined)
         ? REVIEW_POLL_MS
         : false,
     retry: false,
@@ -289,10 +161,6 @@ function useReviewWrite<TBody>(envId: string, importId: string, tail: string) {
       ).data,
     onSuccess: (data) => {
       queryClient.setQueryData(evidenceReviewKey(envId, importId), data);
-      queryClient.invalidateQueries({
-        queryKey: evidenceImportKey(envId, importId),
-        exact: true,
-      });
       queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
     },
   });

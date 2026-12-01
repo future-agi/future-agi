@@ -13,12 +13,6 @@ import {
   type Routes,
 } from "./evidenceTestKit";
 
-vi.mock("src/api/contracts/api-surface", async (importOriginal) =>
-  (await import("./evidenceTestKit")).withNewRoutes(
-    (await importOriginal()) as never,
-  ),
-);
-
 const { default: DraftingProgress } = await import("../DraftingProgress");
 
 // C1: an import drafts 20 at a time, in the Add scenarios drawer. Stop ends it
@@ -134,6 +128,35 @@ describe("DraftingProgress", () => {
         all_pending: true,
       }),
     );
+  });
+
+  // The backend says why drafting stopped; the page passes its words on.
+  it.each([
+    ["user", "BACKEND-STOP-USER"],
+    ["usage_limit", "BACKEND-STOP-USAGE"],
+  ] as const)(
+    "shows the backend's message when drafting stopped (%s)",
+    async (reason, message) => {
+      const cases = [...rows("drafted", 2), ...rows("pending", 3, 2)];
+      show({
+        [REVIEW]: review(cases, {
+          progress: progressOf(cases, {
+            stopped: true,
+            stopped_reason: reason,
+            stopped_message: message,
+          }),
+        }),
+      });
+      expect(await screen.findByTestId("drafting-stopped")).toHaveTextContent(
+        message,
+      );
+    },
+  );
+
+  it("says nothing about a stop while drafting runs", async () => {
+    show({ [REVIEW]: running() });
+    await screen.findByText("Drafting 21 of 45…");
+    expect(screen.queryByTestId("drafting-stopped")).toBeNull();
   });
 
   it("shows a blocked case's reason as a fixed sentence", async () => {

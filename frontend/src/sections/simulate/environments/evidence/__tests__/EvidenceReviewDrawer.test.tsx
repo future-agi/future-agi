@@ -9,11 +9,16 @@ import {
 } from "@testing-library/react";
 import axios from "src/utils/axios";
 import {
+  BASELINE_RUN,
+  BASELINE_TEST,
   ENV,
   ENVS,
+  FIX_RUN,
   IMPORT,
   caseDetail,
+  epochOf,
   importUrl,
+  progressOf,
   refusal,
   renderWithQuery,
   review,
@@ -22,11 +27,6 @@ import {
   type Routes,
 } from "./evidenceTestKit";
 
-vi.mock("src/api/contracts/api-surface", async (importOriginal) =>
-  (await import("./evidenceTestKit")).withNewRoutes(
-    (await importOriginal()) as never,
-  ),
-);
 const snackbar = vi.hoisted(() => ({ enqueue: vi.fn() }));
 vi.mock("notistack", async (importOriginal) => ({
   ...((await importOriginal()) as object),
@@ -303,7 +303,11 @@ describe("EvidenceReviewDrawer", () => {
 
   it("says why Run Epoch is off while a batch still drafts", async () => {
     const cases = [...five, reviewCase({ id: "q1", status: "queued" })];
-    open(routesFor(review(cases)));
+    open(
+      routesFor(
+        review(cases, { progress: progressOf(cases, { batch_size: 10 }) }),
+      ),
+    );
     const run = await screen.findByRole("button", {
       name: "Add 5 and run Epoch",
     });
@@ -312,7 +316,7 @@ describe("EvidenceReviewDrawer", () => {
       "Wait for drafting to finish, or stop it, then Run Epoch.",
     );
     expect(screen.getByTestId("draft-list-drafting")).toHaveTextContent(
-      "Drafting runs 20 at a time. These join the list as they finish.",
+      "Drafting runs 10 at a time. These join the list as they finish.",
     );
   });
 
@@ -337,16 +341,15 @@ describe("EvidenceReviewDrawer", () => {
   });
 
   it("runs Epoch on the ticked drafts and keeps the review open, with View run in a new tab", async () => {
-    const started = review(five, {
-      epoch: {
-        state: "measuring",
-        job_id: "job-1",
-        baseline_run_id: "run-1",
-        baseline_run_test_id: "test-1",
-        fix_run_id: null,
-        ending: null,
+    const started = review(
+      five.map((one) => ({ ...one, status: "added" as const })),
+      {
+        epoch: epochOf({
+          baseline_run_id: BASELINE_RUN,
+          baseline_run_test_id: BASELINE_TEST,
+        }),
       },
-    });
+    );
     const { post, onClose } = open(
       routesFor(review(five), {
         [`POST ${importUrl("run-epoch/")}`]: started,
@@ -395,15 +398,22 @@ describe("EvidenceReviewDrawer", () => {
     render(options.action);
     const viewRun = screen.getByRole("link", { name: "View run" });
     expect(viewRun).toHaveAttribute("target", "_blank");
-    expect(viewRun.getAttribute("href")).toContain("/runs/test-1/run-1");
+    expect(viewRun.getAttribute("href")).toContain(
+      `/runs/${BASELINE_TEST}/${BASELINE_RUN}`,
+    );
+    // The review now shows the Epoch, with the baseline in a new tab.
+    const status = screen.getByTestId("epoch-measuring");
+    const baseline = within(status).getByRole("link", {
+      name: "View baseline run ↗",
+    });
+    expect(baseline).toHaveAttribute("target", "_blank");
+    expect(baseline).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("shows a refused Run Epoch in the confirm", async () => {
+  it("starts Run Epoch with no View run while the baseline has no page yet", async () => {
     open(
       routesFor(review(five), {
-        [`POST ${importUrl("run-epoch/")}`]: refusal(
-          "Pick at least two scenarios to run Epoch on.",
-        ),
+        [`POST ${importUrl("run-epoch/")}`]: review(five, { epoch: epochOf() }),
       }),
     );
     fireEvent.click(
@@ -411,10 +421,107 @@ describe("EvidenceReviewDrawer", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Run Epoch" }));
 
-    expect(
-      await screen.findByText("Pick at least two scenarios to run Epoch on."),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(snackbar.enqueue).toHaveBeenCalledTimes(2));
+    const [, options] = snackbar.enqueue.mock.calls.at(-1) as [
+      string,
+      { action?: ReactElement },
+    ];
+    expect(options.action).toBeUndefined();
+    const status = await screen.findByTestId("epoch-measuring");
+    expect(within(status).queryByRole("link")).toBeNull();
+  });
+
+  it("shows a refused Run Epoch in the confirm, and reads the review again", async () => {
+    const { get } = open(
+      routesFor(review(five), {
+        [`POST ${importUrl("run-epoch/")}`]: refusal("BACKEND-REFUSAL"),
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add 5 and run Epoch" }),
+    );
+    const reads = () =>
+      get.mock.calls.filter(([url]) => url === importUrl("review/")).length;
+    const before = reads();
+    fireEvent.click(await screen.findByRole("button", { name: "Run Epoch" }));
+
+    expect(await screen.findByText("BACKEND-REFUSAL")).toBeInTheDocument();
     expect(screen.getByTestId("run-epoch-confirm")).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  // After Run Epoch every kept case is added and the rest discarded: nothing
+  // is left to tick, and the backend says what to do next.
+  const kept = [
+    reviewCase({ id: "k1", status: "added", scenario_name: "Kept one" }),
+    reviewCase({ id: "d1", status: "discarded", scenario_name: "Dropped" }),
+  ];
+
+  it("shows an Epoch under way, linking its runs in new tabs", async () => {
+    open(
+      routesFor(
+        review(kept, {
+          epoch: epochOf({
+            state: "launched",
+            baseline_run_id: BASELINE_RUN,
+            baseline_run_test_id: BASELINE_TEST,
+            fix_run_id: FIX_RUN,
+          }),
+          epoch_blocker: { code: "epoch_active", message: "BACKEND-ACTIVE" },
+        }),
+      ),
+    );
+    const status = await screen.findByTestId("epoch-launched");
+    expect(status).toHaveTextContent(
+      "The Epoch is running on the kept scenarios.",
+    );
+    const epoch = within(status).getByRole("link", { name: "View Epoch ↗" });
+    expect(epoch.getAttribute("href")).toContain(`/improvements/${FIX_RUN}`);
+    for (const link of within(status).getAllByRole("link")) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    // The Epoch block explains the wait; the refusal isn't said twice.
+    expect(screen.queryByTestId("epoch-blocker")).toBeNull();
+  });
+
+  it("shows the backend's ending and what to do next, and offers no dead end", async () => {
+    open(
+      routesFor(
+        review(kept, {
+          epoch: epochOf({
+            state: "ended",
+            ending: {
+              code: "issue_epoch_timed_out",
+              message: "BACKEND-ENDING",
+            },
+          }),
+          epoch_blocker: {
+            code: "evidence_nothing_to_run",
+            message: "BACKEND-NOTHING-TO-RUN",
+          },
+        }),
+      ),
+    );
+    expect(await screen.findByTestId("epoch-ended")).toHaveTextContent(
+      "BACKEND-ENDING",
+    );
+    expect(screen.getByTestId("epoch-blocker")).toHaveTextContent(
+      "BACKEND-NOTHING-TO-RUN",
+    );
+    // Nothing to tick: the added and discarded cases say so instead.
+    const list = screen.getByTestId("draft-list");
+    expect(within(list).queryByRole("checkbox")).toBeNull();
+    expect(
+      within(screen.getByTestId("draft-row-k1")).getByText("Added"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("draft-row-d1")).getByText("Discarded"),
+    ).toBeInTheDocument();
+    // The button's reason is the backend's, not "tick one".
+    const run = screen.getByRole("button", { name: "Add 0 and run Epoch" });
+    expect(run).toBeDisabled();
+    expect(await tooltipOf(run)).toBe("BACKEND-NOTHING-TO-RUN");
   });
 
   it("says a failed read and retries it", async () => {

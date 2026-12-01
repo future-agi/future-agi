@@ -1,16 +1,12 @@
 import { useState } from "react";
+import type { AgentFixIssueDefaultsApi } from "src/generated/api-contracts/api.schemas";
 import { costLimitOf } from "./launchFormView";
 
-export interface LaunchDefaults {
-  surfaces: { id: string; allowed: boolean; [key: string]: unknown }[];
-  reply_latency_margin_pct: number;
-  cost_margin_pct: number;
-  budget_credits: number;
-  [key: string]: unknown;
-}
+export type LaunchDefaults = AgentFixIssueDefaultsApi;
+type SurfaceId = LaunchDefaults["surfaces"][number]["id"];
 
 export function useLaunchForm(defaults: LaunchDefaults) {
-  const [surfaces, setSurfaces] = useState<string[]>(() =>
+  const [surfaces, setSurfaces] = useState<SurfaceId[]>(() =>
     defaults.surfaces.filter((s) => s.allowed).map((s) => s.id),
   );
   const [latencyMargin, setLatencyMargin] = useState(

@@ -15,11 +15,6 @@ import {
   type Routes,
 } from "./evidenceTestKit";
 
-vi.mock("src/api/contracts/api-surface", async (importOriginal) =>
-  (await import("./evidenceTestKit")).withNewRoutes(
-    (await importOriginal()) as never,
-  ),
-);
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Owner" }),
 }));
@@ -261,7 +256,7 @@ describe("ObservePanel", () => {
 
     expect(
       await screen.findByText(
-        "An import takes up to 2,000 cases. Narrow the filter or the date range.",
+        "An import takes up to 2,000 sessions. Narrow the filter or the date range.",
       ),
     ).toBeInTheDocument();
     expect(

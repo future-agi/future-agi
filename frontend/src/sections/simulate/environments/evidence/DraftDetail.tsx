@@ -26,7 +26,6 @@ import {
   useRejectCases,
   type EvidenceCaseDetail,
   type EvidenceReview,
-  type PartStatus,
   type ReviewCase,
 } from "src/api/simulate-environments/evidenceReview";
 import { OBSERVE_KINDS, errorText, observeHref } from "./evidence.constants";
@@ -41,7 +40,7 @@ interface DraftDetailProps {
 }
 
 type Held = "present" | "partial" | "missing";
-const heldOf = (status?: PartStatus): Held =>
+const heldOf = (status?: EvidenceCaseDetail["tool_inputs"]["status"]): Held =>
   status === "present"
     ? "present"
     : status === "partial" || status === "truncated"

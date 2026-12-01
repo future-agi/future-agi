@@ -2,7 +2,7 @@ import type {
   ObserveKind,
   ReasonCode,
 } from "src/api/simulate-environments/evidenceReview";
-import { MAX_IMPORT_CASES } from "src/api/simulate-environments/evidenceReview";
+import { MAX_IMPORT_SOURCES } from "src/api/simulate-environments/evidenceReview";
 
 // What the Observe hand-off, the in-drawer "From production" picker, drafting
 // and the import review say. One term per thing, as evidence.constants.js:
@@ -77,7 +77,8 @@ export const OBSERVE_COPY = {
   widen: "Last 30 days",
   degraded: "Some results may be missing; narrow the date range.",
   loadError: "Couldn't load this project's traffic.",
-  overCap: `An import takes up to ${MAX_IMPORT_CASES.toLocaleString("en-US")} cases. Narrow the filter or the date range.`,
+  overCap: (kind: ObserveKind) =>
+    `An import takes up to ${plural(MAX_IMPORT_SOURCES, KIND_NOUN[kind])}. Narrow the filter or the date range.`,
   countLoading: "Counting the matching rows…",
   // A2-L, [ours]
   notLinkedTitle: (agent: string) =>
@@ -107,8 +108,8 @@ export const PROGRESS_COPY = {
   sub: (shortId: string) =>
     `Import ${shortId} · completed drafts are kept if you stop`,
   // [ours]
-  batch: (b: number, total: number) =>
-    `Batch ${b} of ${total} · 20 at a time · each batch uses credits`,
+  batch: (b: number, total: number, size: number) =>
+    `Batch ${b} of ${total} · ${size} at a time · each batch uses credits`,
   rowStatus: {
     drafted: "Drafted",
     drafting: "Drafting…",
@@ -121,9 +122,9 @@ export const PROGRESS_COPY = {
   stopTip:
     "The batch drafting now finishes and is kept. No more batches start.",
   retryLeft: (k: number) => `Retry the ${k.toLocaleString("en-US")} left`,
-  retryWarning: (k: number, batches: number) =>
+  retryWarning: (k: number, batches: number, size: number) =>
     batches > 1
-      ? `Drafts ${k.toLocaleString("en-US")} more in ${batches} batches of 20. Each batch uses credits. You can stop at any time; drafts already made are kept.`
+      ? `Drafts ${k.toLocaleString("en-US")} more in ${batches} batches of ${size}. Each batch uses credits. You can stop at any time; drafts already made are kept.`
       : `Drafts ${k.toLocaleString("en-US")} more in one batch. It uses credits.`,
   startRetry: "Start drafting",
   review: (d: number) => `Review ${plural(d, "draft")}`,
@@ -180,10 +181,12 @@ export const REVIEW_COPY = {
     blocked: "Blocked",
     rejected: "Rejected",
     merged: "Merged",
+    added: "Added",
+    discarded: "Discarded",
   } as Record<string, string>,
   variant: "· generated variant",
-  stillDrafting:
-    "Drafting runs 20 at a time. These join the list as they finish.",
+  stillDrafting: (size: number) =>
+    `Drafting runs ${size} at a time. These join the list as they finish.`,
   mergeSuggest: (s: number) =>
     `${plural(s, "set")} of drafts look like the same situation.`,
   merge: (k: number) => `Merge ${k} — every source is kept`,
@@ -275,9 +278,17 @@ export const REVIEW_COPY = {
   epochDiscard:
     "Every other case of this import is discarded, including ones not drafted yet.",
   runEpoch: "Run Epoch",
+  epochError: "Couldn't start Run Epoch.",
   epochStarted: (k: number) =>
     `Running the ${plural(k, "scenario")} on the current version first. The Epoch starts when that run finishes.`,
   viewRun: "View run",
+  // The review's Epoch block, [ours]
+  epochMeasuring:
+    "Running the kept scenarios on the current version. The Epoch starts when that run finishes.",
+  epochLaunched: "The Epoch is running on the kept scenarios.",
+  epochEnded: "The Epoch ended before it started.",
+  viewEpoch: "View Epoch ↗",
+  viewBaseline: "View baseline run ↗",
   rejected: "Draft rejected",
   merged: (k: number) => `${k} drafts merged into one`,
 };

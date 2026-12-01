@@ -7,7 +7,6 @@ import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
 import { useDraftAllPending } from "src/api/simulate-environments/evidenceImports";
 import {
-  batchesOf,
   draftingLeft,
   evidenceReviewKey,
   useEvidenceReview,
@@ -127,6 +126,7 @@ export default function DraftingProgress({
   const running = draftingLeft(data) > 0;
   const stopAsked = stop.isSuccess || stop.isPending;
   const left = p.pending;
+  const batches = Math.ceil(left / p.batch_size);
   const batch = Math.min(p.batches_done + 1, p.batches_total);
   const cases = data.cases.slice(0, SHOWN_ROWS);
   const more = data.cases.length - cases.length;
@@ -151,12 +151,21 @@ export default function DraftingProgress({
         <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
           {PROGRESS_COPY.sub(importId.slice(0, 8))}
         </Typography>
+        {p.stopped && p.stopped_message ? (
+          <Alert
+            severity={p.stopped_reason === "usage_limit" ? "warning" : "info"}
+            sx={{ mt: 1.5 }}
+            data-testid="drafting-stopped"
+          >
+            {p.stopped_message}
+          </Alert>
+        ) : null}
         {running && p.batches_total ? (
           <Typography
             sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
             data-testid="drafting-batch"
           >
-            {PROGRESS_COPY.batch(batch, p.batches_total)}
+            {PROGRESS_COPY.batch(batch, p.batches_total, p.batch_size)}
           </Typography>
         ) : null}
         <Box sx={{ mt: 2 }}>
@@ -173,11 +182,11 @@ export default function DraftingProgress({
         </Box>
         {confirmRetry ? (
           <Alert
-            severity={batchesOf(left) > 1 ? "warning" : "info"}
+            severity={batches > 1 ? "warning" : "info"}
             sx={{ mt: 2 }}
             data-testid="drafting-retry-warning"
           >
-            {PROGRESS_COPY.retryWarning(left, batchesOf(left))}
+            {PROGRESS_COPY.retryWarning(left, batches, p.batch_size)}
           </Alert>
         ) : null}
         {stop.error || retry.error ? (

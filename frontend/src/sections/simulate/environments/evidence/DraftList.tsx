@@ -10,16 +10,21 @@ import { caseTitle } from "./draftGroups";
 // review is read again every 10 s while batches draft.
 const SHOWN_ROWS = 300;
 
-const BADGE_ROLE: Record<string, "danger" | "neutral"> = {
+const BADGE_ROLE: Record<string, "danger" | "neutral" | "success"> = {
   blocked: "danger",
   rejected: "neutral",
   merged: "neutral",
+  added: "success",
+  discarded: "neutral",
 };
 
 interface DraftListProps {
   kind: string;
   cases: ReviewCase[];
   ticked: Set<string>;
+  // The cases a person can tick for the add and Run Epoch.
+  tickable: Set<string>;
+  batchSize: number;
   openId: string | null;
   drafting: boolean;
   canEdit: boolean;
@@ -30,12 +35,14 @@ interface DraftListProps {
   onMergeSuggested: () => void;
 }
 
-// C2's left pane: one row per case. A drafted case has a checkbox for the add;
-// a blocked, rejected or merged one says so instead.
+// C2's left pane: one row per case. A case Run Epoch can run has a checkbox
+// for the add; a blocked, rejected, merged, added or discarded one says so.
 export default function DraftList({
   kind,
   cases,
   ticked,
+  tickable,
+  batchSize,
   openId,
   drafting,
   canEdit,
@@ -76,7 +83,7 @@ export default function DraftList({
       ) : null}
       {shown.map((one) => {
         const title = caseTitle(one);
-        const drafted = one.status === "drafted";
+        const canTick = tickable.has(one.id);
         const badge = REVIEW_COPY.badge[one.status];
         return (
           <Stack
@@ -91,7 +98,7 @@ export default function DraftList({
             data-testid={`draft-row-${one.id}`}
           >
             <Box sx={{ width: 40, flexShrink: 0, pt: 0.5, pl: 0.5 }}>
-              {drafted ? (
+              {canTick ? (
                 <Checkbox
                   size="small"
                   checked={ticked.has(one.id)}
@@ -153,7 +160,7 @@ export default function DraftList({
         <Box sx={{ p: 1.5 }} data-testid="draft-list-drafting">
           <ContentSkeleton variant="rows" rows={2} />
           <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}>
-            {REVIEW_COPY.stillDrafting}
+            {REVIEW_COPY.stillDrafting(batchSize)}
           </Typography>
         </Box>
       ) : null}

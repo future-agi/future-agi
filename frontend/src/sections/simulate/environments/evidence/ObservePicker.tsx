@@ -35,7 +35,7 @@ import {
   withDate,
 } from "src/sections/projects/observeScope";
 import {
-  MAX_IMPORT_CASES,
+  MAX_IMPORT_SOURCES,
   fetchObservePage,
   observeSelection,
   searchFilter,
@@ -310,7 +310,7 @@ export default function ObservePicker({
         setCounting(false);
       }
     }
-    if (count > MAX_IMPORT_CASES) {
+    if (count > MAX_IMPORT_SOURCES) {
       setCapError(true);
       return;
     }
@@ -554,7 +554,7 @@ export default function ObservePicker({
         </Stack>
         {capError ? (
           <Alert severity="warning" sx={{ mb: 1 }}>
-            {OBSERVE_COPY.overCap}
+            {OBSERVE_COPY.overCap(kind)}
           </Alert>
         ) : null}
         {degraded ? (

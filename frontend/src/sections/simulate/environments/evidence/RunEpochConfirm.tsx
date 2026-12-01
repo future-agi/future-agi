@@ -1,6 +1,8 @@
 import { Alert, Stack, Typography } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import {
+  evidenceReviewKey,
   useRunImportEpoch,
   type EvidenceReview,
 } from "src/api/simulate-environments/evidenceReview";
@@ -32,12 +34,21 @@ export default function RunEpochConfirm({
   onClose,
   onStarted,
 }: RunEpochConfirmProps) {
+  const queryClient = useQueryClient();
   const launch = useLaunchForm(defaults);
   const run = useRunImportEpoch(envId, importId);
+  // A refusal (a tab left open past an Epoch) shows the backend's message
+  // here, and the review reads again to show what changed.
   const onSubmit = () =>
     run.mutate(
       { case_ids: caseIds, ...launch.body },
-      { onSuccess: (review) => onStarted(review) },
+      {
+        onSuccess: (review) => onStarted(review),
+        onError: () =>
+          queryClient.invalidateQueries({
+            queryKey: evidenceReviewKey(envId, importId),
+          }),
+      },
     );
   return (
     <ModalWrapper
@@ -65,7 +76,7 @@ export default function RunEpochConfirm({
         ) : null}
         {run.error ? (
           <Alert severity="error">
-            {fixErrorOf(run.error).message || REVIEW_COPY.runEpoch}
+            {fixErrorOf(run.error).message || REVIEW_COPY.epochError}
           </Alert>
         ) : null}
       </Stack>

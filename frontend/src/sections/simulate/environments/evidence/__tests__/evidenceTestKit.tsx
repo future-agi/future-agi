@@ -3,10 +3,14 @@ import { vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
 import type {
+  CaseDraft,
+  EpochDefaults,
   EvidenceCaseDetail,
   EvidencePeek,
   EvidenceReview,
   ReviewCase,
+  ReviewEpoch,
+  ReviewProgress,
 } from "src/api/simulate-environments/evidenceReview";
 
 // Shared by the Observe hand-off, the in-drawer picker, drafting and the
@@ -23,36 +27,17 @@ export const ENVS = `/simulate/api/harness-environments/${ENV.id}/`;
 export const IMPORTS = `${ENVS}evidence-imports/`;
 export const importUrl = (tail = "") => `${IMPORTS}${IMPORT}/${tail}`;
 
-// TODO(contracts): delete once backend's regenerated contracts carry the
-// review, case, stop, reject, merge, run-epoch and peek routes. Until then
-// apiPath fills those templates in as the generated surface will.
-export const NEW_ROUTES = [
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/",
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/",
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/",
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/",
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/",
-  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/",
-  "/simulate/api/harness-environments/{id}/evidence-sources/peek/",
-];
-export const withNewRoutes = (actual: {
-  apiPath: (template: string, params?: Record<string, string>) => string;
-}) => ({
-  ...actual,
-  apiPath: (template: string, params: Record<string, string> = {}) =>
-    NEW_ROUTES.includes(template)
-      ? template.replace(/\{([^}]+)\}/g, (_, key) =>
-          encodeURIComponent(params[key]),
-        )
-      : actual.apiPath(template, params),
-});
-
 // --- Fixtures -----------------------------------------------------------------
+// Real-shaped answers, typed with the generated contract. The contract test
+// (api/simulate-environments/__tests__/evidenceReview.contract.test.ts) parses
+// them with the generated zod, so a contract change fails the suite.
+
+export const CASE = "44444444-4444-4444-8444-444444444441";
 
 export const reviewCase = (
   overrides: Partial<ReviewCase> = {},
 ): ReviewCase => ({
-  id: "c1",
+  id: CASE,
   source_id: "7a21be04-0000-4000-8000-000000000001",
   source_ref: "",
   name: "",
@@ -68,7 +53,10 @@ export const reviewCase = (
   ...overrides,
 });
 
-export const progressOf = (cases: ReviewCase[], extra = {}) => {
+export const progressOf = (
+  cases: ReviewCase[],
+  extra: Partial<ReviewProgress> = {},
+): ReviewProgress => {
   const count = (status: string) =>
     cases.filter((one) => one.status === status).length;
   return {
@@ -85,13 +73,15 @@ export const progressOf = (cases: ReviewCase[], extra = {}) => {
     batches_done: 0,
     batches_total: 0,
     stopped: false,
+    stopped_reason: null,
+    stopped_message: "",
     ...extra,
   };
 };
 
-export const EPOCH_DEFAULTS = {
+export const EPOCH_DEFAULTS: EpochDefaults = {
   surfaces: [
-    { id: "prompt", label: "Instructions", allowed: true },
+    { id: "prompt", label: "Instructions", allowed: true, reason: null },
     { id: "code", label: "Code", allowed: false, reason: "Not in the repo" },
   ],
   budget_credits: 1500,
@@ -101,13 +91,28 @@ export const EPOCH_DEFAULTS = {
   cost_margin_pct: 25,
 };
 
+// The review's Epoch block, once Run Epoch started a job.
+export const JOB = "55555555-5555-4555-8555-555555555555";
+export const BASELINE_TEST = "66666666-6666-4666-8666-666666666666";
+export const BASELINE_RUN = "77777777-7777-4777-8777-777777777777";
+export const FIX_RUN = "88888888-8888-4888-8888-888888888888";
+export const epochOf = (overrides: Partial<ReviewEpoch> = {}): ReviewEpoch => ({
+  state: "measuring",
+  job_id: JOB,
+  baseline_run_id: null,
+  baseline_run_test_id: null,
+  fix_run_id: null,
+  ending: null,
+  ...overrides,
+});
+
 export const review = (
   cases: ReviewCase[] = [reviewCase()],
   overrides: Partial<EvidenceReview> = {},
 ): EvidenceReview => ({
   id: IMPORT,
   source_kind: "session",
-  source_name: null,
+  source_name: "Support line traffic",
   created_at: "2026-11-30T08:00:00Z",
   production: true,
   simulated: false,
@@ -126,18 +131,39 @@ export const review = (
   ...overrides,
 });
 
+const part = (status: "present" | "partial" | "missing") => ({
+  status,
+  reason: "",
+});
+
 export const caseDetail = (
   overrides: Partial<EvidenceCaseDetail> = {},
 ): EvidenceCaseDetail => ({
-  id: "c1",
+  id: CASE,
   source_id: "7a21be04-0000-4000-8000-000000000001",
+  name: "",
   status: "drafted",
+  reason: "",
   source_available: true,
-  transcript: { status: "present" },
-  tool_calls: { status: "present" },
-  tool_inputs: { status: "present" },
-  tool_outputs: { status: "partial" },
-  starting_state: { status: "missing" },
+  scenario_key: "refund-cancelled-order",
+  scenario_name: "Refund for a cancelled order",
+  new_checks: [],
+  changed_since_import: false,
+  also_from: 0,
+  duplicate_of: null,
+  trace_ids: [],
+  started_at: "2026-11-29T10:00:00Z",
+  ended_at: "2026-11-29T10:02:00Z",
+  transcript: { ...part("present"), turns: [] },
+  tool_calls: { ...part("present"), calls: [] },
+  tool_inputs: part("present"),
+  tool_outputs: part("partial"),
+  starting_state: part("missing"),
+  labels: { ...part("missing"), labels: [] },
+  expected_outcome: { ...part("missing"), text: "" },
+  source_ref: "",
+  reason_code: "",
+  shows: "failure",
   draft: {
     name: "Refund for a cancelled order",
     instruction: "Ask for a refund on order ORD-1.",
@@ -147,15 +173,17 @@ export const caseDetail = (
     sub_goals: [
       { name: "Checks the order", what: "", critical: true, new: true },
     ],
-    actors: [{ name: "Dana Reyes", role: "customer" }],
+    actors: [{ name: "Caller A", role: "customer" }],
     door_problem: null,
-  },
+  } as unknown as CaseDraft,
   notes: {
     happened: "The agent refunded a live order.",
     assumptions: ["The order was cancelled before the call."],
   },
   evidence_class: "synthetic",
-  redaction_counts: [{ entity: "names", count: 2, example: "Sam Lee" }],
+  redaction_counts: [
+    { entity: "names", count: 2, example: "Person B" },
+  ] as unknown as EvidenceCaseDetail["redaction_counts"],
   tools: [
     { name: "lookup_order", in_world: true },
     { name: "crm_note", in_world: false },
