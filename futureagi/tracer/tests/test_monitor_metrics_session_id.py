@@ -9,6 +9,8 @@ make the metric age out and the alert silently go dark."""
 
 from __future__ import annotations
 
+import copy
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from unittest import mock
@@ -251,3 +253,57 @@ def test_dashboard_default_stays_unscoped() -> None:
     fb = ClickHouseFilterBuilder(table="spans", project_id=PROJECT_ID)
     clause, _ = fb.translate(ATTR_FILTER["span_attributes_filters"])
     assert "%(start_date)s" not in clause
+
+
+# --- TH-11542: typed metadata.<key> span-attribute filters ------------------
+
+TYPED_METADATA_FILTERS = {
+    "span_attributes_filters": [
+        {
+            "column_id": "metadata.retry_count",
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "number",
+                "filter_op": "greater_than",
+                "filter_value": 2,
+            },
+        },
+        {
+            "column_id": "metadata.vip",
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        },
+    ]
+}
+
+
+def test_typed_metadata_filters_validate_and_compile_to_typed_maps() -> None:
+    # Ingest derives metadata.<key> into span_attr_num / span_attr_bool; a
+    # monitor on a normal metric must accept those filters and compile them
+    # to the typed map predicates with the dotted key bound, not inlined.
+    from tracer.serializers.monitor import UserAlertMonitorSerializer
+
+    validated = UserAlertMonitorSerializer().validate_filters(
+        copy.deepcopy(TYPED_METADATA_FILTERS)
+    )
+    assert [f["column_id"] for f in validated["span_attributes_filters"]] == [
+        "metadata.retry_count",
+        "metadata.vip",
+    ]
+    b = _builder(filters=validated)
+    assert {"metadata.retry_count", "metadata.vip"} <= set(b._filter_params.values())
+    assert "'metadata.retry_count'" not in b._filter_clause
+    assert "'metadata.vip'" not in b._filter_clause
+    sql, params = b.build_metric_value_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END
+    )
+    rendered = finalize_query(sql, params)
+    assert "mapContains(span_attr_num, 'metadata.retry_count')" in rendered
+    assert re.search(r"span_attr_num\['metadata\.retry_count'\] > 2(\.0)?\b", rendered)
+    assert "mapContains(span_attr_bool, 'metadata.vip')" in rendered
+    assert "span_attr_bool['metadata.vip'] = 1" in rendered
+    assert "span_attr_str['metadata." not in rendered
