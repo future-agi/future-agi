@@ -587,8 +587,10 @@ def create_selected_harness_run(
                     status_code=409,
                 )
             locked_version = current.locked_version
-        if resolved is not None:
-            # A repeated request is answered before anything is written.
+        if resolved is not None or split is not None:
+            # A repeated request is answered before anything is written, and before
+            # its scenarios are looked up: a split's lock may name ones a publish of an
+            # environment started from a prebuilt one has dropped since.
             replayed = _replayed_run(
                 environment,
                 child_idempotency_key,
@@ -1716,29 +1718,34 @@ def job_pins(
 def _replayed_run(
     environment: HostedHarnessJob,
     idempotency_key: str,
-    resolved: ResolvedPins,
+    resolved: ResolvedPins | None,
     scenario_keys: list[str],
     trials: int,
     seed: int | None = None,
     split: str | None = None,
 ) -> HostedHarnessJob | None:
     """The run an earlier request with this key created, when this one repeats it; a key reused for other versions,
-    scenarios, trials, another seed or another split is refused."""
+    scenarios, trials, another seed or another split is refused. Without ``resolved``
+    (a split run of an environment started from a prebuilt one) the earlier run pinned
+    no versions either."""
     existing = HostedHarnessJob.no_workspace_objects.filter(
         organization_id=environment.organization_id, idempotency_key=idempotency_key
     ).first()
     if existing is None:
         return None
-    # By id, so an agent soft-deleted since still reads as the same pin; a run created
-    # after the deletion pinned no agent.
-    same_agent = existing.agent_version_id in (
-        resolved.agent_version_id,
-        getattr(resolved.agent_version, "id", None),
-    )
-    if not same_agent or pin_ids(existing)[1:] != (
-        resolved.environment_version.id,
-        resolved.suite_version.id,
-    ):
+    if resolved is None:
+        same_pins = pin_ids(existing) == (None, None, None)
+    else:
+        # By id, so an agent soft-deleted since still reads as the same pin; a run
+        # created after the deletion pinned no agent.
+        same_pins = existing.agent_version_id in (
+            resolved.agent_version_id,
+            getattr(resolved.agent_version, "id", None),
+        ) and pin_ids(existing)[1:] == (
+            resolved.environment_version.id,
+            resolved.suite_version.id,
+        )
+    if not same_pins:
         raise HostedHarnessError(
             "idempotency_key_reused",
             "This request key was already used for a run of other versions; start a"

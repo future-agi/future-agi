@@ -32,7 +32,9 @@ UPDATE_SAFETY = {
         " hash_kind) before it is created, and members are written only with a new"
         " suite version, so a rerun or the backfill command lands only what is"
         " missing. A job that fails is logged and skipped; it never fails the deploy."
-        " Reverse is a noop: the rows are additive and unread without the new code."
+        " Reverse is a noop: the rows are additive. Old pods (and a rollback) read"
+        " them by job in three views: a copy's History, a scenario's revisions and the"
+        " chat's removed scenarios. None of them changes a run, a lock or a publish."
         " Copy count was not measured before review."
     ),
     "reviewer": "KarthikAvinashFI",
@@ -53,7 +55,15 @@ def index_releases(apps, schema_editor):
         result.outcome
         for result in backfill_release_versions(models=ReleaseModels.from_apps(apps))
     )
-    logger.info("harness_release_versions_indexed", outcomes=dict(outcomes))
+    if outcomes["error"]:
+        # The deploy goes on; these copies stay unlockable until the command is re-run.
+        logger.error(
+            "harness_release_versions_index_failed",
+            outcomes=dict(outcomes),
+            rerun="harness_versions_backfill --releases",
+        )
+    else:
+        logger.info("harness_release_versions_indexed", outcomes=dict(outcomes))
 
 
 VERSION_ORIGINS = [

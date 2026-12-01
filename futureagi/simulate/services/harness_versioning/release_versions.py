@@ -101,6 +101,11 @@ class ReleasePairError(Exception):
     scenario the suite release lists that the environment has no row for."""
 
 
+class UnnumberedScenarios(ReleasePairError):
+    """Scenario rows with no number, which copies made before rows were numbered
+    have. A member needs one, so such a copy isn't indexed."""
+
+
 def _composition(job: Any) -> dict[str, Any] | None:
     value = ((job.payload or {}).get("metadata") or {}).get("release_composition")
     return value if isinstance(value, dict) else None
@@ -162,6 +167,11 @@ def land_release_pair(
     missing = [key for key in keys if key not in rows]
     if missing:
         raise ReleasePairError(f"no scenario rows for {', '.join(missing)}")
+    unnumbered = [key for key in keys if rows[key].number is None]
+    if unnumbered:
+        raise UnnumberedScenarios(
+            f"scenario rows with no number: {', '.join(unnumbered)}"
+        )
     environment, environment_created = _land(
         models.HarnessEnvironmentVersion,
         job,
@@ -215,16 +225,20 @@ def land_release_pair(
 @dataclass(frozen=True)
 class ReleaseBackfillResult:
     job_id: str
-    # "landed": a version was written; "present": both existed; "error": skipped.
+    # "landed": a version was written; "present": both existed; "unnumbered": left
+    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped.
     outcome: str
     note: str = ""
 
 
 def _heads(models: ReleaseModels, job_ids: list[Any] | None) -> Iterator[Any]:
-    """Live compositions' ids, a page at a time in id order, so no read holds more
-    than a page however many there are."""
+    """Live, completed compositions' ids, a page at a time in id order, so no read
+    holds more than a page however many there are. One whose creation failed has no
+    scenarios to index and can never be locked."""
     heads = models.HostedHarnessJob._base_manager.filter(
         deleted=False,
+        # The historical model has no State class.
+        state="completed",
         environment__isnull=True,
         payload__metadata__has_key="release_composition",
     )
@@ -254,6 +268,13 @@ def _backfill_one(models: ReleaseModels, job_id: Any) -> ReleaseBackfillResult:
             if job is None:
                 return ReleaseBackfillResult(str(job_id), "present", "deleted")
             landed = land_release_pair(job, models=models).landed
+    except UnnumberedScenarios as exc:
+        logger.warning(
+            "harness_release_versions_backfill_unnumbered",
+            job_id=str(job_id),
+            note=str(exc),
+        )
+        return ReleaseBackfillResult(str(job_id), "unnumbered", str(exc))
     except Exception as exc:  # noqa: BLE001 - one environment never stops the rest
         logger.warning(
             "harness_release_versions_backfill_failed",

@@ -9,6 +9,7 @@ import pytest
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from structlog.testing import capture_logs
 
 from simulate.models import (
     HarnessEnvironmentVersion,
@@ -31,6 +32,7 @@ from simulate.services.harness_versioning.release_versions import (
     backfill_release_versions,
     land_release_pair,
 )
+from simulate.services.harness_versioning.run_warnings import created_run
 from simulate.services.harness_versioning.versions import default_pair, is_versioned
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -346,6 +348,8 @@ class TestLock:
 
         assert response.status_code == 422, response.content
         assert response.json()["error"] == "version_not_pickable"
+        # The copy's own refusal, not the one a job without pointers would get.
+        assert "changes its scenarios through its chat" in response.json()["message"]
         assert _no_pointers(copy)
 
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
@@ -393,13 +397,32 @@ class TestSplitRuns:
         )
         assert _no_pointers(copy)
 
+    def test_the_run_plan_and_the_created_run_show_the_split_and_its_lock(
+        self, auth_client, copy
+    ):
+        assert _lock(auth_client, copy).status_code == 200
+        locked = HarnessLockedVersion.no_workspace_objects.get(environment=copy)
+
+        plan = auth_client.get(f"{BASE}/{copy.id}/run-plan/", {"split": "test"})
+        run, _ = _split_run(copy, "test")
+
+        assert plan.status_code == 200, plan.content
+        for versions in (plan.json()["versions"], created_run(copy, run)["versions"]):
+            assert versions["split"] == "test"
+            assert versions["locked_version"]["id"] == str(locked.id)
+            assert versions["suite"] is None
+
     def test_a_published_change_needs_a_new_lock_and_a_repeat_replays(
         self, auth_client, copy, archives, tmp_path, monkeypatch
     ):
         assert _lock(auth_client, copy).status_code == 200
         first, _ = _split_run(copy, "test", key="repeat")
+        dropped = next(key for key, split in _splits(copy).items() if split == "test")
 
-        _publish(copy, archives, tmp_path, monkeypatch, KEYS[:15])
+        # The change drops a scenario the repeat's lock runs.
+        _publish(
+            copy, archives, tmp_path, monkeypatch, [k for k in KEYS if k != dropped]
+        )
         with pytest.raises(HostedHarnessError) as refused:
             _split_run(copy, "test")
         repeat, created = _split_run(copy, "test", key="repeat")
@@ -489,6 +512,43 @@ class TestNotIndexed:
         assert [one.outcome for one in again] == ["present"]
         assert [len(one) for one in _versions(bare)] == [1, 1]
 
+    def test_a_failed_copy_is_not_read_and_an_unnumbered_one_is_left_on_purpose(
+        self, bare, organization, workspace, archives
+    ):
+        failed = compositions._hosted(
+            organization,
+            workspace,
+            compositions._suite(
+                archives,
+                compositions._environment(organization, letter="g"),
+                ["y"],
+                letter="d",
+            ),
+            key="failed",
+        )
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version__job=failed
+        ).delete()
+        HarnessSuiteVersion.no_workspace_objects.filter(job=failed).delete()
+        HarnessEnvironmentVersion.no_workspace_objects.filter(job=failed).delete()
+        # Its creation failed after the job row was saved: no scenario rows.
+        HostedHarnessScenario.no_workspace_objects.filter(job=failed).update(
+            deleted=True
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=failed.id).update(
+            state=HostedHarnessJob.State.FAILED
+        )
+        # Rows from before scenarios were numbered.
+        HostedHarnessScenario.no_workspace_objects.filter(job=bare).update(number=None)
+
+        results = list(backfill_release_versions([bare.id, failed.id]))
+        call_command("harness_versions_backfill", "--releases")
+
+        assert [(one.job_id, one.outcome) for one in results] == [
+            (str(bare.id), "unnumbered")
+        ]
+        assert [len(one) for one in _versions(bare)] == [0, 0]
+
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
         self, bare, organization, workspace, archives
     ):
@@ -519,9 +579,16 @@ class TestNotIndexed:
             .apps
         )
 
-        migration.index_releases(apps, None)
+        with capture_logs() as logs:
+            migration.index_releases(apps, None)
         migration.index_releases(apps, None)
 
+        # A failed copy is an error in the deploy log, not a counter at info level.
+        assert [
+            (one["event"], one["log_level"])
+            for one in logs
+            if one["event"].startswith("harness_release_versions_index")
+        ] == [("harness_release_versions_index_failed", "error")]
         assert [len(one) for one in _versions(bare)] == [1, 1]
         assert default_pair(bare) is not None
         assert [len(one) for one in _versions(broken)] == [0, 0]

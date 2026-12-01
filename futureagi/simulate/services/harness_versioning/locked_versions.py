@@ -802,7 +802,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     agent version's credential blob is never read."""
     pair = default_pair(job)
     # A release-backed pair is proved by its seal: the sealer proves every scenario of
-    # a suite release against its environment (harness_releases.py:428-435).
+    # a suite release against its environment (harness_releases._checked_suite).
     proved = pair is not None and (
         pair.suite.hash_kind == HashKind.RELEASE
         or HarnessSuiteValidation.no_workspace_objects.filter(
