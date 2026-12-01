@@ -514,7 +514,7 @@ export default function ProductionReplayImport({
                 ? src
                 : unit === "sessions"
                   ? "session"
-                  : unit === "calls" || voice
+                  : unit === "calls" || (voice && !sel)
                     ? "call"
                     : "trace"
             }
