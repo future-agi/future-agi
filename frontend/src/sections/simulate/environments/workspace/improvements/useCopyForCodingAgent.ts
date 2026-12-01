@@ -24,13 +24,13 @@ export interface CopyForCodingAgent {
   busy: boolean;
 }
 
-const setupUrl = () =>
+export const setupUrl = () =>
   `${window.location.origin}${paths.dashboard.settings.mcpServer}`;
 
 const statusOf = (error: ReadError | null | undefined) =>
   error?.response?.status ?? error?.statusCode;
 
-function readFailure(error: unknown): string {
+export function readFailure(error: unknown): string {
   if (statusOf(error as ReadError | null | undefined) === 404) {
     return "Future AGI has no brief for this run. The run may have been deleted. Reload the page and try again.";
   }
@@ -38,6 +38,22 @@ function readFailure(error: unknown): string {
     fixErrorOf(error).message ||
     "Could not read the brief for your coding agent. Try again."
   );
+}
+
+// Copies a prompt for the person's coding agent and says whether it worked.
+export async function copyPrompt(text: string): Promise<boolean> {
+  const ok = await copyToClipboard(text);
+  if (!ok) {
+    enqueueSnackbar(
+      "Your browser did not allow the copy. Allow clipboard access for this site, then try again.",
+      { variant: "error" },
+    );
+    return false;
+  }
+  enqueueSnackbar("Copied. Paste it into your coding agent.", {
+    variant: "success",
+  });
+  return true;
 }
 
 // "Copy for coding agent" on a finished run: reads the brief fresh on each click (an
@@ -61,17 +77,7 @@ export default function useCopyForCodingAgent(
         enqueueSnackbar(brief.blocked.message, { variant: "warning" });
         return;
       }
-      const ok = await copyToClipboard(codingAgentPrompt(brief, setupUrl()));
-      if (!ok) {
-        enqueueSnackbar(
-          "Your browser did not allow the copy. Allow clipboard access for this site, then try again.",
-          { variant: "error" },
-        );
-        return;
-      }
-      enqueueSnackbar("Copied. Paste it into your coding agent.", {
-        variant: "success",
-      });
+      if (!(await copyPrompt(codingAgentPrompt(brief, setupUrl())))) return;
       setCopied(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), COPIED_MS);
