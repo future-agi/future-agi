@@ -480,7 +480,11 @@ function RowsPicker({
           <Stack direction="row" spacing={1} alignItems="baseline">
             <Typography
               noWrap
-              sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
+              sx={{
+                typography: "s1",
+                fontWeight: "fontWeightSemiBold",
+                minWidth: 0,
+              }}
             >
               {dataset?.name}
             </Typography>
