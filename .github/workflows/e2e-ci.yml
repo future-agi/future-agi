@@ -446,15 +446,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # A release-please pull request into main pairs the satellites with the
+      # release/dev-<sha9> pointer of the release it follows, never with their
+      # own release-please branches; other events print an empty pointer.
+      - name: Derive the release pointer
+        id: pointer
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          python3 -I .github/scripts/test_release_pointer.py
+          python3 -I .github/scripts/release-pointer.py
       - name: Resolve matching public branches independently
         id: refs
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
           PR_BASE: ${{ github.base_ref }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+          RELEASE_POINTER: ${{ steps.pointer.outputs.pointer }}
         run: |
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then BRANCH=${QUEUE_BASE#refs/heads/}; fi
-          sources=$(python3 -I e2e/stack/resolve-skill-refs.py -- "${BRANCH:?missing target branch}" "$PR_BASE")
+          sources=$(python3 -I e2e/stack/resolve-skill-refs.py --release-pointer="$RELEASE_POINTER" -- "${BRANCH:?missing target branch}" "$PR_BASE")
           echo "sources=$sources" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -1083,14 +1095,23 @@ jobs:
       # fail closed; defaults lacking the harness use the pinned bootstrap from
       # SDK PR #35. Both suites still run after Playwright on a booted stack.
       # Last shard only: every later SDK step runs only when this one succeeded.
+      # The same release pointer the skill-packages job derives (see there).
+      - name: Derive the release pointer
+        id: release-pointer
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
       - name: Resolve the futureagi-sdk ref
         id: sdk-ref
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' && steps.release-pointer.outcome == 'success' }}
         env:
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           SDK_REF_INPUT: ${{ inputs.sdk-ref }}
           HEAD_REF: ${{ github.head_ref || github.ref_name }}
           BASE_REF: ${{ github.base_ref || github.ref_name }}
+          RELEASE_POINTER: ${{ steps.release-pointer.outputs.pointer }}
         run: |
           python3 -I .github/scripts/test_resolve_sdk_test_ref.py
           python3 -I .github/scripts/resolve-sdk-test-ref.py
