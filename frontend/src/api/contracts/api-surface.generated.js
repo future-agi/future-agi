@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1387,
+  endpointCount: 1388,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1079,6 +1079,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/agent-fix-issues/{id}/stop/": ["post"],
       "/simulate/api/agent-fix-runs/": ["get", "post"],
       "/simulate/api/agent-fix-runs/coding-agent-attempts/": ["post"],
+      "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
       "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
       "/simulate/api/agent-fix-runs/launch-options/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/": ["get"],
@@ -2790,6 +2791,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-issues/{id}/stop/": ["post"],
   "/simulate/api/agent-fix-runs/": ["get", "post"],
   "/simulate/api/agent-fix-runs/coding-agent-attempts/": ["post"],
+  "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
   "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
   "/simulate/api/agent-fix-runs/launch-options/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/": ["get"],
