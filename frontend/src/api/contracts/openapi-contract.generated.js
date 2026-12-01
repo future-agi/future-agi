@@ -83038,9 +83038,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         settings: {
           $ref: "#/definitions/HarnessEnvironmentSettings",
         },
-        composition: {
-          $ref: "#/definitions/HarnessComposition",
-        },
         actors_tab: {
           title: "Actors tab",
           description:
@@ -83048,6 +83045,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["edit", "list"],
           "x-nullable": true,
+        },
+        composition: {
+          $ref: "#/definitions/HarnessComposition",
         },
       },
     },
@@ -84367,13 +84367,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseAgentRequest: {
-      required: [
-        "suite_id",
-        "agent_version_id",
-        "name",
-        "idempotency_key",
-        "agent",
-      ],
+      required: ["suite_id", "agent_version_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
@@ -84388,6 +84382,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         agent: {
           $ref: "#/definitions/HarnessAgent",
+        },
+        credential_values: {
+          title: "Credential values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 65536,
+            minLength: 1,
+          },
         },
         name: {
           title: "Name",
@@ -84427,15 +84430,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["review", "run"],
           default: "review",
-        },
-        credential_values: {
-          title: "Credential values",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            maxLength: 65536,
-            minLength: 1,
-          },
         },
       },
     },
@@ -132184,12 +132178,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: [
-            "awaiting_approval",
             "building",
+            "designing",
+            "awaiting_approval",
             "running",
             "completed",
             "failed",
-            "designing",
           ],
         },
         stage: {
@@ -132572,12 +132566,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: [
-            "awaiting_approval",
             "building",
+            "designing",
+            "awaiting_approval",
             "running",
             "completed",
             "failed",
-            "designing",
           ],
         },
         stage: {
@@ -133929,12 +133923,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "name",
         "system",
         "parent",
+        "derived_from",
+        "provenance",
         "tools",
         "policy",
         "suites",
         "catalogue",
-        "derived_from",
-        "provenance",
       ],
       type: "object",
       properties: {
@@ -133960,6 +133954,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         parent: {
           $ref: "#/definitions/HarnessReleaseParent",
         },
+        derived_from: {
+          $ref: "#/definitions/HarnessReleaseDerivedFrom",
+        },
+        provenance: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReleaseProvenance",
+          },
+        },
         tools: {
           type: "array",
           items: {
@@ -133977,15 +133980,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         catalogue: {
           $ref: "#/definitions/HarnessReleaseCatalogue",
-        },
-        derived_from: {
-          $ref: "#/definitions/HarnessReleaseDerivedFrom",
-        },
-        provenance: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/HarnessReleaseProvenance",
-          },
         },
       },
     },

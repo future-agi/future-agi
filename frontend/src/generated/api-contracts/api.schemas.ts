@@ -28585,6 +28585,10 @@ export interface CallExecutionErrorResponseApi {
   details?: CallExecutionErrorResponseApiDetails;
 }
 
+export type HarnessReleaseAgentRequestApiCredentialValues = {
+  [key: string]: string;
+};
+
 /**
  * World tool to the agent tool it is paired with, as the person reviewed it.
  */
@@ -28600,10 +28604,6 @@ export const HarnessReleaseAgentRequestApiMode = {
   review: "review",
   run: "run",
 } as const;
-
-export type HarnessReleaseAgentRequestApiCredentialValues = {
-  [key: string]: string;
-};
 
 export type HarnessAgentApiConnector =
   (typeof HarnessAgentApiConnector)[keyof typeof HarnessAgentApiConnector];
@@ -28689,7 +28689,8 @@ export interface HarnessAgentApi {
 export interface HarnessReleaseAgentRequestApi {
   suite_id: string;
   agent_version_id: string;
-  agent: HarnessAgentApi;
+  agent?: HarnessAgentApi;
+  credential_values?: HarnessReleaseAgentRequestApiCredentialValues;
   /**
    * @minLength 1
    * @maxLength 255
@@ -28710,7 +28711,6 @@ export interface HarnessReleaseAgentRequestApi {
   pairing?: HarnessReleaseAgentRequestApiPairing;
   /** review: the builder drafts the binding and the person approves its design. run: the binding is drafted and checked without a session, then the measurable cases run. */
   mode?: HarnessReleaseAgentRequestApiMode;
-  credential_values?: HarnessReleaseAgentRequestApiCredentialValues;
 }
 
 export type HarnessJobReadApiReceiptsItem = { [key: string]: unknown };
@@ -29175,6 +29175,97 @@ export interface HarnessAdaptationDesignApi {
   check: HarnessAdaptationDesignApiCheck;
 }
 
+export type HarnessDesignRequestApiPersonalDataMode =
+  (typeof HarnessDesignRequestApiPersonalDataMode)[keyof typeof HarnessDesignRequestApiPersonalDataMode];
+
+export const HarnessDesignRequestApiPersonalDataMode = {
+  none: "none",
+  synthetic_replace: "synthetic_replace",
+  keep: "keep",
+} as const;
+
+export type HarnessDesignRequestApiModality =
+  (typeof HarnessDesignRequestApiModality)[keyof typeof HarnessDesignRequestApiModality];
+
+export const HarnessDesignRequestApiModality = {
+  chat: "chat",
+  voice: "voice",
+} as const;
+
+export type HarnessSourceSelectionApiKind =
+  (typeof HarnessSourceSelectionApiKind)[keyof typeof HarnessSourceSelectionApiKind];
+
+export const HarnessSourceSelectionApiKind = {
+  knowledge_base: "knowledge_base",
+} as const;
+
+export interface HarnessSourceSelectionApi {
+  kind: HarnessSourceSelectionApiKind;
+  kb_id: string;
+  /** @maxItems 100 */
+  file_ids?: string[];
+  whole_collection?: boolean;
+}
+
+export type HarnessDesignSourceSelectionApiDocumentPurposes = {
+  [key: string]: "policy" | "reference" | "seed_records";
+};
+
+export interface HarnessDesignSourceSelectionApi {
+  /** @maxItems 100 */
+  document_ids?: string[];
+  document_purposes?: HarnessDesignSourceSelectionApiDocumentPurposes;
+  knowledge_base?: HarnessSourceSelectionApi[];
+}
+
+export interface HarnessDesignRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 20000
+   */
+  requirements: string;
+  personal_data_mode?: HarnessDesignRequestApiPersonalDataMode;
+  modality?: HarnessDesignRequestApiModality;
+  template_suite_id?: string;
+  source_selection?: HarnessDesignSourceSelectionApi;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_table?: string;
+  /** @maxItems 100 */
+  document_ids?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  idempotency_key: string;
+}
+
+export interface HarnessDesignDocumentResponseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  content_type: string;
+  /** @minLength 1 */
+  sha256: string;
+  size: number;
+}
+
+export interface HarnessDesignContinueRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  idempotency_key: string;
+}
+
 export type HarnessEnvironmentApiAgentType =
   (typeof HarnessEnvironmentApiAgentType)[keyof typeof HarnessEnvironmentApiAgentType];
 
@@ -29187,12 +29278,12 @@ export type HarnessEnvironmentApiStatus =
   (typeof HarnessEnvironmentApiStatus)[keyof typeof HarnessEnvironmentApiStatus];
 
 export const HarnessEnvironmentApiStatus = {
-  awaiting_approval: "awaiting_approval",
   building: "building",
+  designing: "designing",
+  awaiting_approval: "awaiting_approval",
   running: "running",
   completed: "completed",
   failed: "failed",
-  designing: "designing",
 } as const;
 
 export type HarnessEnvironmentApiAgentPolicy =
@@ -29281,12 +29372,12 @@ export type HarnessEnvironmentOverviewApiStatus =
   (typeof HarnessEnvironmentOverviewApiStatus)[keyof typeof HarnessEnvironmentOverviewApiStatus];
 
 export const HarnessEnvironmentOverviewApiStatus = {
-  awaiting_approval: "awaiting_approval",
   building: "building",
+  designing: "designing",
+  awaiting_approval: "awaiting_approval",
   running: "running",
   completed: "completed",
   failed: "failed",
-  designing: "designing",
 } as const;
 
 export type HarnessEnvironmentOverviewApiAgentPolicy =
@@ -30117,9 +30208,9 @@ export interface HarnessEnvironmentDetailApi {
   scenarios: HarnessEnvironmentScenarioApi[];
   evaluations: HarnessEnvironmentEvaluationsApi;
   settings: HarnessEnvironmentSettingsApi;
-  composition: HarnessCompositionApi;
   /** edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab. */
   actors_tab: HarnessEnvironmentDetailApiActorsTab;
+  composition: HarnessCompositionApi;
 }
 
 export interface HarnessEnvironmentRenameApi {
@@ -34490,6 +34581,144 @@ export interface HarnessStartingRecordReworkWriteApi {
   key: string;
 }
 
+export type HarnessSourceSummaryApiScenarioGeneration = {
+  [key: string]: unknown;
+};
+
+export type HarnessSourceSummaryApiSources = { [key: string]: unknown };
+
+export interface HarnessSourceSummaryApi {
+  scenario_generation?: HarnessSourceSummaryApiScenarioGeneration;
+  generation_review_id?: string;
+  draft: boolean;
+  /** @minLength 1 */
+  snapshot_digest: string;
+  sources: HarnessSourceSummaryApiSources;
+  /** @minLength 1 */
+  validation_status: string;
+}
+
+export type HarnessSourceCapabilitiesApiUpload = { [key: string]: unknown };
+
+export type HarnessSourceCapabilitiesApiKnowledgeBase = {
+  [key: string]: unknown;
+};
+
+export type HarnessSourceCapabilitiesApiDraft = { [key: string]: unknown };
+
+export interface HarnessSourceCapabilitiesApi {
+  upload: HarnessSourceCapabilitiesApiUpload;
+  knowledge_base: HarnessSourceCapabilitiesApiKnowledgeBase;
+  environment_version_id: string;
+  draft: HarnessSourceCapabilitiesApiDraft;
+  participant_visibility_enabled: boolean;
+  /** @minLength 1 */
+  participant_visibility_reason: string;
+}
+
+export type HarnessSourceAcceptApiReview = { [key: string]: unknown };
+
+export interface HarnessSourceDraftRefApi {
+  id: string;
+  /** @minimum 0 */
+  revision: number;
+}
+
+export interface HarnessSourceAcceptApi {
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  import_ref: string;
+  expected_environment_version_id: string;
+  expected_draft: HarnessSourceDraftRefApi;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  expected_draft_digest: string;
+  /** @minimum 1 */
+  expected_revision?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key?: string;
+  review: HarnessSourceAcceptApiReview;
+}
+
+export type HarnessSourceAcceptResponseApiDraft = { [key: string]: unknown };
+
+export type HarnessSourceAcceptResponseApiSources = { [key: string]: unknown };
+
+export type HarnessSourceAcceptResponseApiDiagnostics = {
+  [key: string]: unknown;
+};
+
+export type HarnessSourceAcceptResponseApiValidation = {
+  [key: string]: unknown;
+};
+
+export interface HarnessSourceAcceptResponseApi {
+  review_id: string;
+  accepted_revision: number;
+  draft: HarnessSourceAcceptResponseApiDraft;
+  /** @minLength 1 */
+  snapshot_digest: string;
+  sources: HarnessSourceAcceptResponseApiSources;
+  diagnostics: HarnessSourceAcceptResponseApiDiagnostics;
+  validation: HarnessSourceAcceptResponseApiValidation;
+}
+
+export type HarnessSourceAcceptPendingApiState =
+  (typeof HarnessSourceAcceptPendingApiState)[keyof typeof HarnessSourceAcceptPendingApiState];
+
+export const HarnessSourceAcceptPendingApiState = {
+  accepting: "accepting",
+} as const;
+
+export interface HarnessSourceAcceptPendingApi {
+  review_id: string;
+  state: HarnessSourceAcceptPendingApiState;
+}
+
+export interface HarnessSourcePrepareApi {
+  import_ref?: string;
+  /** @minimum 1 */
+  expected_revision?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key?: string;
+  expected_environment_version_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_table?: string;
+  expected_draft: HarnessSourceDraftRefApi;
+  selection?: HarnessSourceSelectionApi;
+}
+
+export type HarnessSourcePrepareResponseApiDraft = { [key: string]: unknown };
+
+export type HarnessSourcePrepareResponseApiSuggestedPurposes = {
+  [key: string]: unknown;
+};
+
+export interface HarnessSourcePrepareResponseApi {
+  /** @minLength 1 */
+  import_ref: string;
+  revision: number;
+  /** @minLength 1 */
+  state: string;
+  draft_digest: string;
+  draft: HarnessSourcePrepareResponseApiDraft;
+  suggested_purposes: HarnessSourcePrepareResponseApiSuggestedPurposes;
+  capabilities: HarnessSourceCapabilitiesApi;
+}
+
 export interface HarnessVerifyCreateApi {
   /** The agent version to verify. Its completed verify is final; after one that failed or was canceled, a new one starts. */
   agent_version_id: string;
@@ -34775,32 +35004,6 @@ export type HarnessJobCreateApiMetadata = {
  * Agent credential values by name; stored with the environment's first agent version, never echoed.
  */
 export type HarnessJobCreateApiCredentialValues = { [key: string]: string };
-
-export type HarnessSourceSelectionApiKind =
-  (typeof HarnessSourceSelectionApiKind)[keyof typeof HarnessSourceSelectionApiKind];
-
-export const HarnessSourceSelectionApiKind = {
-  knowledge_base: "knowledge_base",
-} as const;
-
-export interface HarnessSourceSelectionApi {
-  kind: HarnessSourceSelectionApiKind;
-  kb_id: string;
-  /** @maxItems 100 */
-  file_ids?: string[];
-  whole_collection?: boolean;
-}
-
-export type HarnessDesignSourceSelectionApiDocumentPurposes = {
-  [key: string]: "policy" | "reference" | "seed_records";
-};
-
-export interface HarnessDesignSourceSelectionApi {
-  /** @maxItems 100 */
-  document_ids?: string[];
-  document_purposes?: HarnessDesignSourceSelectionApiDocumentPurposes;
-  knowledge_base?: HarnessSourceSelectionApi[];
-}
 
 export type HarnessSourceApiKind =
   (typeof HarnessSourceApiKind)[keyof typeof HarnessSourceApiKind];
@@ -35642,6 +35845,35 @@ export interface HarnessReleaseParentApi {
   name: string;
 }
 
+/**
+ * The template a designed release was customized from.
+ */
+export interface HarnessReleaseDerivedFromApi {
+  /** @minLength 1 */
+  digest: string;
+  /**
+   * Null when the template is not visible to you.
+   * @minLength 1
+   */
+  name: string;
+}
+
+export interface HarnessReleaseProvenanceApi {
+  /**
+   * `table:<name>` for imported rows, else the attached file's path.
+   * @minLength 1
+   */
+  target: string;
+  /** @minLength 1 */
+  document: string;
+  part?: string;
+  /** @minLength 1 */
+  sha256: string;
+  rows?: number;
+  /** Personal details replaced with made-up ones. */
+  replaced?: number;
+}
+
 export interface HarnessReleaseToolApi {
   /** @minLength 1 */
   name: string;
@@ -35731,35 +35963,6 @@ export interface HarnessReleaseCatalogueApi {
   example_requests: string[];
 }
 
-/**
- * The template a designed release was customized from.
- */
-export interface HarnessReleaseDerivedFromApi {
-  /** @minLength 1 */
-  digest: string;
-  /**
-   * Null when the template is not visible to you.
-   * @minLength 1
-   */
-  name: string;
-}
-
-export interface HarnessReleaseProvenanceApi {
-  /**
-   * `table:<name>` for imported rows, else the attached file's path.
-   * @minLength 1
-   */
-  target: string;
-  /** @minLength 1 */
-  document: string;
-  part?: string;
-  /** @minLength 1 */
-  sha256: string;
-  rows?: number;
-  /** Personal details replaced with made-up ones. */
-  replaced?: number;
-}
-
 export interface HarnessReleaseApi {
   id: string;
   /** @minLength 1 */
@@ -35768,12 +35971,12 @@ export interface HarnessReleaseApi {
   name: string;
   system: boolean;
   parent: HarnessReleaseParentApi;
+  derived_from: HarnessReleaseDerivedFromApi;
+  provenance: HarnessReleaseProvenanceApi[];
   tools: HarnessReleaseToolApi[];
   policy: HarnessReleasePolicyApi;
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
-  derived_from: HarnessReleaseDerivedFromApi;
-  provenance: HarnessReleaseProvenanceApi[];
 }
 
 export interface HarnessReleaseListResponseApi {
@@ -35786,6 +35989,197 @@ export interface HarnessReleaseFitRequestApi {
   suite_id: string;
   agent_version_id: string;
   pairing?: HarnessReleaseFitRequestApiPairing;
+}
+
+export type HarnessSourceReviewCreateApiDocumentPurposes = {
+  [key: string]: "policy" | "reference" | "seed_records";
+};
+
+export type HarnessSourceScopeApiKind =
+  (typeof HarnessSourceScopeApiKind)[keyof typeof HarnessSourceScopeApiKind];
+
+export const HarnessSourceScopeApiKind = {
+  environment: "environment",
+  design: "design",
+  build_job: "build_job",
+} as const;
+
+export interface HarnessSourceScopeApi {
+  kind: HarnessSourceScopeApiKind;
+  id: string;
+  /** @minimum 1 */
+  revision?: number;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  schema_digest?: string;
+  environment_version_id?: string;
+  expected_draft?: HarnessSourceDraftRefApi;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_table?: string;
+}
+
+export interface SourceSchemaRepairApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  /** @maxItems 256 */
+  text_fields?: string[];
+  /** @maxItems 256 */
+  identity_fields?: string[];
+  separate_entity?: boolean;
+  manual_relationships?: boolean;
+}
+
+export interface HarnessSourceReviewCreateApi {
+  /** @maxItems 100 */
+  document_ids?: string[];
+  document_purposes?: HarnessSourceReviewCreateApiDocumentPurposes;
+  knowledge_base?: HarnessSourceSelectionApi[];
+  scope: HarnessSourceScopeApi;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+  schema_repairs?: SourceSchemaRepairApi[];
+}
+
+export type HarnessSourceReviewReadApiState =
+  (typeof HarnessSourceReviewReadApiState)[keyof typeof HarnessSourceReviewReadApiState];
+
+export const HarnessSourceReviewReadApiState = {
+  reading: "reading",
+  needs_repair: "needs_repair",
+  ready: "ready",
+  accepting: "accepting",
+  accepted: "accepted",
+  cancelled: "cancelled",
+  expired: "expired",
+} as const;
+
+export type HarnessSourceReviewReadApiScope = { [key: string]: unknown };
+
+export type HarnessSourceReviewReadApiPreview = { [key: string]: unknown };
+
+export type HarnessSourceReviewReadApiReceipt = { [key: string]: unknown };
+
+export type HarnessSourceScenarioGenerationApiState =
+  (typeof HarnessSourceScenarioGenerationApiState)[keyof typeof HarnessSourceScenarioGenerationApiState];
+
+export const HarnessSourceScenarioGenerationApiState = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  stale: "stale",
+} as const;
+
+export interface HarnessSourceScenarioCitationApi {
+  /** @minLength 1 */
+  source_id: string;
+  page?: number;
+  row?: number;
+}
+
+export interface HarnessSourceGeneratedScenarioApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  /** @minLength 1 */
+  name: string;
+  citations: HarnessSourceScenarioCitationApi[];
+}
+
+export type HarnessSourceScenarioGenerationApiSuiteDraft = {
+  [key: string]: unknown;
+};
+
+export interface HarnessSourceScenarioGenerationApi {
+  id: string;
+  review_id: string;
+  state: HarnessSourceScenarioGenerationApiState;
+  /** @minLength 1 */
+  source_digest: string;
+  generated_scenarios: HarnessSourceGeneratedScenarioApi[];
+  suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface HarnessSourceReviewReadApi {
+  id: string;
+  state: HarnessSourceReviewReadApiState;
+  revision: number;
+  scope: HarnessSourceReviewReadApiScope;
+  /** @minLength 1 */
+  draft_digest: string;
+  preview: HarnessSourceReviewReadApiPreview;
+  receipt: HarnessSourceReviewReadApiReceipt;
+  expires_at: string;
+  /** @minLength 1 */
+  acceptance_error?: string;
+  scenario_generation?: HarnessSourceScenarioGenerationApi;
+}
+
+export type HarnessSourceReviewAcceptApiDecisions = { [key: string]: unknown };
+
+export interface HarnessSourceReviewAcceptApi {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  expected_draft_digest: string;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  expected_schema_digest: string;
+  decisions: HarnessSourceReviewAcceptApiDecisions;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+}
+
+export interface HarnessSourceReviewCancelApi {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  expected_draft_digest: string;
+}
+
+export interface HarnessSourceReviewReprepareApi {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_table?: string;
+  schema_repairs?: SourceSchemaRepairApi[];
+  /** @maxItems 100 */
+  redact_text_sources?: string[];
+  /** @maxItems 100 */
+  synthetic_text_sources?: string[];
+  /** @maxItems 100 */
+  keep_text_sources?: string[];
 }
 
 export type HarnessManifestApiSchemaVersion =
@@ -55576,400 +55970,6 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
-export type HarnessDesignRequestApiPersonalDataMode =
-  (typeof HarnessDesignRequestApiPersonalDataMode)[keyof typeof HarnessDesignRequestApiPersonalDataMode];
-
-export const HarnessDesignRequestApiPersonalDataMode = {
-  none: "none",
-  synthetic_replace: "synthetic_replace",
-  keep: "keep",
-} as const;
-
-export type HarnessDesignRequestApiModality =
-  (typeof HarnessDesignRequestApiModality)[keyof typeof HarnessDesignRequestApiModality];
-
-export const HarnessDesignRequestApiModality = {
-  chat: "chat",
-  voice: "voice",
-} as const;
-
-export interface HarnessDesignRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  /**
-   * @minLength 1
-   * @maxLength 20000
-   */
-  requirements: string;
-  personal_data_mode?: HarnessDesignRequestApiPersonalDataMode;
-  modality?: HarnessDesignRequestApiModality;
-  template_suite_id?: string;
-  source_selection?: HarnessDesignSourceSelectionApi;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  target_table?: string;
-  /** @maxItems 100 */
-  document_ids?: string[];
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  idempotency_key: string;
-}
-
-export interface HarnessDesignDocumentResponseApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  content_type: string;
-  /** @minLength 1 */
-  sha256: string;
-  size: number;
-}
-
-export interface HarnessDesignContinueRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  idempotency_key: string;
-}
-
-export type HarnessSourceSummaryApiScenarioGeneration = {
-  [key: string]: unknown;
-};
-
-export type HarnessSourceSummaryApiSources = { [key: string]: unknown };
-
-export interface HarnessSourceSummaryApi {
-  scenario_generation?: HarnessSourceSummaryApiScenarioGeneration;
-  generation_review_id?: string;
-  draft: boolean;
-  /** @minLength 1 */
-  snapshot_digest: string;
-  sources: HarnessSourceSummaryApiSources;
-  /** @minLength 1 */
-  validation_status: string;
-}
-
-export type HarnessSourceCapabilitiesApiUpload = { [key: string]: unknown };
-
-export type HarnessSourceCapabilitiesApiKnowledgeBase = {
-  [key: string]: unknown;
-};
-
-export type HarnessSourceCapabilitiesApiDraft = { [key: string]: unknown };
-
-export interface HarnessSourceCapabilitiesApi {
-  upload: HarnessSourceCapabilitiesApiUpload;
-  knowledge_base: HarnessSourceCapabilitiesApiKnowledgeBase;
-  environment_version_id: string;
-  draft: HarnessSourceCapabilitiesApiDraft;
-  participant_visibility_enabled: boolean;
-  /** @minLength 1 */
-  participant_visibility_reason: string;
-}
-
-export type HarnessSourceAcceptApiReview = { [key: string]: unknown };
-
-export interface HarnessSourceDraftRefApi {
-  id: string;
-  /** @minimum 0 */
-  revision: number;
-}
-
-export interface HarnessSourceAcceptApi {
-  /**
-   * @minLength 1
-   * @maxLength 16384
-   */
-  import_ref: string;
-  expected_environment_version_id: string;
-  expected_draft: HarnessSourceDraftRefApi;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  expected_draft_digest: string;
-  /** @minimum 1 */
-  expected_revision?: number;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  idempotency_key?: string;
-  review: HarnessSourceAcceptApiReview;
-}
-
-export type HarnessSourceAcceptResponseApiDraft = { [key: string]: unknown };
-
-export type HarnessSourceAcceptResponseApiSources = { [key: string]: unknown };
-
-export type HarnessSourceAcceptResponseApiDiagnostics = {
-  [key: string]: unknown;
-};
-
-export type HarnessSourceAcceptResponseApiValidation = {
-  [key: string]: unknown;
-};
-
-export interface HarnessSourceAcceptResponseApi {
-  review_id: string;
-  accepted_revision: number;
-  draft: HarnessSourceAcceptResponseApiDraft;
-  /** @minLength 1 */
-  snapshot_digest: string;
-  sources: HarnessSourceAcceptResponseApiSources;
-  diagnostics: HarnessSourceAcceptResponseApiDiagnostics;
-  validation: HarnessSourceAcceptResponseApiValidation;
-}
-
-export type HarnessSourceAcceptPendingApiState =
-  (typeof HarnessSourceAcceptPendingApiState)[keyof typeof HarnessSourceAcceptPendingApiState];
-
-export const HarnessSourceAcceptPendingApiState = {
-  accepting: "accepting",
-} as const;
-
-export interface HarnessSourceAcceptPendingApi {
-  review_id: string;
-  state: HarnessSourceAcceptPendingApiState;
-}
-
-export interface HarnessSourcePrepareApi {
-  import_ref?: string;
-  /** @minimum 1 */
-  expected_revision?: number;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  idempotency_key?: string;
-  expected_environment_version_id: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  target_table?: string;
-  expected_draft: HarnessSourceDraftRefApi;
-  selection?: HarnessSourceSelectionApi;
-}
-
-export type HarnessSourcePrepareResponseApiDraft = { [key: string]: unknown };
-
-export type HarnessSourcePrepareResponseApiSuggestedPurposes = {
-  [key: string]: unknown;
-};
-
-export interface HarnessSourcePrepareResponseApi {
-  /** @minLength 1 */
-  import_ref: string;
-  revision: number;
-  /** @minLength 1 */
-  state: string;
-  draft_digest: string;
-  draft: HarnessSourcePrepareResponseApiDraft;
-  suggested_purposes: HarnessSourcePrepareResponseApiSuggestedPurposes;
-  capabilities: HarnessSourceCapabilitiesApi;
-}
-
-export type HarnessSourceReviewCreateApiDocumentPurposes = {
-  [key: string]: "policy" | "reference" | "seed_records";
-};
-
-export type HarnessSourceScopeApiKind =
-  (typeof HarnessSourceScopeApiKind)[keyof typeof HarnessSourceScopeApiKind];
-
-export const HarnessSourceScopeApiKind = {
-  environment: "environment",
-  design: "design",
-  build_job: "build_job",
-} as const;
-
-export interface HarnessSourceScopeApi {
-  kind: HarnessSourceScopeApiKind;
-  id: string;
-  /** @minimum 1 */
-  revision?: number;
-  /**
-   * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
-   */
-  schema_digest?: string;
-  environment_version_id?: string;
-  expected_draft?: HarnessSourceDraftRefApi;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  target_table?: string;
-}
-
-export interface SourceSchemaRepairApi {
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  source_id: string;
-  /** @maxItems 256 */
-  text_fields?: string[];
-  /** @maxItems 256 */
-  identity_fields?: string[];
-  separate_entity?: boolean;
-  manual_relationships?: boolean;
-}
-
-export interface HarnessSourceReviewCreateApi {
-  /** @maxItems 100 */
-  document_ids?: string[];
-  document_purposes?: HarnessSourceReviewCreateApiDocumentPurposes;
-  knowledge_base?: HarnessSourceSelectionApi[];
-  scope: HarnessSourceScopeApi;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  idempotency_key: string;
-  schema_repairs?: SourceSchemaRepairApi[];
-}
-
-export type HarnessSourceReviewReadApiState =
-  (typeof HarnessSourceReviewReadApiState)[keyof typeof HarnessSourceReviewReadApiState];
-
-export const HarnessSourceReviewReadApiState = {
-  reading: "reading",
-  needs_repair: "needs_repair",
-  ready: "ready",
-  accepting: "accepting",
-  accepted: "accepted",
-  cancelled: "cancelled",
-  expired: "expired",
-} as const;
-
-export type HarnessSourceReviewReadApiScope = { [key: string]: unknown };
-
-export type HarnessSourceReviewReadApiPreview = { [key: string]: unknown };
-
-export type HarnessSourceReviewReadApiReceipt = { [key: string]: unknown };
-
-export type HarnessSourceScenarioGenerationApiState =
-  (typeof HarnessSourceScenarioGenerationApiState)[keyof typeof HarnessSourceScenarioGenerationApiState];
-
-export const HarnessSourceScenarioGenerationApiState = {
-  queued: "queued",
-  running: "running",
-  completed: "completed",
-  failed: "failed",
-  stale: "stale",
-} as const;
-
-export interface HarnessSourceScenarioCitationApi {
-  /** @minLength 1 */
-  source_id: string;
-  page?: number;
-  row?: number;
-}
-
-export interface HarnessSourceGeneratedScenarioApi {
-  /** @minLength 1 */
-  scenario_key: string;
-  /** @minLength 1 */
-  name: string;
-  citations: HarnessSourceScenarioCitationApi[];
-}
-
-export type HarnessSourceScenarioGenerationApiSuiteDraft = {
-  [key: string]: unknown;
-};
-
-export interface HarnessSourceScenarioGenerationApi {
-  id: string;
-  review_id: string;
-  state: HarnessSourceScenarioGenerationApiState;
-  /** @minLength 1 */
-  source_digest: string;
-  generated_scenarios: HarnessSourceGeneratedScenarioApi[];
-  suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
-  /** @minLength 1 */
-  error: string;
-}
-
-export interface HarnessSourceReviewReadApi {
-  id: string;
-  state: HarnessSourceReviewReadApiState;
-  revision: number;
-  scope: HarnessSourceReviewReadApiScope;
-  /** @minLength 1 */
-  draft_digest: string;
-  preview: HarnessSourceReviewReadApiPreview;
-  receipt: HarnessSourceReviewReadApiReceipt;
-  expires_at: string;
-  /** @minLength 1 */
-  acceptance_error?: string;
-  scenario_generation?: HarnessSourceScenarioGenerationApi;
-}
-
-export type HarnessSourceReviewAcceptApiDecisions = { [key: string]: unknown };
-
-export interface HarnessSourceReviewAcceptApi {
-  /** @minimum 1 */
-  expected_revision: number;
-  /**
-   * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
-   */
-  expected_draft_digest: string;
-  /**
-   * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
-   */
-  expected_schema_digest: string;
-  decisions: HarnessSourceReviewAcceptApiDecisions;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  idempotency_key: string;
-}
-
-export interface HarnessSourceReviewCancelApi {
-  /** @minimum 1 */
-  expected_revision: number;
-  /**
-   * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
-   */
-  expected_draft_digest: string;
-}
-
-export interface HarnessSourceReviewReprepareApi {
-  /** @minimum 1 */
-  expected_revision: number;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  idempotency_key: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  target_table?: string;
-  schema_repairs?: SourceSchemaRepairApi[];
-  /** @maxItems 100 */
-  redact_text_sources?: string[];
-  /** @maxItems 100 */
-  synthetic_text_sources?: string[];
-  /** @maxItems 100 */
-  keep_text_sources?: string[];
-}
-
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -59710,6 +59710,11 @@ export type SimulateApiCallExecutionsListParams = {
   limit?: number;
 };
 
+export type SimulateApiHarnessEnvironmentDesignsDocumentsBody = {
+  /** One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD. */
+  file: Blob;
+};
+
 export type SimulateApiHarnessEnvironmentsListParams = {
   /**
    * @minimum 1
@@ -59939,6 +59944,36 @@ export type SimulateApiHarnessEnvironmentsScenarioRecordsParams = {
    */
   table: string;
 };
+
+export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne =
+  {
+    import_ref?: string;
+    expected_revision?: number;
+    idempotency_key?: string;
+    expected_environment_version_id: string;
+    target_table?: string;
+    expected_draft_id?: string;
+    expected_draft_revision: number;
+    purpose?: string;
+    file?: Blob;
+    /** Repeat this multipart field for each file in the batch. */
+    files?: Blob;
+  };
+
+export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwo =
+  {
+    import_ref?: string;
+    expected_revision?: number;
+    idempotency_key?: string;
+    expected_environment_version_id: string;
+    target_table?: string;
+    expected_draft_id?: string;
+    expected_draft_revision: number;
+    purpose?: string;
+    file?: Blob;
+    /** Repeat this multipart field for each file in the batch. */
+    files?: Blob;
+  };
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
@@ -62782,38 +62817,3 @@ export type UsageWorkspaceUsageSummaryListParams = {
   month?: number;
   year?: number;
 };
-
-export type SimulateApiHarnessEnvironmentDesignsDocumentsBody = {
-  /** One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD. */
-  file: Blob;
-};
-
-export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne =
-  {
-    import_ref?: string;
-    expected_revision?: number;
-    idempotency_key?: string;
-    expected_environment_version_id: string;
-    target_table?: string;
-    expected_draft_id?: string;
-    expected_draft_revision: number;
-    purpose?: string;
-    file?: Blob;
-    /** Repeat this multipart field for each file in the batch. */
-    files?: Blob;
-  };
-
-export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwo =
-  {
-    import_ref?: string;
-    expected_revision?: number;
-    idempotency_key?: string;
-    expected_environment_version_id: string;
-    target_table?: string;
-    expected_draft_id?: string;
-    expected_draft_revision: number;
-    purpose?: string;
-    file?: Blob;
-    /** Repeat this multipart field for each file in the batch. */
-    files?: Blob;
-  };
