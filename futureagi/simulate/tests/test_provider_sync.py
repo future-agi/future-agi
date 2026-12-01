@@ -29,6 +29,7 @@ from simulate.services.provider_profile import (
     profile_bytes_for_version,
     profile_digest,
     profile_document,
+    profile_for_version,
 )
 from simulate.tasks.harness_agent_versions import (
     read_harness_agent_version_contract,
@@ -477,3 +478,28 @@ class TestSyncReading:
         job.refresh_from_db()
         assert stored_review(job)["status"] == AWAITING_APPROVAL
         schedule.assert_not_called()
+
+
+class TestProfileForVersion:
+    def test_a_version_without_a_side_row_is_read_from_its_provider(
+        self, classic_agent
+    ):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+
+        with patch(READ, return_value=_safe(VAPI)) as read:
+            profile = profile_for_version(version)
+
+        assert profile == _safe(VAPI)
+        assert read.call_args.kwargs["assistant_id"] == "asst-1"
+        assert read.call_args.kwargs["api_key"] == "sk-vapi-key-123456"
+
+    def test_a_stored_document_is_read_without_the_provider(self, classic_agent):
+        version = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            version, profile_document("vapi", "asst-1", _safe(VAPI), modality="voice")
+        )
+
+        with patch(READ, side_effect=AssertionError("read the provider")):
+            profile = profile_for_version(version)
+
+        assert profile == _safe(VAPI)

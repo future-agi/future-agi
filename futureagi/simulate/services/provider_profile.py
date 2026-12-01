@@ -272,6 +272,10 @@ def read_profile(
 CONNECTOR_PROVIDERS = {"vapi": VAPI, "retell": RETELL, "retell_chat": RETELL}
 
 
+def _modality(connector: str, agent_type: str) -> str:
+    return "chat" if connector == "retell_chat" or agent_type != "voice" else "voice"
+
+
 def profile_for_version(version) -> dict[str, Any] | None:
     """The provider's definition of the agent as a version holds it: the profile its
     stored document carries, else one read now with the version's key. None for a
@@ -289,22 +293,17 @@ def profile_for_version(version) -> dict[str, Any] | None:
         .defer("credential_blob", "diff")
         .first()
     )
-    if runtime is None or runtime.source_kind != "provider":
+    if runtime is not None and runtime.source_kind != "provider":
         return None
     definition = AgentDefinition.no_workspace_objects.filter(
         id=version.agent_definition_id
     ).first()
-    source = runtime.source or {}
+    source = (runtime.source if runtime is not None else None) or {}
     connector = str(source.get("provider") or getattr(definition, "provider", "") or "")
     provider = CONNECTOR_PROVIDERS.get(connector)
     if provider is None or definition is None:
         return None
-    modality = (
-        "chat"
-        if connector == "retell_chat"
-        or definition.agent_type != AgentDefinition.AgentTypeChoices.VOICE
-        else "voice"
-    )
+    modality = _modality(connector, definition.agent_type)
     try:
         return read_profile(
             provider,
