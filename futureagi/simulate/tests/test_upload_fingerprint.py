@@ -310,6 +310,7 @@ class TestTheUploadsFingerprint:
             f"{KIT_FINGERPRINT}a",
             f"{KIT_FINGERPRINT}\n",
         ],
+        ids=["empty", "short", "upper", "prefixed", "long", "newline"],
     )
     def test_a_stored_value_that_is_not_one_reads_as_none(self, uploads, value):
         organization = SimpleNamespace(id=uuid.uuid4())
@@ -329,7 +330,9 @@ class TestTheUploadsFingerprint:
         assert stored_upload_fingerprint(organization.id, source_id)
 
     @pytest.mark.parametrize(
-        "name", ["\u4e2d" * 255, "\u4e2d" * 218, "\U0001f600" * 255, "x" * 300]
+        "name",
+        ["\u4e2d" * 255, "\u4e2d" * 218, "\U0001f600" * 255, "x" * 300],
+        ids=["255_wide", "218_wide", "255_wider", "300_plain"],
     )
     def test_a_long_folder_name_leaves_the_metadata_room(self, uploads, name):
         organization = SimpleNamespace(id=uuid.uuid4())
@@ -381,7 +384,7 @@ class _Answers(urllib3.PoolManager):
         MaxRetryError(Mock(), "/", None),
         ReadTimeoutError(Mock(), "/", "timed out"),
     ],
-    ids=str,
+    ids=lambda one: str(one) if isinstance(one, int) else type(one).__name__,
 )
 class TestStorageThatDoesNotAnswer:
     """Whatever storage says, the version is made, without a value it was not given."""
