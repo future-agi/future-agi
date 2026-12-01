@@ -11,7 +11,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { MAX_CALLS_PER_RUN } from "src/api/simulate-environments/rerunScenarios";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 import TrialsPicker from "../../../scenarios/TrialsPicker";
 
@@ -132,7 +132,10 @@ export default function RerunSelectionBar({
   const callIds = resolved?.callIds ?? [];
   const scenarios = keys?.length ?? 0;
   const calls = scenarios * trials;
-  const overLimit = calls > MAX_CALLS_PER_RUN;
+  const { data: capabilities } = useCapabilities();
+  const maxCalls = capabilities?.run_limits?.max_executions_per_run;
+  // Older servers don't advertise the ceiling; admission still enforces it.
+  const overLimit = Number.isInteger(maxCalls) && calls > maxCalls;
   const ready = keys != null && scenarios > 0;
   const blocked = !ready || overLimit;
 
@@ -259,7 +262,6 @@ export default function RerunSelectionBar({
                 trials={trials}
                 onChange={setTrials}
                 scenarioCount={scenarios}
-                size="xs"
               />
               {ready && (
                 <Typography
@@ -277,7 +279,7 @@ export default function RerunSelectionBar({
             </Stack>
             {ready && overLimit && (
               <Typography sx={{ typography: "s3", color: "warning.main" }}>
-                {`That is ${calls.toLocaleString()} calls; a run allows up to ${MAX_CALLS_PER_RUN}. Lower Repeats or select fewer scenarios.`}
+                {`That is ${calls.toLocaleString()} calls; a run allows up to ${maxCalls.toLocaleString()}. Lower Repeats or select fewer scenarios.`}
               </Typography>
             )}
             {keys != null && scenarios === 0 && (

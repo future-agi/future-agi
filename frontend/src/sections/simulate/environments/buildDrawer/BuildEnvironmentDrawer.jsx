@@ -20,11 +20,12 @@ import {
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
-import { usePrebuiltEnvironments } from "src/api/simulate-environments/prebuilt";
 import SideDrawer from "../components/SideDrawer";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
+import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -34,13 +35,16 @@ import {
 } from "./connectNewAgent";
 import LogoTile from "./LogoTile";
 import UiOnlyFlag from "../components/UiOnlyFlag";
-import { worldsFrom } from "./worlds";
+import { useReadyEnvironments } from "./readyEnvironments";
 import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
-import { SANDBOX_ITEM, SCRATCH_ITEM, worldItem } from "./starts/startItems";
+import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
 
+const requiresReading = (item) =>
+  item?.id === "github" || item?.id === "upload";
+const WITHOUT_READING = CATALOG_ITEMS.filter((it) => !requiresReading(it));
 const DRAWER_WIDTH = 960;
 const SHOW_BUILD_FROM_SCRATCH = false;
 
@@ -107,8 +111,28 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
-  const { data: templates } = usePrebuiltEnvironments();
-  const worlds = useMemo(() => worldsFrom(templates || []), [templates]);
+  const {
+    data: connectAvailability,
+    isPending: availabilityPending,
+    isError: availabilityError,
+  } = useConnectAvailability();
+  const readingEnabled = connectAvailability?.readingEnabled === true;
+  const availableItems =
+    readingEnabled && !availabilityError ? CATALOG_ITEMS : WITHOUT_READING;
+  const availabilityNote = availabilityPending
+    ? "Checking whether agent reading is available for code connections…"
+    : availabilityError
+      ? "Code connections are unavailable because agent reading could not be verified."
+      : !readingEnabled
+        ? "Code connections are unavailable because agent reading is turned off."
+        : null;
+  const {
+    worlds,
+    isLoading: worldsLoading,
+    isLoaded: worldsLoaded,
+    error: worldsError,
+    refetch: refetchWorlds,
+  } = useReadyEnvironments({ enabled: open });
   const nextAt = useRef(0);
   const backRef = useRef(null);
   const scrollBoxes = useRef(new Map());
@@ -219,11 +243,32 @@ export default function BuildEnvironmentDrawer({
       return;
     }
     if (resumed.current) return;
+    const worldWay = worldWayOf(way);
+    // A ready environment's way waits for its list, unless another is picked meanwhile.
+    const picked = count > 0 || Boolean(agentWay);
+    if (worldWay && !worldsLoaded && !picked) return;
+    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
+    if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way);
-    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
-    if (item) push({ kind: "setup", item });
-  }, [open, way, push]);
+    if (worldWay) {
+      const world = worlds.find((w) => w.id === worldWay.worldId);
+      if (world && !picked)
+        push({ kind: "setup", item: worldItem(world, worldWay.tab) });
+      return;
+    }
+    if (!picked && availableItems.includes(item)) push({ kind: "setup", item });
+  }, [
+    open,
+    way,
+    push,
+    worlds,
+    worldsLoaded,
+    count,
+    agentWay,
+    availableItems,
+    availabilityPending,
+  ]);
 
   const setupWay = live.find((l) => l.kind === "setup")?.item?.id || "";
   const currentWay = setupWay || agentWay || "";
@@ -240,7 +285,7 @@ export default function BuildEnvironmentDrawer({
     const backLabel = under
       ? `Back to ${titleOf(under)}`
       : view === "worlds"
-        ? "Back to prebuilt worlds"
+        ? "Back to ready environments"
         : "Back to build environment";
     const item = layer.kind === "setup" ? layer.item : null;
     const setup = item?.setup;
@@ -302,17 +347,19 @@ export default function BuildEnvironmentDrawer({
         />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ ...T14, fontWeight: 600 }}>
-            Prebuilt worlds
-            <Box
-              component="span"
-              sx={{ color: "text.secondary", fontWeight: 500, ml: 0.75 }}
-            >
-              {worlds.length + 1}
-            </Box>
+            Ready environments
+            {!worldsLoading && !worldsError && (
+              <Box
+                component="span"
+                sx={{ color: "text.secondary", fontWeight: 500, ml: 0.75 }}
+              >
+                {worlds.length}
+              </Box>
+            )}
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-            Tables, tools and rules, as designed. Try one now with its sample
-            agent, or use it with one of your agents.
+            Tables, tools, rules and scenarios, ready made. Use one with your
+            agent, or customize a copy.
           </Typography>
         </Box>
         <CloseButton label="Close" onClick={closeAll} />
@@ -358,11 +405,16 @@ export default function BuildEnvironmentDrawer({
     view === "worlds" ? (
       <WorldsBrowser
         worlds={worlds}
-        onOpenWorld={(w) => pick(worldItem(w))}
-        onOpenSandbox={() => pick(SANDBOX_ITEM)}
+        isLoading={worldsLoading}
+        error={worldsError}
+        onRetry={() => refetchWorlds()}
+        onOpenWorld={(w, tab) => pick(worldItem(w, tab))}
       />
     ) : (
       <DrawerCatalog
+        items={availableItems}
+        availabilityNote={availabilityNote}
+        covered={!!top}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
@@ -382,15 +434,29 @@ export default function BuildEnvironmentDrawer({
       return (
         <Box sx={{ pb: 4 }}>
           <ConnectSection
-            items={connectItemsFor(layer.modality)}
+            items={connectItemsFor(layer.modality, availableItems)}
+            availabilityNote={availabilityNote}
             head={false}
             onPick={pickToConnect(layer)}
+            uploadSlot={(slot) => (
+              <DrawerUploadZone {...slot} disabled={layer !== top} />
+            )}
           />
         </Box>
       );
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
-    const form = <Form item={layer.item} onBusyChange={setBusy} />;
+    const form = (
+      <Form
+        item={layer.item}
+        onBusyChange={setBusy}
+        onOtherWorld={() => {
+          if (busy) return;
+          back();
+          setView("worlds");
+        }}
+      />
+    );
     return layer.connect ? (
       <ConnectModeContext.Provider value={layer.connect}>
         {form}

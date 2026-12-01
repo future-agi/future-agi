@@ -11,7 +11,7 @@ import {
   canRunHeader,
   stageOutputsToWorld,
   harnessEnvironmentQuery,
-  harnessJobQuery,
+  useHarnessJob,
 } from "src/api/simulate-environments/environment";
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
@@ -21,12 +21,16 @@ import {
   refreshAfterRunStart,
   runSimulationTarget,
 } from "src/api/simulate-environments/runs";
-import { listAllScenarioKeys } from "src/api/simulate-environments/scenarioSelection";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
+import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 
+import {
+  resolveScenarioSelection,
+  runnableScenarioKey,
+} from "src/api/simulate-environments/scenarioSelection";
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import { BUILD_STATUS } from "../myEnvironments.constants";
@@ -36,15 +40,21 @@ import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
 import { CONSOLE_COPY } from "../buildEnvironment/build.constants";
 import { subscribeScenarioSelection } from "../buildEnvironment/console/scenarioSelectionBus";
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
+import ReviewTheDesign from "./adaptation/ReviewTheDesign";
 import WorkspaceHeader from "./WorkspaceHeader";
 import SystemBanners from "./SystemBanners";
+import AgentMoveBanner from "./AgentMoveBanner";
 import VersionBar from "./VersionBar";
 import DraftBar from "./drafts/DraftBar";
+import ReviewChangesDrawer from "./drafts/ReviewChangesDrawer";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
 import RunDialog from "./run/RunDialog";
+import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
-import useWorkspaceTab from "./helpers/useWorkspaceTab";
+import useWorkspaceTab, {
+  AGENT_VERSIONS_PARAM,
+} from "./helpers/useWorkspaceTab";
 import { gapsByTab, counts } from "./helpers/workspaceGaps";
 import { forkEnvironment as buildFork } from "./helpers/forkEnvironment";
 import { WORKSPACE_COPY } from "./workspace.constants";
@@ -58,6 +68,9 @@ const EXECUTION_PATTERN = {
 const IMPROVEMENT_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/improvements/:fixId`,
   end: false,
+};
+const COMPARE_PATTERN = {
+  path: `${paths.dashboard.simulate.environments.root}/:envId/compare`,
 };
 
 // Why the platform left observability off; the Environment builds either way.
@@ -109,6 +122,16 @@ export default function EnvironmentWorkspace() {
   const backedScenarioCount = backed
     ? evalDetailQuery.data?.overview?.scenario_count ?? undefined
     : undefined;
+  // On a composition, a run of everything is the scenarios the agent can be scored on: the rest
+  // need a tool no agent tool reaches, so running them costs a conversation and scores nothing.
+  const unscorable = new Set(
+    (evalDetailQuery.data?.composition?.alignment?.unscorable || []).map(
+      (item) => item.scenario_key,
+    ),
+  );
+  // A composition (a released environment bound to an agent) rides on `env` so the
+  // alignment tab, the run picker and the run report can read it without a second fetch.
+  const composition = (backed && evalDetailQuery.data?.composition) || null;
   // While the job is still deriving, the harness bootstrap is only a placeholder
   // (an endpoint-agent stub with whatever scenarios the run has emitted so far, if
   // any) — and useEnvState seeds byEnv once, so seeding it now would freeze that
@@ -129,30 +152,42 @@ export default function EnvironmentWorkspace() {
     clearError: clearCreditError,
   } = useCreditExhaustion({ feature: "hosted_harness" });
   const chat = useWorkspaceChat(env, { source });
-  const { canRun: roleCanRun } = useSimulationAccess();
+  const { canRun: roleCanRun, canEdit: roleCanEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
   const selection = useScenarioSelection();
   const queryClient = useQueryClient();
   const pendingSubmission = useRef(null);
-  // { ids, trials, initialPicks, seed } of the run awaiting version picks.
+  // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
   const [runDialog, setRunDialog] = useState(null);
+  const runRequests = useRef(0);
+  // Where runs go through the run plan.
+  const planned = source === "harness" && Boolean(env?.versioning?.enabled);
+  // The review of the unsaved changes, opened from the unsaved-changes bar.
+  const [reviewOpen, setReviewOpen] = useState(false);
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    // `resolved` is every version the dialog resolved, defaults included; only
-    // the changed `picks` are sent.
-    mutationFn: async ({ ids, trials, picks, resolved, seed }) => {
-      // Run-all reads the keys from the server list: the bootstrap
-      // `envState.scenarios` is seeded once and keeps a key an amend dropped.
+    mutationFn: async ({ ids, trials, picks, seed, split }) => {
+      // Run-all names no scenarios, so a suite past 1,000 can start; a composition
+      // with unscorable cases names the rest instead. Run-all of a split sends no
+      // keys: the server runs the split's.
       const scenarioIds =
-        ids === undefined ? await listAllScenarioKeys(env.id) : ids;
+        ids === undefined && !split && unscorable.size
+          ? (
+              await resolveScenarioSelection(env.id, {
+                mode: "all",
+                pick: runnableScenarioKey,
+              })
+            ).filter((key) => key && !unscorable.has(key))
+          : ids;
       const selection = JSON.stringify([
         env.id,
-        scenarioIds,
+        scenarioIds ?? null,
         trials || 1,
-        resolved?.agent ?? picks?.agent ?? null,
-        resolved?.environment ?? picks?.environment ?? null,
-        resolved?.suite ?? picks?.suite ?? null,
+        picks?.agent ?? null,
+        picks?.environment ?? null,
+        picks?.suite ?? null,
         seed ?? null,
+        split ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -167,6 +202,7 @@ export default function EnvironmentWorkspace() {
         pendingSubmission.current.key,
         picks,
         seed,
+        split,
       );
     },
     onSuccess: (run) => {
@@ -191,6 +227,10 @@ export default function EnvironmentWorkspace() {
           queryKey: environmentVersionsKey(env.id),
         });
       }
+      // A check of the pair is running: Ready to run reads it and waits on it.
+      if (error?.error === "pair_validating") {
+        refreshReadiness(queryClient, env.id);
+      }
       // The open run dialog explains its own refusals.
       if (picks !== undefined && inlineRunError(error)) return;
       handleCreditError(error);
@@ -206,13 +246,44 @@ export default function EnvironmentWorkspace() {
     }
     if (env?.versioning?.enabled) {
       runMutation.reset();
-      setRunDialog({ ids, trials, initialPicks, seed });
+      runRequests.current += 1;
+      setRunDialog({
+        ids,
+        trials,
+        initialPicks,
+        seed,
+        request: runRequests.current,
+      });
       return;
     }
     runMutation.mutate({ ids, trials, seed });
   };
+  // Opens the run plan, or expands it when collapsed; never starts a run.
+  const openRunPlan = () => {
+    if (!runDialog) {
+      startRun(undefined, 1);
+      return;
+    }
+    runRequests.current += 1;
+    const request = runRequests.current;
+    setRunDialog((open) => open && { ...open, request, collapsed: false });
+  };
+  // Only one drawer shows at a time: the run plan waits as its tab.
+  const openReview = () => {
+    setRunDialog((open) => open && { ...open, collapsed: true });
+    setReviewOpen(true);
+  };
+  const fixChat = useFixInChat(env?.id, {
+    enabled: planned,
+    turns: chat.turns,
+    locked: !roleCanRun,
+    onOpenPlan: openRunPlan,
+  });
+  const executionMatch = useMatch(EXECUTION_PATTERN);
+  // Keyed by the re-run's versions and seed, which it reads only when it mounts.
   const runDialogEl = runDialog && (
     <RunDialog
+      key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
       open
       env={env}
       scenarioIds={runDialog.ids}
@@ -220,13 +291,31 @@ export default function EnvironmentWorkspace() {
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
       onClose={() => setRunDialog(null)}
-      onSubmit={(picks, ids, resolved, seed) =>
+      onOpenAgentVersions={() => {
+        setRunDialog(null);
+        setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
+      }}
+      // The run page has no builder chat; the workspace page does.
+      onGoToChat={
+        executionMatch
+          ? () => navigate(paths.dashboard.simulate.environments.detail(env.id))
+          : undefined
+      }
+      onReviewChanges={executionMatch ? undefined : openReview}
+      request={runDialog.request}
+      overBeside={reviewOpen}
+      collapsed={Boolean(runDialog.collapsed)}
+      onCollapsedChange={(collapsed) =>
+        setRunDialog((open) => open && { ...open, collapsed })
+      }
+      onSubmit={(_overrides, ids, resolved, seed, split) =>
         runMutation.mutate({
           ids,
           trials: runDialog.trials,
-          picks,
-          resolved,
+          // Pin what the user reviewed, even if the server defaults move.
+          picks: resolved,
           seed,
+          split,
         })
       }
       submitting={runMutation.isPending}
@@ -250,8 +339,19 @@ export default function EnvironmentWorkspace() {
   // neutral skeleton before.
   const derivedWorld = stageOutputsToWorld(progress.job?.stage_outputs || []);
 
-  const jobQuery = useQuery(harnessJobQuery(envId, { enabled: backed }));
+  const jobQuery = useHarnessJob(envId, { enabled: backed });
   const usageLimit = jobQuery.data?.usage_limit;
+  // An adaptation is followed here as a job; once it finishes, the environment is the
+  // composition it made, so the page moves there (the job itself has no details to load).
+  const compositionId =
+    jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
+  useEffect(() => {
+    if (compositionId && compositionId !== envId) {
+      navigate(paths.dashboard.simulate.environments.detail(compositionId), {
+        replace: true,
+      });
+    }
+  }, [compositionId, envId, navigate]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -281,8 +381,17 @@ export default function EnvironmentWorkspace() {
       </Alert>
     ) : null;
 
-  const executionMatch = useMatch(EXECUTION_PATTERN);
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
+  const compareMatch = useMatch(COMPARE_PATTERN);
+
+  // Adapt to my agent opens its design at once, before the job has anything else to show;
+  // nothing is built until it's approved, so the build stage never shows.
+  if (
+    jobQuery.data?.job?.metadata?.adaptation?.mode === "review" &&
+    !compositionId
+  ) {
+    return <ReviewTheDesign jobId={envId} job={jobQuery.data} chat={chat} />;
+  }
 
   if (notFound) {
     return (
@@ -401,8 +510,8 @@ export default function EnvironmentWorkspace() {
   // — a run opens as a page, not a body swapped inside the tabbed workspace. The
   // env is already resolved above, so the nested Outlet still receives it via
   // context and RunDetail owns the viewport (its own header + Test-runs tabs).
-  // A fix (improvement) opens as its own full page too, like a run.
-  if (improvementMatch) {
+  // A fix (improvement) and a run comparison open as their own full pages too.
+  if (improvementMatch || compareMatch) {
     return (
       <Box
         sx={{
@@ -439,7 +548,7 @@ export default function EnvironmentWorkspace() {
         <Suspense fallback={<LoadingScreen />}>
           <Outlet
             context={{
-              env,
+              env: composition ? { ...env, composition } : env,
               envState,
               backed,
               onStartRun: startRun,
@@ -506,8 +615,15 @@ export default function EnvironmentWorkspace() {
   // rename shows
   // everywhere the moment it lands, not only in the Settings field.
   const backedName = evalDetailQuery.data?.overview?.name;
+  const renamed = Boolean(env && backed && backedName);
   const displayEnv =
-    env && backed && backedName ? { ...env, name: backedName } : env;
+    renamed || composition
+      ? {
+          ...env,
+          ...(renamed ? { name: backedName } : {}),
+          ...(composition ? { composition } : {}),
+        }
+      : env;
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives
@@ -596,22 +712,36 @@ export default function EnvironmentWorkspace() {
         onFork={onFork}
         onStartRun={startRun}
         selectionActive={selectionActive}
-        scenarioCount={backedScenarioCount}
+        scenarioCount={
+          backedScenarioCount != null
+            ? Math.max(0, backedScenarioCount - unscorable.size)
+            : undefined
+        }
       />
       {creditBanner}
       {refusalLine}
 
       <SystemBanners env={env} />
       {!detailLoading && !detailFailed && (
-        <VersionBar env={env} envState={envState} />
+        <>
+          <VersionBar
+            env={env}
+            envState={envState}
+            onHistory={(kind) => setTab("versions", { kind })}
+          />
+          <AgentMoveBanner
+            env={env}
+            onOpenAgentVersions={() =>
+              setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" })
+            }
+          />
+        </>
       )}
       <DraftBar
         env={env}
         busy={Boolean(chat.running || chat.draftsBlocked || chatSaving)}
         rebuilding={chat.rebuildHold}
-        onViewChanges={(piece, id) =>
-          setTab("versions", { version: `${piece}:${id}` })
-        }
+        onReview={openReview}
       />
 
       {/* A template-seeded env is read-only until forked — the banner states the
@@ -623,9 +753,10 @@ export default function EnvironmentWorkspace() {
           busy={
             chat.running || chat.inFlight || chat.waiting || chat.nudgePending
           }
+          openKey={fixChat.activeId}
           chat={({ collapse, open, collapseRef }) => (
             <BuilderConsole
-              turns={chat.turns}
+              turns={fixChat.turns}
               running={chat.running}
               onSend={chat.send}
               onStop={chat.stop}
@@ -677,7 +808,7 @@ export default function EnvironmentWorkspace() {
               overviewWorld={overviewWorld}
               graphData={graphData}
               onStartRun={startRun}
-              runDialogOpen={Boolean(runDialog)}
+              runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(
                 blockedReason(
@@ -693,6 +824,15 @@ export default function EnvironmentWorkspace() {
         </ChatSplitPane>
       </Box>
       {runDialogEl}
+      <ReviewChangesDrawer
+        open={reviewOpen}
+        env={env}
+        canEdit={!locked && roleCanEdit}
+        busy={Boolean(chat.running || chat.draftsBlocked || chatSaving)}
+        rebuilding={chat.rebuildHold}
+        onClose={() => setReviewOpen(false)}
+        onOpenTab={setTab}
+      />
     </Box>
   );
 }

@@ -34,8 +34,10 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
+    SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_numeric_filter_predicate,
+    is_skill_filter,
     parse_boolean_meta_filter,
     resolve_boolean_meta_value,
 )
@@ -79,9 +81,9 @@ CANDIDATE_ROOT_SCAN_FLOOR_PARAM = "candidate_root_scan_start_us"
 class ResolvedSpanSource(Enum):
     """Internal compiler relations, never parsed from request data.
 
-    SamplingQuery owns this CTE: it elects one physical winner before applying
-    live/watermark predicates and resolving remaps. A table name alone does not
-    establish that contract; ordinary TABLE overrides still require FINAL.
+    SamplingQuery owns this CTE: it supplies live winners with remaps resolved,
+    as of the arrival cutoff for a closed snapshot. A table name alone does
+    not establish that contract; ordinary TABLE overrides still require FINAL.
     """
 
     SAMPLING = "sampling_source"
@@ -377,6 +379,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             "SPAN_ATTRIBUTE",
             "EVAL_METRIC",
             "ANNOTATION",
+            "SKILL",
         }
 
     def _native_session_filters(self) -> list[dict[str, Any]]:
@@ -557,7 +560,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         self._bounded_has_eval_values(has_eval_filters)
 
         allowed_keys = {"annotator", "has_annotation", "my_annotations"}
-        allowed_types = {"ANNOTATION", "EVAL_METRIC"}
+        allowed_types = {"ANNOTATION", "EVAL_METRIC", "SKILL"}
         for item in generic_filters:
             column_id = item.get("column_id") or item.get("columnId")
             config = item.get("filter_config") or item.get("filterConfig")
@@ -617,7 +620,23 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         needs_session_score_cte = False
         org_scope = self.project_ids is not None
         branch_projects = self.project_ids if org_scope else [self.project_id]
-        predicates_by_leaf: list[list[str]] = [[] for _ in relational_filters]
+
+        # All SKILL groups must be witnessed by one trace in the session, and
+        # all positive leaves of a group by one load within that trace.
+        skill_items = [item for item in relational_filters if is_skill_filter(item)]
+        filter_batches = [
+            [item] for item in relational_filters if not is_skill_filter(item)
+        ]
+        window = None
+        if skill_items:
+            request_start, request_end = self._bounded_request_window
+            assert request_start is not None and request_end is not None
+            window = SkillEvidenceWindow.from_bounds(
+                request_start, request_end, self.filters
+            )
+        if skill_items:
+            filter_batches.append(skill_items)
+        predicates_by_leaf: list[list[str]] = [[] for _ in filter_batches]
 
         for branch_index, branch_project_id in enumerate(branch_projects):
             if not branch_project_id:
@@ -635,8 +654,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 branch_label_set_known = True
 
             leaf_predicates: list[str] = []
-            for leaf_index, item in enumerate(relational_filters):
+            for leaf_index, batch in enumerate(filter_batches):
+                item = batch[0]
                 filter_builder = self._FILTER_BUILDER_CLS(
+                    skill_window=window,
                     table=self.TABLE,
                     annotation_label_ids=branch_label_ids,
                     query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE,
@@ -662,7 +683,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                         self.eval_filter_metadata if not org_scope else None
                     ),
                 )
-                predicate, leaf_params = filter_builder.translate([item])
+                predicate, leaf_params = filter_builder.translate(batch)
                 needs_session_score_cte |= (
                     "candidate_relational_session_traces" in predicate
                 )
@@ -1944,8 +1965,20 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 # The compiler proves this value witness exhaustive even when
                 # missing-key defaults and independent argMax fields matter.
                 # Otherwise retain its conservative necessary raw witness.
+                # The candidate witness is added alongside the complete
+                # latest-state predicate below.  For very large text IN
+                # values, repeating the value comparison in this discovery
+                # CTE pushes the rendered statement past ClickHouse's
+                # ``max_query_size`` before execution.  The compiler exposes
+                # ``population_witness_predicate`` for this exact situation:
+                # it keeps the typed key/index superset when a second inline
+                # copy would not fit, while the latest-state replay remains
+                # authoritative.  Ordinary values retain their graph/value
+                # witness through that property.
                 predicate = (
-                    witness.raw_graph_value_witness_predicate
+                    witness.raw_population_witness_predicate
+                    if witness.raw_population_witness_predicate is not None
+                    else witness.raw_graph_value_witness_predicate
                     or witness.raw_witness_predicate
                 )
                 witness_cte = f"""

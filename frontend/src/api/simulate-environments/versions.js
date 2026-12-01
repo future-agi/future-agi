@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -35,6 +40,18 @@ const suiteMembersPath = (envId, versionId) =>
     { id: envId, version_id: versionId },
   );
 
+const lockPreviewPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/versions/lock-preview/", {
+    id: envId,
+  });
+const lockVersionPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/versions/lock/", {
+    id: envId,
+  });
+const unlockVersionPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/versions/unlock/", {
+    id: envId,
+  });
 const moveDefaultPath = (envId, piece, versionId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/",
@@ -81,6 +98,10 @@ const draftReviewPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/drafts/review/", {
     id: envId,
   });
+const reviewDecisionsPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/drafts/review/decisions/", {
+    id: envId,
+  });
 const validateDraftsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/drafts/validate/", {
     id: envId,
@@ -110,6 +131,11 @@ const acceptUnresolvedPath = (envId) =>
 const environmentFilesPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/files/", { id: envId });
 
+const fileRolePath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/files/role/", {
+    id: envId,
+  });
+
 const actorValidationPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/actor-validation/", {
     id: envId,
@@ -117,10 +143,6 @@ const actorValidationPath = (envId) =>
 
 const runPlanPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/run-plan/", { id: envId });
-const capabilitiesPath = (envId) =>
-  apiPath("/simulate/api/harness-environments/{id}/capabilities/", {
-    id: envId,
-  });
 
 // A run's version picks ({agent, environment, suite} → version id) as request
 // fields; a piece left unpicked is left out, so the server uses its default.
@@ -134,6 +156,9 @@ export const versionPickFields = (picks = {}) =>
 
 export const getEnvironmentVersions = async (envId) =>
   (await axios.get(versionsPath(envId))).data;
+
+export const getLockPreview = async (envId) =>
+  (await axios.get(lockPreviewPath(envId))).data;
 
 export const getVersionDiff = async (envId, piece, versionId, against) =>
   (
@@ -150,6 +175,25 @@ export const moveDefault = async (envId, piece, versionId, expectedDefaultId) =>
   (
     await axios.post(moveDefaultPath(envId, piece, versionId), {
       expected_default_id: expectedDefaultId ?? null,
+    })
+  ).data;
+
+// The default pair the user saw rides along; a newer one refuses the lock (409).
+export const lockVersion = async (
+  envId,
+  { environmentVersionId, suiteVersionId },
+) =>
+  (
+    await axios.post(lockVersionPath(envId), {
+      environment_version_id: environmentVersionId,
+      suite_version_id: suiteVersionId,
+    })
+  ).data;
+
+export const unlockVersion = async (envId, lockedVersionId) =>
+  (
+    await axios.post(unlockVersionPath(envId), {
+      locked_version_id: lockedVersionId,
     })
   ).data;
 
@@ -175,31 +219,14 @@ export const changeCredentials = async (envId, environmentValues, files) =>
 export const createAgentVersion = async (envId, body) =>
   (await axios.post(agentVersionsPath(envId), body)).data;
 
-// Which of the picked cases would run on these versions, and why the rest are held back. A named
-// selection goes in the POST body, so any number of keys fits.
-export const getRunSelection = async (envId, picks, keys) => {
-  const data = keys
-    ? (
-        await axios.post(capabilitiesPath(envId), {
-          ...versionPickFields(picks),
-          scenario_ids: keys,
-        })
-      ).data
-    : (
-        await axios.get(capabilitiesPath(envId), {
-          params: versionPickFields(picks),
-        })
-      ).data;
-  return data?.selection ?? data;
-};
-
-// No scenarioKeys means every scenario.
-export const getRunPlan = async (envId, picks, scenarioKeys) =>
+// No scenarioKeys means every scenario, or every scenario of the split.
+export const getRunPlan = async (envId, picks, scenarioKeys, split = null) =>
   (
     await axios.get(runPlanPath(envId), {
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
+        ...(split ? { split } : {}),
       },
     })
   ).data;
@@ -218,16 +245,35 @@ export const getDrafts = async (envId) =>
 
 // Each draft carries the default it started from and the revision the user
 // saw; a newer edit or default refuses the save (409).
-export const saveDrafts = async (envId, { drafts, idempotencyKey }) =>
+// A plain Save; reviewed drafts carry the review digest the person saw and the new version's name.
+export const saveDrafts = async (
+  envId,
+  { drafts, idempotencyKey, reviewDigest, name },
+) =>
   (
     await axios.post(saveDraftsPath(envId), {
       drafts,
       idempotency_key: idempotencyKey,
+      ...(reviewDigest ? { expected_review_digest: reviewDigest } : {}),
+      ...(name ? { name } : {}),
     })
   ).data;
 
 export const getDraftReview = async (envId) =>
   (await axios.get(draftReviewPath(envId))).data;
+
+// Decide changes in the review: [{ id | kind | remaining, decision: "accepted" | "rejected" }], sent with the
+// revisions the person saw. Answers the whole review again, with a new digest.
+export const decideReviewChanges = async (
+  envId,
+  { expectedRevisions, decisions },
+) =>
+  (
+    await axios.post(reviewDecisionsPath(envId), {
+      expected_revisions: expectedRevisions,
+      decisions,
+    })
+  ).data;
 
 // Build candidate versions from the reviewed drafts and start validating them.
 export const validateDrafts = async (
@@ -345,6 +391,16 @@ export const uploadEnvironmentFile = async (
   return (await axios.post(environmentFilesPath(envId), form)).data;
 };
 
+// Give one attached file its role (policy, seed_records or evaluator_only); resolves to the cast.
+export const setFileRole = async (envId, { path, role, revision }) =>
+  (
+    await axios.post(fileRolePath(envId), {
+      path,
+      role,
+      ...(revision != null ? { expected_revision: revision } : {}),
+    })
+  ).data;
+
 export const environmentVersionsKey = (envId) => [
   "harness-env-versions",
   envId,
@@ -362,6 +418,13 @@ export const suiteMembersKey = (envId, versionId) => [
   versionId,
 ];
 
+// Under the versions, so whatever refreshes them (a default move, a draft save)
+// refreshes the preview too.
+export const lockPreviewKey = (envId) => [
+  ...environmentVersionsKey(envId),
+  "lock-preview",
+];
+
 export const nudgesKey = (envId) => [
   ...environmentVersionsKey(envId),
   "nudges",
@@ -375,11 +438,17 @@ export const draftsKey = (envId) => [
 export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
-export const runPlanKey = (envId, picks = {}, scenarioKeys = null) => [
+export const runPlanKey = (
+  envId,
+  picks = {},
+  scenarioKeys = null,
+  split = null,
+) => [
   ...environmentVersionsKey(envId),
   "run-plan",
   ...VERSION_PIECES.map((piece) => picks?.[piece] || null),
   scenarioKeys,
+  split,
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -393,7 +462,7 @@ const retryUnlessNotFound = (failureCount, error) =>
   errorStatus(error) !== 404 && failureCount < 2;
 // A refused plan answers the same way every time; only a server or network
 // failure is worth asking again.
-const retryServerFailures = (failureCount, error) => {
+export const retryServerFailures = (failureCount, error) => {
   const status = errorStatus(error);
   return (status === undefined || status >= 500) && failureCount < 2;
 };
@@ -401,6 +470,7 @@ const retryServerFailures = (failureCount, error) => {
 export const versionFromApi = (item = {}) => ({
   id: item.id,
   label: item.label || null,
+  name: item.name || null,
   status: item.status || "active",
   isDefault: Boolean(item.is_default),
   createdAt: item.created_at || null,
@@ -430,6 +500,46 @@ export const versionFromApi = (item = {}) => ({
   savedWithoutCheck: Boolean(item.saved_without_check),
 });
 
+export const lockedVersionFromApi = (item = {}) => ({
+  id: item.id,
+  label: item.label,
+  environmentVersionId: item.environment_version_id,
+  environmentLabel: item.environment_label || null,
+  suiteVersionId: item.suite_version_id,
+  suiteLabel: item.suite_label || null,
+  lockedAt: item.locked_at || null,
+  lockedBy: item.locked_by?.name || null,
+  unlockedAt: item.unlocked_at || null,
+  unlockedBy: item.unlocked_by?.name || null,
+  train: item.train ?? 0,
+  test: item.test ?? 0,
+});
+
+// The locked version of an environment and scenario version pair, or null.
+export const currentLockedVersion = (
+  lockedVersions,
+  environmentVersionId,
+  suiteVersionId,
+) =>
+  (lockedVersions || []).find(
+    (lockedVersion) =>
+      !lockedVersion.unlockedAt &&
+      lockedVersion.environmentVersionId === environmentVersionId &&
+      lockedVersion.suiteVersionId === suiteVersionId,
+  ) || null;
+
+// Whether the default pair can be locked now, why not, and its splits.
+export const lockFromApi = (item = {}) => ({
+  environmentVersionId: item.environment_version_id || null,
+  suiteVersionId: item.suite_version_id || null,
+  proved: Boolean(item.proved),
+  canLock: Boolean(item.can_lock),
+  refusal: item.refusal || null,
+  train: item.train ?? null,
+  test: item.test ?? null,
+  testTarget: item.test_target ?? null,
+});
+
 // A check still pending after this long is stuck: offered again, not polled.
 export const STUCK_AFTER_MS = 15 * 60 * 1000;
 // The check's latest start: the version's creation, its last check, or the
@@ -454,7 +564,7 @@ export const checkRunning = (version) =>
   !isStuck(version);
 // A check this environment waits on: one still running, or one that passed
 // and whose move of the default is not recorded yet.
-const awaitedCheck = (version) =>
+export const awaitedCheck = (version) =>
   checkRunning(version) ||
   (version.preflightStatus === "passed" &&
     version.requestedHere &&
@@ -468,6 +578,26 @@ const PREFLIGHT_POLL_MS = 5000;
 const awaitsCheck = (data) =>
   Array.isArray(data?.agent) &&
   data.agent.some((item) => awaitedCheck(versionFromApi(item)));
+
+// The server keeps and sends discarded versions; the History tab and the
+// header's version list leave them out.
+export const isDiscarded = (version) => version?.status === "discarded";
+
+// A hand move of the default agent waits on its pair check (about 15 minutes), so the list is asked again slower.
+const MOVE_POLL_MS = 15000;
+
+// The newest agent version whose move to the default waits on its check with this environment, or null.
+export const movingAgent = (agentVersions) =>
+  (agentVersions || []).find(
+    (version) =>
+      version.activationOutcome === "validating" &&
+      !version.isDefault &&
+      version.status === "active",
+  ) ?? null;
+
+const awaitsMove = (data) =>
+  Array.isArray(data?.agent) &&
+  Boolean(movingAgent(data.agent.map(versionFromApi)));
 
 // Only an active version that is not already the default can become it; an
 // agent version only when the server says it can be picked here.
@@ -492,7 +622,10 @@ export const toVersions = (data = {}) => {
     ]),
   );
   const empty = VERSION_PIECES.every((piece) => lists[piece].length === 0);
-  return { ...lists, defaults, empty };
+  const lockedVersions = (
+    Array.isArray(data?.locked_versions) ? data.locked_versions : []
+  ).map(lockedVersionFromApi);
+  return { ...lists, defaults, empty, lockedVersions };
 };
 
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {
@@ -502,8 +635,23 @@ export function useEnvironmentVersions(envId, { enabled = true } = {}) {
     select: toVersions,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
-    refetchInterval: (query) =>
-      awaitsCheck(query.state.data) ? PREFLIGHT_POLL_MS : false,
+    refetchInterval: (query) => {
+      if (awaitsCheck(query.state.data)) return PREFLIGHT_POLL_MS;
+      return awaitsMove(query.state.data) ? MOVE_POLL_MS : false;
+    },
+    meta: { errorHandled: true },
+  });
+}
+
+// Whether the default pair can be locked now: its own read, since it plans
+// as the lock does and so costs more than the versions list.
+export function useLockPreview(envId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: lockPreviewKey(envId),
+    queryFn: () => getLockPreview(envId),
+    select: lockFromApi,
+    enabled: Boolean(envId) && enabled,
+    retry: retryUnlessNotFound,
     meta: { errorHandled: true },
   });
 }
@@ -519,6 +667,9 @@ export function useVersionDiff(
     queryKey: versionDiffKey(envId, piece, versionId, against),
     queryFn: () => getVersionDiff(envId, piece, versionId, against),
     enabled: Boolean(envId && piece && versionId) && enabled,
+    // Picking another version to compare with keeps the last answer on screen
+    // (isPlaceholderData) until the new one lands, instead of a blank flash.
+    placeholderData: keepPreviousData,
     retry: retryUnlessNotFound,
     meta: { errorHandled: true },
   });
@@ -538,21 +689,11 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null } = {},
+  { enabled = true, scenarioKeys = null, split = null } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys),
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys),
-    enabled: Boolean(envId) && enabled,
-    retry: retryServerFailures,
-    meta: { errorHandled: true },
-  });
-}
-
-export function useRunSelection(envId, picks, keys, { enabled = true } = {}) {
-  return useQuery({
-    queryKey: [...runPlanKey(envId, picks), "selection", keys ?? null],
-    queryFn: () => getRunSelection(envId, picks, keys),
+    queryKey: runPlanKey(envId, picks, scenarioKeys, split),
+    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },
@@ -569,10 +710,14 @@ export const refreshFollowers = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
 };
 
+// The environment's readiness fix run; its outcome reads the fix's draft.
+export const readinessFixKey = (envId) => ["harness-readiness-fix", envId];
+
 // A draft keeps its id as it is edited, so its diff and members are asked
 // again with the drafts.
 export const refreshDrafts = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+  queryClient.invalidateQueries({ queryKey: readinessFixKey(envId) });
   queryClient.invalidateQueries({
     queryKey: [...environmentVersionsKey(envId), "diff"],
   });
@@ -615,6 +760,35 @@ export function useMoveDefault(envId) {
     },
   });
 }
+
+// Lock or unlock a version. The answer is every version and locked version, so it seeds
+// the list; the preview is asked again. A conflict or a refusal means what the user
+// saw is out of date: refresh so the card shows the current state and its reason.
+const useLockAction = (envId, action) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (args) => action(envId, args),
+    onSuccess: (data) => {
+      if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
+      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+    },
+    onError: (error) => {
+      if ([404, 409, 422].includes(errorStatus(error))) {
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+        });
+      }
+    },
+  });
+};
+
+export const useLockVersion = (envId) => useLockAction(envId, lockVersion);
+
+export const useUnlockVersion = (envId) =>
+  useLockAction(envId, (id, { lockedVersionId }) =>
+    unlockVersion(id, lockedVersionId),
+  );
 
 // The agent version actions answer with every version: seed the list with it,
 // then ask again for the queries nested under it.
@@ -682,7 +856,17 @@ export function useCreateAgentVersion(envId) {
 export function useRefreshWhenChecked(envId, agentVersions) {
   const queryClient = useQueryClient();
   const pending = (agentVersions || []).some(awaitedCheck);
+  // A move that waited on its check changes the default pair, so everything that follows it is read again.
+  const moving = Boolean(movingAgent(agentVersions));
+  const wasMoving = useRef(moving);
   const wasPending = useRef(pending);
+  useEffect(() => {
+    if (wasMoving.current && !moving) {
+      refreshFollowers(queryClient, envId);
+      queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
+    }
+    wasMoving.current = moving;
+  }, [moving, envId, queryClient]);
   useEffect(() => {
     if (wasPending.current && !pending) {
       queryClient.invalidateQueries({
@@ -690,6 +874,8 @@ export function useRefreshWhenChecked(envId, agentVersions) {
       });
       queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
       queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
+      // The lock preview plans with the default agent's bundle.
+      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
     }
     wasPending.current = pending;
   }, [pending, envId, queryClient]);
@@ -836,11 +1022,15 @@ export const toDrafts = (data = {}) => {
     pieces,
     any: pieces.length > 0,
     stale: pieces.some((piece) => drafts[piece].stale),
+    // Whether a Save must go through Validate; false from a server that doesn't send it, whose refusal then asks.
+    validationRequired: data?.validation_required === true,
     // Where the validation of the reviewed changes stands, and what it built.
     validation: data?.validation
       ? {
           state: data.validation.state,
           affectedScenarios: data.validation.affected_scenarios ?? [],
+          // Why it failed, when the server says.
+          reason: data.validation.error?.message,
         }
       : null,
     candidates: data?.candidates
@@ -868,7 +1058,8 @@ export function useDrafts(envId, { enabled = true } = {}) {
   });
 }
 
-export const draftReviewKey = (envId) => ["harness-draft-review", envId];
+// Under the drafts key, so every refresh of the drafts reads the review again.
+export const draftReviewKey = (envId) => [...draftsKey(envId), "review"];
 
 // What the open drafts change and the decisions taken on them.
 export function useDraftReview(envId, { enabled = true } = {}) {
@@ -878,6 +1069,22 @@ export function useDraftReview(envId, { enabled = true } = {}) {
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
     meta: { errorHandled: true },
+  });
+}
+
+// Accept or reject changes, one by `id`, a whole `kind`, or every undecided one with `remaining`.
+// One at a time, so a slower answer can't overwrite a newer decision; the answer is the whole review.
+export function useDecideChanges(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    scope: { id: `draft-review-${envId}` },
+    meta: { errorHandled: true },
+    mutationFn: (vars) => decideReviewChanges(envId, vars),
+    onSuccess: (review) => {
+      queryClient.setQueryData(draftReviewKey(envId), review);
+      // A decision outdates any validation of the earlier set.
+      queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+    },
   });
 }
 
@@ -941,19 +1148,22 @@ export function useSaveDrafts(envId) {
   const pending = useRef(null);
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (drafts) => {
+    mutationFn: ({ drafts, reviewDigest, name }) => {
       const body = drafts.map(({ piece, parentId, revision }) => ({
         piece,
         expected_parent_id: parentId ?? null,
         ...(revision != null ? { expected_revision: revision } : {}),
       }));
-      const signature = JSON.stringify(body);
+      // A changed name or digest is a different save, so it gets its own key.
+      const signature = JSON.stringify([body, reviewDigest, name]);
       if (pending.current?.signature !== signature) {
         pending.current = { signature, key: harnessIdempotencyKey() };
       }
       return saveDrafts(envId, {
         drafts: body,
         idempotencyKey: pending.current.key,
+        reviewDigest,
+        name,
       });
     },
     onSuccess: (data) => {
@@ -1061,6 +1271,7 @@ export const useSetActorLimits = (envId) =>
   useCastChange(envId, setActorLimits);
 export const useUploadEnvironmentFile = (envId) =>
   useCastChange(envId, uploadEnvironmentFile);
+export const useSetFileRole = (envId) => useCastChange(envId, setFileRole);
 export const useAcceptUnresolved = (envId) =>
   useCastChange(envId, acceptUnresolved);
 

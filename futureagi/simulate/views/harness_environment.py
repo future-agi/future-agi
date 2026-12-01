@@ -18,6 +18,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
+from simulate.selectors.agent_environments import owned_by
 from simulate.selectors.agent_fix_issue import issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -31,10 +32,15 @@ from simulate.selectors.held_back import (
     detail_without,
     members_without,
     refusal_body,
+    refuse_coding_agent_split,
     verify_result,
     verify_run,
 )
 from simulate.selectors.runs import user_executions
+from simulate.serializers.compare_runs import (
+    HarnessCompareRunsQuerySerializer,
+    HarnessCompareRunsSerializer,
+)
 from simulate.serializers.evidence_import import (
     EvidenceImportAddResponseSerializer,
     EvidenceImportAddSerializer,
@@ -55,6 +61,7 @@ from simulate.serializers.harness_actors import (
     HarnessActorViewQuerySerializer,
     HarnessActorViewSerializer,
     HarnessActorWriteSerializer,
+    HarnessActorWrittenSerializer,
     HarnessEnvironmentFileRoleSerializer,
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
@@ -74,8 +81,6 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
-    HarnessCompareQuerySerializer,
-    HarnessCompareSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -95,9 +100,14 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
+    HarnessLockPreviewSerializer,
+    HarnessLockRefusalSerializer,
+    HarnessLockVersionSerializer,
     HarnessNudgeAnswerSerializer,
     HarnessNudgeListQuerySerializer,
     HarnessNudgeSerializer,
+    HarnessReadinessFixResponseSerializer,
+    HarnessReadinessFixStartSerializer,
     HarnessReviewDecisionsSerializer,
     HarnessRunPlanQuerySerializer,
     HarnessRunPlanSerializer,
@@ -114,6 +124,8 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidationStatusSerializer,
     HarnessSourceChangesSerializer,
     HarnessSuiteMemberSerializer,
+    HarnessUnlockForbiddenSerializer,
+    HarnessUnlockVersionSerializer,
     HarnessVerifyCreateResponseSerializer,
     HarnessVerifyCreateSerializer,
     HarnessVerifyResultSerializer,
@@ -125,6 +137,10 @@ from simulate.serializers.harness_job import (
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
 )
+from simulate.serializers.harness_run_report import (
+    HarnessRunReportQuerySerializer,
+    HarnessRunReportSerializer,
+)
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
 from simulate.services import (
     harness_actor_reads,
@@ -134,6 +150,7 @@ from simulate.services import (
     harness_actors,
     harness_file_roles,
 )
+from simulate.services.agent_fix_agents import with_epoch_pickable
 from simulate.services.evidence_import import (
     TranscriptInput,
     add_to_suite,
@@ -156,6 +173,7 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     get_harness_provider,
+    listed_environments,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -334,14 +352,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     pagination_class = ExtendedPageNumberPagination
 
     def _scoped_jobs(self, request):
-        return scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                organization=request_organization(request),
-                environment__isnull=True,
-                deleted=False,
-            ),
-            request,
-        )
+        # An adaptation in review is listed until it's done, awaiting approval of its design
+        # first; see LISTED.
+        return listed_environments(request)
 
     def _queryset(self, request):
         return annotate_for_list(self._scoped_jobs(request))
@@ -379,6 +392,27 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(version_reads.list_versions(job))
+
+    @validated_request(responses={200: HarnessLockPreviewSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-preview",
+        url_name="lock_preview",
+    )
+    def lock_preview(self, request, pk=None):
+        """Whether the default environment and suite versions can be locked now, why
+        not, and the train and test splits a lock would give. It plans as the lock does,
+        so it reads the default run's environment contract and scenario documents by
+        design, and the agent version's facts its bundle key needs, never its
+        credential blob; the versions list stays off them."""
+        from simulate.services.harness_versioning.locked_versions import lock_preview
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(lock_preview(job))
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
@@ -456,6 +490,60 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             },
             status=status.HTTP_202_ACCEPTED,
         )
+
+    @viewer_denied("lock versions")
+    @validated_request(
+        request_serializer=HarnessLockVersionSerializer,
+        responses={
+            200: HarnessVersionsSerializer,
+            409: HarnessLockRefusalSerializer,
+            422: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="versions/lock")
+    def lock_version(self, request, pk=None):
+        """Lock the default environment and suite versions with train and test splits;
+        returns every version and the locked-version history: every locked one plus
+        the newest unlocked ones."""
+        from simulate.services.harness_versioning.locked_versions import lock_version
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        locked = lock_version(
+            job,
+            environment_version_id=request.validated_data["environment_version_id"],
+            suite_version_id=request.validated_data["suite_version_id"],
+            user=request.user,
+        )
+        return Response(version_reads.list_versions(locked))
+
+    @viewer_denied("unlock versions", advice="Ask a workspace admin or owner.")
+    @validated_request(
+        request_serializer=HarnessUnlockVersionSerializer,
+        responses={
+            200: HarnessVersionsSerializer,
+            403: HarnessUnlockForbiddenSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="versions/unlock")
+    def unlock_version(self, request, pk=None):
+        """Unlock a locked version, as a workspace admin or owner. Its versions, splits and
+        scores stay; returns every version and the locked-version history: every
+        locked one plus the newest unlocked ones."""
+        from simulate.services.harness_versioning.locked_versions import unlock_version
+
+        # Not behind the versioning flag: a locked version blocks deletion either way.
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        unlocked = unlock_version(
+            job, request.validated_data["locked_version_id"], user=request.user
+        )
+        return Response(version_reads.list_versions(unlocked))
 
     def _agent_version(self, job, version_id):
         """One agent version of this environment's agent, or a 404."""
@@ -693,7 +781,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["POST"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -727,7 +815,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["PUT"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -740,7 +828,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["DELETE"],
         operation_id="simulate_api_harness-environments_delete_actor",
     )
@@ -1607,6 +1695,54 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
 
     @validated_request(
+        responses={200: HarnessReadinessFixResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["get"], url_path="capabilities/fix")
+    def capability_fix(self, request, pk=None):
+        """The environment's latest run readiness fix, or null. No writes."""
+        from simulate.services.harness_readiness import fix_runs
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        from simulate.services.harness_readiness.fix_groups import enabled
+
+        # Off, as the readiness rows show no fix either.
+        run = fix_runs.latest(job.id) if enabled() else None
+        return Response({"fix": fix_runs.serialize(run, job) if run else None})
+
+    @validated_request(
+        request_serializer=HarnessReadinessFixStartSerializer,
+        responses={202: HarnessReadinessFixResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @capability_fix.mapping.post
+    def start_capability_fix(self, request, pk=None):
+        """Fix a group's rows in the builder chat on the current versions, or add
+        them to the running fix; a repeated idempotency key returns its run."""
+        from simulate.services.harness_readiness import fix_runs
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = dict(request.validated_data)
+        run = fix_runs.start_or_append(
+            job,
+            group=body.pop("group"),
+            rows=body.pop("rows", None),
+            idempotency_key=body.pop("idempotency_key"),
+            picks=body,
+            user=request.user,
+        )
+        return Response(
+            {"fix": fix_runs.serialize(run, job)},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @validated_request(
         query_serializer=HarnessRunPlanQuerySerializer,
         responses={200: HarnessRunPlanSerializer},
         reject_unknown_fields=True,
@@ -1629,93 +1765,111 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         # A coding agent may plan only on the default suite, and never reads its held-back cases.
+        refuse_coding_agent_split(request, query.get("split"))
         hidden = _held_back_from(request, job, query.get("suite_version_id"))
         return Response(
             preview_run(
-                job, picks, scenario_keys=query.get("scenario_keys"), hidden=hidden
+                job,
+                picks,
+                scenario_keys=query.get("scenario_keys"),
+                hidden=hidden,
+                split=query.get("split"),
             )
         )
 
     @validated_request(
-        query_serializer=HarnessCompareQuerySerializer,
-        responses={200: HarnessCompareSerializer},
+        query_serializer=HarnessCompareRunsQuerySerializer,
+        responses={200: HarnessCompareRunsSerializer},
         reject_unknown_fields=True,
     )
-    @action(detail=True, methods=["get"], url_path="compare")
-    def compare(self, request, pk=None):
-        """Two runs of this environment, scenario by scenario; against defaults to
-        the previous completed run. Not gated on versioning: a run from before
-        versioning compares too, with null versions."""
+    @action(detail=True, methods=["get"], url_path="compare-runs")
+    def compare_runs(self, request, pk=None):
+        """2-8 finished runs of this environment, scenario version by scenario
+        version, with the run detail's search, filters and grouping. The first
+        run is the baseline. Not gated on versioning."""
+        from django.db.models import Count, Q
+
         from simulate.models import TestExecution
-        from simulate.services.run_results_v3_queries import (
-            build_run_comparison,
-            run_calls_queryset,
-        )
+        from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_resume import resume_states
+        from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare_page import build_compare_page
+        from simulate.views.run_results_v3 import _execution_payload
 
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
         query = request.validated_query_data
-        wanted = [query["execution_id"], query.get("against_execution_id")]
+        wanted = query["runs"]
         # A run of this environment is one of its run test's executions.
-        runs = (
+        found = (
             {
                 one.id: one
-                for one in user_executions().filter(
-                    id__in=[one for one in wanted if one], run_test_id=job.run_test_id
+                for one in user_executions()
+                .filter(id__in=wanted, run_test_id=job.run_test_id)
+                .select_related(
+                    "run_test",
+                    "agent_definition",
+                    "agent_version",
+                    "run_test__agent_version",
+                    "hosted_harness_job",
                 )
             }
             if job.run_test_id
             else {}
         )
-        execution = runs.get(wanted[0])
-        against = runs.get(wanted[1]) if wanted[1] else None
-        if execution is None or (wanted[1] and against is None):
+        if len(found) != len(wanted):
             return Response(
                 {"detail": "Run not found"}, status=status.HTTP_404_NOT_FOUND
             )
-        if against is not None and against.id == execution.id:
-            return Response(
-                {"detail": "Pick another run to compare against"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        # Older or newer, as long as both completed: only a completed run has verdicts.
+        runs = [found[one] for one in wanted]
+        # Only a completed run has graded calls.
         ended = {
             TestExecution.ExecutionStatus.FAILED: "failed",
             TestExecution.ExecutionStatus.CANCELLED: "was cancelled",
         }
-        for run, name, unfinished in (
-            (execution, "This run", "Compare this run once it finishes"),
-            (
-                against,
-                "The run to compare against",
-                "Pick a finished run to compare against",
-            ),
-        ):
-            if run is None or run.status == TestExecution.ExecutionStatus.COMPLETED:
+        for run in runs:
+            if run.status == TestExecution.ExecutionStatus.COMPLETED:
                 continue
             details = {"execution_id": str(run.id)}
             if run.status in ended:
                 raise HostedHarnessError(
                     f"comparison_run_{run.status}",
-                    f"{name} {ended[run.status]} before its calls were graded",
+                    f"This run {ended[run.status]} before its calls were graded",
                     details=details,
                 )
             raise HostedHarnessError(
-                "comparison_run_unfinished", unfinished, details=details
+                "comparison_run_unfinished",
+                "Compare this run once it finishes",
+                details=details,
             )
-        comparison = build_run_comparison(
-            execution, run_calls_queryset(execution), against=against, with_pairs=True
+        page = build_compare_page(runs, query)
+        # The run detail's ordinal: its place among the run test's runs.
+        ordinals = (
+            user_executions()
+            .filter(run_test_id=job.run_test_id)
+            .aggregate(
+                **{
+                    f"run_{index}": Count(
+                        "id", filter=Q(created_at__lte=run.created_at)
+                    )
+                    for index, run in enumerate(runs)
+                }
+            )
         )
-        return Response(
-            {
-                "execution_id": str(execution.id),
-                "against_execution_id": comparison["previous_execution_id"],
-                "pairs": comparison["pairs"],
-                "summary": comparison["summary"],
-                "versions": comparison["versions"],
-            }
-        )
+        pinned = run_version_labels(wanted, readiness=True)
+        resumes = resume_states(runs)
+        connected = connected_call_counts([run.id for run in runs])
+        for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
+            line["execution"] = _execution_payload(
+                run,
+                line.pop("execution_summary"),
+                ordinal=ordinals[f"run_{index}"],
+                pinned=pinned.get(str(run.id)) or {},
+                resume=resumes[run.id],
+                connected_calls=connected[str(run.id)],
+            )
+        return Response(page)
 
     @validated_request(
         query_serializer=HarnessEnvironmentListQuerySerializer,
@@ -1729,19 +1883,24 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        jobs = filter_for_list(
-            with_version_contract(self._queryset(request)),
-            search=query.get("search"),
-            status=query.get("status"),
-            agent_type=query.get("agent_type"),
+        scoped = self._scoped_jobs(request)
+        jobs = with_epoch_pickable(
+            filter_for_list(
+                with_version_contract(annotate_for_list(scoped)),
+                search=query.get("search"),
+                status=query.get("status"),
+                agent_type=query.get("agent_type"),
+            )
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
-            jobs = jobs.filter(run_test__agent_definition_id=agent_definition_id)
+            # The agent's own environments, as its count has them: a build not yet linked to a
+            # test is the agent's through the version it was made from.
+            jobs = jobs.filter(owned_by(agent_definition_id))
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
-        response.data["status_counts"] = status_counts(self._scoped_jobs(request))
+        response.data["status_counts"] = status_counts(scoped)
         return response
 
     @swagger_auto_schema(responses={200: HarnessEnvironmentDetailSerializer})
@@ -1790,7 +1949,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return Response(environment_detail(job))
 
     @viewer_denied("delete an environment")
-    @swagger_auto_schema(responses={204: "Deleted"})
+    @swagger_auto_schema(responses={204: "Deleted", 409: HarnessLockRefusalSerializer})
     def destroy(self, request, pk=None):
         """Soft-delete an environment, cancelling its run first if one is live.
 
@@ -1821,6 +1980,94 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def run(self, request, pk=None):
         """Create one new Run for the selected scenarios and trial count."""
         return get_harness_provider().run(request, pk)
+
+    @validated_request(
+        query_serializer=HarnessRunReportQuerySerializer,
+        responses={200: HarnessRunReportSerializer},
+        reject_unknown_fields=True,
+        operation_description=(
+            "The report of one run of a composition, optionally compared with a "
+            "baseline run."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"runs/(?P<run_id>[0-9a-fA-F-]{36})/report",
+    )
+    def run_report(self, request, pk=None, run_id=None):
+        """A composition run's results, coverage and comparability (contract §7.7).
+
+        A run is addressed by its test execution id, as the other run routes
+        are, or by its run id. The baseline may be a run of another composition
+        of this organization: comparing two agents means two compositions.
+        """
+        from django.db.models import Q
+
+        from simulate.services.harness_releases import composition_of
+        from simulate.services.harness_run_report import run_manifest, run_report
+
+        def not_found(message):
+            return Response(
+                build_error_envelope(message, status_code=status.HTTP_404_NOT_FOUND),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        def not_a_composition(message):
+            return Response(
+                build_error_envelope(
+                    message,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="not_a_composition",
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        def find_run(identifier, **scope):
+            identifier = _uuid_or_none(identifier)
+            if identifier is None:
+                return None
+            return (
+                scope_jobs(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        organization=request_organization(request),
+                        environment__isnull=False,
+                        deleted=False,
+                        **scope,
+                    ),
+                    request,
+                )
+                .filter(Q(test_execution_id=identifier) | Q(run_id=identifier))
+                .first()
+            )
+
+        job = self._job(request, pk)
+        if job is None:
+            return not_found("Environment not found")
+        if composition_of(job) is None:
+            return not_a_composition("Only a composition's runs have a report")
+        run = find_run(run_id, environment=job)
+        manifest = run_manifest(run) if run is not None else None
+        if manifest is None:
+            return not_found("Run not found")
+        baseline_id = request.validated_query_data.get("baseline")
+        baseline_manifest = None
+        if baseline_id is not None:
+            baseline = find_run(baseline_id)
+            if baseline is None:
+                return not_found("Baseline run not found")
+            baseline_manifest = run_manifest(baseline)
+            if baseline_manifest is None:
+                return not_a_composition("The baseline is not a composition's run")
+        return Response(
+            run_report(
+                job,
+                run,
+                manifest,
+                baseline_run_id=str(baseline_id) if baseline_id else None,
+                baseline_manifest=baseline_manifest,
+            )
+        )
 
     def _run_test_job(self, request, pk):
         """The environment and its run test, or the response that refuses the call.

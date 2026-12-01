@@ -99,6 +99,9 @@ _PROMPT_KINDS = (SourceKind.PROVIDER, SourceKind.PHONE, SourceKind.LIVEKIT)
 _SEEN_KEY = "agent_source_seen"
 # Environment metadata: GitHub's id for a source whose version doesn't record one.
 _REPOSITORY_ID_KEY = "agent_source_repository_id"
+# Environment metadata: the caller supplied a commit SHA, so branch pushes must not
+# move this environment's default even when its source ref is a branch.
+_EXPLICIT_COMMIT_KEY = "agent_source_explicit_commit"
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,9 @@ def watched_sources(
         if facts is None or facts.source_kind != SourceKind.GITHUB:
             continue
         source = facts.source or {}
+        metadata = (job.payload or {}).get("metadata") or {}
+        if metadata.get(_EXPLICIT_COMMIT_KEY) is True:
+            continue
         built = (job.payload or {}).get("source") or {}
         access = (facts.agent_payload or {}).get("source_access") or {}
         visibility = access.get("visibility") or built.get("visibility")
@@ -182,16 +188,12 @@ def watched_sources(
         if not safe_repository(name) or _PINNED_REF.fullmatch(stored_ref):
             # A ref that is a commit never moves.
             continue
-        # TODO: an API request that sent commit_sha with a branch ref is watched: the
-        # pin can't be told from the resolved baseline; record it at creation.
         if repository is not None and name.lower() != repository.lower():
             continue
         ref = short_ref(stored_ref)
         if ref is not None and not safe_ref(ref):
             continue
-        recorded = ((job.payload or {}).get("metadata") or {}).get(
-            _REPOSITORY_ID_KEY
-        ) or {}
+        recorded = metadata.get(_REPOSITORY_ID_KEY) or {}
         if str(recorded.get("repository") or "").lower() != name.lower():
             recorded = {}
         found.append(
@@ -1195,6 +1197,14 @@ def change_agent_source(
                 "The upload expired; upload the folder again",
                 status_code=422,
                 details={"piece": "agent"},
+            )
+        if make_default:
+            # Imported here: the Epoch's services import this module.
+            from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+
+            refuse_outside_the_epoch(
+                organization_id=environment.organization_id,
+                archive_artifact_id=archive_artifact_id,
             )
         return _made(
             parent,

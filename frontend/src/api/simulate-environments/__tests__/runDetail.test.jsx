@@ -952,6 +952,8 @@ describe("useRunDetail", () => {
           pinned_agent_version: { id: "a4", label: "v4" },
           environment_version: { id: "e2", label: "v2" },
           suite_version: { id: "s3", label: "v3" },
+          split: "train",
+          locked_version: { id: "lv1", label: "2026.11.1", locked: true },
           agent_differs: true,
           resume: {
             resumable: true,
@@ -1000,6 +1002,12 @@ describe("useRunDetail", () => {
     expect(result.current.identity.suiteVersion).toEqual({
       id: "s3",
       label: "v3",
+    });
+    expect(result.current.identity.split).toBe("train");
+    expect(result.current.identity.lockedVersion).toEqual({
+      id: "lv1",
+      label: "2026.11.1",
+      locked: true,
     });
     expect(result.current.identity.agentDiffers).toBe(true);
     expect(result.current.identity.resume).toEqual({
@@ -1056,6 +1064,40 @@ describe("useRunDetail", () => {
 
     expect(result.current.identity.capabilitySnapshot).toBeNull();
     expect(result.current.identity.readinessSelection).toBeNull();
+  });
+
+  it("reads the connected and failing counts Debug failures needs", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-counts",
+          status: "completed",
+          connected_calls: 14,
+          summary: { total: 16, outcomes: { failed: 2, error: 1 } },
+        },
+      },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-counts"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.stats.connected).toBe(14);
+    expect(result.current.stats.failed).toBe(3);
+  });
+
+  it("reads no connected count from a backend that sends none", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { execution: { id: "ex-old", status: "completed" } },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-old"), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+
+    expect(result.current.stats.connected).toBeNull();
   });
 
   it.each([
@@ -1240,6 +1282,48 @@ describe("useRunDetail", () => {
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
   });
+});
+
+describe("useRunDetail while calls are scoring", () => {
+  beforeEach(() => {
+    axios.get.mockReset();
+  });
+
+  it.each([
+    [1, 2],
+    [0, 1],
+  ])(
+    "reads a finished run's header again while %s call is scoring",
+    async (pending, reads) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        axios.get.mockResolvedValue({
+          data: {
+            execution: {
+              id: "ex-scoring",
+              status: "completed",
+              summary: { total: 1, outcomes: {} },
+            },
+            summary: { scoring: { pending } },
+          },
+        });
+        const { unmount } = renderHook(
+          () => useRunDetail("rt1", "ex-scoring"),
+          { wrapper: makeWrapper() },
+        );
+        await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+
+        expect(axios.get).toHaveBeenCalledTimes(reads);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("call detail evals carry their scoring status", () => {

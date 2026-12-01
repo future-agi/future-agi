@@ -7,6 +7,7 @@ from typing import Any, get_args
 from django.conf import settings
 from rest_framework import serializers
 
+from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
     MAX_SEED,
@@ -28,7 +29,9 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 
 # A folder inside the repository, relative to its root: no leading slash, no "." or
 # ".." segment, no empty segment, no trailing slash. Empty means the root.
-SUBFOLDER_PATTERN = r"^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+_RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
+BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -111,6 +114,15 @@ class RunVersionLabelSerializer(serializers.Serializer):
     label = serializers.CharField(read_only=True, allow_null=True)
 
 
+class RunLockedVersionLabelSerializer(serializers.Serializer):
+    """The locked version a run of a split ran under, such as "2026.11.1", and whether
+    it is locked still."""
+
+    id = serializers.UUIDField(read_only=True)
+    label = serializers.CharField(read_only=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
+    locked = serializers.BooleanField(read_only=True)
+
+
 class SecretReferenceSerializer(serializers.Serializer):
     manager = serializers.ChoiceField(choices=("platform-vault", "platform-config"))
     key = serializers.CharField(max_length=255)
@@ -129,11 +141,14 @@ class HarnessSourceSerializer(serializers.Serializer):
     commit_sha = serializers.RegexField(
         r"^[0-9a-fA-F]{40}$", required=False, allow_null=True
     )
+    # A scanned branch head is carried for reproducible checkout, but only an
+    # explicit pin opts the environment out of subsequent branch watching.
+    commit_sha_explicit = serializers.BooleanField(default=False)
     installation_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
     subfolder = serializers.RegexField(
-        SUBFOLDER_PATTERN,
+        BLANK_OR_SUBFOLDER_PATTERN,
         max_length=512,
         required=False,
         allow_null=True,
@@ -191,6 +206,11 @@ VOICE_CONNECTORS = ("livekit", "vapi", "retell", "phone")
 # Connectors that reach an already-running agent, so the run carries no source tree.
 PROVIDER_TARGET_CONNECTORS = {"vapi", "retell", "retell_chat", "phone", "livekit"}
 
+# Our own agent (contract §6.4): runs in the harness from a spec, so it has no source either.
+HOSTED_AGENT = "hosted_agent"
+HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
+HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+
 
 def names_agent_version(agent, metadata) -> bool:
     metadata = metadata or {}
@@ -240,7 +260,15 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
 
 class HarnessAgentSerializer(serializers.Serializer):
     connector = serializers.ChoiceField(
-        choices=("livekit", "vapi", "retell", "retell_chat", "phone", "auto")
+        choices=(
+            "livekit",
+            "vapi",
+            "retell",
+            "retell_chat",
+            "phone",
+            "auto",
+            HOSTED_AGENT,
+        )
     )
     mode = serializers.ChoiceField(
         choices=("connect_only", "environment_backed", "provider_import"),
@@ -329,6 +357,8 @@ class HarnessAgentSerializer(serializers.Serializer):
         connector = attrs["connector"]
         mode = attrs.get("mode")
         config = attrs.get("config") or {}
+        if connector == HOSTED_AGENT:
+            return self._validate_hosted_agent(attrs)
         provider_connector = "retell" if connector == "retell_chat" else connector
         # A chat target has no call to place in either direction, so a direction
         # here means the caller has the wrong connector rather than a preference
@@ -474,6 +504,39 @@ class HarnessAgentSerializer(serializers.Serializer):
                     )
         return attrs
 
+    def _validate_hosted_agent(self, attrs):
+        if not self.context.get("composition"):
+            raise serializers.ValidationError(
+                {
+                    "connector": "our hosted agent runs only on an environment it is composed with"
+                }
+            )
+        config = attrs.get("config") or {}
+        if attrs.get("mode") or attrs.get("secret_refs") or attrs.get("call_direction"):
+            raise serializers.ValidationError(
+                {
+                    "agent": "our hosted agent takes no mode, credentials or call direction"
+                }
+            )
+        if set(config) != set(HOSTED_AGENT_CONFIG) or not all(
+            isinstance(config[name], str) and config[name].strip()
+            for name in HOSTED_AGENT_CONFIG
+        ):
+            raise serializers.ValidationError(
+                {
+                    "config": f"a hosted agent's config is exactly {', '.join(HOSTED_AGENT_CONFIG)}"
+                }
+            )
+        if config["model"] not in HOSTED_AGENT_MODELS:
+            raise serializers.ValidationError(
+                {"config": f"model must be one of {', '.join(HOSTED_AGENT_MODELS)}"}
+            )
+        if len(config["instructions"]) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
+            raise serializers.ValidationError(
+                {"config": "instructions are at most 65536 characters"}
+            )
+        return attrs
+
 
 class HarnessRuntimeSerializer(serializers.Serializer):
     isolation = serializers.ChoiceField(
@@ -617,6 +680,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     def validate_metadata(self, value):
         reserved = {
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
@@ -625,6 +689,11 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "parallelism_warnings",
             "observability_refusal",
             "requested_agent_definition_id",
+            # Written only by the release services; they name the archives a sandbox unpacks.
+            "adaptation",
+            "adaptation_result",
+            "release_composition",
+            "run_manifest",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -642,15 +711,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         runtime = attrs["runtime"]
         agent = attrs["agent"]
         source = attrs.get("source")
-        provider_target_mode = agent.get("mode") in {
-            "connect_only",
-            "provider_import",
-        }
+        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
+            "mode"
+        ) in {"connect_only", "provider_import"}
+        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
         if source is None:
-            if (
-                agent["connector"] not in PROVIDER_TARGET_CONNECTORS
-                or not provider_target_mode
-            ):
+            if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
                     {
                         "source": "required unless a hosted agent ID or phone number is connected"
@@ -660,10 +726,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         elif (
             source["kind"] == "provider"
             and not names_agent_version(agent, attrs.get("metadata"))
-            and (
-                agent["connector"] not in PROVIDER_TARGET_CONNECTORS
-                or not provider_target_mode
-            )
+            and (agent["connector"] not in no_source or not provider_target_mode)
         ):
             raise serializers.ValidationError(
                 {
@@ -853,10 +916,11 @@ def missing_provider_credentials(agent, detected_connectors=()):
     """
     present = present_provider_aliases(agent)
     connector = agent["connector"]
-    # The platform dials a phone target with its own dialler, so the run needs no
-    # target-provider credential at all. Kept out of ``CONNECTOR_ALIASES`` so an empty
-    # family cannot satisfy ``complete_provider_families`` for every other connector.
-    if connector == "phone":
+    # The platform dials a phone target with its own dialler, and our hosted agent calls its model
+    # on the platform's key, so neither needs a target-provider credential. Kept out of
+    # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
+    # every other connector.
+    if connector in ("phone", HOSTED_AGENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -911,6 +975,21 @@ class HarnessRunCreateSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=255),
         allow_empty=False,
         max_length=1000,
+        required=False,
+        help_text=(
+            "The scenarios to run, at most 1000. Leave it out to run every scenario"
+            " of the chosen suite version, or of the split when one is given,"
+            " resolved by the server; an empty list is refused."
+        ),
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Run this split of the locked version of the run's versions; absent or null runs"
+            " scenario_ids, or every scenario when they are left out."
+        ),
     )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
     # The run's seed: the same seed draws the same personas and variations again. Absent or null keeps the
@@ -935,6 +1014,15 @@ class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
     agent = RunVersionLabelSerializer(allow_null=True)
     environment = RunVersionLabelSerializer(allow_null=True)
     suite = RunVersionLabelSerializer(allow_null=True)
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        allow_null=True,
+        help_text="The split the run runs; null for the scenarios selected.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        allow_null=True,
+        help_text="The locked version the run of a split runs under; null without a split.",
+    )
 
 
 class HarnessRunWarningSerializer(serializers.Serializer):

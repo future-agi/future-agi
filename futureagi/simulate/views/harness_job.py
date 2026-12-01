@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -12,7 +11,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
-from simulate.selectors.held_back import coding_agent_key, coding_agent_run
+from simulate.selectors.held_back import (
+    coding_agent_failure_message,
+    coding_agent_key,
+    coding_agent_run,
+    person_failure_message,
+)
 from simulate.serializers.harness_environment import (
     HarnessAgentCredentialsResponseSerializer,
     HarnessScenarioListResponseSerializer,
@@ -41,9 +45,9 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessJobReadQuerySerializer,
 )
 from simulate.services.harness_credentials import (
-    HOSTED_FILE_KEY_PREFIX,
     credential_file_ref,
     request_scope,
+    staged_file_key,
     store_credential_file,
 )
 from simulate.services.harness_provider import get_harness_provider
@@ -195,7 +199,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
             from simulate.models import HostedHarnessSecret
 
-            key = f"{HOSTED_FILE_KEY_PREFIX}{uuid.uuid4().hex}"
+            key = staged_file_key(workspace)
             HostedHarnessSecret.objects.create(
                 organization=organization,
                 name=key,
@@ -243,16 +247,16 @@ class HarnessJobViewSet(viewsets.ViewSet):
         The values (and staged ``files``) are stored encrypted on the new version, which
         is checked next and returned with 202.
         """
-        organization, _workspace = request_scope(request)
+        organization, workspace = request_scope(request)
         if organization is None:
             return Response(
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return self._agent_credentials(request, organization)
+        return self._agent_credentials(request, organization, workspace)
 
     @staticmethod
-    def _agent_credentials(request, organization):
+    def _agent_credentials(request, organization, workspace):
         from simulate.models import HostedHarnessJob
         from simulate.services.harness_agent_versions import (
             change_credentials,
@@ -279,7 +283,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
             )
         try:
             secret_files = staged_credential_files(
-                organization, request.validated_data.get("files") or []
+                organization,
+                request.validated_data.get("files") or [],
+                workspace=workspace,
             )
             version = change_credentials(
                 environment,
@@ -317,10 +323,25 @@ class HarnessJobViewSet(viewsets.ViewSet):
         message), `receipts`, `consumption`, `platform`, and `job` with its ids and
         five metadata keys. It never gets `events`, `stage_outputs`, `scenarios` or
         `job.source`, which name every case of the suite."""
+        # A verify run reads as its counts only, as the environment's verify read gives
+        # them, and a coding agent key does not find it.
         response = get_harness_provider().retrieve(request, pk)
-        if coding_agent_key(request) is None or response.status_code != 200:
+        if response.status_code != 200 or getattr(response, "counts_only", False):
+            # Not found, or a verify run's counts-only result.
             return response
-        return Response(coding_agent_run(response.data))
+        if coding_agent_key(request) is not None:
+            return Response(coding_agent_run(response.data))
+        job_status = response.data.get("status") or {}
+        failure = job_status.get("failure")
+        if isinstance(failure, dict) and failure.get("message"):
+            metadata = (response.data.get("job") or {}).get("metadata") or {}
+            message = (
+                coding_agent_failure_message(failure)
+                if metadata.get("coding_agent_key_id")
+                else person_failure_message(failure)
+            )
+            job_status["failure"] = {**failure, "person_message": message}
+        return response
 
     @viewer_denied("cancel a build")
     @validated_request(

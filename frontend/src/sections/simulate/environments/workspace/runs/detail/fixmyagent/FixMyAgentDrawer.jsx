@@ -12,7 +12,13 @@ import {
   withCallContext,
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
+import FixWithCodingAgentButton from "./FixWithCodingAgentButton";
+import { FIX_WITH_CODING_AGENT_HINT } from "./codingAgentBrief";
 import ImaginePane from "./ImaginePane";
+import {
+  DEBUG_FAILURES_REFUSALS,
+  debugFailuresRefusalReason,
+} from "src/sections/test-detail/debugFailuresRule";
 
 /**
  * Fix my agent — the Debug-failures drawer.
@@ -26,12 +32,11 @@ import ImaginePane from "./ImaginePane";
  * close-X — so this content deliberately does NOT add its own, or the two would
  * stack in the same corner.
  */
-// The API refuses a run whose calls are still in flight; anything else is a
-// generic failure — raw backend text is not user copy.
+// The API refuses a run with calls that have not finished, or one too small or
+// with nothing failed; anything else is a generic failure — raw backend text is
+// not user copy.
 function refusalMessage(error) {
-  return error?.code === "execution_not_completed"
-    ? "Diagnosis is available once every call in this run finishes."
-    : null;
+  return debugFailuresRefusalReason(error?.code);
 }
 
 export default function FixMyAgentDrawer({
@@ -39,15 +44,25 @@ export default function FixMyAgentDrawer({
   onClose,
   executionId,
   stats,
+  blockedReason,
   onLaunch,
   onViewCalls,
+  onCodingAgent,
 }) {
   const [tab, setTab] = useState("diagnosis");
   const { analysis, isLoading, request, isRequesting, requestError } =
     useDebugAnalysis(open ? executionId : null);
 
-  // The first open of a finished run queues its diagnosis; later opens read it.
+  // Every open starts from the run as it is now. The drawer stays mounted while
+  // closed, so without this a reopen would send no request and keep showing the
+  // last refusal. The new request replaces the old error. Declared before the
+  // request effect so both run in the same commit, in this order.
   const requested = useRef(null);
+  useEffect(() => {
+    if (open) requested.current = null;
+  }, [open, executionId]);
+
+  // An open of an unanalyzed run queues its diagnosis; an analyzed one is read.
   useEffect(() => {
     if (!open || isLoading || analysis.status !== "not_requested") return;
     if (requested.current === executionId) return;
@@ -69,18 +84,26 @@ export default function FixMyAgentDrawer({
   );
 
   // A refused request (e.g. calls still running) must read as an error, never an
-  // endless loader.
+  // endless loader. The rule's refusals hold until the run changes, so they read
+  // as a reason with no retry. A retry of a failed diagnosis can fail too: its
+  // error replaces the old failure, or Try again would look like it did nothing.
   const view = useMemo(() => {
     const base =
-      requestError && analysis.status === "not_requested"
+      requestError &&
+      (analysis.status === "not_requested" || analysis.status === "failed")
         ? {
             ...analysis,
             status: "failed",
             errorMessage: refusalMessage(requestError),
+            refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
           }
         : analysis;
-    return withCallContext(base, citedCalls);
-  }, [analysis, requestError, citedCalls]);
+    // A failed diagnosis of a run the rule blocks is not read again, so a retry
+    // would do nothing: the rule's reason is the next step instead.
+    const retryBlockedBy =
+      base.status === "failed" && !base.refused ? blockedReason || null : null;
+    return withCallContext({ ...base, retryBlockedBy }, citedCalls);
+  }, [analysis, requestError, citedCalls, blockedReason]);
 
   // Once diagnosed, the header counts what the diagnosis counts, so they agree.
   // Before that only the run's failing count shows: it holds errored calls, which
@@ -177,8 +200,9 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {canLaunch && (
-          <Box
+        {(canLaunch || onCodingAgent) && (
+          <Stack
+            spacing={1}
             sx={{
               px: 2.5,
               py: 2,
@@ -187,17 +211,36 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
-            {/* Fix my agent: opens the launch form for this run. */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={onLaunch}
-              startIcon={<Iconify icon="solar:magic-stick-3-bold" width={16} />}
-            >
-              Run Epoch
-            </Button>
-          </Box>
+            <Stack direction="row" spacing={1}>
+              {/* Fix my agent: opens the launch form for this run. */}
+              {canLaunch && (
+                <Button
+                  fullWidth
+                  variant="contained"
+                  color="primary"
+                  onClick={onLaunch}
+                  startIcon={
+                    <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                  }
+                >
+                  Run Epoch
+                </Button>
+              )}
+              {/* The brief is the whole run's: it needs no finished diagnosis. */}
+              {onCodingAgent && (
+                <FixWithCodingAgentButton
+                  fullWidth
+                  size="medium"
+                  onClick={onCodingAgent}
+                />
+              )}
+            </Stack>
+            {onCodingAgent && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {FIX_WITH_CODING_AGENT_HINT}
+              </Typography>
+            )}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -211,6 +254,11 @@ FixMyAgentDrawer.propTypes = {
   stats: PropTypes.shape({
     failed: PropTypes.number,
   }),
+  // Why the rule blocks a new diagnosis of this run, or null.
+  blockedReason: PropTypes.string,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
+  // Opens the run's brief for the person's coding agent; null on a run that
+  // can't offer one (not finished, or coding-agent attempts off).
+  onCodingAgent: PropTypes.func,
 };
