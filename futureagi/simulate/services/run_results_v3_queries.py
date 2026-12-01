@@ -73,8 +73,10 @@ from simulate.services.harness_scenarios import GROUP_BY as SCENARIO_GROUP_BY
 from simulate.services.harness_scenarios import (
     NO_CALL_ACTOR,
     SIMULATED_USER_ONLY,
+    level_label,
 )
 from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY, graded_sub_goals
+from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
 from simulate.services.run_reliability_v3 import (
     NOT_COMPARABLE,
     build_reliability,
@@ -130,6 +132,8 @@ GROUP_FIELDS = {
     "status": "result_outcome",
 }
 UNGROUPED = "Ungrouped"
+# The facets a run's call-value rows count.
+ROW_FACETS = {"goal": "result_goal", "status": "result_outcome", **ENUM_FILTERS}
 LIST_AXES = frozenset({"sub_goal"})
 # The ``ordering`` values a run's calls sort by, and the field each one orders on.
 ORDERING_FIELDS = {
@@ -830,7 +834,7 @@ def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
     cases = [
         When(test_execution_id__in=ids, then=_call_outcome(*_eval_verdicts(evals)))
         for test_id, ids in run_ids_by_test.items()
-        if (evals := specs[str(test_id)])
+        if (evals := specs[test_id])
     ]
     outcome = Case(
         *cases,
@@ -846,10 +850,23 @@ def run_calls_queryset(
     execution_ids: list[Any] | None = None,
     *,
     live_evals: LiveEvals | None = None,
+    live_evals_by_run_test: dict[Any, LiveEvals] | None = None,
 ) -> QuerySet[CallExecution]:
-    if live_evals is None:
-        live_evals = live_eval_specs(execution.run_test_id)
-    failed_eval, passed_eval, errored_eval = _eval_verdicts(live_evals)
+    if live_evals_by_run_test is None:
+        if live_evals is None:
+            live_evals = live_eval_specs(execution.run_test_id)
+        failed_eval, passed_eval, errored_eval = _eval_verdicts(live_evals)
+    else:
+        # Runs of several run tests: each call is graded by its own run test's evals.
+        failed_eval = Q(pk__in=[])
+        passed_eval = Q(pk__in=[])
+        errored_eval = Q(pk__in=[])
+        for run_test_id, evals in live_evals_by_run_test.items():
+            own = Q(test_execution__run_test_id=run_test_id)
+            failed_q, passed_q, errored_q = _eval_verdicts(evals)
+            failed_eval |= own & failed_q
+            passed_eval |= own & passed_q
+            errored_eval |= own & errored_q
 
     # The common hosted-harness fields live in JSONB today. These annotations
     # keep filtering, grouping, ordering and aggregation inside PostgreSQL while
@@ -969,6 +986,35 @@ def run_calls_queryset(
                 output_field=JSONField(),
             )
             for axis in LIST_AXES
+        },
+        # Twin: the authored values in run_results_v3_scan; change both.
+        result_persona_name=Coalesce(
+            *_member_first(
+                member,
+                _member_level("persona.name"),
+                authored.values(level=_authored_level("persona.name")),
+                TextField(),
+                empty=Value(""),
+            ),
+            Value(UNGROUPED),
+            output_field=CharField(),
+        ),
+        **{
+            field: Coalesce(
+                *_member_first(
+                    member,
+                    _member_level(column),
+                    authored.values(column),
+                    TextField(),
+                    empty=Value(""),
+                ),
+                Value(""),
+                output_field=CharField(),
+            )
+            for field, column in (
+                ("result_scenario_name", "name"),
+                ("result_situation", "instruction"),
+            )
         },
         result_eval_outcome=Case(
             When(failed_eval, then=Value("failed")),
@@ -1169,6 +1215,18 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
                 )
             )
         )
+    # Twin: ``run_call_match.matches``; the row fields are never NULL.
+    for key, field in ENUM_FILTERS.items():
+        if values := filters.get(key):
+            queryset = queryset.filter(**{f"{field}__in": values})
+        if values := filters.get(f"{key}_not"):
+            queryset = queryset.exclude(**{f"{field}__in": values})
+    for key, field in TEXT_FILTERS.items():
+        if values := filters.get(key):
+            contains = Q(pk__in=[])
+            for value in values:
+                contains |= Q(**{f"{field}__icontains": value})
+            queryset = queryset.filter(contains)
 
     if values := filters.get("actor"):
         queryset = queryset.filter(_call_actor_q(values))
@@ -1343,6 +1401,24 @@ def _sub_goal_facet(calls: QuerySet) -> list[dict[str, Any]]:
     ]
 
 
+def row_facets(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Facets of call-value rows; the scenario enums leave out Ungrouped, as
+    ``field_catalogue`` does."""
+    facets = cast(dict[str, list[dict[str, Any]]], _value_facets(rows, ROW_FACETS))
+    for key in ENUM_FILTERS:
+        facets[key] = [one for one in facets[key] if one["value"] != UNGROUPED]
+    return facets
+
+
+def facet_level_labels(facets: dict[str, Any]) -> dict[str, str]:
+    """The Scenarios tab's names for the attack, task and sub-goal facet values."""
+    return {
+        one["value"]: level_label(one["value"])
+        for key in ("attack", "task", "sub_goal")
+        for one in facets.get(key) or []
+    }
+
+
 # How far an actor got in one call, as `call_actor_delivery` reads it, in SQL over one summary entry `e`.
 _DELIVERY_SQL = """
 CASE
@@ -1455,10 +1531,7 @@ def run_call_facets(
     """Facets of the call-value rows; ``calls`` are the same calls, unannotated."""
     if facets_cache_key and (cached := cache.get(facets_cache_key)) is not None:
         return cached
-    facets = cast(
-        dict[str, list[dict[str, Any]]],
-        _value_facets(rows(), {"goal": "result_goal", "status": "result_outcome"}),
-    )
+    facets = row_facets(rows())
     facets["sub_goal"] = _sub_goal_facet(calls())
     facets["actor"] = cast(list[dict[str, Any]], _call_actor_facet(calls()))
     if facets_cache_key:
@@ -1609,15 +1682,14 @@ def build_run_comparison(
             current_trials = verdicts(queryset)[2]
             pairs, summary = run_compare.scenario_pairs(current_trials, {})
             summary["excluded_not_comparable"] = queryset.filter(NOT_COMPARABLE).count()
+            current_versions = run_compare.run_versions([execution.id])[
+                str(execution.id)
+            ]
             comparison.update(
                 pairs=pairs,
                 summary=summary,
-                versions={
-                    "current": run_compare.run_versions([execution.id])[
-                        str(execution.id)
-                    ],
-                    "against": None,
-                },
+                versions={"current": current_versions, "against": None},
+                comparability=run_compare.comparability(current_versions, None),
             )
         return comparison
     # ``live_evals`` belong to ``execution``'s run test; reuse them only there.
@@ -1716,10 +1788,15 @@ def _run_pairs(
     )
     for pair in pairs:
         pair["changed_test"] = pair["scenario_key"] in changed
+    # Runs of other splits or versions keep their pairs, but no verdict between them.
+    comparability = run_compare.comparability(current_versions, previous_versions)
+    if not comparability["comparable"]:
+        run_compare.withhold_verdicts(pairs, summary)
     return {
         "pairs": pairs,
         "summary": summary,
         "versions": {"current": current_versions, "against": previous_versions},
+        "comparability": comparability,
     }
 
 

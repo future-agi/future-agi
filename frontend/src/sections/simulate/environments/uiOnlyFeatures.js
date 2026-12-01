@@ -18,10 +18,6 @@ export const UI_ONLY_FEATURES = Object.freeze({
     label: "Tools the world can't answer",
     ask: "a check before a run for tools the agent calls that the environment can't answer, and a rebuild that adds them",
   },
-  runFromCode: {
-    label: "Run from code",
-    ask: "a CLI and SDK that run an environment by id",
-  },
   connectAgent: {
     label: "Connect an agent",
     ask: "an endpoint to attach or change the agent an environment tests",

@@ -314,9 +314,13 @@ describe("useDraftEvidenceCases", () => {
     expect(axios.post).toHaveBeenCalledTimes(1);
   });
 
-  it("sends what each record shows and keeps the answer", async () => {
+  it("sends what each record shows and reads the review again", async () => {
+    client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
+    renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
     const answer = bundle({ drafting: true });
-    axios.post.mockResolvedValue({ data: answer });
+    // The answer is the light review shape; the full import is read again.
+    axios.post.mockResolvedValue({ data: { progress: {} } });
+    axios.get.mockResolvedValue({ data: answer });
     const { result } = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), {
       wrapper,
     });
@@ -329,7 +333,12 @@ describe("useDraftEvidenceCases", () => {
       case_ids: ["c1"],
       shows: { c1: "success" },
     });
-    expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(answer);
+    await waitFor(() =>
+      expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(
+        answer,
+      ),
+    );
+    expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`]]);
   });
 });
 
