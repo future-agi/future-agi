@@ -341,13 +341,6 @@ class CreateAgentDefinitionView(APIView):
                 ]
             )
 
-            document = connect_document(
-                provider or "",
-                assistant_id=assistant_id or "",
-                api_key=api_key or "",
-                agent_type=validated["agent_type"],
-            )
-
             with transaction.atomic():
                 # Create agent definition — livekit_* fields are NOT model
                 # columns, they're routed to ProviderCredentials below.
@@ -405,6 +398,13 @@ class CreateAgentDefinitionView(APIView):
                         organization=organization,
                         workspace=agent.workspace,
                     )
+
+                document = connect_document(
+                    provider or "",
+                    assistant_id=assistant_id or "",
+                    api_key=api_key or "",
+                    agent_type=validated["agent_type"],
+                )
 
                 # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
                 version.configuration_snapshot = version.create_snapshot(

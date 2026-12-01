@@ -1514,10 +1514,12 @@ class TestCreateAgentDefinitionObservability:
 
     @pytest.fixture(autouse=True)
     def vapi_knows_the_assistant(self):
-        with patch(GET, return_value=provider_answer(200, VAPI)):
-            yield
+        with patch(GET, return_value=provider_answer(200, VAPI)) as get:
+            yield get
 
-    def test_create_refused_leaves_no_agent(self, auth_client):
+    def test_create_refused_leaves_no_agent(
+        self, auth_client, vapi_knows_the_assistant
+    ):
         name = f"Refused {uuid.uuid4().hex[:8]}"
         created = _created()
         credentials = ProviderCredentials.no_workspace_objects.count()
@@ -1529,6 +1531,7 @@ class TestCreateAgentDefinitionObservability:
             )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        vapi_knows_the_assistant.assert_not_called()
         refusal = observability_switch.ObservabilityRefused(
             (
                 observability_switch.PREREQUISITES["credential"],
@@ -1641,6 +1644,19 @@ class TestCreateAgentDefinitionObservability:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "PROJECT CREATION LIMIT REACHED" in str(response.json())
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+        assert _created() == created
+
+    def test_provider_refusal_after_the_switch_leaves_no_project(self, auth_client):
+        name = f"Unknown {uuid.uuid4().hex[:8]}"
+        created = _created()
+        with seams(make_summary()), patch(GET, return_value=provider_answer(404)):
+            response = auth_client.post(
+                self.URL, _observed_payload(name), format="json"
+            )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.json()["code"] == "provider_agent_not_found"
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert _created() == created
 
