@@ -31040,6 +31040,11 @@ export interface HarnessVersionApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  /** @minLength 1 */
+  source_kind?: string;
+  /** @minLength 1 */
+  bundle_digest?: string;
+  built_at?: string;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -32807,6 +32812,11 @@ export interface HarnessDraftItemApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  /** @minLength 1 */
+  source_kind?: string;
+  /** @minLength 1 */
+  bundle_digest?: string;
+  built_at?: string;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -34821,6 +34831,7 @@ export type HarnessSourceApiKind =
 export const HarnessSourceApiKind = {
   github: "github",
   archive: "archive",
+  bundle: "bundle",
   remote: "remote",
   provider: "provider",
 } as const;
@@ -34864,6 +34875,7 @@ export interface HarnessSourceApi {
    */
   subfolder?: string;
   archive_artifact_id?: string;
+  bundle_artifact_id?: string;
   /** @minLength 1 */
   endpoint?: string;
   visibility?: HarnessSourceApiVisibility;
@@ -55537,6 +55549,22 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
+export interface HarnessBundleUploadResponseApi {
+  bundle_artifact_id: string;
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  source_digest: string;
+  /** @minLength 1 */
+  generator_version: string;
+}
+
+export type HarnessSecretCompareApiValues = { [key: string]: string };
+
+export interface HarnessSecretCompareApi {
+  values: HarnessSecretCompareApiValues;
+}
+
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -62355,4 +62383,12 @@ export type UsageWorkspaceUsageSummaryListParams = {
    */
   month?: number;
   year?: number;
+};
+
+export type SimulateApiHarnessJobsBundleUploadBody = {
+  file: Blob;
+};
+
+export type SimulateApiHarnessEnvironmentsSecretsSecretCompare200 = {
+  [key: string]: "new" | "unchanged" | "different";
 };

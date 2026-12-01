@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1371,
+  endpointCount: 1373,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -40992,6 +40992,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/secrets/compare/": {
+      post: {
+        operationId: "simulate_api_harness-environments_secrets_secret_compare",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/HarnessSecretCompare",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              enum: ["new", "unchanged", "different"],
+            },
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/verify/": {
       post: {
         operationId: "simulate_api_harness-environments_verify",
@@ -41336,6 +41362,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           202: {
             $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-jobs/bundles/": {
+      post: {
+        operationId: "simulate_api_harness-jobs_bundle_upload",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessBundleUploadResponse",
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
@@ -81618,6 +81664,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBundleUploadResponse: {
+      required: [
+        "bundle_artifact_id",
+        "digest",
+        "source_digest",
+        "generator_version",
+      ],
+      type: "object",
+      properties: {
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        source_digest: {
+          title: "Source digest",
+          type: "string",
+          minLength: 1,
+        },
+        generator_version: {
+          title: "Generator version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessCapabilityCasePage: {
       required: ["items", "next"],
       type: "object",
@@ -85081,6 +85158,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "How many cases the pair holds, archived ones aside.",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    HarnessSecretCompare: {
+      required: ["values"],
+      type: "object",
+      properties: {
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
         },
       },
     },
@@ -128976,6 +129066,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -130776,6 +130884,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -132164,7 +132290,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["github", "archive", "remote", "provider"],
+          enum: ["github", "archive", "bundle", "remote", "provider"],
         },
         repository: {
           title: "Repository",
@@ -132209,6 +132335,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         archive_artifact_id: {
           title: "Archive artifact id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
           type: "string",
           format: "uuid",
           "x-nullable": true,

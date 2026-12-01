@@ -1465,6 +1465,10 @@ class HarnessVersionSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     created_by = HarnessVersionPersonSerializer(allow_null=True)
     origin = serializers.CharField(allow_null=True)
+    source_kind = serializers.CharField(required=False, allow_null=True)
+    bundle_digest = serializers.CharField(required=False, allow_null=True)
+    built_at = serializers.DateTimeField(required=False, allow_null=True)
+
     summary = serializers.CharField(allow_blank=True)
     hash = serializers.CharField(allow_null=True)
     parent_id = serializers.UUIDField(allow_null=True)

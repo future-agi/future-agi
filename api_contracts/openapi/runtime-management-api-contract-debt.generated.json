@@ -23,11 +23,21 @@
     "broad_request_contract_decorators": 0
   },
   "app_wide_summary": {
-    "doc_only_input_contract_decorators": 0,
+    "doc_only_input_contract_decorators": 1,
     "broad_request_contract_decorators": 0
   },
   "doc_only_input_contract_decorators": [],
   "broad_request_contract_decorators": [],
-  "app_wide_doc_only_input_contract_decorators": [],
+  "app_wide_doc_only_input_contract_decorators": [
+    {
+      "path": "futureagi/simulate/views/harness_environment.py",
+      "line": 389,
+      "class": "HarnessEnvironmentViewSet",
+      "function": "secret_compare",
+      "serializers": [
+        "HarnessSecretCompareSerializer"
+      ]
+    }
+  ],
   "app_wide_broad_request_contract_decorators": []
 }

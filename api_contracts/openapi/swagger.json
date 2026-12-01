@@ -194649,6 +194649,24 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "summary": {
                     "title": "Summary",
                     "type": "string"
@@ -198820,6 +198838,24 @@
                     "title": "Origin",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "summary": {
