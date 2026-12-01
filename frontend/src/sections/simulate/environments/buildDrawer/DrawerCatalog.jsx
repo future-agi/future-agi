@@ -8,6 +8,7 @@ import ErrorState from "src/components/error-state";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import UiOnlyFlag from "../components/UiOnlyFlag";
 import ConnectSection from "./ConnectSection";
+import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { useReadyEnvironments } from "./readyEnvironments";
 import {
   BTN_SX,
@@ -324,6 +325,7 @@ const SHOW_MCP_WORLD = false;
 export default function DrawerCatalog({
   items,
   availabilityNote,
+  covered = false,
   onPick,
   onBrowseWorlds,
   resumeAgentId = null,
@@ -344,6 +346,7 @@ export default function DrawerCatalog({
         availabilityNote={availabilityNote}
         onPick={onPick}
         onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
+        uploadSlot={(slot) => <DrawerUploadZone {...slot} disabled={covered} />}
       />
       <YourAgentsSection
         resumeAgentId={resumeAgentId}
@@ -360,6 +363,7 @@ YourAgentsSection.propTypes = {
 DrawerCatalog.propTypes = {
   items: PropTypes.array,
   availabilityNote: PropTypes.string,
+  covered: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,
   resumeAgentId: PropTypes.string,

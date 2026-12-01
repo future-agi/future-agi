@@ -563,6 +563,39 @@ class Wave4cDriverRegressionTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises((ValueError, rehearsal.RehearsalError)):
                 shipping.decode_product_output(raw)
 
+    def _failed_app_operation(self, code, stdout, stderr):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.root = rehearsal.ROOT
+        driver.installation = SimpleNamespace(containers=lambda: [dict(id='app-id', service='app')],
+            docker=['docker'], subprocess_env=lambda: {})
+        driver.runner = mock.Mock(return_value=subprocess.CompletedProcess([], code, stdout, stderr))
+        driver._diagnostic_data = {'product_operations': []}
+        driver._collect_diagnostics = mock.Mock()
+        driver._redact = mock.Mock(return_value='redacted')
+        with self.assertRaises(RuntimeError) as raised:
+            driver.app_python('pass', {})
+        return raised.exception, driver._diagnostic_data['product_operations']
+
+    def test_shutdown_crash_after_complete_output_has_its_own_refusal_code(self):
+        stderr = b'Fatal Python error: PyGILState_Release\nPython runtime state: finalizing'
+        exc, operations = self._failed_app_operation(134, b'startup log\n{"ok":1}\n', stderr)
+        diagnosis = rehearsal.failure_diagnostics(exc)
+        self.assertEqual(diagnosis['refusal_code'], 'shutdown_crash_after_complete_output')
+        self.assertEqual(diagnosis['reason'], 'suite_failed')
+        self.assertIs(diagnosis['eligible'], False)
+        self.assertEqual([entry['exit_code'] for entry in operations], [134])
+
+    def test_shutdown_crash_without_complete_output_stays_suite_failed(self):
+        fatal = 'Fatal Python error: PyGILState_Release'
+        markers = fatal + '\nPython runtime state: finalizing'
+        for code, stdout, stderr in ((134, b'', markers), (134, b'{"a":1,"a":2}', markers),
+                                     (134, b'{}', fatal), (134, b'{}', 'Python runtime state: finalizing'),
+                                     (1, b'{}', markers), (139, b'{}', markers)):
+            with self.subTest(code=code, stdout=stdout, stderr=stderr):
+                exc, _ = self._failed_app_operation(code, stdout, stderr)
+                self.assertEqual(rehearsal.failure_diagnostics(exc)['refusal_code'], 'suite_failed')
+                self.assertEqual(str(exc), 'product witness operation failed')
+
     def test_shipping_app_operation_crosses_real_supervisor_and_sends_json_stdin(self):
         from deploy.update.contracts import AutomationPolicy
         from deploy.update.processes import ProcessSupervisor
