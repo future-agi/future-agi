@@ -38706,10 +38706,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {
           environment_id: {
-            required: true,
+            required: false,
             schema: {
               type: "string",
               format: "uuid",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
             },
           },
           page: {
@@ -64286,6 +64294,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "total_pages",
         "current_page",
         "results",
+        "environment_counts",
+        "environments",
       ],
       type: "object",
       properties: {
@@ -64317,6 +64327,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/AgentFixRun",
+          },
+        },
+        environment_counts: {
+          title: "Environment counts",
+          description:
+            "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        environments: {
+          description:
+            "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixListEnvironment",
           },
         },
       },
@@ -116965,6 +116992,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         base_trials: {
           title: "Base trials",
           type: "integer",
+        },
+      },
+    },
+    AgentFixListEnvironment: {
+      description:
+        "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+      required: ["id", "name", "agent_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        agent_type: {
+          title: "Agent type",
+          description: "``voice`` or ``chat``.",
+          type: "string",
+          minLength: 1,
         },
       },
     },

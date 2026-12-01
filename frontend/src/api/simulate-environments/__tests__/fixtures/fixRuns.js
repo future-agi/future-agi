@@ -375,9 +375,11 @@ export function resetFixRunFixtures() {
   store = clone(FIX_RUN_FIXTURES);
 }
 
+// One environment's fixes, as if they were all its own; without one, the
+// workspace's, each in its fixture environment.
 export function fixtureFixRuns(envId) {
   return store
-    .map((f) => ({ ...clone(f), environment_id: envId }))
+    .map((f) => ({ ...clone(f), environment_id: envId ?? f.environment_id }))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
