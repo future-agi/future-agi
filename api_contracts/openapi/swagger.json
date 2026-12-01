@@ -189058,7 +189058,8 @@
                         "retell_chat",
                         "phone",
                         "auto",
-                        "hosted_agent"
+                        "hosted_agent",
+                        "mcp_client"
                     ]
                 },
                 "mode": {
