@@ -2,10 +2,14 @@ import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircularProgress, Stack, Typography } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
-import { useCallWorkers } from "src/api/simulate-environments/runDetail";
+import {
+  useCallWorkers,
+  useTrialRoutes,
+} from "src/api/simulate-environments/runDetail";
 import { fDateTime } from "src/utils/format-time";
 import { CALL_WORKERS_COPY as C } from "./callTraces.constants";
 import { PlacedChecks, WorkerChecks } from "./CallWorkersChecks";
+import CompareSequence from "./participants/CompareSequence";
 import ParticipantsHeader from "./participants/ParticipantsHeader";
 import SequenceDiagram from "./participants/SequenceDiagram";
 import {
@@ -37,6 +41,14 @@ export default function CallWorkersPanel({
   scenarioKey = null,
   onOpenTrial,
 }) {
+  // The open trial and another trial of the scenario, by number, side by side; the server lines them up.
+  const [compare, setCompare] = useState(null);
+  const compared = useTrialRoutes(
+    compare ? testExecutionId : null,
+    scenarioKey,
+    true,
+    compare,
+  );
   const { data, isError } = useCallWorkers(
     callExecutionId,
     callStatus,
@@ -54,6 +66,7 @@ export default function CallWorkersPanel({
   const selected = seq?.steps.find((one) => one.key === selectedKey)?.n ?? null;
   const setSelected = (n) =>
     setSelectedKey(seq?.steps.find((one) => one.n === n)?.key ?? null);
+  const comparison = compared.data?.comparison ? compared.data : null;
   // A link to a step names the API's own step key. It opens that step once per call, so a refetch keeps the user's pick.
   const linkedFor = useRef(null);
   useEffect(() => {
@@ -175,7 +188,9 @@ export default function CallWorkersPanel({
           testExecutionId={testExecutionId}
           scenarioKey={scenarioKey}
           currentId={callExecutionId}
+          onCompare={(_id, a, b) => setCompare([a, b])}
           onOpen={(id, stepKey) => {
+            setCompare(null);
             if (id !== callExecutionId) return onOpenTrial?.(id, stepKey);
             if (seq?.steps.some((one) => one.key === stepKey))
               setSelectedKey(stepKey);
@@ -210,7 +225,21 @@ export default function CallWorkersPanel({
             : C.unavailableCollection}
         </Typography>
       ) : null}
-      {seq?.steps.length ? (
+      {compare ? (
+        <CompareSequence
+          pair={compare}
+          routes={comparison}
+          isError={compared.isError}
+          isFetching={compared.isFetching}
+          onRetry={() => compared.refetch()}
+          callerName={callerName}
+          onStop={() => setCompare(null)}
+          onPick={(stepKey) => {
+            setCompare(null);
+            setSelectedKey(stepKey);
+          }}
+        />
+      ) : seq?.steps.length ? (
         <SequenceDiagram
           seq={seq}
           selected={selected}
