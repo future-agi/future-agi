@@ -33,17 +33,23 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Indexes a sealed release of an environment started from a prebuilt one.
+    RELEASE = "release", "Release"
 
 
 class HashKind(models.TextChoices):
     TREE_V1 = "tree_v1", "Tree v1"
     LEGACY_COMBINED = "legacy_combined", "Legacy combined"
     LEGACY_KEY = "legacy_key", "Legacy key"
+    # A sealed release's digest.
+    RELEASE = "release", "Release"
 
 
 class ArchiveLayout(models.TextChoices):
     SPLIT = "split", "Split"
     COMBINED = "combined", "Combined"
+    # No archive of its own: the sealed release holds the bytes.
+    RELEASE = "release", "Release"
 
 
 class DiscardReason(models.TextChoices):
