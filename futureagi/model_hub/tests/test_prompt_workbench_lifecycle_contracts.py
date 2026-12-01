@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import Mock
 
 import pytest
 
@@ -845,13 +846,45 @@ def test_prompt_template_delete_scopes_and_soft_deletes_versions(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("v1_requested", [False, True])
+@pytest.mark.parametrize(
+    "action,data",
+    [
+        ("generate-prompt", {"statement": "Write a support triage prompt."}),
+        (
+            "improve-prompt",
+            {"existing_prompt": "Hello", "improvement_requirements": "Be concise."},
+        ),
+    ],
+)
+def test_prompt_job_starts_quiesced(
+    auth_client, settings, monkeypatch, action, data, v1_requested
+):
+    settings.PROMPT_JOB_DELIVERY_V1 = v1_requested
+    charge, submit = Mock(), Mock()
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request", charge
+    )
+    monkeypatch.setattr("model_hub.views.prompt_template.submit_with_retry", submit)
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *_args, **_kw: None)
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{action}/", data, format="json"
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"code": "prompt_job_unavailable"}
+    charge.assert_not_called()
+    submit.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_prompt_assistant_helpers_validate_required_fields_before_agent(
     auth_client, monkeypatch
 ):
     def fail_agent(*_args, **_kwargs):
         raise AssertionError("assistant agent should not be constructed")
 
-    monkeypatch.setattr("model_hub.views.prompt_template.PromptGenerator", fail_agent)
     monkeypatch.setattr(
         "model_hub.views.prompt_template.PromptSuggestionGenerator", fail_agent
     )
@@ -890,26 +923,17 @@ def test_prompt_assistant_helpers_validate_required_fields_before_agent(
         format="json",
     )
 
-    assert generate_response.status_code == 400
-    assert improve_response.status_code == 400
+    for response in (generate_response, improve_response):
+        assert response.status_code == 503
+        assert response.json() == {"code": "prompt_job_unavailable"}
     assert analyze_response.status_code == 400
     assert variables_response.status_code == 400
 
 
 @pytest.mark.django_db
-def test_prompt_assistant_helpers_submit_scoped_payloads(
-    auth_client, organization, workspace, user, monkeypatch
-):
-    submitted = []
+def test_prompt_assistant_helpers_submit_scoped_payloads(auth_client, monkeypatch):
     suggestions = []
     generated_variable_payloads = []
-
-    class FakePromptGenerator:
-        def generate_prompt(self, payload):
-            return payload
-
-        def improve_prompt(self, payload):
-            return payload
 
     class FakePromptSuggestionGenerator:
         def _prompt_suggestion(self, payload):
@@ -936,21 +960,6 @@ def test_prompt_assistant_helpers_submit_scoped_payloads(
             generated_variable_payloads.append(payload)
             return FakeFrame()
 
-    def fake_submit_with_retry(_executor, func, payload, call_log_row=None):
-        submitted.append(
-            {
-                "func_name": getattr(func, "__name__", ""),
-                "payload": payload,
-                "call_log_row": call_log_row,
-            }
-        )
-
-    monkeypatch.setattr(
-        "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request", None
-    )
-    monkeypatch.setattr(
-        "model_hub.views.prompt_template.PromptGenerator", FakePromptGenerator
-    )
     monkeypatch.setattr(
         "model_hub.views.prompt_template.PromptSuggestionGenerator",
         FakePromptSuggestionGenerator,
@@ -958,24 +967,8 @@ def test_prompt_assistant_helpers_submit_scoped_payloads(
     monkeypatch.setattr(
         "model_hub.views.prompt_template.SyntheticDataAgent", FakeSyntheticDataAgent
     )
-    monkeypatch.setattr(
-        "model_hub.views.prompt_template.submit_with_retry", fake_submit_with_retry
-    )
     monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *_args, **_kw: None)
 
-    generate_response = auth_client.post(
-        "/model-hub/prompt-templates/generate-prompt/",
-        {"statement": "Write a support triage prompt."},
-        format="json",
-    )
-    improve_response = auth_client.post(
-        "/model-hub/prompt-templates/improve-prompt/",
-        {
-            "existing_prompt": "Hello {{customer}}",
-            "improvement_requirements": "Make it more specific.",
-        },
-        format="json",
-    )
     analyze_response = auth_client.post(
         "/model-hub/prompt-templates/analyze-prompt/",
         {
@@ -996,25 +989,8 @@ def test_prompt_assistant_helpers_submit_scoped_payloads(
         format="json",
     )
 
-    assert generate_response.status_code == 200
-    assert improve_response.status_code == 200
     assert analyze_response.status_code == 200
     assert variables_response.status_code == 200
-
-    assert len(submitted) == 2
-    generate_payload = submitted[0]["payload"]
-    improve_payload = submitted[1]["payload"]
-    assert submitted[0]["func_name"] == "generate_prompt"
-    assert generate_payload["description"] == "Write a support triage prompt."
-    assert generate_payload["organization_id"] == str(organization.id)
-    assert generate_payload["user_id"] == str(user.id)
-    assert generate_payload["generation_id"].startswith("generate_")
-    assert submitted[1]["func_name"] == "improve_prompt"
-    assert improve_payload["original_prompt"] == "Hello {{customer}}"
-    assert improve_payload["improvement_suggestions"] == "Make it more specific."
-    assert improve_payload["organization_id"] == str(organization.id)
-    assert improve_payload["user_id"] == str(user.id)
-    assert improve_payload["improve_id"].startswith("improve_")
 
     assert suggestions == [
         {

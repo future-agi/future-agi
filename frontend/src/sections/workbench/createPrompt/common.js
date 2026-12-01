@@ -81,39 +81,33 @@ export function handleAuthFailClose({
   return true;
 }
 
-/**
- * Shared `onMessage` body for handling a top-level `{type:"error"}` WS
- * frame — the BE's structured error path (permission denied, workspace not
- * found, unhandled exception, etc). Duplicated across `GeneratePromptDrawer`,
- * `ImprovePromptDrawer`, and the DataTab `ImprovePrompt`: short-circuit
- * before the consumer's own message-type filter, guard against double-firing
- * via `settled`, reset loading state, snackbar, and reject.
- *
- * @param {object} opts
- * @param {object} opts.wsData - The parsed WS message.
- * @param {() => boolean} opts.isSettled
- * @param {() => void} opts.markSettled
- * @param {() => void} [opts.cleanup]
- * @param {(reason: string) => void} opts.reject
- * @param {string} opts.defaultMessage - Used for both the snackbar and the
- *   rejection when the BE frame didn't include a `message`.
- * @returns {boolean} true if `wsData` was a `type:"error"` frame (caller
- *   should return immediately from its `onMessage`), false otherwise.
- */
-export function handleWsErrorFrame({
+// Each direct drawer opens one socket per operation. Process top-level errors
+// before filtering by drawer kind (including rejection before execution_started).
+// Once settled, ignore every later frame, not just duplicate errors.
+export function handleDirectPromptTerminal({
   wsData,
+  expectedType,
   isSettled,
   markSettled,
   cleanup,
   reject,
   defaultMessage,
 }) {
-  if (wsData?.type !== "error") return false;
   if (isSettled()) return true;
+  const scoped = wsData?.type === expectedType;
+  const stopped =
+    wsData?.status === "stopped" &&
+    (scoped ||
+      (wsData.type === "error" && wsData.code === "prompt_job_stopped"));
+  const failed =
+    wsData?.type === "error" || (scoped && wsData.status === "error");
+  if (!stopped && !failed) return false;
   markSettled();
-  cleanup?.();
-  const message = wsData?.message || defaultMessage;
-  enqueueSnackbar(message, { variant: "error" });
+  cleanup();
+  const message = stopped
+    ? "Prompt run stopped"
+    : wsData.message || wsData.error || defaultMessage;
+  enqueueSnackbar(message, { variant: stopped ? "info" : "error" });
   reject(new Error(message));
   return true;
 }
