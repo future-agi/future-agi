@@ -1,0 +1,29 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}Your saved {{ provider }} API key was rejected{% endblock %}
+{% block preheader %}{{ provider }} rejected the API key saved in Settings > AI Providers. Runs that use it fail until the key is updated.{% endblock %}
+{% block txid %}◦ AI PROVIDERS / KEY REJECTED{% endblock %}
+{% block content %}
+  <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#fca5a5; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.3); padding:5px 10px; border-radius:999px; margin-bottom:20px;">
+    <span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:#ef4444; margin-right:8px; vertical-align:middle; box-shadow:0 0 8px rgba(239,68,68,0.7);"></span>Key rejected
+  </span>
+
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    Your saved {{ provider }} API key was rejected
+  </h1>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#d4d4d8; margin:0 0 16px 0;">
+    <strong style="color:#fafafa;">{{ provider }}</strong> rejected the API key saved for your organization in Settings &gt; AI Providers (last failed {{ failed_at }}). Prompt runs and evaluations that use this key fail until it is updated.
+  </p>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:20px 0 20px 0;">
+    Check that the key is still active with {{ provider }}, then save a valid key in Settings &gt; AI Providers.
+  </p>
+
+  <div style="margin: 8px 0 0 0;">
+    {% include "billing/_button.html" with url=settings_url text="Open settings" variant="danger" %}
+  </div>
+
+  <p style="font-family:'Inter',sans-serif; font-size:12px; line-height:1.6; color:#71717a; margin:28px 0 0 0;">
+    You are receiving this because you are an owner or admin of this organization. We send this at most once a day per key.
+  </p>
+{% endblock %}

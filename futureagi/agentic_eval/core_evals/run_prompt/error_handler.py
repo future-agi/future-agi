@@ -174,6 +174,18 @@ def _iter_exception_chain(exception: Exception) -> Iterator[Exception]:
             stack.append(context)
 
 
+def find_provider_auth_error(exception: Exception) -> Optional[Exception]:
+    """The provider's authentication error in ``exception``'s chain, if any.
+
+    Wrappers raised around the provider call keep it as their cause, so this
+    tells "the provider rejected the key" apart from every other failure.
+    """
+    for exc in _iter_exception_chain(exception):
+        if isinstance(exc, AuthenticationError):
+            return exc
+    return None
+
+
 def _api_error_score(exception: Exception) -> int:
     message = str(exception).strip()
     lower_message = message.lower()

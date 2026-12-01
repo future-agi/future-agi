@@ -87,6 +87,10 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import (
+    cleared_auth_state,
+    replaces_saved_key,
+)
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
@@ -325,7 +329,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     .first()
                 )
                 if api_key:
-                    # Update existing key
+                    # Update existing key; a replaced key starts healthy.
+                    for field, value in cleared_auth_state().items():
+                        setattr(api_key, field, value)
                     if config_json:
                         api_key.config_json = config_json
                         api_key.key = None
@@ -364,7 +370,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
     def perform_update(self, serializer):
-        serializer.save(**self._save_context(self.request))
+        extra = {}
+        if replaces_saved_key(self.request.data):
+            # A replaced key starts healthy; a metadata-only edit keeps state.
+            extra = cleared_auth_state()
+        serializer.save(**self._save_context(self.request), **extra)
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()

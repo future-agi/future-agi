@@ -75,6 +75,13 @@ class ApiKey(BaseModel):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, null=True, blank=True, default=None
     )
+    # Whether the provider accepted this key on its latest call. Only the time
+    # and the provider's error class are kept: the provider's message can echo
+    # part of the key. Written by model_hub.services.provider_key_auth.
+    auth_failed_at = models.DateTimeField(null=True, blank=True)
+    auth_error_class = models.CharField(max_length=100, null=True, blank=True)
+    auth_failure_count = models.PositiveIntegerField(null=True, blank=True)
+    auth_failure_notified_at = models.DateTimeField(null=True, blank=True)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
