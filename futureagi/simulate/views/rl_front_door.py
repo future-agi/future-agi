@@ -9,6 +9,8 @@ stay out of the generated API contract.
 
 from __future__ import annotations
 
+import json
+
 from django.http import HttpResponse, JsonResponse
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -17,6 +19,7 @@ from rest_framework.views import APIView
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
 from simulate.services import rl_runs, rl_sessions
+from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 
@@ -59,6 +62,9 @@ class _TrainerView(APIView):
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
             return Response(exc.as_dict(), status=exc.status_code)
+        response = _usage_limit_response(exc)
+        if response is not None:
+            return response
         return super().handle_exception(exc)
 
 
@@ -105,13 +111,13 @@ class PingView(_TrainerView):
 class CreateView(_TrainerView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
-        rl_sessions.check_create(
+        vetted = rl_sessions.check_create(
             _body(request), rl_sessions.Playable.of(session.locked_version)
         )
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
-            session, "POST", "create", request_body(request)
+            session, "POST", "create", json.dumps(vetted).encode()
         )
         if 200 <= status < 300:
             return JsonResponse({"sid": str(session.id)})

@@ -51,6 +51,9 @@ class RlSession(BaseModel):
     # A public code and message only: never a provider's or the sandbox's text.
     failure = models.JSONField(null=True, blank=True)
     last_seen_at = models.DateTimeField()
+    # When the first episode claimed the boot: a session still starting past the boot's own
+    # limit has lost its boot, and the sweep fails it.
+    boot_started_at = models.DateTimeField(null=True, blank=True)
     # Idle deadline: every call moves it forward, up to the session's hard cap.
     expires_at = models.DateTimeField()
     ended_at = models.DateTimeField(null=True, blank=True)

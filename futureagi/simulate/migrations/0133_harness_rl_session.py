@@ -82,6 +82,7 @@ class Migration(migrations.Migration):
                 ),
                 ("failure", models.JSONField(blank=True, null=True)),
                 ("last_seen_at", models.DateTimeField()),
+                ("boot_started_at", models.DateTimeField(blank=True, null=True)),
                 ("expires_at", models.DateTimeField()),
                 ("ended_at", models.DateTimeField(blank=True, null=True)),
                 ("sandbox_deleted_at", models.DateTimeField(blank=True, null=True)),

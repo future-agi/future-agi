@@ -34,7 +34,7 @@ from datetime import timedelta
 import requests
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db.models import F, Q, Value
+from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -43,6 +43,7 @@ from simulate.models import HarnessLockedVersion, HostedHarnessJob, RlSession
 from simulate.models.harness_versioning import TaskSplit
 from simulate.services import hosted_sandbox
 from simulate.services.harness_provider import request_organization, scope_jobs
+from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox import (
@@ -68,6 +69,11 @@ SANDBOX_ROOT = "/work/rl-sandbox"
 # The sandbox loads only from inside its root: the environment release and suite release.
 BUNDLE_ROOT = f"{SANDBOX_ROOT}/bundle"
 STARTING_RETRY_SECONDS = 5
+# The boot activity's own time_limit (simulate.tasks.rl_sessions): a session still starting
+# after it has lost its boot.
+BOOT_SECONDS = 15 * 60
+# Sandboxes one organization's trainers may hold at once.
+MAX_LIVE_SANDBOXES_PER_ORGANIZATION = 20
 _SERVER_SESSION = "rl-serve"
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
@@ -79,6 +85,10 @@ _TERMINAL = (
     RlSession.State.FAILED,
 )
 _SWEEP_BATCH = 100
+_BOOT_TIMED_OUT = {
+    "code": "sandbox_start_timed_out",
+    "message": "the session's sandbox did not start in time",
+}
 
 
 def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
@@ -171,9 +181,10 @@ def require_train_split(split: object) -> None:
         raise _refuse("invalid_split", "Invalid split", 400)
 
 
-def check_create(body: Mapping[str, object], playable: Playable) -> None:
+def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, object]:
     """Refuse a `/create` that names another environment or reaches a test task, by
-    either form. Fails closed: a handle not in the train roster never reaches the sandbox."""
+    either form. Fails closed: a handle not in the train roster never reaches the sandbox.
+    Returns the body to relay: the protocol's fields only, as vetted here."""
     if body.get("env_name") not in (None, "", playable.name):
         raise _refuse(
             "environment_mismatch", "env_name is not this session's environment.", 400
@@ -187,6 +198,12 @@ def check_create(body: Mapping[str, object], playable: Playable) -> None:
             raise _refuse("unknown_task", "Unknown task.", 400)
     if task_spec is None or body.get("split") is not None:
         require_train_split(body.get("split"))
+    # `index` picks within the train split checked above; the sandbox validates its type.
+    return {
+        field: body[field]
+        for field in ("env_name", "task_spec", "split", "index")
+        if field in body
+    }
 
 
 # --- sessions ----------------------------------------------------------------------------
@@ -207,7 +224,7 @@ def open_session(request, playable: Playable) -> RlSession:
 
 
 def session_of(request, session_id: str | None) -> RlSession:
-    """The caller's session in any state; another organization's is a 404."""
+    """The caller's session in any state; another organization's or workspace's is a 404."""
     if not session_id:
         raise _refuse("session_id_missing", "missing X-Session-ID header", 400)
     try:
@@ -215,11 +232,12 @@ def session_of(request, session_id: str | None) -> RlSession:
     except ValueError:
         key = None
     session = (
-        RlSession.no_workspace_objects.select_related(
-            "locked_version__environment", "locked_version__environment_release"
-        )
-        .filter(id=key, organization=request_organization(request))
-        .first()
+        scope_jobs(
+            RlSession.no_workspace_objects.select_related(
+                "locked_version__environment", "locked_version__environment_release"
+            ).filter(id=key, organization=request_organization(request)),
+            request,
+        ).first()
         if key
         else None
     )
@@ -233,22 +251,33 @@ def live_session(request, session_id: str | None) -> RlSession:
     one that has ended: 410, with the code saying how."""
     session = session_of(request, session_id)
     now = timezone.now()
-    refreshed = RlSession.no_workspace_objects.filter(
-        id=session.id, state__in=_LIVE, expires_at__gt=now
-    ).update(
-        last_seen_at=now,
-        # Never past the sandbox's own lifetime.
-        expires_at=Least(
-            F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
-            Value(now + timedelta(seconds=IDLE_SECONDS)),
-        ),
+    refreshed = (
+        RlSession.no_workspace_objects.filter(
+            id=session.id, state__in=_LIVE, expires_at__gt=now
+        )
+        .exclude(_boot_overdue(now))
+        .update(
+            last_seen_at=now,
+            # Never past the sandbox's own lifetime, nor a starting session past its boot's.
+            # Postgres's LEAST skips the NULL a session that is not starting gives.
+            expires_at=Least(
+                F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
+                Value(now + timedelta(seconds=IDLE_SECONDS)),
+                Case(
+                    When(
+                        state=RlSession.State.STARTING,
+                        then=F("boot_started_at") + timedelta(seconds=BOOT_SECONDS),
+                    )
+                ),
+            ),
+        )
     )
     if refreshed:
         return session
     if session.state in _LIVE:
-        RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
-            state=RlSession.State.EXPIRED, ended_at=now
-        )
+        _end_lapsed(now, id=session.id)
+        session.refresh_from_db(fields=["state", "failure"])
+    if session.state == RlSession.State.EXPIRED:
         raise _refuse("session_expired", "the session expired; open a new one", 410)
     if session.state == RlSession.State.FAILED:
         failure = session.failure or {}
@@ -279,15 +308,49 @@ def starting_response() -> HttpResponse:
 
 
 def ensure_booting(session: RlSession) -> bool:
-    """Start the session's sandbox once; True when it already serves."""
+    """Start the session's sandbox once; True when it already serves. A sandbox starts only
+    within the organization's plan and its cap on sandboxes held at once."""
     if session.state == RlSession.State.READY:
         return True
+    if session.state == RlSession.State.OPEN:
+        _require_sandbox_capacity(session)
+        require_harness_call_usage(session.locked_version.environment)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
-    ).update(state=RlSession.State.STARTING)
+    ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
     if claimed:
-        _start_boot(session.id)
+        try:
+            _start_boot(session.id)
+        except Exception as exc:
+            # Unclaimed, so the trainer's retry boots it; nothing was started to clean up.
+            RlSession.no_workspace_objects.filter(
+                id=session.id, state=RlSession.State.STARTING
+            ).update(state=RlSession.State.OPEN, boot_started_at=None)
+            logger.exception("rl session boot not scheduled session=%s", session.id)
+            raise HostedHarnessError(
+                "sandbox_start_unavailable",
+                "the session's sandbox could not be started; retry",
+                status_code=503,
+                retryable=True,
+            ) from exc
     return False
+
+
+def _require_sandbox_capacity(session: RlSession) -> None:
+    # shortcut: count-then-claim lets concurrent first episodes overshoot the cap by a few;
+    # lock the organization's row if that ever matters.
+    held = RlSession.no_workspace_objects.filter(
+        organization_id=session.organization_id,
+        state__in=(RlSession.State.STARTING, RlSession.State.READY),
+        expires_at__gt=timezone.now(),
+    ).count()
+    if held >= MAX_LIVE_SANDBOXES_PER_ORGANIZATION:
+        raise _refuse(
+            "rl_session_limit",
+            f"At most {MAX_LIVE_SANDBOXES_PER_ORGANIZATION} sessions may run an episode "
+            "at once; close one first.",
+            429,
+        )
 
 
 def _start_boot(session_id) -> None:
@@ -303,11 +366,11 @@ def _start_boot(session_id) -> None:
 
 
 def close_session(session: RlSession) -> None:
-    """`/delete_session`: the session records that it was closed, and its sandbox goes."""
+    """`/delete_session`: the session records that it was closed; the sweep deletes its
+    sandbox, so the trainer never waits on the provider."""
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
-    _delete_sandbox(session.id)
 
 
 def _delete_sandbox(session_id) -> bool:
@@ -335,12 +398,27 @@ def _delete_sandbox(session_id) -> bool:
     return True
 
 
-def sweep_sessions() -> dict[str, int]:
-    """Expire idle sessions and delete every ended session's sandbox still standing."""
-    now = timezone.now()
+def _boot_overdue(now) -> Q:
+    return Q(
+        state=RlSession.State.STARTING,
+        boot_started_at__lte=now - timedelta(seconds=BOOT_SECONDS),
+    )
+
+
+def _end_lapsed(now, **scope) -> tuple[int, int]:
+    """Fail sessions still starting past the boot's limit, then expire idle ones."""
+    timed_out = RlSession.no_workspace_objects.filter(
+        _boot_overdue(now), **scope
+    ).update(state=RlSession.State.FAILED, failure=_BOOT_TIMED_OUT, ended_at=now)
     expired = RlSession.no_workspace_objects.filter(
-        state__in=_LIVE, expires_at__lte=now
+        state__in=_LIVE, expires_at__lte=now, **scope
     ).update(state=RlSession.State.EXPIRED, ended_at=now)
+    return timed_out, expired
+
+
+def sweep_sessions() -> dict[str, int]:
+    """End lapsed sessions and delete every ended session's sandbox still standing."""
+    timed_out, expired = _end_lapsed(timezone.now())
     pending = list(
         RlSession.no_workspace_objects.filter(
             state__in=_TERMINAL, sandbox_deleted_at__isnull=True
@@ -351,6 +429,7 @@ def sweep_sessions() -> dict[str, int]:
     )
     deleted = sum(_delete_sandbox(session_id) for session_id in pending)
     return {
+        "boot_timeouts": timed_out,
         "expired": expired,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
@@ -638,7 +717,17 @@ def _upstream(
         ) from exc
 
 
-async def _chunks(upstream: requests.Response) -> AsyncIterator[bytes]:
+def _too_large() -> HostedHarnessError:
+    return HostedHarnessError(
+        "response_too_large",
+        "the sandbox's answer is larger than Platform relays",
+        status_code=502,
+    )
+
+
+async def _chunks(
+    upstream: requests.Response, *, event_stream: bool
+) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(next, thread_sensitive=False)
     chunks = upstream.iter_content(chunk_size=None)
@@ -647,8 +736,12 @@ async def _chunks(upstream: requests.Response) -> AsyncIterator[bytes]:
         while (chunk := await read(chunks, None)) is not None:
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
+                # The status is sent, so the trainer must see the cut, never a short success.
                 logger.warning("rl relay response cut at %s bytes", MAX_RESPONSE_BYTES)
-                return
+                if event_stream:
+                    yield b"\n\nevent: error\ndata: response_too_large\n\n"
+                    return
+                raise _too_large()
             yield chunk
     finally:
         upstream.close()
@@ -660,7 +753,15 @@ def relay(
     """Forward a protocol call to the session's sandbox and stream its answer back as it
     comes, so a long tool call's SSE reaches the trainer chunk by chunk."""
     upstream = _upstream(session, method, path, body, stream=True, accept=accept)
-    response = StreamingHttpResponse(_chunks(upstream), status=upstream.status_code)
+    if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
+        upstream.close()
+        raise _too_large()
+    event_stream = upstream.headers.get("Content-Type", "").startswith(
+        "text/event-stream"
+    )
+    response = StreamingHttpResponse(
+        _chunks(upstream, event_stream=event_stream), status=upstream.status_code
+    )
     for name, value in upstream.headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value
@@ -671,8 +772,10 @@ def relay_buffered(session: RlSession, method: str, path: str, body: bytes):
     """A call whose answer names the session: read whole, so the caller can answer with
     the trainer's session id instead of the sandbox's."""
     upstream = _upstream(session, method, path, body, stream=False)
+    if len(upstream.content) > MAX_RESPONSE_BYTES:
+        raise _too_large()
     return (
         upstream.status_code,
-        upstream.content[:MAX_RESPONSE_BYTES],
+        upstream.content,
         upstream.headers.get("Content-Type", "application/json"),
     )
