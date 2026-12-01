@@ -494,6 +494,41 @@ class TestContract:
         row["movement"] = "unchanged"
         assert not HarnessCompareRunsSerializer(data=body).is_valid()
 
+    def test_a_run_of_another_split_than_the_baseline_is_not_comparable(
+        self, auth_client, environment
+    ):
+        from simulate.models.harness_versioning import HarnessEnvironmentVersion
+
+        runs = _runs(environment)
+        # A run of a split is pinned: all three on one environment version.
+        version = HarnessEnvironmentVersion.no_workspace_objects.create(
+            **_version_fields(environment, 1)
+        )
+        splits = {runs[0].id: "test", runs[1].id: "test", runs[2].id: "train"}
+        for execution_id, split in splits.items():
+            HostedHarnessJob.no_workspace_objects.filter(
+                test_execution_id=execution_id
+            ).update(split=split, environment_version=version)
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        assert [run["execution"]["split"] for run in body["runs"]] == [
+            "test",
+            "test",
+            "train",
+        ]
+        assert [run["comparability"] for run in body["runs"]] == [
+            {"comparable": True, "reasons": []},
+            {"comparable": True, "reasons": []},
+            {"comparable": False, "reasons": ["different_split"]},
+        ]
+        _assert_declared(body)
+
+    def test_runs_without_a_split_compare_as_before(self, auth_client, environment):
+        body = _ok(_compare(auth_client, environment, _runs(environment)))
+
+        assert all(run["comparability"]["comparable"] for run in body["runs"])
+
     @pytest.mark.parametrize(
         "params,field",
         [

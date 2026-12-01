@@ -323,10 +323,15 @@ def _summary(
     }
 
 
-def run_versions(execution_ids: Iterable[Any]) -> dict[str, dict[str, Any]]:
+def run_versions(
+    execution_ids: Iterable[Any], labels: Mapping[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
     """Each run's pinned ``{agent, environment, suite}`` with its ``split`` and
-    ``locked_version``; an unpinned run's are null."""
-    labels = run_version_labels(execution_ids)
+    ``locked_version``; an unpinned run's are null. ``labels`` are
+    ``run_version_labels`` already read for these runs."""
+    execution_ids = list(execution_ids)
+    if labels is None:
+        labels = run_version_labels(execution_ids)
 
     def pinned(held: Mapping[str, Any]) -> dict[str, Any]:
         return {

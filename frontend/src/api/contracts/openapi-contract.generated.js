@@ -129730,6 +129730,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: [
         "execution",
         "is_baseline",
+        "comparability",
         "summary",
         "status_counts",
         "histograms",
@@ -129742,6 +129743,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_baseline: {
           title: "Is baseline",
           type: "boolean",
+        },
+        comparability: {
+          $ref: "#/definitions/HarnessCompareRunComparability",
         },
         summary: {
           $ref: "#/definitions/SimulateRunV3CallsSummary",
@@ -164701,6 +164705,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         diff: {
           $ref: "#/definitions/HarnessCompareCallDiff",
+        },
+      },
+    },
+    HarnessCompareRunComparability: {
+      description:
+        "Against the baseline; the baseline's own is always comparable.",
+      required: ["comparable", "reasons"],
+      type: "object",
+      properties: {
+        comparable: {
+          title: "Comparable",
+          description:
+            "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+          type: "boolean",
+        },
+        reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["different_versions", "different_split"],
+          },
         },
       },
     },

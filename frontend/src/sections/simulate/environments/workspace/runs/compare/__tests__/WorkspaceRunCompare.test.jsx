@@ -132,6 +132,35 @@ beforeEach(() => {
   });
 });
 
+describe("RunCompare, runs of a split", () => {
+  it("names each run's lock and split, and warns when a run's split or versions differ from the baseline's", async () => {
+    const response = compareRunsResponse();
+    const lock = { id: "lock-1", label: "2026.11.1", locked: true };
+    response.runs.forEach((run, i) => {
+      run.execution.locked_version = lock;
+      run.execution.split = i === 2 ? "train" : "test";
+    });
+    response.runs[2].comparability = {
+      comparable: false,
+      reasons: ["different_split"],
+    };
+    renderCompare({ response });
+    const pills = await loaded();
+    expect(pills[0]).toHaveTextContent("Lock 2026.11.1 · Test");
+    expect(pills[2]).toHaveTextContent("Lock 2026.11.1 · Train");
+    expect(screen.getByTestId("compare-not-comparable")).toHaveTextContent(
+      "Not comparable with the baseline: Run 3 ran different versions or another split",
+    );
+  });
+
+  it("says nothing about comparability when every run compares", async () => {
+    renderCompare();
+    const pills = await loaded();
+    expect(screen.queryByTestId("compare-not-comparable")).toBeNull();
+    expect(pills[0]).not.toHaveTextContent("Lock");
+  });
+});
+
 describe("RunCompare", () => {
   it("asks for the URL's runs in order, grouped by use case", async () => {
     renderCompare();

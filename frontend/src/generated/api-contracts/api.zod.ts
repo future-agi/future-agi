@@ -71641,6 +71641,20 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
         must_pass_failed: zod.array(zod.string().min(1)).optional(),
       }),
       is_baseline: zod.boolean(),
+      comparability: zod
+        .object({
+          comparable: zod
+            .boolean()
+            .describe(
+              "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+            ),
+          reasons: zod.array(
+            zod.enum(["different_versions", "different_split"]),
+          ),
+        })
+        .describe(
+          "Against the baseline; the baseline's own is always comparable.",
+        ),
       summary: zod.object({
         total: zod.number(),
         outcomes: zod.object({
