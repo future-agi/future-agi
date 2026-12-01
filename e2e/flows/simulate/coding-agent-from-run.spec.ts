@@ -12,8 +12,9 @@ import { COPIED, codingAgentBrief, copiedPrompt, type Ids } from './coding-agent
 // calls and reliability, its launch options, its debug-analysis route and the
 // brief. The brief comes from coding-agent-attempt.payload.ts, which the frontend
 // suite parses with the generated contract, so it cannot drift from the API. The
-// run header, its button, the brief drawer, the Debug failures drawer and the
-// requests they send are the product's own. The drawer's states are also covered by
+// run header, its button, the brief drawer and the requests they send are the
+// product's own. Debug failures offers no coding-agent button: it charges for a
+// diagnosis, and the brief needs none. The drawer's states are also covered by
 // frontend/src/sections/simulate/environments/workspace/runs/detail/fixmyagent/__tests__/CodingAgentBriefDrawer.test.tsx
 // and frontend/src/sections/simulate/environments/workspace/runs/detail/__tests__/RunDetail.test.jsx.
 
@@ -112,8 +113,8 @@ function runCalls(executionId: string): Json {
 
 // GET/POST /simulate/test-executions/<id>/debug-analysis/, in the raw shape
 // mapDebugAnalysis (api/simulate-environments/debugAnalysis.js) reads: a run with
-// no diagnosis yet, and a diagnosis still running (a working state, so the drawer
-// stays open with its footer).
+// no diagnosis yet. Every POST is counted, because the header must send none; one
+// that arrives anyway is answered as a diagnosis still running.
 const NOT_DIAGNOSED: Json = {
   status: 'not_requested', report: null, error_message: null, summary: null, goals: [], one_offs: [], findings: [],
 };
@@ -168,18 +169,16 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
       'click Fix with your coding agent in the run header',
       'read the brief drawer',
       'click Copy brief',
-      'close the drawer, open Debug failures, and click Fix with your coding agent in its footer',
     ],
     browserChecks: [
       'the header click opens the brief drawer and reads the brief once, for this run; it sends no debug-analysis request, and the Diagnosis tab never appears',
       'the drawer shows exactly the prompt to be copied, with the attempts line below it',
       'Copy brief puts exactly that text on the clipboard with no second brief read; the snackbar says "Copied. Paste it into your coding agent." and the button reads Copied',
-      'opening Debug failures sends its one diagnosis request; its footer button closes Debug failures, opens the brief drawer and reads the brief again for the same run',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 5 browser waits × UI_READY 60s = 300s + 60s headroom
-  test.setTimeout(360_000);
+  // 4 browser waits × UI_READY 60s = 240s + 60s headroom
+  test.setTimeout(300_000);
   const executionId = randomUUID();
   const ids: Ids = {
     sourceRun: executionId,
@@ -196,8 +195,9 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
   const runPath = `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${executionId}`;
 
   const codingAgent = page.getByRole('button', { name: BUTTON });
-  const debugFailures = page.getByRole('button', { name: 'Debug failures' });
-  const diagnosisTab = page.getByRole('tab', { name: 'Diagnosis' });
+  // includeHidden: a Debug failures drawer opened under the brief drawer is
+  // aria-hidden behind it, but it is still a diagnosis started.
+  const diagnosisTab = page.getByRole('tab', { name: 'Diagnosis', includeHidden: true });
   const brief = page.getByTestId('coding-agent-brief');
   let prompt = '';
 
@@ -231,19 +231,5 @@ test('SIM-E2E-053: a finished run opens the coding-agent brief without a diagnos
     await expect(page.getByText(COPIED, { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: 'Copied', exact: true })).toBeVisible({ timeout: UI_READY });
     expect(seen.briefRuns).toEqual([executionId]);
-  }, { timeout: UI_READY });
-
-  await test.step('ui: check 4, the Debug failures footer closes it and opens the brief again', async () => {
-    await page.keyboard.press('Escape');
-    await expect(brief).toBeHidden({ timeout: UI_READY });
-    await debugFailures.click();
-    await expect(diagnosisTab).toBeVisible({ timeout: UI_READY });
-    await expect.poll(() => seen.posts, { timeout: UI_READY }).toBe(1);
-    // The open Debug failures drawer hides the page behind it, so this is its footer button.
-    await codingAgent.click();
-    await expect(diagnosisTab).toBeHidden({ timeout: UI_READY });
-    await expect(brief).toBeVisible({ timeout: UI_READY });
-    await expect.poll(() => seen.briefRuns, { timeout: UI_READY }).toEqual([executionId, executionId]);
-    expect(seen.posts).toBe(1);
   }, { timeout: UI_READY });
 });
