@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from django.db import DatabaseError, connection
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -23,7 +24,7 @@ from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_versions import sync_version
-from simulate.services.provider_profile import profile_for_version
+from simulate.services.provider_profile import CONNECT_SDK_VERSION, profile_for_version
 from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from simulate.views import agent_definition as agent_definition_views
 from tracer.services import observability_switch
@@ -283,7 +284,11 @@ class TestCreateAgentDefinition:
             AgentVersionSetup.objects.get(agent_version=version).origin
             == AgentVersionSetup.Origin.READING
         )
-        with patch(GET, side_effect=AssertionError("read the provider")):
+        assert (
+            AgentVersionSetup.objects.get(agent_version=version).sdk_version
+            == CONNECT_SDK_VERSION
+        )
+        with patch(GET, side_effect=requests.ConnectionError("down")):
             profile = profile_for_version(version)
         assert profile["name"] == "Harbor Hotels"
         assert profile["source_target_id"] == "asst-1"
@@ -292,6 +297,43 @@ class TestCreateAgentDefinition:
             synced = sync_version(version.agent_definition)
         assert synced.id == version.id
         assert version.agent_definition.version_count == 1
+
+    @pytest.mark.django_db(transaction=True)
+    def test_the_provider_is_read_outside_the_create_transaction(self, auth_client):
+        in_transaction = []
+
+        def answer(*args, **kwargs):
+            in_transaction.append(connection.in_atomic_block)
+            return provider_answer(200, VAPI)
+
+        with patch(GET, side_effect=answer):
+            response = self._connect_vapi(auth_client, "Harbor outside")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert in_transaction == [False]
+        assert AgentDefinition.objects.filter(agent_name="Harbor outside").count() == 1
+
+    def test_a_document_that_cant_be_stored_leaves_the_agent_standing(
+        self, auth_client
+    ):
+        with (
+            patch(GET, return_value=provider_answer(200, VAPI)),
+            patch.object(
+                agent_definition_views,
+                "store_provider_document",
+                side_effect=DatabaseError("setup table locked"),
+            ),
+            patch.object(agent_definition_views, "logger") as logger,
+        ):
+            response = self._connect_vapi(auth_client, "Harbor unstored")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        agent = AgentDefinition.objects.get(agent_name="Harbor unstored")
+        assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+        assert not AgentVersionSetup.objects.filter(
+            agent_version__agent_definition=agent
+        ).exists()
+        assert logger.exception.call_args.args == ("connect_document_not_stored",)
 
     def test_an_assistant_vapi_does_not_know_is_refused(self, auth_client):
         with patch(GET, return_value=provider_answer(404)):
