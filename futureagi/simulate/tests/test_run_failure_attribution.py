@@ -219,14 +219,17 @@ def _seal(run, hosted, key, domain, *, sealed="errored", allocated=False):
     return call, receipt
 
 
-def test_persisted_health_and_grading_agree_for_each_call(run, hosted):
+def test_persisted_health_and_grading_agree_for_each_call(
+    run, hosted, organization, workspace
+):
     from django.db.models import F
+
+    from simulate.selectors.debug_failures import failing_call_count
     from simulate.services.run_results_v3_queries import (
         run_calls_queryset,
         trial_calls_queryset,
     )
     from simulate.services.run_results_v3_scan import scan_call_values
-    from simulate.selectors.debug_failures import failing_call_count
 
     execution, _ = run
     expected = {}
@@ -262,16 +265,28 @@ def test_persisted_health_and_grading_agree_for_each_call(run, hosted):
     assert (
         failing_call_count(execution) == 4
     )  # agent, unlinked twin, transport and skipped
-    for qs in (
-        run_calls_queryset(execution),
-        trial_calls_queryset({execution.run_test_id: [execution.pk]}),
-    ):
-        assert {
+
+    def raw_and_grade(qs):
+        return {
             str(pk): (raw, exempt)
             for pk, raw, exempt in qs.annotate(
                 exempt=F("result_environment_error")
             ).values_list("pk", "result_outcome", "exempt")
-        } == expected
+        }
+
+    assert raw_and_grade(run_calls_queryset(execution)) == expected
+    other_test = RunTest.objects.create(
+        name="Other", organization=organization, workspace=workspace
+    )
+    other_run = TestExecution.objects.create(run_test=other_test, status="completed")
+    other_call = _call((other_run, run[1]), metadata=twin.call_metadata)
+    cross_suite = trial_calls_queryset(
+        {execution.run_test_id: [execution.pk], other_test.pk: [other_run.pk]}
+    )
+    assert raw_and_grade(cross_suite) == {
+        **expected,
+        str(other_call.pk): ("error", False),
+    }
     scan = scan_call_values(execution, [], call_ids=list(expected))
     assert {
         row["id"]: (row["result_outcome"], row["result_environment_error"])
@@ -314,7 +329,9 @@ def test_graded_breakdown_keeps_health_buckets(auth_client, run, hosted, mixed):
     ] == int(mixed)
 
 
-def test_conversation_and_list_share_current_graded_failures(auth_client, run, hosted):
+def test_conversation_and_list_share_current_graded_failures(
+    auth_client, run, hosted, django_assert_num_queries
+):
     from simulate.services.hosted_harness import update_execution_counts
     from simulate.services.hosted_harness_conversation import (
         conversation_overview,
@@ -351,6 +368,11 @@ def test_conversation_and_list_share_current_graded_failures(auth_client, run, h
             conversation_overview(conversation)["recent_runs"][0]["failed"] == expected
         )
 
+    from simulate.services.run_outcome import receipt_outcome_counts
+
+    for ids in ([job.pk], [job.pk, env.pk]):
+        with django_assert_num_queries(3):
+            assert receipt_outcome_counts(ids)[job.pk]["by_status"]["failed"] == 2
     check(2)
     job.payload["metadata"] = {
         "rerun_execution_keys": ["replace"],

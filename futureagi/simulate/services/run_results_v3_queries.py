@@ -66,7 +66,11 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.selectors.runs import user_executions
 from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_scenarios import GROUP_BY as SCENARIO_GROUP_BY
@@ -776,6 +780,32 @@ def _harness_error_conditions() -> tuple[Q, Q]:
     return harness_error, agent_harness_error
 
 
+# Shared by the Debug KPI and the failure breakdown. The public outcome itself
+# remains a health/lifecycle bucket, not a grading decision.
+GRADED_FAILURE = Q(
+    result_outcome__in=("failed", "error"), result_environment_error=False
+)
+
+
+def _environment_error():
+    # Metadata is also present on imported/non-hosted calls. Qualify this exact
+    # call against a live registration or trial allocation in its own run.
+    membership = {
+        "call_execution_id": OuterRef("pk"),
+        "job__test_execution_id": OuterRef("test_execution_id"),
+        "job__deleted": False,
+    }
+    hosted = Exists(
+        HostedHarnessScenario.no_workspace_objects.filter(**membership)
+    ) | Exists(HostedHarnessExecution.no_workspace_objects.filter(**membership))
+    harness_error, agent_error = _harness_error_conditions()
+    return Case(
+        When(agent_error, then=Value(False)),
+        When(Q(result_outcome="error") & harness_error & hosted, then=Value(True)),
+        default=Value(False),
+    )
+
+
 # Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
 # test_every_stored_entry_shape_scores_like_the_sql_read_model.
 def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
@@ -839,7 +869,9 @@ def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
         default=_call_outcome(*_eval_verdicts(LiveEvals())),
         output_field=CharField(),
     )
-    scored: QuerySet = calls.annotate(result_outcome=outcome)
+    scored: QuerySet = calls.annotate(result_outcome=outcome).alias(
+        result_environment_error=_environment_error()
+    )
     return scored
 
 
@@ -943,16 +975,7 @@ def run_calls_queryset(
         member = HarnessSuiteMember.no_workspace_objects.filter(
             pinned_suite, scenario_key=OuterRef("result_member_key")
         )
-    harness_error, agent_harness_error = _harness_error_conditions()
-    queryset = queryset.alias(
-        # Keep the public `error` outcome for health reporting, but distinguish
-        # errors that should not count against the agent. CASE also handles missing JSON keys.
-        result_environment_error=Case(
-            When(agent_harness_error, then=Value(False)),
-            When(harness_error, then=Value(True)),
-            default=Value(False),
-        ),
-    ).annotate(
+    queryset = queryset.annotate(
         **{
             GROUP_FIELDS[axis]: Coalesce(
                 *_member_first(
@@ -1054,9 +1077,10 @@ def run_calls_queryset(
             output_field=FloatField(),
         ),
     )
-    return project_annotation(queryset, "result_outcome").select_related(
-        "scenario", "test_execution__agent_definition"
-    )
+    projected: QuerySet[CallExecution] = project_annotation(
+        queryset, "result_outcome"
+    ).alias(result_environment_error=_environment_error())
+    return projected.select_related("scenario", "test_execution__agent_definition")
 
 
 def run_call_rows_queryset(queryset: QuerySet) -> QuerySet:
@@ -1855,7 +1879,7 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         )
 
     failure_rows = (
-        queryset.filter(result_outcome__in=["failed", "error"])
+        queryset.filter(GRADED_FAILURE)
         .annotate(
             failure_reason=Case(
                 When(result_outcome="failed", then=Value("Evaluation failure")),

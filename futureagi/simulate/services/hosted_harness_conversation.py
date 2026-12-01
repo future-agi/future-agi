@@ -2100,6 +2100,10 @@ def conversation_runs(
     environment = job.environment or job
     runs = user_environment_runs(environment)
     if not run_id:
+        from simulate.services.run_outcome import receipt_outcome_counts
+
+        page = list(runs.order_by("-created_at")[: max(1, min(limit, 50))])
+        tallies = receipt_outcome_counts(run.pk for run in page)
         return {
             "runs": [
                 {
@@ -2109,10 +2113,12 @@ def conversation_runs(
                     "stage": run.current_stage,
                     "calls": run.scenario_count,
                     "completed": run.completed_count,
-                    "failed": run.failed_count,
+                    "failed": tallies[run.pk]["by_status"].get("failed", 0)
+                    if run.pk in tallies
+                    else 0,
                     "failure": run.failure or None,
                 }
-                for run in runs.order_by("-created_at")[: max(1, min(limit, 50))]
+                for run in page
             ]
         }
     run = runs.filter(id=run_id).first()

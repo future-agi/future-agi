@@ -3568,10 +3568,10 @@ class TestRunResultsV3Views:
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
-        expected = (
-            body["summary"]["outcomes"]["failed"] + body["summary"]["outcomes"]["error"]
-        )
-        assert sum(item["failures"] for item in body["failure_breakdown"]) == expected
+        # An evaluation failure and an ordinary transport failure, both gradable.
+        assert body["summary"]["outcomes"]["failed"] == 1
+        assert body["summary"]["outcomes"]["error"] == 1
+        assert sum(item["failures"] for item in body["failure_breakdown"]) == 2
 
     def test_v3_endpoints_reject_other_workspace(
         self, auth_client, organization, user, agent_definition, simulator_agent

@@ -55211,6 +55211,7 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -55265,6 +55266,7 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           .number()
           .min(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMin)
           .max(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMax)
+          .nullable()
           .describe(
             "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
@@ -63097,6 +63099,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -63155,6 +63158,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           .max(
             simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax,
           )
+          .nullable()
           .describe(
             "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
@@ -89220,6 +89224,7 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -89275,7 +89280,7 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .number()
           .min(simulateRunTestsExecutionsListResponseResultsItemPassRateMin)
           .max(simulateRunTestsExecutionsListResponseResultsItemPassRateMax)
-          .optional()
+          .nullish()
           .describe(
             "Passed as a whole percent of scored calls; null if none are scored.",
           ),
@@ -93773,7 +93778,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -93834,6 +93839,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       ),
     trial_pass_rate: zod
       .number()
+      .nullable()
       .describe(
         "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
       ),

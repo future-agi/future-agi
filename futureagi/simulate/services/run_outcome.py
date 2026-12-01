@@ -223,11 +223,18 @@ def receipt_outcome_counts(
     tallies: dict[uuid.UUID, ReceiptTally] = {}
     if not job_ids:
         return tallies
+    from simulate.services.hosted_harness import current_receipt_filter
+
+    current = Q(pk__in=[])
+    for job in HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
+        "id", "current_attempt_number", "payload"
+    ):
+        current |= current_receipt_filter(job)
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )
     for row in (
-        HostedHarnessReceipt.no_workspace_objects.filter(job_id__in=job_ids)
+        HostedHarnessReceipt.no_workspace_objects.filter(current)
         .exclude(receipt_of_deleted_call)
         .annotate(
             # A receipt with no execution (a registration's own call) reads its registration's call.

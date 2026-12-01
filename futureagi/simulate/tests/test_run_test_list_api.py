@@ -1820,6 +1820,7 @@ class TestRunTestExecutionsView:
             max_artifact_bytes=1024,
             deadline_at=timezone.now() + timedelta(hours=1),
             scenario_count=6,
+            current_attempt_number=1,
             payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
         )
         attempt = HostedHarnessAttempt.objects.create(

@@ -198,8 +198,8 @@ export default function RunDetail({
   const ruleBlocked = identity
     ? debugFailuresBlockedReason({
         connectedCalls: stats.connected,
-        failingCalls: stats.failed,
-      })
+        failingCalls: stats.failingCalls,
+      }) ?? (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {

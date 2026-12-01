@@ -294,6 +294,9 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate"],
+    TestExecutionItemResponse: ["pass_rate", "trial_pass_rate"],
+    AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
     PromptRunModelConfiguration: ["response_format", "model"],
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],

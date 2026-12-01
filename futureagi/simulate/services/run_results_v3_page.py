@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from django.core.cache import cache
-from django.db.models import Func, JSONField, QuerySet
+from django.db.models import F, Func, JSONField, QuerySet
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.call_provider import call_agent_provider_expression
@@ -58,6 +58,7 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_environment_error",
 )
 METRIC_FIELDS = {
     "duration": "duration_seconds",
@@ -101,7 +102,13 @@ def _call_values(
     # counts cost no second pass. A cached row holds that state, never a status:
     # the scoring clocks move with no write, so each request derives from it.
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
-    for values in scoring_values(queryset.annotate(**scores), *fields, *scores):
+    for values in scoring_values(
+        queryset.annotate(
+            result_environment_error=F("result_environment_error"), **scores
+        ),
+        *fields,
+        *scores,
+    ):
         row = {field: values[field] for field in CALL_VALUE_FIELDS}
         row["id"] = str(row["id"])
         row["scores"] = {

@@ -5,9 +5,7 @@ from django.db.models import Q
 
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.test_execution import CallExecution, TestExecution
-from simulate.services.run_results_v3_queries import run_calls_queryset
-
-FAILING_OUTCOMES = ("failed", "error")
+from simulate.services.run_results_v3_queries import GRADED_FAILURE, run_calls_queryset
 
 _TEXT = CallExecution.SimulationCallType.TEXT
 # A chat connected when it completed; a voice call when it ran for any time. Read per
@@ -23,12 +21,7 @@ def connected_call_count(execution: TestExecution) -> int:
 
 
 def failing_call_count(execution: TestExecution) -> int:
-    return (
-        run_calls_queryset(execution)
-        # `result_outcome` is the queryset's annotation, so it is filtered through Q.
-        .filter(Q(result_outcome__in=FAILING_OUTCOMES, result_environment_error=False))
-        .count()
-    )
+    return run_calls_queryset(execution).filter(GRADED_FAILURE).count()
 
 
 def has_debug_failures_analysis(execution: TestExecution) -> bool:
