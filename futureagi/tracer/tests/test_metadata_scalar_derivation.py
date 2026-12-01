@@ -55,6 +55,15 @@ def test_oversized_metadata_derives_nothing():
     assert "metadata.a" not in n
 
 
+def test_size_cap_counts_utf8_bytes_not_characters():
+    over = "é" * (32 * 1024)  # 32 Ki characters, 64 KiB of UTF-8
+    _, n, _, _ = split_attributes({"metadata": '{"a": 1, "s": "' + over + '"}'})
+    assert "metadata.a" not in n
+    under = "é" * (16 * 1024)
+    _, n, _, _ = split_attributes({"metadata": '{"a": 1, "s": "' + under + '"}'})
+    assert n["metadata.a"] == 1.0
+
+
 def test_bool_is_not_counted_as_a_number():
     _, n, b, _ = split_attributes({"metadata": '{"flag": true, "count": 1}'})
     assert n == {"metadata.count": 1.0}

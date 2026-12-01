@@ -203,6 +203,16 @@ def _reject_json_constant(name: str) -> Any:
     raise ValueError(name)
 
 
+_UNSAFE_INT = object()
+
+
+def _metadata_int(literal: str) -> Any:
+    # Python refuses to convert integers longer than 4300 digits and would
+    # reject the whole document; Go would only skip that value. Any literal
+    # over 17 characters is outside ±2^53 anyway, so mark it unusable here.
+    return _UNSAFE_INT if len(literal) > 17 else int(literal)
+
+
 def _within_metadata_depth(raw: str) -> bool:
     depth, in_string, escaped = 0, False, False
     for c in raw:
@@ -250,6 +260,7 @@ def derive_metadata_scalars(
             raw,
             object_pairs_hook=_JSONObjectPairs,
             parse_constant=_reject_json_constant,
+            parse_int=_metadata_int,
         )
     except (ValueError, RecursionError):
         return

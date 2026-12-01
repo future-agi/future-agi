@@ -46,16 +46,22 @@ func deriveMetadataScalars(
 	overflow map[string]any,
 ) {
 	raw, ok := attrsString[metadataAttribute]
-	if !ok || raw == "" || len(raw) > maxMetadataJSONBytes || !withinMetadataDepth(raw) {
+	if !ok || len(raw) > maxMetadataJSONBytes {
+		return
+	}
+	// Cheap reject before any decoding: the top level must be an object.
+	if trimmed := strings.TrimLeft(raw, " \t\r\n"); trimmed == "" || trimmed[0] != '{' {
+		return
+	}
+	if !withinMetadataDepth(raw) {
 		return
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return
 	}
 	var picked []derivedMetadata
-	seen := make(map[string]struct{}, 8)
+	var seen map[string]struct{}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -65,7 +71,8 @@ func deriveMetadataScalars(
 		if !ok {
 			return
 		}
-		var value any
+		// RawMessage validates the value without building nested containers.
+		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
 			return
 		}
@@ -76,15 +83,18 @@ func deriveMetadataScalars(
 			// A repeated key has no single value; derive nothing.
 			return
 		}
+		if seen == nil {
+			seen = make(map[string]struct{}, 8)
+		}
 		seen[key] = struct{}{}
 		if len(picked) >= maxDerivedMetadataKeys {
 			continue
 		}
-		switch v := value.(type) {
-		case bool:
-			picked = append(picked, derivedMetadata{key: key, isBool: true, flag: v})
-		case json.Number:
-			if n, ok := metadataNumber(string(v)); ok {
+		switch c := value[0]; {
+		case c == 't' || c == 'f':
+			picked = append(picked, derivedMetadata{key: key, isBool: true, flag: c == 't'})
+		case c == '-' || c >= '0' && c <= '9':
+			if n, ok := metadataNumber(string(value)); ok {
 				picked = append(picked, derivedMetadata{key: key, number: n})
 			}
 		}

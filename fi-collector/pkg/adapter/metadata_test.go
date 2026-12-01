@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -91,23 +92,23 @@ func TestMetadataDerivationSharedCases(t *testing.T) {
 
 			// Derivation only adds keys: every explicit attribute is untouched.
 			for k, v := range bn {
-				if n[k] != v {
-					t.Fatalf("explicit number %s changed: %v -> %v", k, v, n[k])
+				if got, ok := n[k]; !ok || got != v {
+					t.Fatalf("explicit number %s changed: %v -> %v (present %v)", k, v, got, ok)
 				}
 			}
 			for k, v := range bb {
-				if b[k] != v {
-					t.Fatalf("explicit bool %s changed: %v -> %v", k, v, b[k])
+				if got, ok := b[k]; !ok || got != v {
+					t.Fatalf("explicit bool %s changed: %v -> %v (present %v)", k, v, got, ok)
 				}
 			}
-			for k := range bs {
-				if _, ok := s[k]; !ok {
-					t.Fatalf("explicit string %s dropped", k)
+			for k, v := range bs {
+				if got, ok := s[k]; !ok || got != v {
+					t.Fatalf("explicit string %s changed: %q -> %q (present %v)", k, v, got, ok)
 				}
 			}
-			for k := range bo {
-				if _, ok := o[k]; !ok {
-					t.Fatalf("explicit overflow %s dropped", k)
+			for k, v := range bo {
+				if got, ok := o[k]; !ok || !reflect.DeepEqual(got, v) {
+					t.Fatalf("explicit overflow %s changed: %v -> %v (present %v)", k, v, got, ok)
 				}
 			}
 
@@ -187,5 +188,23 @@ func TestMetadataDerivationSizeCap(t *testing.T) {
 	_, n, _, _ := splitMaps(m)
 	if _, ok := n["metadata.a"]; ok {
 		t.Fatal("oversized metadata must derive nothing")
+	}
+}
+
+// The cap counts UTF-8 bytes, not characters (Python measures the same way).
+func TestMetadataDerivationSizeCapCountsBytes(t *testing.T) {
+	text := strings.Repeat("é", maxMetadataJSONBytes/2) // 2 bytes per character
+	m := pcommon.NewMap()
+	m.PutStr("metadata", `{"a": 1, "s": "`+text+`"}`)
+	_, n, _, _ := splitMaps(m)
+	if _, ok := n["metadata.a"]; ok {
+		t.Fatal("metadata over the byte cap must derive nothing")
+	}
+	short := strings.Repeat("é", maxMetadataJSONBytes/4)
+	m = pcommon.NewMap()
+	m.PutStr("metadata", `{"a": 1, "s": "`+short+`"}`)
+	_, n, _, _ = splitMaps(m)
+	if n["metadata.a"] != 1 {
+		t.Fatal("metadata under the byte cap must derive")
 	}
 }
