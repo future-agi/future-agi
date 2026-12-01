@@ -198,7 +198,9 @@ def _aggregate_values(
         "total": len(rows),
         "measured": sum(outcome in EVALUATED_OUTCOMES for outcome in outcomes),
         "environment_errors": sum(
-            row.get("result_environment_error", False) for row in rows
+            1
+            for row in rows
+            if row["result_outcome"] == "error" and row.get("result_environment_error")
         ),
         "tokens_total_value": _total([row["result_tokens"] for row in rows]),
         "cost_cents_total_value": _total([row["result_cost_cents"] for row in rows]),
