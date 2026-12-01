@@ -102,6 +102,40 @@ func TestPeriodStart_Unknown(t *testing.T) {
 	}
 }
 
+func TestCanonicalPeriod(t *testing.T) {
+	for in, want := range map[string]string{
+		"daily":       "daily",
+		"weekly":      "weekly",
+		"monthly":     "monthly",
+		"total":       "total",
+		"":            "monthly",
+		"fortnightly": "monthly",
+		"Daily":       "monthly",
+	} {
+		if got := CanonicalPeriod(in); got != want {
+			t.Errorf("CanonicalPeriod(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNoteUnknownPeriod_Observer(t *testing.T) {
+	var levels []string
+	SetUnknownPeriodObserver(func(level string) { levels = append(levels, level) })
+	t.Cleanup(func() { SetUnknownPeriodObserver(nil) })
+
+	for _, p := range []string{"daily", "weekly", "monthly", "total", ""} {
+		NoteUnknownPeriod(p, "org")
+	}
+	if len(levels) != 0 {
+		t.Fatalf("recognised and empty periods reported as unknown: %v", levels)
+	}
+	NoteUnknownPeriod("quarterly", "team")
+	NoteUnknownPeriod("quarterly", "key")
+	if len(levels) != 2 || levels[0] != "team" || levels[1] != "key" {
+		t.Errorf("observer levels = %v, want [team key]", levels)
+	}
+}
+
 // --- NewTracker ---
 
 func TestNewTracker_Defaults(t *testing.T) {
