@@ -281,6 +281,138 @@ func TestBufferedClaimedWriteFailuresAreReportedAsLossWithReason(t *testing.T) {
 	}
 }
 
+// refuseUsageXAdds stores a string at the usage stream key, so every XADD
+// fails with WRONGTYPE while the rest of Redis answers.
+func refuseUsageXAdds(t *testing.T, rdb *redis.Client, mr *miniredis.Miniredis) {
+	t.Helper()
+	if err := mr.Set(usageStreamKey, "not-a-stream"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.XAdd(context.Background(), &redis.XAddArgs{Stream: usageStreamKey, Values: map[string]any{"probe": "1"}}).Err(); err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Fatalf("XADD on a string key: err=%v, want WRONGTYPE", err)
+	}
+}
+
+// usageLossLines returns every "usage loss" log record.
+func usageLossLines(t *testing.T, raw []byte) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if rec["msg"] == "usage loss" {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// TestClaimedStorageBatchWriteFailuresAreReportedAsLossWithReason: a claimed
+// storage record of EmitStorageBatch (the deferred drain path) that Redis
+// refuses is a loss like a claimed event on the worker's paths: counted in
+// Failed and reported by the loss reporter under
+// claimed_storage_batch_write_failed, at its final reading at Close and, once
+// it has stopped, when a later claimed record fails. An unclaimed record in
+// the same failed batch and a zero-amount claimed record (nothing written)
+// are not counted.
+func TestClaimedStorageBatchWriteFailuresAreReportedAsLossWithReason(t *testing.T) {
+	var logs bytes.Buffer
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	u := NewBufferedUsageEmitter(rdb, nil, slog.New(slog.NewJSONHandler(&logs, nil)), 0)
+	refuseUsageXAdds(t, rdb, mr)
+	claim := testClaim()
+	zero := goldenProps(BasisRawShadow, false)
+	zero.RawBytes = 0
+
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "trace-claimed", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+		{OrgID: goldenOrg, DedupKey: "trace-unclaimed", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true)},
+		{OrgID: goldenOrg, DedupKey: "trace-zero", AcceptedAt: goldenAt, Properties: zero, Claim: claim},
+	})
+	if res[0].Err == nil || res[1].Err == nil || res[2].Err != nil {
+		t.Fatalf("results %+v: want the two XADDs refused and the zero-amount record writing nothing", res)
+	}
+	if s := u.UsageSnapshot(); s.Failed != 1 || s.Written != 0 || s.Dropped != 0 {
+		t.Fatalf("after the failed batch: %+v, want only the claimed record failed", s)
+	}
+
+	u.Close()
+	raw := bytes.Clone(logs.Bytes())
+	got := claimedLossLines(t, raw, "claimed_storage_batch_write_failed")
+	if len(got) != 1 || got[0]["claimed_failed_delta"] != float64(1) || got[0]["claimed_failed_total"] != float64(1) || got[0]["level"] != "WARN" {
+		t.Fatalf("usage loss lines %v, want one with delta 1", got)
+	}
+	var aggregate int
+	for _, rec := range usageLossLines(t, raw) {
+		if rec["reason"] == nil {
+			aggregate++
+			if rec["failed_delta"] != float64(1) || rec["failed_total"] != float64(1) {
+				t.Fatalf("aggregate usage loss line %v, want failed delta 1", rec)
+			}
+		}
+	}
+	if aggregate != 1 {
+		t.Fatalf("%d aggregate usage loss lines, want 1", aggregate)
+	}
+
+	// After Close the reporter has stopped: a later claimed failure is
+	// reported when it happens.
+	u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "trace-late", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+	})
+	got = claimedLossLines(t, logs.Bytes(), "claimed_storage_batch_write_failed")
+	if len(got) != 2 || got[1]["claimed_failed_delta"] != float64(1) || got[1]["claimed_failed_total"] != float64(2) {
+		t.Fatalf("late claimed storage failure: usage loss lines %v", got)
+	}
+}
+
+// TestUnbufferedClaimedWriteFailuresAreReportedAsLoss: with no buffered
+// worker there is no loss reporter, so a claimed event whose synchronous write
+// fails (EmitIngestionClaimed) and a claimed storage record that fails
+// (EmitStorageBatch) are each logged at once as a "usage loss" line with
+// their reason. An unclaimed event that fails keeps dev's behaviour: logged
+// as an emit failure, not reported as a claimed loss.
+func TestUnbufferedClaimedWriteFailuresAreReportedAsLoss(t *testing.T) {
+	var logs bytes.Buffer
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	setTracingMode(t, rdb, goldenOrg, "storage")
+	u := NewUsageEmitter(rdb, nil, slog.New(slog.NewJSONHandler(&logs, nil)), 0)
+	refuseUsageXAdds(t, rdb, mr)
+	claim := testClaim()
+
+	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-unclaimed")
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-nil-claim", nil)
+	if got := usageLossLines(t, logs.Bytes()); len(got) != 0 {
+		t.Fatalf("unclaimed failures reported as claimed losses: %v", got)
+	}
+	if !strings.Contains(logs.String(), "usage event emit failed") {
+		t.Fatalf("an unclaimed failure must still be logged as on dev: %s", logs.String())
+	}
+
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-claimed", claim)
+	got := claimedLossLines(t, logs.Bytes(), "claimed_unbuffered_write_failed")
+	if len(got) != 1 || got[0]["claimed_failed_delta"] != float64(1) || got[0]["claimed_failed_total"] != float64(1) || got[0]["level"] != "WARN" {
+		t.Fatalf("unbuffered claimed failure: usage loss lines %v, want one with delta 1", got)
+	}
+
+	u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "trace-storage", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim},
+	})
+	got = claimedLossLines(t, logs.Bytes(), "claimed_storage_batch_write_failed")
+	if len(got) != 1 || got[0]["claimed_failed_delta"] != float64(1) || got[0]["claimed_failed_total"] != float64(1) {
+		t.Fatalf("unbuffered claimed storage failure: usage loss lines %v, want one with delta 1", got)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -750,6 +750,49 @@ func TestUsageStatsCountJobs(t *testing.T) {
 	}
 }
 
+// TestDeferredDrainClaimedWriteFailureReportedAsLoss: the deferred drain
+// path writes each single-trace storage event with a claim through the
+// buffered emitter's EmitStorageBatch, outside its worker. When Redis refuses
+// that write, the event is counted as failed in the drain's usage stats and in
+// the emitter's Failed total, and the emitter's loss reporter logs a "usage
+// loss" line with reason claimed_storage_batch_write_failed.
+func TestDeferredDrainClaimedWriteFailureReportedAsLoss(t *testing.T) {
+	e := newBillingEnv(t)
+	var logs lockedBuffer
+	usage := auth.NewBufferedUsageEmitter(e.rdb, nil, slog.New(slog.NewJSONHandler(&logs, nil)), 1000)
+	t.Cleanup(usage.Close)
+	pod := e.pod(t, usage, storageCfg())
+	// A string at the stream key makes every XADD fail with WRONGTYPE.
+	if err := e.mr.Set("usage:events", "not-a-stream"); err != nil {
+		t.Fatal(err)
+	}
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe8, 0x01, billingHistory(), "r", nil))
+	pod.drainNow(context.Background())
+	if st := pod.UsageStats(); st.Jobs != 1 || st.Records != 1 || st.RecordsFailed != 1 {
+		t.Fatalf("usage stats %+v, want one job with its one record failed", st)
+	}
+	usage.Close()
+	if s := usage.UsageSnapshot(); s.Failed != 1 || s.Dropped != 0 || s.Written != 0 {
+		t.Fatalf("usage snapshot %+v, want the claimed storage event counted as failed", s)
+	}
+	var reasoned []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if rec["msg"] == "usage loss" && rec["reason"] == "claimed_storage_batch_write_failed" {
+			reasoned = append(reasoned, rec)
+		}
+	}
+	if len(reasoned) != 1 || reasoned[0]["claimed_failed_delta"] != float64(1) || reasoned[0]["claimed_failed_total"] != float64(1) {
+		t.Fatalf("usage loss lines with the storage reason %v, want one with delta 1", reasoned)
+	}
+}
+
 // TestRecordingUsageHonoursClaims: the shared test emitter answers claims as
 // the real one does, so tests built on it see a later chunk of a trace as
 // not first and its items as unrecorded.

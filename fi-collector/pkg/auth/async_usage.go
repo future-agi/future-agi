@@ -93,11 +93,24 @@ type UsageSnapshot struct {
 	ClaimedFailedBatch  uint64 `json:"claimed_failed_batch"`
 	ClaimedFailedInline uint64 `json:"claimed_failed_inline"`
 	ClaimedFailedClose  uint64 `json:"claimed_failed_close"`
+	// ClaimedFailedStorage: claimed storage records of EmitStorageBatch (the
+	// deferred drain path) not written. ClaimedFailedUnbuffered: claimed
+	// events written synchronously because there is no buffered worker, not
+	// written. Both are reported by reason; with a worker, also in Failed.
+	// They are counted with or without a worker.
+	ClaimedFailedStorage    uint64 `json:"claimed_failed_storage"`
+	ClaimedFailedUnbuffered uint64 `json:"claimed_failed_unbuffered"`
 }
 
 func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
-	if u == nil || u.worker == nil {
+	if u == nil {
 		return UsageSnapshot{}
+	}
+	if u.worker == nil {
+		return UsageSnapshot{
+			ClaimedFailedStorage:    u.claimedFailedStorage.Load(),
+			ClaimedFailedUnbuffered: u.claimedFailedUnbuffered.Load(),
+		}
 	}
 	w := u.worker
 	// Written is read before attempted: each event adds attempted first, so
@@ -113,6 +126,9 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 		ClaimedFailedBatch:     w.claimedFailedBatch.Load(),
 		ClaimedFailedInline:    w.claimedFailedInline.Load(),
 		ClaimedFailedClose:     w.claimedFailedClose.Load(),
+
+		ClaimedFailedStorage:    u.claimedFailedStorage.Load(),
+		ClaimedFailedUnbuffered: u.claimedFailedUnbuffered.Load(),
 	}
 }
 
@@ -325,6 +341,35 @@ func (u *UsageEmitter) writeClaimedInline(entry usageEntry) {
 	}
 }
 
+// noteClaimedLoss counts n claimed events whose write failed on a path
+// outside the worker's own accounting under counter (reported with reason).
+// With a worker they are also counted in Failed and reported by the loss
+// reporter, at once when Close has stopped it. With no worker there is no
+// reporter, so the "usage loss" line is logged at once.
+func (u *UsageEmitter) noteClaimedLoss(counter *atomic.Uint64, reason string, n uint64) {
+	if u == nil || n == 0 {
+		return
+	}
+	w := u.worker
+	if w == nil {
+		total := counter.Add(n)
+		u.log.Warn("usage loss",
+			"reason", reason,
+			"claimed_failed_total", total,
+			"claimed_failed_delta", n,
+			"start_time_seconds", ProcessStart.Unix(),
+		)
+		return
+	}
+	w.failed.Add(n)
+	counter.Add(n)
+	select {
+	case <-w.lossDone:
+		w.loss.report()
+	default:
+	}
+}
+
 // noteClaimedInline counts claimed events sent outside the worker's batches
 // (attempted) and those whose XADD returned its entry id (written), and logs
 // at every power-of-two attempted total.
@@ -349,7 +394,9 @@ func (u *UsageEmitter) submitEntry(entry usageEntry) {
 	if w == nil {
 		if fields := entry.fields(); fields != nil {
 			if entry.claimKey != "" {
-				u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL)
+				if !u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL) {
+					u.noteClaimedLoss(&u.claimedFailedUnbuffered, "claimed_unbuffered_write_failed", 1)
+				}
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
@@ -505,6 +552,8 @@ var usageLossReasons = []struct {
 	{"claimed_batch_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedBatch }},
 	{"claimed_inline_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedInline }},
 	{"claimed_close_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedClose }},
+	{"claimed_storage_batch_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedStorage }},
+	{"claimed_unbuffered_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedUnbuffered }},
 }
 
 // logUsageLoss logs the losses between two readings: one aggregate "usage
@@ -592,6 +641,6 @@ func (u *UsageEmitter) Close() {
 		s := u.UsageSnapshot()
 		u.log.Info("usage worker closed", "queued", s.Queued, "written_total", s.Written, "failed_total", s.Failed, "dropped_total", s.Dropped,
 			"claimed_inline_attempted_total", s.ClaimedInlineAttempted, "claimed_inline_written_total", s.ClaimedInlineWritten,
-			"claimed_failed_total", s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose)
+			"claimed_failed_total", s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose+s.ClaimedFailedStorage+s.ClaimedFailedUnbuffered)
 	})
 }

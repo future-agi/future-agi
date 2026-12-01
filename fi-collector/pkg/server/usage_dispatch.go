@@ -160,6 +160,8 @@ func (s *Server) runUsageJob(job usageJob) {
 				recs[i].Claim = billedClaim()
 			}
 		}
+		// A claimed record the emitter could not write is also reported by
+		// the emitter as a usage loss (claimed_storage_batch_write_failed).
 		results := se.EmitStorageBatch(ctx, recs)
 		for i := range job.usages {
 			if i >= len(results) || results[i].Err != nil {

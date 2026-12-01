@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,6 +42,13 @@ type UsageEmitter struct {
 	modeSeed maphash.Seed
 	modes    [1024]cachedBillingMode
 	worker   *usageWorker
+
+	// Claimed events whose write failed outside the buffered worker: a
+	// claimed storage record of EmitStorageBatch (the deferred drain path),
+	// and a claimed event written synchronously because there is no worker.
+	// Each is a loss reported with its own reason (noteClaimedLoss).
+	claimedFailedStorage    atomic.Uint64
+	claimedFailedUnbuffered atomic.Uint64
 
 	billRawMu sync.Mutex
 	billRaw   bool
@@ -418,6 +426,16 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 	if execErr != nil {
 		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
 	}
+	// A claimed record is billing, as on the worker's paths: each one not
+	// written is a loss reported with its reason. Unclaimed records keep the
+	// caller's own accounting.
+	var claimedFailed uint64
+	for i, r := range recs {
+		if r.Claim != nil && res[i].Err != nil {
+			claimedFailed++
+		}
+	}
+	u.noteClaimedLoss(&u.claimedFailedStorage, "claimed_storage_batch_write_failed", claimedFailed)
 	return res
 }
 
@@ -447,10 +465,11 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // "Never dropped" means never discarded before a write is attempted. There is
 // no spool or retry: when Redis is unavailable or refuses the write, the
 // claimed event is lost, as ordinary usage is on dev. Every such loss is
-// counted in Failed and under the reason for the path whose write failed
-// (ClaimedFailedBatch, ClaimedFailedInline or ClaimedFailedClose in
-// UsageSnapshot), and the loss reporter logs a "usage loss" line with that
-// reason. On the path with no buffered worker a failed write is only logged.
+// counted under the reason for the path whose write failed (ClaimedFailedBatch,
+// ClaimedFailedInline, ClaimedFailedClose or, with no buffered worker,
+// ClaimedFailedUnbuffered in UsageSnapshot) and logged as a "usage loss" line
+// with that reason: by the loss reporter, or at once when there is no
+// worker. With a worker it is also counted in Failed.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return
