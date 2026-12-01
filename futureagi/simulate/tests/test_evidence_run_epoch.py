@@ -358,7 +358,15 @@ def test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one(
     made, case = _reviewed(environment, project, statuses=("pending",) * 3)
     earlier, repeat = made.cases.order_by("position")[1:]
     earlier = _drafted(environment, earlier)
-    add_to_suite(made, [str(earlier.id)], expected={}, idempotency_key="e", user=user)
+    # Saved to the suite as an earlier Epoch's add saves it.
+    add_to_suite(
+        made,
+        [str(earlier.id)],
+        expected={},
+        idempotency_key="e",
+        user=user,
+        for_agent_fix=True,
+    )
     EvidenceImportCase.objects.filter(id=repeat.id).update(
         status="duplicate", duplicate_of=earlier
     )

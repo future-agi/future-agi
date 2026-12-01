@@ -223,6 +223,7 @@ class TestCreate:
                         if kind == "session"
                         else "trace",
                         "project_id": str(project.id),
+                        "is_voice_call": kind == "call",
                     },
                 },
                 format="json",
