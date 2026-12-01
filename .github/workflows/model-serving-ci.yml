@@ -1,8 +1,9 @@
 name: Model serving CI
 
-# Unit tests for the model server's request rules
-# (futureagi/model_serving/app/utils/request_params.py). They import no ML
-# packages, so the job installs pytest only.
+# Tests for the model server (futureagi/model_serving/tests). The job installs
+# the service's pinned dependencies from pyproject.toml, with CPU-only torch as
+# in Dockerfile.oss, and runs every test file. Tests marked `network` load
+# public Hub models and are left out; the rest need no network access.
 
 on:
   pull_request:
@@ -28,16 +29,75 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: futureagi/model_serving
+    env:
+      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache-ci
     steps:
       - uses: actions/checkout@v4
+      # merge_group has no path filter: run the tests only when the queue entry
+      # differs from what has landed on its target in the model server or this
+      # workflow.
+      - name: Resolve landed base
+        id: landed
+        if: github.event_name == 'merge_group'
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            // merge_group.base_sha is the entry ahead in the queue, which may itself carry
+            // unlanded model-server changes; relevance is decided against what has landed.
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            return landedBase;
+      - name: Scope
+        id: scope
+        working-directory: .
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME != merge_group ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ $HEAD_SHA == "$GITHUB_SHA" && $HEAD_SHA =~ ^[0-9a-f]{40}$ && $BASE_SHA =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
+          if git diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- futureagi/model_serving .github/workflows/model-serving-ci.yml; then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo 'No model-serving changes against the landed base; tests not needed.'
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v5
+        if: steps.scope.outputs.run == 'true'
         with:
           python-version: "3.11"
-      - name: Install pytest
-        run: python -m pip install --quiet pytest==8.3.4 pytest-xdist==3.6.1
-      - name: Request rules
-        run: python -m pytest tests/test_request_params.py
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.scope.outputs.run == 'true'
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: model-serving-uv-${{ runner.os }}-py311-${{ hashFiles('futureagi/model_serving/pyproject.toml') }}
+      - name: Install
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          python -m pip install --quiet uv==0.11.33
+          uv pip install --system --torch-backend=cpu . pytest==8.3.4 pytest-xdist==3.6.1
+          python -c "import torch; assert torch.version.cuda is None, 'CPU build expected'; print('torch', torch.__version__)"
+      - name: Tests
+        if: steps.scope.outputs.run == 'true'
+        run: python -m pytest tests/ -m "not network"

@@ -11,6 +11,7 @@ const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 const workflow = parse(source);
 const { jobs } = workflow;
 const filter = jobs.changes.steps.find(step => step.id === 'filter');
+const landed = jobs.changes.steps.find(step => step.id === 'landed');
 const queue = jobs.changes.steps.find(step => step.id === 'queue');
 const provenance = jobs.changes.steps.find(step => step.name === 'Verify merge group provenance');
 const workers = ['frontend-contracts', 'backend-contracts'];
@@ -20,7 +21,13 @@ test('every PR reports and relevant queue candidates use EE from the queue targe
   assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened'] });
   const queuePaths = [...filter.run.matchAll(/^\s*'([^']+)'\s*$/gm)].map(match => match[1]);
   assert.deepEqual(queuePaths, workflow.on.push.paths);
-  assert.equal(filter.env.BASE_SHA, '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}');
+  // Merge groups decide relevance against the landed base, not the entry ahead.
+  assert.equal(filter.env.BASE_SHA, '${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}');
+  assert.equal(landed.if, "github.event_name == 'merge_group'");
+  assert.equal(landed.with['result-encoding'], 'string');
+  assert.equal(landed.with.retries, 3);
+  assert.equal(provenance.with.retries, 3);
+  assert.ok(jobs.changes.steps.indexOf(landed) < jobs.changes.steps.indexOf(filter));
   assert.equal(filter.env.HEAD_SHA, '${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}');
   assert.equal(filter.env.PR_HEAD_REPO, '${{ github.event.pull_request.head.repo.full_name }}');
   assert.equal(jobs.changes.outputs.contracts, '${{ steps.filter.outputs.contracts }}');
@@ -85,7 +92,10 @@ test('queue diff ignores docs alone but checks a serializer from an earlier queu
   // Start shallow. A serializer in an earlier entry matters unless already on the base.
   expectPlan(base, {}, true);
   expectPlan(serializer, {}, false);
-  assert.notEqual(plan('0'.repeat(40)).status, 0);
+  for (const invalidBase of ['', 'HEAD', '0'.repeat(40)]) {
+    assert.notEqual(plan(invalidBase).status, 0);
+    assert.equal(readFileSync(output, 'utf8'), '');
+  }
   assert.notEqual(plan(base, { GITHUB_SHA: serializer }).status, 0);
 
   // GITHUB_SHA on a PR is its test merge commit, not its head.
@@ -95,6 +105,26 @@ test('queue diff ignores docs alone but checks a serializer from an earlier queu
   expectPlan(base, { ...pr, PR_HEAD_REPO: 'fork/repo' }, false);
   for (const event of ['push', 'workflow_dispatch']) {
     expectPlan('', { GITHUB_EVENT_NAME: event, HEAD_SHA: '' }, true);
+  }
+});
+
+test('the landed base is the merge base of the queue target and the group head', async () => {
+  const run = Object.getPrototypeOf(async function () {}).constructor('github', 'context', landed.with.script);
+  const repo = { owner: 'org', repo: 'repo' };
+  const github = (mergeBase = 'landed-sha') => ({
+    async request(route, params) {
+      // Only the literal compare route exists, so a wrong method or route fails here.
+      assert.equal(route, 'GET /repos/{owner}/{repo}/compare/{basehead}');
+      assert.deepEqual([params.owner, params.repo, params.basehead], ['org', 'repo', 'dev...group-head']);
+      return { data: mergeBase ? { merge_base_commit: { sha: mergeBase } } : {} };
+    },
+  });
+  const ctx = base_ref => ({ repo, payload: { merge_group: { head_sha: 'group-head', base_sha: 'entry-ahead', base_ref } } });
+  assert.equal(await run(github(), ctx('refs/heads/dev')), 'landed-sha');
+  await assert.rejects(run(github(null), ctx('refs/heads/dev')), /Cannot resolve landed base/);
+  await assert.rejects(run(github('group-head'), ctx('refs/heads/dev')), /Empty merge group: head already landed/);
+  for (const ref of ['dev', 'refs/tags/dev', 'refs/heads/']) {
+    await assert.rejects(run(github(), ctx(ref)), /Invalid merge group target ref/);
   }
 });
 
