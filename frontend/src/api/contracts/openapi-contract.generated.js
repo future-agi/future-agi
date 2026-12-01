@@ -170578,6 +170578,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "detail",
         "reward_definition",
         "provenance",
+        "observations",
       ],
       type: "object",
       properties: {
@@ -170609,6 +170610,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         provenance: {
           title: "Provenance",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        observations: {
+          title: "Observations",
           type: "object",
           additionalProperties: {
             type: "string",

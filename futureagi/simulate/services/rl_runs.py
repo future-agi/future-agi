@@ -296,6 +296,17 @@ def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     }
 
 
+def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
+    """Each task sub-goal's outcome, as ALK's path A returns it: beside the reward, never in it."""
+    return {
+        "sub_goals": {
+            goal["name"]: goal.get("held")
+            for goal in body.get("sub_goals") or []
+            if goal.get("name") and goal.get("subject") in (None, "task")
+        }
+    }
+
+
 def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
@@ -326,6 +337,7 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             "detail": failure.get("message") or body.get("reason"),
             "reward_definition": REWARD_DEFINITION,
             "provenance": _provenance(run, task),
+            "observations": _observations(body),
         },
         transcript=[
             {"role": line.speaker_role, "content": line.content}

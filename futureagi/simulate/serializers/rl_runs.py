@@ -50,6 +50,8 @@ class RlEpisodeGradingSerializer(serializers.Serializer):
     detail = serializers.CharField(allow_null=True)
     reward_definition = serializers.CharField()
     provenance = serializers.DictField()
+    # Each task sub-goal's outcome (true, false, or null when undecided); never part of the reward.
+    observations = serializers.DictField()
 
 
 class RlTranscriptLineSerializer(serializers.Serializer):

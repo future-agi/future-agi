@@ -251545,7 +251545,8 @@
                 "code",
                 "detail",
                 "reward_definition",
-                "provenance"
+                "provenance",
+                "observations"
             ],
             "type": "object",
             "properties": {
@@ -251577,6 +251578,14 @@
                 },
                 "provenance": {
                     "title": "Provenance",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "observations": {
+                    "title": "Observations",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",

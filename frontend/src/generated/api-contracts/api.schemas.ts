@@ -37294,6 +37294,8 @@ export interface RlRunApi {
 
 export type RlEpisodeGradingApiProvenance = { [key: string]: string };
 
+export type RlEpisodeGradingApiObservations = { [key: string]: string };
+
 export interface RlEpisodeGradingApi {
   graded: boolean;
   /** @minLength 1 */
@@ -37305,6 +37307,7 @@ export interface RlEpisodeGradingApi {
   /** @minLength 1 */
   reward_definition: string;
   provenance: RlEpisodeGradingApiProvenance;
+  observations: RlEpisodeGradingApiObservations;
 }
 
 export interface RlTranscriptLineApi {

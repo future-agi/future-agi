@@ -260,6 +260,7 @@ def _receipt(
     policy_calls=None,
     failure=None,
     reward_definition=None,
+    sub_goals=(),
 ):
     call = None
     if status != "skipped":
@@ -292,6 +293,7 @@ def _receipt(
             "status": status,
             "call": call,
             "failure": failure,
+            "sub_goals": list(sub_goals),
             **({"reason": "not run"} if status == "skipped" else {}),
         },
     )
@@ -388,6 +390,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
 
     assert grading["reward_definition"] == "futureagi.reward.v1"
     assert grading["status"] == "passed"
+    assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
         "environment": {"name": ENV, "digest": chat_agent.environment_release.digest},
         "suite": {
@@ -397,6 +400,55 @@ def test_each_grading_names_its_reward_definition_and_provenance(
         "task": executions[0].source_scenario.scenario_key,
         "split": "train",
     }
+
+
+def test_each_task_sub_goals_outcome_comes_beside_the_reward(
+    trainer, chat_agent, started
+):
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    _receipt(
+        run,
+        attempt,
+        executions[0],
+        "failed",
+        policy_calls=2,
+        sub_goals=[
+            {
+                "name": "looked_up",
+                "held": True,
+                "reason": "the judge's private reason",
+                "judged": False,
+            },
+            {
+                "name": "refunded",
+                "held": False,
+                "reason": None,
+                "judged": False,
+                "subject": "task",
+            },
+            {
+                "name": "helper_logged",
+                "held": False,
+                "reason": None,
+                "judged": False,
+                "subject": "worker:w1",
+            },
+        ],
+    )
+
+    episode = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][0]
+
+    assert episode["reward"] == 0.0
+    # The task's sub-goals only, outcome only: a worker's is not the task's, and reasons stay ours.
+    assert episode["grading"]["observations"] == {
+        "sub_goals": {"looked_up": True, "refunded": False}
+    }
+    assert "private reason" not in json.dumps(episode)
 
 
 def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
@@ -580,3 +632,50 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     }
     assert "trainer.example.com" in client.params.allowed_domains
     assert "trainer.example.com" in job["metadata"]["egress_allowed_hosts"]
+
+
+def test_a_path_b_agent_cannot_reach_its_own_model_provider(
+    trainer, chat_agent, started, settings, monkeypatch
+):
+    """Path B plan, decision 1: an agent that ignores the relay must not answer without the trainer."""
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: {
+            "OPENAI_API_KEY": "sk-agent-own",
+            "ANTHROPIC_API_KEY": "sk-ant",
+        },
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "k",
+        },
+    )
+
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    allowed = set(client.params.allowed_domains)
+    assert "trainer.example.com" in allowed
+    assert not allowed & {"api.openai.com", "api.anthropic.com"}
+    assert "gateway.example.test" in allowed  # the simulator's model stays reachable
