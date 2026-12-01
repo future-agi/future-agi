@@ -15,10 +15,10 @@ const openRow = (name: string) => `Open ${name}`;
 // Table from futureagi/simulate/models/harness_scenario_tags.py (HarnessScenarioTags.Meta.db_table).
 const TAGS_TABLE = 'simulate_harness_scenario_tags';
 
-test('SIM-E2E-039: a person tags one scenario of an environment and only that scenario carries the tag', {
+test('SIM-E2E-052: a person tags one scenario of an environment and only that scenario carries the tag', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-039', area: 'simulate',
+    id: 'SIM-E2E-052', area: 'simulate',
     userGoal: 'A developer labels a scenario of their environment with a tag of their own, '
       + 'so they can find and group it later, without changing the versioned suite',
     steps: ['seed a built, versioned Environment with two scenarios (e2e/lib/harness_environment_seed.py)',

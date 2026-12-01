@@ -28,10 +28,10 @@ interface StoredReview {
   reviewed_contract_key: string;
 }
 
-test('SIM-E2E-038: a person reviews a read design, removes a tool and approves exactly what is on screen', {
+test('SIM-E2E-051: a person reviews a read design, removes a tool and approves exactly what is on screen', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-038', area: 'simulate',
+    id: 'SIM-E2E-051', area: 'simulate',
     userGoal: 'A developer reviews the design read from their agent, takes out a tool the test world should not '
       + 'have, and approves the design they see so the build starts from it',
     steps: ['seed an environment whose read design waits for approval (e2e/lib/design-review-seed.ts)',
