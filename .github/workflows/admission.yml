@@ -1,7 +1,8 @@
 # Admission gate for outside pull requests.
 #
 # Deterministic checks (no LLM) that enforce CONTRIBUTION_POLICY.md before any human or
-# AI reviewer spends time on a PR. Members/owners and the bypass list are skipped.
+# AI reviewer spends time on a PR. The gate skips members, owners, collaborators, bots
+# and bypass-listed authors. For other authors, it admits verified maintainer release snapshots.
 #
 # Outcome: one sticky comment listing what's missing, plus a label:
 #   admitted           all checks passed
@@ -39,10 +40,57 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 1
 
+      - name: Identify a maintainer release snapshot
+        id: release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const head = pr?.head;
+            const fail = reason => {
+              core.info(`Release check failed: ${reason}; using normal admission.`);
+              return false;
+            };
+
+            if (pr?.base?.ref !== 'main') return fail('base is not main');
+            if (typeof head?.ref !== 'string' || !/^release\/dev-[A-Za-z0-9._-]+$/.test(head.ref)) {
+              return fail('head is not a release branch');
+            }
+            const headRepo = head.repo?.full_name;
+            if (typeof headRepo !== 'string' || headRepo !== pr.base.repo?.full_name ||
+                headRepo.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) return fail('head is not in the base repository');
+            const username = pr.user?.login;
+            if (typeof username !== 'string' || !/^[A-Za-z0-9_-]+(?:\[bot\])?$/.test(username)) {
+              return fail('invalid PR author');
+            }
+            if (typeof head.sha !== 'string' || !/^[a-f0-9]{40}$/i.test(head.sha)) return fail('invalid head SHA');
+
+            let lookup = 'author permission';
+            try {
+              const access = await github.request('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
+                owner, repo, username,
+              });
+              if (access.status !== 200 || !['write', 'maintain', 'admin'].includes(access.data?.permission)) {
+                return fail('write access not confirmed for PR author');
+              }
+              lookup = 'dev snapshot';
+              const comparison = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+                owner, repo, basehead: `dev...${head.sha}`, per_page: 1,
+              });
+              if (comparison.status !== 200 || comparison.data?.ahead_by !== 0 ||
+                  !['identical', 'behind'].includes(comparison.data.status)) return fail('head is not a confirmed dev snapshot');
+            } catch {
+              return fail(`${lookup} lookup failed`);
+            }
+            core.info('Release check passed: main base, same-repository release branch, write access and dev snapshot confirmed.');
+            return true;
+
       - name: Run admission checks
         id: gate
         uses: actions/github-script@v7
         env:
+          RELEASE_PR: ${{ steps.release.outputs.result }}
           # Outside contributors with >= 2 merged PRs. Keep in sync with the GitHub PR-limit bypass list.
           BYPASS: "definitelynotchirag,SuhaniNagpal7,zimingttkx,deepak0x"
           SMALL_FIX_MAX_LINES: "50"
@@ -65,6 +113,8 @@ jobs:
               core.setOutput('verdict', 'skip');
               return;
             }
+
+            if (process.env.RELEASE_PR === 'true') return publishVerdict([], []);
 
             const body = pr.body || '';
             const title = pr.title || '';
@@ -157,30 +207,34 @@ jobs:
             // ---- agent lane ----
             if (isAgent && !aiLine) flags.push('Title says `[agent]` but `AI use:` is empty.');
 
+            await publishVerdict(flags, evidence);
+
             // ---- comment + labels ----
-            const marker = '<!-- admission-gate -->';
-            let verdict, text;
-            if (!flags.length && !evidence.length) {
-              verdict = 'admitted';
-              text = `${marker}\n✅ **Admission check passed.** This PR is in the review queue. Expect a first response within 3 business days; the review follows [CONTRIBUTION_POLICY.md](https://github.com/${owner}/${repo}/blob/dev/CONTRIBUTION_POLICY.md#how-review-works-here).`;
-            } else {
-              verdict = evidence.length ? 'evidence-mismatch' : 'needs-admission';
-              text = `${marker}\nThanks for the PR. Before a reviewer picks it up, a few things from [CONTRIBUTION_POLICY.md](https://github.com/${owner}/${repo}/blob/dev/CONTRIBUTION_POLICY.md) need fixing. This check re-runs on every push and edit.\n`;
-              if (flags.length) text += `\n**To fix:**\n${flags.map(f => `- ${f}`).join('\n')}\n`;
-              if (evidence.length) text += `\n**Claims that don't match the diff** (a maintainer will look at these):\n${evidence.map(f => `- ${f}`).join('\n')}\n`;
-              text += `\nIf you think a check is wrong, say so here and a maintainer will override it.`;
+            async function publishVerdict(flags, evidence) {
+              const marker = '<!-- admission-gate -->';
+              let verdict, text;
+              if (!flags.length && !evidence.length) {
+                verdict = 'admitted';
+                text = `${marker}\n✅ **Admission check passed.** This PR is in the review queue. Expect a first response within 3 business days; the review follows [CONTRIBUTION_POLICY.md](https://github.com/${owner}/${repo}/blob/dev/CONTRIBUTION_POLICY.md#how-review-works-here).`;
+              } else {
+                verdict = evidence.length ? 'evidence-mismatch' : 'needs-admission';
+                text = `${marker}\nThanks for the PR. Before a reviewer picks it up, a few things from [CONTRIBUTION_POLICY.md](https://github.com/${owner}/${repo}/blob/dev/CONTRIBUTION_POLICY.md) need fixing. This check re-runs on every push and edit.\n`;
+                if (flags.length) text += `\n**To fix:**\n${flags.map(f => `- ${f}`).join('\n')}\n`;
+                if (evidence.length) text += `\n**Claims that don't match the diff** (a maintainer will look at these):\n${evidence.map(f => `- ${f}`).join('\n')}\n`;
+                text += `\nIf you think a check is wrong, say so here and a maintainer will override it.`;
+              }
+
+              const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number: pr.number, per_page: 100 });
+              const mine = comments.find(c => c.body && c.body.startsWith(marker));
+              if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body: text });
+              else await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: text });
+
+              const all = ['admitted', 'needs-admission', 'evidence-mismatch'];
+              const current = pr.labels.map(l => l.name);
+              for (const l of all) if (current.includes(l) && l !== verdict) await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: l }).catch(() => {});
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [verdict] });
+
+              core.setOutput('verdict', verdict);
+              core.summary.addHeading(`Admission: ${verdict}`).addRaw(text).write();
+              if (verdict !== 'admitted') core.setFailed(`admission: ${verdict}`);
             }
-
-            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number: pr.number, per_page: 100 });
-            const mine = comments.find(c => c.body && c.body.startsWith(marker));
-            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body: text });
-            else await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: text });
-
-            const all = ['admitted', 'needs-admission', 'evidence-mismatch'];
-            const current = pr.labels.map(l => l.name);
-            for (const l of all) if (current.includes(l) && l !== verdict) await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: l }).catch(() => {});
-            await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [verdict] });
-
-            core.setOutput('verdict', verdict);
-            core.summary.addHeading(`Admission: ${verdict}`).addRaw(text).write();
-            if (verdict !== 'admitted') core.setFailed(`admission: ${verdict}`);

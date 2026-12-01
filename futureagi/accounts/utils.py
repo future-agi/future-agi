@@ -205,6 +205,11 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
     {
         "insight-travel.my.id",
         "uberip.com",
+        # Used only for bulk throwaway sign-ups, never by a customer.
+        "acme-corp.io",
+        "euploading.com",
+        "futureagi-probe.com",
+        "securitytest.net",
     }
 )
 

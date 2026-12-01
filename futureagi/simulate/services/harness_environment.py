@@ -269,13 +269,14 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
 
 
 def _status_q(status: str) -> Q:
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    parked = HostedHarnessJob.State.PARKED
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     awaiting = Q(
         Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
         payload__metadata__adaptation__mode="review",
     )
     if status == STATUS_AWAITING_APPROVAL:
-        return ~Q(state__in=known) & awaiting
+        return Q(state=parked) | (~Q(state__in=known) & awaiting)
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
@@ -332,6 +333,22 @@ def with_version_contract(
     )
 
 
+def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
+    """The contract ``with_version_contract`` read for ``job``, else the one it records."""
+    listed = getattr(job, "version_contract", None)
+    return listed if isinstance(listed, dict) and listed else contract_data(job)
+
+
+def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
+    """What a menu of environments shows of ``job``: the list row's id, name and agent
+    type, from jobs ``with_version_contract`` annotated."""
+    return {
+        "id": str(job.id),
+        "name": environment_name(job),
+        "agent_type": agent_type(job, _listed_contract(job)),
+    }
+
+
 def environment_row(
     job: HostedHarnessJob, contract: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -340,8 +357,7 @@ def environment_row(
     from simulate.services.harness_agent_versions import environment_policy
 
     if contract is None:
-        listed = getattr(job, "version_contract", None)
-        contract = listed if isinstance(listed, dict) and listed else contract_data(job)
+        contract = _listed_contract(job)
     runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
@@ -564,6 +580,9 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
+    if job.state == HostedHarnessJob.State.PARKED:
+        # A copy paused on a question: it waits for the person, as an approval does.
+        return STATUS_AWAITING_APPROVAL
     adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
     if adaptation.get("mode") == "review":
         asked = getattr(job, "approval_requested", None)
