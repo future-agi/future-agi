@@ -19,6 +19,7 @@ from simulate.services.harness_actor_merge import (
     id_from,
     merged_record,
     replaced_record,
+    role_as_written,
     touched_fields,
 )
 from simulate.services.harness_actor_options import option_problems
@@ -287,6 +288,9 @@ def _verdict(
         )
         record.pop("id", None)
     actor_id = str(given or "")
+    role = record.get("role")
+    if isinstance(role, str) and role != (stored_one or {}).get("role"):
+        record["role"] = role_as_written(role, before, actor_id)
     over_by = (
         record_over_by(cast(ActorRecord, {**record, "id": actor_id}))
         if op != "delete"
