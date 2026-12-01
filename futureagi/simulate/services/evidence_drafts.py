@@ -802,14 +802,12 @@ def start_next_batch(
 def read_batch_evidence(
     evidence_import: EvidenceImport, batch: list[EvidenceImportCase]
 ) -> dict:
-    """What the batch's sources not read yet hold now; transcripts are stored."""
+    """What the batch's cases not read yet hold now: their source read again, or
+    a transcript's stored text (a variant is read at its own batch)."""
     from simulate.selectors.evidence_import import current_evidence
 
     unread = [case for case in batch if case.parts is None]
-    if (
-        not unread
-        or evidence_import.source_kind == EvidenceImport.SourceKind.TRANSCRIPT
-    ):
+    if not unread:
         return {}
     return current_evidence(evidence_import, unread)
 

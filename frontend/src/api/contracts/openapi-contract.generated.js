@@ -78016,7 +78016,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 2000,
+          maxItems: 6000,
           minItems: 1,
         },
         expected_drafts: {
@@ -78354,7 +78354,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             format: "uuid",
           },
           default: [],
-          maxItems: 2000,
+          maxItems: 6000,
         },
         all_pending: {
           title: "All pending",
@@ -78468,7 +78468,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 2000,
+          maxItems: 6000,
           minItems: 1,
         },
         keep: {
@@ -78489,7 +78489,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 2000,
+          maxItems: 6000,
           minItems: 1,
         },
         reason: {
@@ -78680,7 +78680,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 2000,
+          maxItems: 6000,
           minItems: 1,
         },
       },
@@ -111549,7 +111549,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         results: {
           type: "array",
           items: {
-            $ref: "#/definitions/TraceVoiceCallRow",
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
           },
         },
         config: {
@@ -126280,10 +126286,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
         actors: {
-          title: "Actors",
-          description: "Any valid JSON value.",
-          type: "object",
-          "x-json-value": true,
+          description: "The scenario's actors, as a run reads them.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActor",
+          },
         },
         door_problem: {
           title: "Door problem",
@@ -126414,7 +126421,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvidenceRedactionCount: {
-      required: ["entity", "count", "example"],
+      required: ["entity", "count", "replacement"],
       type: "object",
       properties: {
         entity: {
@@ -126434,8 +126441,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
-        example: {
-          title: "Example",
+        replacement: {
+          title: "Replacement",
           description: "One replacement, never the value it replaced.",
           type: "string",
         },
@@ -156228,7 +156235,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
           type: "array",
           items: {
-            $ref: "#/definitions/TraceListTableRow",
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
           },
         },
         config: {
@@ -156808,92 +156821,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
-      },
-    },
-    TraceVoiceCallRow: {
-      required: ["id", "trace_id"],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          minLength: 1,
-        },
-        trace_id: {
-          title: "Trace id",
-          type: "string",
-          minLength: 1,
-        },
-        project_id: {
-          title: "Project id",
-          type: "string",
-          "x-nullable": true,
-        },
-        call_id: {
-          title: "Call id",
-          type: "string",
-          "x-nullable": true,
-        },
-        phone_number: {
-          title: "Phone number",
-          type: "string",
-          "x-nullable": true,
-        },
-        customer_name: {
-          title: "Customer name",
-          type: "string",
-          "x-nullable": true,
-        },
-        status: {
-          title: "Status",
-          type: "string",
-          "x-nullable": true,
-        },
-        call_type: {
-          title: "Call type",
-          type: "string",
-          "x-nullable": true,
-        },
-        ended_reason: {
-          title: "Ended reason",
-          type: "string",
-          "x-nullable": true,
-        },
-        call_summary: {
-          title: "Call summary",
-          type: "string",
-          "x-nullable": true,
-        },
-        started_at: {
-          title: "Started at",
-          type: "string",
-          "x-nullable": true,
-        },
-        created_at: {
-          title: "Created at",
-          type: "string",
-          "x-nullable": true,
-        },
-        ended_at: {
-          title: "Ended at",
-          type: "string",
-          "x-nullable": true,
-        },
-        duration_seconds: {
-          title: "Duration seconds",
-          type: "number",
-          "x-nullable": true,
-        },
-        cost_cents: {
-          title: "Cost cents",
-          type: "number",
-          "x-nullable": true,
-        },
-      },
-      additionalProperties: {
-        "x-json-value": true,
-        description: "Any valid JSON value.",
-        "x-nullable": true,
       },
     },
     TracesTabResponse: {
@@ -163287,6 +163214,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Revision",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    EvidenceDraftActor: {
+      description: "The scenario's actors, as a run reads them.",
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        instruction: {
+          title: "Instruction",
+          type: "string",
+        },
+        knowledge: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: true,
+          },
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+        actions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActorAction",
+          },
         },
       },
     },
@@ -179902,117 +179861,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    TraceListTableRow: {
-      description:
-        "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
-      required: ["trace_id"],
-      type: "object",
-      properties: {
-        trace_id: {
-          title: "Trace id",
-          type: "string",
-          minLength: 1,
-        },
-        project_id: {
-          title: "Project id",
-          type: "string",
-          "x-nullable": true,
-        },
-        trace_name: {
-          title: "Trace name",
-          type: "string",
-          "x-nullable": true,
-        },
-        start_time: {
-          title: "Start time",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-        created_at: {
-          title: "Created at",
-          type: "string",
-          "x-nullable": true,
-        },
-        latency: {
-          title: "Latency",
-          type: "number",
-          "x-nullable": true,
-        },
-        status: {
-          title: "Status",
-          type: "string",
-          "x-nullable": true,
-        },
-        node_type: {
-          title: "Node type",
-          type: "string",
-          "x-nullable": true,
-        },
-        model: {
-          title: "Model",
-          type: "string",
-          "x-nullable": true,
-        },
-        provider: {
-          title: "Provider",
-          type: "string",
-          "x-nullable": true,
-        },
-        user_id: {
-          title: "User id",
-          type: "string",
-          "x-nullable": true,
-        },
-        cost: {
-          title: "Cost",
-          type: "number",
-          "x-nullable": true,
-        },
-        total_tokens: {
-          title: "Total tokens",
-          type: "integer",
-          "x-nullable": true,
-        },
-        prompt_tokens: {
-          title: "Prompt tokens",
-          type: "integer",
-          "x-nullable": true,
-        },
-        completion_tokens: {
-          title: "Completion tokens",
-          type: "integer",
-          "x-nullable": true,
-        },
-        tags: {
-          type: "array",
-          items: {
-            type: "string",
-            "x-nullable": true,
-          },
-          "x-nullable": true,
-        },
-        input: {
-          title: "Input",
-          type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-        output: {
-          title: "Output",
-          type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-      },
-      additionalProperties: {
-        "x-json-value": true,
-        description: "Any valid JSON value.",
-        "x-nullable": true,
-      },
-    },
     TraceObserveListMetadata: {
       required: ["total_rows"],
       type: "object",
@@ -182772,6 +182620,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceDraftActorAction: {
+      required: ["action"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+      },
+    },
+    HarnessEnvironmentCallActorTrigger: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "always",
+            "after_seconds",
+            "on_tool",
+            "contacted",
+            "probability",
+            "mid_journey",
+            "on_keyword",
+            "conditional",
+          ],
+        },
+        seconds: {
+          title: "Seconds",
+          type: "number",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+        },
+        on_call: {
+          title: "On call",
+          type: "integer",
+        },
+        words: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+        collection: {
+          title: "Collection",
+          type: "string",
+        },
+        where: {
+          title: "Where",
+          type: "object",
+        },
+      },
+      "x-nullable": true,
+    },
     ExperimentComparisonMetrics: {
       required: ["raw", "normalized"],
       type: "object",
@@ -183484,61 +183405,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
-    },
-    HarnessEnvironmentCallActorTrigger: {
-      type: "object",
-      properties: {
-        kind: {
-          title: "Kind",
-          type: "string",
-          enum: [
-            "always",
-            "after_seconds",
-            "on_tool",
-            "contacted",
-            "probability",
-            "mid_journey",
-            "on_keyword",
-            "conditional",
-          ],
-        },
-        seconds: {
-          title: "Seconds",
-          type: "number",
-        },
-        turn: {
-          title: "Turn",
-          type: "integer",
-        },
-        tool: {
-          title: "Tool",
-          type: "string",
-        },
-        on_call: {
-          title: "On call",
-          type: "integer",
-        },
-        words: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        p: {
-          title: "P",
-          type: "number",
-        },
-        collection: {
-          title: "Collection",
-          type: "string",
-        },
-        where: {
-          title: "Where",
-          type: "object",
-        },
-      },
-      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],

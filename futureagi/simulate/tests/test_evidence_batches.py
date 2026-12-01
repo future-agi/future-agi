@@ -20,7 +20,12 @@ from simulate.models import (
 from simulate.selectors.evidence_import import DRAFT_BATCH
 from simulate.selectors.evidence_review import batches, import_review
 from simulate.services import evidence_drafts
-from simulate.services.evidence_import import ImportSettings, create_evidence_import
+from simulate.services.evidence_import import (
+    ImportSettings,
+    TranscriptInput,
+    create_evidence_import,
+    create_transcript_import,
+)
 from simulate.tests.test_evidence_dispatch import BASE_URL
 from simulate.tests.test_evidence_dispatch import deletable as deletable
 from simulate.tests.test_evidence_dispatch import scheduled as scheduled
@@ -357,6 +362,44 @@ def test_a_sources_variants_are_never_repeats_of_each_other(cases, user, schedul
     assert made.cases.count() == 6
     assert not made.cases.filter(status="duplicate").exists()
     assert len(_in_flight(made)) == 6
+
+
+def test_a_batch_holds_twenty_cases_counting_variants(cases, user, scheduled):
+    """Seven sources with two variants each are 21 cases: the first builder turn
+    drafts 20 of them, and the 21st waits for the next batch."""
+    ids = [str(uuid.uuid4()) for _ in range(7)]
+    found = {one: _said(one, f"Where is parcel {n}") for n, one in enumerate(ids)}
+
+    with _observe(found):
+        made = _imported(cases, user, found, goal=EvidenceImport.Goal.VARIANTS)
+        _draft(made, user)
+
+    first = made.cases.filter(id__in=_in_flight(made))
+    assert made.cases.count() == 21
+    assert first.count() == DRAFT_BATCH == 20
+    assert first.filter(variant=0).count() == 7
+    assert batches(_count(made, QUEUED)) == 2
+
+
+def test_a_transcripts_variants_are_read_from_its_stored_text(cases, user, scheduled):
+    """A transcript import is never read again, but its variants are made unread:
+    their batch reads them from the stored text, so none is unavailable."""
+    made = create_transcript_import(
+        environment=cases[0].evidence_import.environment,
+        transcripts=[
+            TranscriptInput(f"chat {n}", "text", f"User: where is parcel {n}?")
+            for n in range(7)
+        ],
+        production=False,
+        user=user,
+        settings=ImportSettings(goal=EvidenceImport.Goal.VARIANTS),
+    )
+
+    _draft(made, user)
+
+    assert not made.cases.filter(status="unavailable").exists()
+    assert len(_in_flight(made)) == DRAFT_BATCH
+    assert made.cases.filter(parts__isnull=True).count() == 1
 
 
 @pytest.mark.parametrize(

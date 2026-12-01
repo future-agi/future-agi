@@ -12,11 +12,17 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentFixIssueJob, EvidenceImportCase, HostedHarnessJob
+from simulate.models import (
+    AgentFixIssueJob,
+    AgentFixRun,
+    EvidenceImportCase,
+    HostedHarnessJob,
+)
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors import agent_fix_issue as reads
 from simulate.selectors.agent_fix import launch_blocker
 from simulate.services import agent_fix_issue as jobs
+from simulate.services.evidence_import import add_to_suite
 from simulate.services.harness_versioning import drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_agent_fix_api import entitled as entitled
@@ -266,6 +272,129 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
         AgentFixIssueJob.no_workspace_objects.filter(evidence_import=made).count() == 2
     )
     assert response.json()["epoch"]["job_id"] != str(first.id)
+
+
+def _complete(job, keys, captured):
+    """The job's baseline ran its kept scenarios, then the epoch it launched
+    finished with a change ready for review."""
+    job.refresh_from_db()
+    _receipts(job.baseline_run, {key: {"refunded": False} for key in keys})
+    HostedHarnessJob.no_workspace_objects.filter(id=job.baseline_run_id).update(
+        state="completed"
+    )
+    with captured(execute=True):
+        assert jobs.advance_issue_job(str(job.id)) is True
+    job.refresh_from_db()
+    AgentFixRun.no_workspace_objects.filter(id=job.fix_run_id).update(
+        state=AgentFixRun.State.READY
+    )
+    return job
+
+
+NOTHING_TO_RUN = (
+    "Nothing in this import is left to run. Import more evidence, then run Epoch."
+)
+
+
+def test_after_a_completed_epoch_the_review_says_to_import_more_evidence(
+    environment,
+    project,
+    user,
+    auth_client,
+    boundaries,
+    temporal,
+    django_capture_on_commit_callbacks,
+):
+    made, case = _reviewed(environment, project, statuses=("pending", "pending"))
+    left_out = made.cases.order_by("position")[1]
+    with django_capture_on_commit_callbacks(execute=True):
+        first = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    first = _complete(first, [case.scenario_key], django_capture_on_commit_callbacks)
+
+    review = auth_client.get(_route(environment, made))
+    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+    again = auth_client.post(
+        _route(environment, made, "run-epoch/"), body, format="json"
+    )
+
+    assert review.status_code == 200, review.content
+    shown = review.json()
+    assert (shown["epoch"]["state"], shown["epoch"]["fix_run_id"]) == (
+        "launched",
+        str(first.fix_run_id),
+    )
+    # The kept case joined the suite; Run Epoch discarded the one left out.
+    assert {one["id"]: one["status"] for one in shown["cases"]} == {
+        str(case.id): "added",
+        str(left_out.id): "discarded",
+    }
+    assert shown["epoch_blocker"] == {
+        "code": "evidence_nothing_to_run",
+        "message": NOTHING_TO_RUN,
+    }
+    assert again.status_code == 409, again.content
+    assert (again.json()["error"], again.json()["message"]) == (
+        "evidence_nothing_to_run",
+        NOTHING_TO_RUN,
+    )
+    assert (
+        AgentFixIssueJob.no_workspace_objects.filter(evidence_import=made).count() == 1
+    )
+
+
+def test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one(
+    environment,
+    project,
+    user,
+    auth_client,
+    boundaries,
+    temporal,
+    django_capture_on_commit_callbacks,
+):
+    """A repeat of a scenario the suite holds stays runnable after the Epoch it
+    ran in: a second Run Epoch from the same import runs it again."""
+    made, case = _reviewed(environment, project, statuses=("pending",) * 3)
+    earlier, repeat = made.cases.order_by("position")[1:]
+    earlier = _drafted(environment, earlier)
+    # Saved to the suite as an earlier Epoch's add saves it.
+    add_to_suite(
+        made,
+        [str(earlier.id)],
+        expected={},
+        idempotency_key="e",
+        user=user,
+        for_agent_fix=True,
+    )
+    EvidenceImportCase.objects.filter(id=repeat.id).update(
+        status="duplicate", duplicate_of=earlier
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        first = jobs.run_import_epoch(
+            made, case_ids=[str(case.id), str(repeat.id)], launch=LAUNCH, user=user
+        )
+    _complete(
+        first,
+        [case.scenario_key, earlier.scenario_key],
+        django_capture_on_commit_callbacks,
+    )
+
+    review = auth_client.get(_route(environment, made))
+    body = {"case_ids": [str(repeat.id)], "surfaces": ["prompt"], "budget_credits": 500}
+    with django_capture_on_commit_callbacks(execute=True):
+        again = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+
+    assert review.json()["epoch_blocker"] is None
+    assert again.status_code == 200, again.content
+    second = AgentFixIssueJob.no_workspace_objects.get(
+        id=again.json()["epoch"]["job_id"]
+    )
+    assert second.id != first.id
+    assert second.baseline_run_id not in (None, first.baseline_run_id)
+    assert EvidenceImportCase.objects.get(id=repeat.id).status == "duplicate"
 
 
 def test_an_import_whose_baseline_did_not_finish_says_to_import_more_evidence(
