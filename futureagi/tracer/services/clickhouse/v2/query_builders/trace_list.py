@@ -538,6 +538,12 @@ class _TraceRootReplayV2:
             "project_id, observation_type, service_name, "
             "toStartOfHour(start_time), trace_id, id"
         )
+        # Reference each WITH scalar once in the final SELECT. The analyzer
+        # re-resolves a scalar subquery at every reference (its value is cached,
+        # its analysis is not), and first_llm_contents nests trace_rollup_rows,
+        # so each use of the first_llm_content alias re-analyzed both. Reading
+        # first_llm_contents as a column of the FROM subquery keeps the result
+        # and removes those repeated resolutions.
         return f"""
         LEFT ANY JOIN (
             WITH
@@ -658,13 +664,16 @@ class _TraceRootReplayV2:
                 tupleElement(rollup_row, 7) AS first_llm_model,
                 tupleElement(rollup_row, 8) AS first_llm_provider,
                 arrayElement(
-                    tupleElement(first_llm_contents, 2),
-                    indexOf(tupleElement(first_llm_contents, 1),
+                    tupleElement(page_first_llm_contents, 2),
+                    indexOf(tupleElement(page_first_llm_contents, 1),
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
                 tupleElement(first_llm_content, 2) AS first_llm_output
-            FROM (SELECT arrayJoin(trace_rollup_rows) AS rollup_row)
+            FROM (
+                SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
+                    first_llm_contents AS page_first_llm_contents
+            )
         ) AS trace_rollup
           ON latest_physical_roots.project_id = trace_rollup.trace_rollup_project_id
          AND latest_physical_roots.trace_id = trace_rollup.trace_rollup_trace_id
