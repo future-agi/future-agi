@@ -55,13 +55,22 @@ type usageWorker struct {
 	dropped     atomic.Uint64
 	written     atomic.Uint64
 	failed      atomic.Uint64
-	// claimedInline counts claimed events written outside the worker's
-	// batches instead of being dropped: synchronously by the caller (queue
-	// full, or the worker closing), or still queued at the close deadline.
-	claimedInline atomic.Uint64
-	closeLog      sync.Once
-	stopLoss      context.CancelFunc
-	lossDone      chan struct{}
+	// claimedInlineAttempted counts claimed events sent outside the
+	// worker's batches instead of being dropped: synchronously by the
+	// caller (queue full, or the worker closing), or still queued at the
+	// close deadline. claimedInlineWritten counts those whose XADD returned
+	// its entry id.
+	claimedInlineAttempted atomic.Uint64
+	claimedInlineWritten   atomic.Uint64
+	// Claimed events whose write failed, by where the write ran. Each is
+	// also in failed.
+	claimedFailedBatch  atomic.Uint64
+	claimedFailedInline atomic.Uint64
+	claimedFailedClose  atomic.Uint64
+	closeLog            sync.Once
+	stopLoss            context.CancelFunc
+	lossDone            chan struct{}
+	loss                *usageLossReporter
 }
 
 // UsageSnapshot reports the current queue depth (excluding the in-flight batch)
@@ -71,10 +80,19 @@ type UsageSnapshot struct {
 	Written uint64 `json:"written"`
 	Failed  uint64 `json:"failed"`
 	Dropped uint64 `json:"dropped"`
-	// ClaimedInline: claimed events written outside the worker's batches
-	// (queue full, worker closing, or still queued at the close deadline)
-	// instead of being dropped. They are also in Written/Failed.
-	ClaimedInline uint64 `json:"claimed_inline"`
+	// ClaimedInlineAttempted: claimed events sent outside the worker's
+	// batches (queue full, worker closing, or still queued at the close
+	// deadline) instead of being dropped. ClaimedInlineWritten: those whose
+	// XADD returned its entry id. Both are also in Written/Failed.
+	ClaimedInlineAttempted uint64 `json:"claimed_inline_attempted"`
+	ClaimedInlineWritten   uint64 `json:"claimed_inline_written"`
+	// Claimed events whose write failed, by where the write ran: a worker
+	// batch, the caller's synchronous write, or the write of the claimed
+	// events still queued at the close deadline. Each is also in Failed and
+	// is reported by the loss reporter with its own reason.
+	ClaimedFailedBatch  uint64 `json:"claimed_failed_batch"`
+	ClaimedFailedInline uint64 `json:"claimed_failed_inline"`
+	ClaimedFailedClose  uint64 `json:"claimed_failed_close"`
 }
 
 func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
@@ -82,7 +100,20 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 		return UsageSnapshot{}
 	}
 	w := u.worker
-	return UsageSnapshot{Queued: len(w.queue), Written: w.written.Load(), Failed: w.failed.Load(), Dropped: w.dropped.Load(), ClaimedInline: w.claimedInline.Load()}
+	// Written is read before attempted: each event adds attempted first, so
+	// a snapshot never shows more written than attempted.
+	inlineWritten := w.claimedInlineWritten.Load()
+	return UsageSnapshot{
+		Queued:                 len(w.queue),
+		Written:                w.written.Load(),
+		Failed:                 w.failed.Load(),
+		Dropped:                w.dropped.Load(),
+		ClaimedInlineAttempted: w.claimedInlineAttempted.Load(),
+		ClaimedInlineWritten:   inlineWritten,
+		ClaimedFailedBatch:     w.claimedFailedBatch.Load(),
+		ClaimedFailedInline:    w.claimedFailedInline.Load(),
+		ClaimedFailedClose:     w.claimedFailedClose.Load(),
+	}
 }
 
 // NewBufferedUsageEmitter starts the collector's best-effort billing worker
@@ -109,12 +140,13 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		stopLoss: stopLoss,
 		lossDone: make(chan struct{}),
 	}
+	// A new worker's totals are zero, so a loss before the reporter's first
+	// reading is still reported.
+	w.loss = newUsageLossReporter(UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval, ProcessStart)
 	u.worker = w
 	go func() {
 		defer close(w.lossDone)
-		// A new worker's totals are zero, so a loss before this goroutine
-		// first runs is still reported.
-		reportUsageLoss(lossCtx, UsageSnapshot{}, u.UsageSnapshot, u.log, lossInterval, ProcessStart)
+		w.loss.run(lossCtx)
 	}()
 	go func() {
 		defer close(w.done)
@@ -137,9 +169,10 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		}
 		if len(leftover) > 0 {
 			lctx, lcancel := context.WithTimeout(context.Background(), usageWriteTimeout)
-			u.writeClaimedBatch(lctx, leftover)
+			failed := u.writeClaimedBatch(lctx, leftover)
 			lcancel()
-			u.noteClaimedInline(uint64(len(leftover)))
+			w.claimedFailedClose.Add(failed)
+			u.noteClaimedInline(uint64(len(leftover)), uint64(len(leftover))-failed)
 		}
 	}()
 	return u
@@ -179,7 +212,7 @@ collect:
 		// deadline does not cancel.
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(parent), usageWriteTimeout)
 		defer ccancel()
-		u.writeClaimedBatch(cctx, batch)
+		u.worker.claimedFailedBatch.Add(u.writeClaimedBatch(cctx, batch))
 		return
 	}
 	pipe := u.rdb.Pipeline()
@@ -219,8 +252,9 @@ type queuedUsage struct {
 // MULTI/EXEC, in submission order, each claim just before its XADD. Only
 // XADDs are counted; an XADD counts as written only when it returned its
 // entry id (a transport failure can leave every command without its own
-// error).
-func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage) {
+// error). It returns how many of the batch's claimed events failed; the
+// caller counts them under the reason for its path.
+func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage) (claimedFailed uint64) {
 	pipe := u.rdb.TxPipeline()
 	xadds := make([]*redis.StringCmd, 0, len(batch))
 	for _, q := range batch {
@@ -231,16 +265,20 @@ func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsag
 	}
 	_, err := pipe.Exec(ctx)
 	var failed uint64
-	for _, cmd := range xadds {
+	for i, cmd := range xadds {
 		if cmd.Err() != nil || cmd.Val() == "" {
 			failed++
+			if batch[i].claimKey != "" {
+				claimedFailed++
+			}
 		}
 	}
 	if err != nil {
-		u.log.Warn("usage batch emit failed", "err", err, "failed", failed)
+		u.log.Warn("usage batch emit failed", "err", err, "failed", failed, "claimed_failed", claimedFailed)
 	}
 	u.worker.failed.Add(failed)
 	u.worker.written.Add(uint64(len(xadds)) - failed)
+	return claimedFailed
 }
 
 // writeClaimedNow writes one claimed event synchronously (claim and XADD in
@@ -263,7 +301,9 @@ func (u *UsageEmitter) writeClaimedNow(fields map[string]any, claimKey string, c
 // writeClaimedInline is the buffered path's fallback for a claimed event
 // that could not be queued (full queue, or the worker closing): a claimed
 // storage event is billing and is never dropped, so it is written
-// synchronously, as with no worker, and counted.
+// synchronously, as with no worker, and counted. A failed write is a loss
+// with its own reason; once Close has stopped the loss reporter it is
+// reported at once.
 func (u *UsageEmitter) writeClaimedInline(entry usageEntry) {
 	fields := entry.fields()
 	if fields == nil {
@@ -272,20 +312,30 @@ func (u *UsageEmitter) writeClaimedInline(entry usageEntry) {
 	w := u.worker
 	if u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL) {
 		w.written.Add(1)
-	} else {
-		w.failed.Add(1)
+		u.noteClaimedInline(1, 1)
+		return
 	}
-	u.noteClaimedInline(1)
+	w.failed.Add(1)
+	w.claimedFailedInline.Add(1)
+	u.noteClaimedInline(1, 0)
+	select {
+	case <-w.lossDone:
+		w.loss.report()
+	default:
+	}
 }
 
-// noteClaimedInline counts claimed events written outside the worker queue
-// and logs at every power-of-two total.
-func (u *UsageEmitter) noteClaimedInline(n uint64) {
+// noteClaimedInline counts claimed events sent outside the worker's batches
+// (attempted) and those whose XADD returned its entry id (written), and logs
+// at every power-of-two attempted total.
+func (u *UsageEmitter) noteClaimedInline(attempted, written uint64) {
 	w := u.worker
-	total := w.claimedInline.Add(n)
-	if bits.Len64(total-n) != bits.Len64(total) {
-		u.log.Warn("usage queue unavailable; claimed usage event written synchronously",
-			"event", "usage_claimed_inline", "count", n, "claimed_inline_total", total)
+	total := w.claimedInlineAttempted.Add(attempted)
+	writtenTotal := w.claimedInlineWritten.Add(written)
+	if bits.Len64(total-attempted) != bits.Len64(total) {
+		u.log.Warn("usage queue unavailable; claimed usage event sent synchronously",
+			"event", "usage_claimed_inline", "attempted", attempted, "written", written,
+			"claimed_inline_attempted_total", total, "claimed_inline_written_total", writtenTotal)
 	}
 }
 
@@ -330,9 +380,13 @@ func (u *UsageEmitter) submitEntry(entry usageEntry) {
 	u.dropUsage()
 }
 
-// submitContext applies backpressure for drain-side dedup events. Ordinary
-// request-path usage remains best-effort via submit; a drain can wait for the
-// bounded worker queue to make room, but only until its shared drain deadline.
+// submitContext applies backpressure for drain-side dedup events, which never
+// carry a claim. Request-path usage goes through submitEntry instead: an
+// unclaimed event is best-effort (dropped and counted when the queue is full
+// or the worker is closing) and a claimed event is written synchronously by
+// its caller. A drain can wait for the bounded worker queue to make room, but
+// only until its shared drain deadline or Close; the event is then dropped
+// and counted.
 func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 	if u == nil {
 		return
@@ -390,11 +444,34 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 // ingestion. The line carries totals and deltas only, for log-based alerting,
 // plus the process start time: totals reset when the process restarts, so a
 // reader compares start_time_seconds before subtracting totals across lines.
+// A claimed event whose write failed is also counted under its own reason:
+// each reason that grew logs a further "usage loss" line (see logUsageLoss).
 func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration, start time.Time) {
+	newUsageLossReporter(last, snapshot, log, interval, start).run(ctx)
+}
+
+// usageLossReporter holds the loss reporter's previous reading. Readings are
+// serialised, so the periodic reporter, the final reading at Close and a
+// failure reported after the reporter stopped never log the same loss twice.
+type usageLossReporter struct {
+	mu       sync.Mutex
+	last     UsageSnapshot
+	snapshot func() UsageSnapshot
+	log      *slog.Logger
+	interval time.Duration
+	start    time.Time
+}
+
+func newUsageLossReporter(last UsageSnapshot, snapshot func() UsageSnapshot, log *slog.Logger, interval time.Duration, start time.Time) *usageLossReporter {
 	if interval <= 0 {
 		interval = usageLossInterval
 	}
-	ticker := time.NewTicker(interval)
+	return &usageLossReporter{last: last, snapshot: snapshot, log: log, interval: interval, start: start}
+}
+
+// run takes one reading per interval until ctx ends.
+func (r *usageLossReporter) run(ctx context.Context) {
+	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -402,23 +479,65 @@ func reportUsageLoss(ctx context.Context, last UsageSnapshot, snapshot func() Us
 			return
 		case <-ticker.C:
 		}
-		s := snapshot()
-		var droppedDelta, failedDelta uint64
-		if s.Dropped > last.Dropped {
-			droppedDelta = s.Dropped - last.Dropped
-		}
-		if s.Failed > last.Failed {
-			failedDelta = s.Failed - last.Failed
-		}
-		last = s
-		if droppedDelta == 0 && failedDelta == 0 {
-			continue
-		}
+		r.report()
+	}
+}
+
+// report reads the totals, logs what grew since the previous reading, and
+// keeps the reading as the new baseline. The snapshot is read under the lock,
+// so a later reading never replaces a newer baseline with an older one.
+func (r *usageLossReporter) report() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.snapshot()
+	logUsageLoss(r.log, r.last, s, r.interval, r.start)
+	r.last = s
+}
+
+// usageLossReasons names each claimed-event failure counter. A claimed event
+// is billing that ingestion promised never to drop; a failed write is not
+// retried or spooled (as with ordinary usage when Redis is unavailable), so
+// each one is a loss reported with the path whose write failed.
+var usageLossReasons = []struct {
+	reason string
+	count  func(UsageSnapshot) uint64
+}{
+	{"claimed_batch_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedBatch }},
+	{"claimed_inline_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedInline }},
+	{"claimed_close_write_failed", func(s UsageSnapshot) uint64 { return s.ClaimedFailedClose }},
+}
+
+// logUsageLoss logs the losses between two readings: one aggregate "usage
+// loss" line when the dropped or failed totals grew, then one "usage loss"
+// line with a reason for each claimed-event failure counter that grew. Claimed
+// failures are also in the aggregate failed totals.
+func logUsageLoss(log *slog.Logger, last, s UsageSnapshot, interval time.Duration, start time.Time) {
+	var droppedDelta, failedDelta uint64
+	if s.Dropped > last.Dropped {
+		droppedDelta = s.Dropped - last.Dropped
+	}
+	if s.Failed > last.Failed {
+		failedDelta = s.Failed - last.Failed
+	}
+	if droppedDelta != 0 || failedDelta != 0 {
 		log.Warn("usage loss",
 			"dropped_total", s.Dropped,
 			"failed_total", s.Failed,
 			"dropped_delta", droppedDelta,
 			"failed_delta", failedDelta,
+			"interval_seconds", interval.Seconds(),
+			"start_time_seconds", start.Unix(),
+		)
+	}
+	for _, r := range usageLossReasons {
+		now, before := r.count(s), r.count(last)
+		if now <= before {
+			continue
+		}
+		log.Warn("usage loss",
+			"reason", r.reason,
+			"claimed_failed_total", now,
+			"claimed_failed_delta", now-before,
 			"interval_seconds", interval.Seconds(),
 			"start_time_seconds", start.Unix(),
 		)
@@ -443,8 +562,10 @@ func (u *UsageEmitter) dropUsage() {
 // event that is in flight when the budget ends keeps its own two-second write
 // deadline, so Close can take up to about six seconds. Late unclaimed emissions
 // are counted as dropped instead of racing a closed channel; late claimed
-// emissions are written synchronously by their caller. The final totals are
-// in the close log.
+// emissions are written synchronously by their caller. A final loss reading
+// after the drain reports any loss since the reporter's last reading; a late
+// claimed write that fails after that is reported when it fails. The final
+// totals are in the close log.
 func (u *UsageEmitter) Close() {
 	if u == nil || u.worker == nil {
 		return
@@ -464,8 +585,13 @@ func (u *UsageEmitter) Close() {
 	<-w.done
 	timer.Stop()
 	w.cancel()
+	// The reporter stopped before the drain, so one final reading reports
+	// any loss since its last reading, the drain's included.
+	w.loss.report()
 	w.closeLog.Do(func() {
 		s := u.UsageSnapshot()
-		u.log.Info("usage worker closed", "queued", s.Queued, "written_total", s.Written, "failed_total", s.Failed, "dropped_total", s.Dropped)
+		u.log.Info("usage worker closed", "queued", s.Queued, "written_total", s.Written, "failed_total", s.Failed, "dropped_total", s.Dropped,
+			"claimed_inline_attempted_total", s.ClaimedInlineAttempted, "claimed_inline_written_total", s.ClaimedInlineWritten,
+			"claimed_failed_total", s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose)
 	})
 }

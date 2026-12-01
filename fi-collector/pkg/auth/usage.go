@@ -443,6 +443,14 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // synchronously by the caller (bounded by the usage write deadline), so
 // during a Redis stall with a full queue the caller can wait up to that
 // deadline.
+//
+// "Never dropped" means never discarded before a write is attempted. There is
+// no spool or retry: when Redis is unavailable or refuses the write, the
+// claimed event is lost, as ordinary usage is on dev. Every such loss is
+// counted in Failed and under the reason for the path whose write failed
+// (ClaimedFailedBatch, ClaimedFailedInline or ClaimedFailedClose in
+// UsageSnapshot), and the loss reporter logs a "usage loss" line with that
+// reason. On the path with no buffered worker a failed write is only logged.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return

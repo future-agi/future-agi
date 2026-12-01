@@ -2,6 +2,8 @@ package auth
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -64,14 +66,14 @@ func TestBufferedClaimedEventWrittenWhenQueueFull(t *testing.T) {
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-full", claim)
 	// Written before the worker is released: the caller wrote it.
 	assertClaimedWritten(t, rdb, mr, claim, "trace-full")
-	if s := u.UsageSnapshot(); s.Dropped != 0 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+	if s := u.UsageSnapshot(); s.Dropped != 0 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.Written != 1 || s.Failed != 0 {
 		t.Fatalf("after claimed event at full queue: %+v", s)
 	}
 
 	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-nil-claim", nil)
 	u.EmitIngestionClaimed(eventsOrg, 1, 3, 10_000, "trace-events", claim)
-	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInline != 1 {
+	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 {
 		t.Fatalf("unclaimed usage at full queue must be dropped as on dev: %+v", s)
 	}
 	if mr.Exists(claim.KeyPrefix + billingEventID("trace-events")) {
@@ -81,7 +83,7 @@ func TestBufferedClaimedEventWrittenWhenQueueFull(t *testing.T) {
 	close(release)
 	u.Close()
 	assertClaimedWritten(t, rdb, mr, claim, "trace-full")
-	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+	if s := u.UsageSnapshot(); s.Dropped != 3 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.Written != 1 || s.Failed != 0 {
 		t.Fatalf("final snapshot %+v", s)
 	}
 	if !strings.Contains(logs.String(), `"event":"usage_claimed_inline"`) {
@@ -111,7 +113,7 @@ func TestBufferedClaimedEventWrittenWhileWorkerClosing(t *testing.T) {
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-closing", claim)
 	assertClaimedWritten(t, rdb, mr, claim, "trace-closing")
 	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
-	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 {
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.Written != 1 {
 		t.Fatalf("while closing: %+v", s)
 	}
 
@@ -134,7 +136,7 @@ func TestBufferedClaimedEventWrittenAfterClose(t *testing.T) {
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-late", claim)
 	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
 	assertClaimedWritten(t, rdb, mr, claim, "trace-late")
-	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.Written != 1 || s.Failed != 0 {
 		t.Fatalf("after close: %+v", s)
 	}
 }
@@ -153,7 +155,7 @@ func TestBufferedClaimedEventQueuedAtCloseDeadlineIsWritten(t *testing.T) {
 	claim := testClaim()
 	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-queued", claim)
 	u.EmitIngestion(goldenOrg, 1, 3, 10_000, "trace-plain")
-	if s := u.UsageSnapshot(); s.Queued != usageBatchSize+1 || s.Dropped != 0 || s.ClaimedInline != 0 {
+	if s := u.UsageSnapshot(); s.Queued != usageBatchSize+1 || s.Dropped != 0 || s.ClaimedInlineAttempted != 0 || s.ClaimedInlineWritten != 0 {
 		t.Fatalf("before the deadline: %+v", s)
 	}
 	if n := len(streamFields(t, rdb)); n != 0 {
@@ -166,7 +168,7 @@ func TestBufferedClaimedEventQueuedAtCloseDeadlineIsWritten(t *testing.T) {
 	u.Close()
 
 	assertClaimedWritten(t, rdb, mr, claim, "trace-queued")
-	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInline != 1 || s.Written != 1 || s.Failed != 0 {
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.Written != 1 || s.Failed != 0 {
 		t.Fatalf("after the deadline: %+v", s)
 	}
 }
@@ -192,8 +194,90 @@ func TestBufferedClaimedEventInBatchStartedBeforeCloseDeadlineIsWritten(t *testi
 	u.Close()
 
 	assertClaimedWritten(t, rdb, mr, claim, "trace-in-batch")
-	if s := u.UsageSnapshot(); s.Dropped != 0 || s.Written != 1 || s.Failed != 0 {
+	if s := u.UsageSnapshot(); s.Dropped != 0 || s.Written != 1 || s.Failed != 0 || s.ClaimedFailedBatch != 0 || s.ClaimedInlineAttempted != 0 {
 		t.Fatalf("after the deadline: %+v", s)
+	}
+}
+
+// claimedLossLines returns the "usage loss" log records carrying reason.
+func claimedLossLines(t *testing.T, raw []byte, reason string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if rec["msg"] == "usage loss" && rec["reason"] == reason {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// TestBufferedClaimedWriteFailuresAreReportedAsLossWithReason: with Redis
+// refusing every XADD, a claimed event fails on each of its three write
+// paths (a worker batch, the caller's synchronous write at a full queue, the
+// write of claimed events still queued at the close deadline). Each failure
+// is counted as failed and under its own reason, and the loss reporter logs a
+// "usage loss" line for each reason, from its final reading at Close and,
+// once it has stopped, when a late claimed write fails.
+func TestBufferedClaimedWriteFailuresAreReportedAsLossWithReason(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	// A string at the stream key makes every XADD fail with WRONGTYPE.
+	if err := mr.Set(usageStreamKey, "not-a-stream"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.XAdd(context.Background(), &redis.XAddArgs{Stream: usageStreamKey, Values: map[string]any{"probe": "1"}}).Err(); err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Fatalf("XADD on a string key: err=%v, want WRONGTYPE", err)
+	}
+	claim := testClaim()
+
+	// Joins the held batch: the worker batch path.
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-batch", claim)
+	// Fill the held batch, so the next claimed event stays queued past it:
+	// the close deadline path.
+	for i := 2; i < usageBatchSize; i++ {
+		u.submit(func() map[string]any { return nil })
+	}
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-close", claim)
+	// Fill the queue, so the next claimed event is written by its caller.
+	for u.UsageSnapshot().Queued < usageQueueSize {
+		u.submit(func() map[string]any { return nil })
+	}
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-inline", claim)
+	if s := u.UsageSnapshot(); s.Failed != 1 || s.ClaimedFailedInline != 1 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 0 || s.Dropped != 0 {
+		t.Fatalf("after the synchronous write: %+v", s)
+	}
+
+	// The close deadline fires while the worker is inside the held batch.
+	u.worker.cancel()
+	close(release)
+	u.Close()
+
+	s := u.UsageSnapshot()
+	if s.Written != 0 || s.Failed != 3 || s.ClaimedFailedBatch != 1 || s.ClaimedFailedInline != 1 || s.ClaimedFailedClose != 1 ||
+		s.ClaimedInlineAttempted != 2 || s.ClaimedInlineWritten != 0 {
+		t.Fatalf("after Close: %+v", s)
+	}
+	raw := bytes.Clone(logs.Bytes())
+	for _, reason := range []string{"claimed_batch_write_failed", "claimed_inline_write_failed", "claimed_close_write_failed"} {
+		got := claimedLossLines(t, raw, reason)
+		if len(got) != 1 || got[0]["claimed_failed_delta"] != float64(1) || got[0]["claimed_failed_total"] != float64(1) || got[0]["level"] != "WARN" {
+			t.Errorf("reason %s: usage loss lines %v, want one with delta 1", reason, got)
+		}
+	}
+
+	// After Close the reporter has stopped: a late claimed failure is
+	// reported when it happens.
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-late", claim)
+	got := claimedLossLines(t, logs.Bytes(), "claimed_inline_write_failed")
+	if len(got) != 2 || got[1]["claimed_failed_delta"] != float64(1) || got[1]["claimed_failed_total"] != float64(2) {
+		t.Fatalf("late claimed failure: usage loss lines %v", got)
 	}
 }
 
