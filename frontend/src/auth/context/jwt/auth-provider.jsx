@@ -14,7 +14,6 @@ import {
   setRememberMe,
   setSession,
 } from "./utils";
-import { identifyUser, resetUser } from "src/utils/Mixpanel";
 import { identifyPostHogUser, resetPostHogUser } from "src/utils/PostHog";
 import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
@@ -142,7 +141,6 @@ export function AuthProvider({ children }) {
         if (user?.remember_me) {
           setRememberMe(user.remember_me);
         }
-        identifyUser(user);
         identifyPostHogUser(user);
         setUser({
           id: user?.id,
@@ -268,7 +266,6 @@ export function AuthProvider({ children }) {
     // Store user ID in sessionStorage for cross-tab user detection
     sessionStorage.setItem(SS_KEY_USER_ID, user.id);
 
-    identifyUser(user);
     identifyPostHogUser(user);
     setUser({
       id: user.id,
@@ -338,7 +335,6 @@ export function AuthProvider({ children }) {
       const refreshToken = getRefreshToken();
       setSession(null);
       clearTokens();
-      resetUser();
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
