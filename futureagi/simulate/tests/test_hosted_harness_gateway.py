@@ -5989,6 +5989,18 @@ def _chat_document(monkeypatch, events=None):
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
 
 
+def test_a_chat_sandbox_reaches_the_package_indexes_the_builder_installs_from(
+    monkeypatch,
+):
+    """The builder installs and starts the agent's own code in its chat sandbox to check the
+    environment, so the sandbox reaches PyPI and GitHub as the build does: without them an
+    agent's `pip install` fails when the sandbox drops the connection."""
+    document, _job = _chat_document(monkeypatch)
+    assert {"pypi.org", "files.pythonhosted.org", "github.com"} <= set(
+        document["metadata"]["egress_allowed_hosts"]
+    )
+
+
 def test_a_build_and_a_chat_send_every_key_the_environment_gave(monkeypatch):
     """So a new case never takes a removed one's key and inherits its runs: a build seeds them as the chat does."""
     monkeypatch.setattr(

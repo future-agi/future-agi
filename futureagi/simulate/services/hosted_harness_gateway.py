@@ -4222,11 +4222,18 @@ class HostedHarnessGateway:
         source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
-        allowed_domains = _resolved_egress_domains(
-            job.payload,
-            {},
-            simulator_env,
-            platform_host,
+        # The builder installs and starts the agent's own code here to check the environment it
+        # builds, so the sandbox also reaches the package indexes and source hosts authoring does.
+        allowed_domains = _normalize_egress_domains(
+            [
+                *_resolved_egress_domains(
+                    job.payload,
+                    {},
+                    simulator_env,
+                    platform_host,
+                ),
+                *_authoring_egress_domains(simulator_env, "", provider_profile=False),
+            ]
         )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
