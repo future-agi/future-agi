@@ -6287,7 +6287,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             TraceListQueryBuilderV2,
         )
         from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+            VOICE_PROMOTED_UNAVAILABLE_KEYS,
             VoiceCallListQueryBuilderV2,
+        )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_UNAVAILABLE_KEY,
+            CSV_UNAVAILABLE_PREFIX,
+            TrajectoryHydrationUnavailable,
         )
 
         read_deadline = read_deadline or ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
@@ -6634,6 +6640,57 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     raise VoiceContentHydrationIncomplete(
                         "voice content hydration global identity mismatch"
                     )
+                if any("payload_encoding" in arow for arow in hydrated_rows):
+                    # The replay carried the trajectory columns: rebuild the
+                    # attribute each items_v1 root's sentinel stands for.
+                    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+                        restore_voice_promoted_attributes,
+                    )
+                    from tracer.services.clickhouse.v2.trajectory_hydration import (
+                        trajectory_read_state,
+                    )
+                    from tracer.services.clickhouse.v2.trajectory_refs import (
+                        analytics_items_query,
+                    )
+
+                    run_items = analytics_items_query(
+                        analytics,
+                        timeout_ms=lambda: read_deadline.remaining_ms(
+                            settings.VOICE_CONTENT_MIN_REMAINING_MS
+                        ),
+                        base_settings=page_read_settings,
+                    )
+
+                    def counted_items_query(sql, params):
+                        nonlocal content_query_attempts
+                        content_query_attempts += 1
+                        return run_items(sql, params)
+
+                    restore_voice_promoted_attributes(
+                        hydrated_rows,
+                        counted_items_query,
+                        # READY latches, so this is never older than the
+                        # state the content SQL was built under.
+                        state=trajectory_read_state(),
+                        surface=(
+                            "voice_call_csv"
+                            if include_export_fields
+                            else "voice_call_list"
+                        ),
+                        project_id_fallback=str(project_id),
+                    )
+            except TrajectoryHydrationUnavailable as exc:
+                logger.warning(
+                    "voice_call_trajectory_hydration_unavailable",
+                    project_id=str(project_id),
+                    page_number=page_number,
+                    error_code=exc.code,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Voice call data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
             except VoiceContentHydrationIncomplete:
                 logger.warning(
                     "voice_call_content_replay_incomplete",
@@ -6680,6 +6737,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 attrs_map[attr_identity] = {
                     "span_attributes": parsed,
                     "provider": arow.get("provider"),
+                    CONTENT_UNAVAILABLE_KEY: arow.get(CONTENT_UNAVAILABLE_KEY),
+                    VOICE_PROMOTED_UNAVAILABLE_KEYS: arow.get(
+                        VOICE_PROMOTED_UNAVAILABLE_KEYS
+                    ),
                 }
 
         cursor_seen_before = cursor_state.seen_rows if cursor_state is not None else 0
@@ -6919,6 +6980,16 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     continue
                 if isinstance(value, (str, int, float, bool)):
                     entry[key] = value
+
+            unavailable_sides = attr_row.get(CONTENT_UNAVAILABLE_KEY)
+            if unavailable_sides:
+                # An items_v1 root whose promoted attribute could not be
+                # rebuilt: the attribute is absent, never a preview, and the
+                # row says so. The CSV cell carries the fixed marker.
+                entry[CONTENT_UNAVAILABLE_KEY] = list(unavailable_sides)
+                if include_export_fields:
+                    for key in attr_row.get(VOICE_PROMOTED_UNAVAILABLE_KEYS) or ():
+                        entry.setdefault(key, CSV_UNAVAILABLE_PREFIX.rstrip())
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
