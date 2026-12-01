@@ -37260,6 +37260,86 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export interface RlPolicyApi {
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+}
+
+export interface RlRunRequestApi {
+  env_name?: string;
+  task_specs?: string[];
+  trials?: number;
+  policy: RlPolicyApi;
+}
+
+export interface RlPolicyViewApi {
+  /** @minLength 1 */
+  base_url: string;
+}
+
+export interface RlRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: number;
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
+}
+
+export type RlEpisodeGradingApiProvenance = { [key: string]: string };
+
+export interface RlEpisodeGradingApi {
+  graded: boolean;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  detail: string;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlEpisodeGradingApiProvenance;
+}
+
+export interface RlTranscriptLineApi {
+  /** @minLength 1 */
+  role: string;
+  content: string;
+}
+
+export interface RlEpisodeApi {
+  episode_id: string;
+  /** @minLength 1 */
+  task_spec: string;
+  trial_index: number;
+  finished: boolean;
+  reward: number;
+  grading: RlEpisodeGradingApi;
+  transcript: RlTranscriptLineApi[];
+  policy_calls: number;
+}
+
+export interface RlRunEpisodesApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: RlEpisodeApi[];
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
+}
+
 export type RunTestResponseApiAgentVersion = { [key: string]: unknown };
 
 export type RunTestResponseApiAgentDefinitionDetail = {
