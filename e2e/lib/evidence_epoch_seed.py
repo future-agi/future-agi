@@ -1,9 +1,9 @@
-"""Stand in for the builder behind an evidence import's drafting batches.
+"""Stand in for the builder and the runner behind an evidence import's Run Epoch.
 
 ``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no builder sandbox, so this does what a finished
-builder turn reports, through the platform's own services. The operation is chosen by
-``SEED_OPERATION``:
+runs it there. The stack starts no builder sandbox and no simulation runner, so these
+operations do what each would report, through the platform's own services. The
+operation is chosen by ``SEED_OPERATION``:
 
 ``land_batch``
     The builder finished the import's drafting batch and saved one scenario per case:
@@ -12,6 +12,10 @@ builder turn reports, through the platform's own services. The operation is chos
     settled batch is forgotten as the forget activity does, which starts the next batch
     unless drafting was stopped. The sandbox start's placeholder claim is aged to its
     deadline first: the stack's starter never returns a sandbox.
+``end_baseline``
+    The runner never takes the epoch's baseline run: it fails as a run that could not
+    be scheduled (``fail_unscheduled_run``), and ``advance_issue_job`` ends the job, as
+    the job's workflow does on its next tick.
 
 Prints one JSON line.
 """
@@ -54,6 +58,8 @@ def land_batch(evidence_import):
     sides = drafts.edit_sides(environment)
     tree = {**sides["suite"], **sides["environment"]}
     index = json.loads(tree["scenarios.json"])
+    # Each scenario grades the environment's own sub-goals, as a builder's draft must.
+    graded = [one["name"] for one in json.loads(tree["sub_goals.json"])["sub_goals"]]
     for case in cases:
         # The builder names a new scenario by the key it is told, and its folder too.
         key = evidence_drafts.scenario_key_for(case)
@@ -63,7 +69,7 @@ def land_batch(evidence_import):
             "persona": {"name": f"caller of {key}"},
             "instruction": "ask where the parcel is",
             "solution": [{"tool": "lookup_order", "arguments": {}}],
-            "sub_goals": ["looked_up"],
+            "sub_goals": graded,
             "max_turns": 6,
         }
         index.append(document)
@@ -98,6 +104,26 @@ def land_batch(evidence_import):
     return {"drafted": sorted(str(one) for one in drafted.values_list("id", flat=True))}
 
 
+def end_baseline(evidence_import):
+    from simulate.models import AgentFixIssueJob, HostedHarnessJob
+    from simulate.services.agent_fix_issue import advance_issue_job
+    from simulate.services.hosted_harness import fail_unscheduled_run
+
+    job = (
+        AgentFixIssueJob.no_workspace_objects.filter(evidence_import=evidence_import)
+        .order_by("-created_at")
+        .first()
+    )
+    if job is None or job.baseline_run_id is None:
+        raise RuntimeError("the import has no epoch measuring its baseline")
+    run = HostedHarnessJob.no_workspace_objects.get(id=job.baseline_run_id)
+    fail_unscheduled_run(run)
+    advance_issue_job(str(job.id))
+    job.refresh_from_db()
+    run.refresh_from_db()
+    return {"jobId": str(job.id), "baseline": run.state, "ending": job.ending}
+
+
 def main():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     import django
@@ -111,6 +137,8 @@ def main():
     operation = os.environ["SEED_OPERATION"]
     if operation == "land_batch":
         seeded = land_batch(evidence_import)
+    elif operation == "end_baseline":
+        seeded = end_baseline(evidence_import)
     else:
         raise ValueError(f"unknown SEED_OPERATION {operation!r}")
     sys.stdout.write(json.dumps(seeded) + "\n")
