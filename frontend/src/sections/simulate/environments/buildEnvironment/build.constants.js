@@ -223,7 +223,7 @@ export const NUDGE_COPY = {
     default_moved_by_hand: (label) =>
       `The default agent was changed meanwhile, so agent ${label} didn't become the default.`,
     values_changed: (label) =>
-      `The agent's values changed while this rebuild ran, so agent ${label} didn't become the default. Its code is offered again with today's values after the next sync or upload.`,
+      `The agent's values changed while this rebuild ran, so agent ${label} didn't become the default.`,
     not_pickable: (label) =>
       `Agent ${label} can't be made the default right now.`,
     other: (label) =>
@@ -234,5 +234,5 @@ export const NUDGE_COPY = {
   replacedSameTrigger: "Updated for a newer environment version",
   replaced: "Replaced by a newer update",
   valuesChanged:
-    "Closed because a value was changed after this version was made. The same code is offered again with today's values after the next sync or upload.",
+    "Closed because a value was changed after this version was made.",
 };

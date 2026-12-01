@@ -1092,7 +1092,11 @@ def _match(
     if today is not None and _runtime_hash(today) == runtime.hash:
         return today
     found = None
+    met: set[Any] = set()
     while (match := live.filter(hash=runtime.hash).first()) is not None:
+        if match.agent_version_id in met:
+            raise RuntimeError("an agent version's identity repeats")
+        met.add(match.agent_version_id)
         stored = match.agent_payload or {}
         if not values or (
             match.parent_id == getattr(today, "id", None)
@@ -2441,7 +2445,7 @@ def takes_values_back(environment: HostedHarnessJob, version: AgentVersion) -> b
         return today is not None and all(
             values.get(name) == today.get(name)
             or (started is not None and started.get(name) == today.get(name))
-            for name in {*values, *today, *(started or {})}
+            for name in {*values, *today}
         )
 
     return not (

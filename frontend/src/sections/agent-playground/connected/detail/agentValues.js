@@ -77,14 +77,14 @@ export function draftSummary(draft, rows) {
 }
 
 // What the save says: a new version, the production version's own values, or an
-// earlier version with exactly these, which becomes production again.
+// earlier save's version with exactly these, still being checked.
 export function savedMessage(data, productionId) {
   const label = data?.version?.version_name_display;
   if (data?.created)
     return `${label || "A new version"} saved and is being checked`;
   if (data?.version?.id === productionId)
     return "The production version already has exactly these values";
-  return `${label || "An earlier version"} already has exactly these values, so it becomes production again`;
+  return `${label || "A version"} already has exactly these values and is being checked`;
 }
 
 // How many followers keep their values until they are rebuilt, or null for none.

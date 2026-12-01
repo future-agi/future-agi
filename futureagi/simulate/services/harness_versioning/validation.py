@@ -740,8 +740,6 @@ def _set_move(job: HostedHarnessJob, move: AgentMove | None) -> None:
 def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
     """A move to ``agent_version_id`` was asked for on the locked environment: every
     move to another version still waiting on a validation never lands."""
-    from simulate.services.harness_agent_versions import _record_activation
-
     waiting = HostedHarnessJob.no_workspace_objects.select_for_update().filter(
         validation_jobs(),
         environment_id=locked.id,
@@ -753,7 +751,7 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
         if not dropped or dropped["agent_version_id"] == str(agent_version_id):
             continue
         _set_move(job, None)
-        _record_activation(dropped["agent_version_id"], {str(locked.id): "superseded"})
+        _record_dropped(locked, dropped, agent_version_id)
         purpose = (job.payload.get("metadata") or {}).get("validation_purpose")
         if purpose == "agent_move":
             # Nobody else waits on a move's check: stop its sandbox rather than run it out.
@@ -781,9 +779,7 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
         job.payload = {**job.payload, "metadata": metadata}
         job.save(update_fields=["payload", "updated_at"])
         if replaced["agent_version_id"] != str(agent_version_id):
-            _record_activation(
-                replaced["agent_version_id"], {str(locked.id): "superseded"}
-            )
+            _record_dropped(locked, replaced, agent_version_id)
         logger.info(
             "harness_pair_validation_move_replaced",
             environment_id=str(locked.id),
@@ -791,6 +787,20 @@ def drop_waiting_moves(locked: HostedHarnessJob, agent_version_id: Any) -> None:
             agent_version_id=replaced["agent_version_id"],
             by_agent_version_id=str(agent_version_id),
         )
+
+
+def _record_dropped(locked: HostedHarnessJob, move: Any, agent_version_id: Any) -> None:
+    """Record that a move was dropped for one to ``agent_version_id``. Where that is the
+    default kept, production's values are not made, so they are offered."""
+    from simulate.services.harness_agent_versions import _record_activation
+    from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+    kept = str(locked.agent_version_id) == str(agent_version_id)
+    offered = kept and move.get("quiet")
+    outcome = "not_requested" if offered else "superseded"
+    _record_activation(move["agent_version_id"], {str(locked.id): outcome})
+    if offered:
+        schedule_reconcile(locked.id)
 
 
 def values_move_waiting(locked: HostedHarnessJob) -> bool:
@@ -1297,7 +1307,10 @@ def complete_move(
         lock_agent_production,
         takes_values_back,
     )
-    from simulate.services.harness_versioning.nudges import replace_offer
+    from simulate.services.harness_versioning.nudges import (
+        replace_offer,
+        schedule_reconcile,
+    )
     from simulate.services.harness_versioning.versions import (
         lock_environment,
         move_agent,
@@ -1344,7 +1357,12 @@ def complete_move(
             if reason is not None:
                 return reason
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
-            return _revalidate(locked, version, move)
+            result = _revalidate(locked, version, move)
+            if result == "superseded" and move.get("quiet"):
+                # Nobody chose this: production's version is offered.
+                schedule_reconcile(locked.id)
+                return "not_requested"
+            return result
         outgoing = locked.agent_version_id
         hand = move["caller"] in ("hand", "no_change") or move["explicit"]
         try:

@@ -227,11 +227,7 @@ def _write_card(
     """The card for ``version`` in place of the closed ``card`` for the same code with
     older values. Written from what is stored, so an environment that is being built
     keeps its offer; none where the same rebuild stands, was answered or was built."""
-    from simulate.services.harness_agent_versions import (
-        _side_row,
-        takes_values_back,
-        values_only,
-    )
+    from simulate.services.harness_agent_versions import _side_row, values_only
 
     default_moved = locked.agent_version_id == version.id
     built = getattr(locked.environment_version, "agent_version_id", None)
@@ -239,7 +235,6 @@ def _write_card(
     base = AgentVersion._base_manager.filter(id=card.base_agent_version_id).first()
     if (
         locked.environment_version_id is None
-        or takes_values_back(locked, version)
         or _superseded(locked, version.id, default_moved)
         or built == version.id
         or (built is not None and values_only(runtime, _side_row(built)))

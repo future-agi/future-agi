@@ -339,7 +339,7 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     created = serializers.BooleanField(read_only=True)
     up_to_date = serializers.BooleanField(read_only=True)
     # Names the reading lists as required that the version has no value for: a
-    # build is refused until each has one; a run only warns.
+    # build and a run each warn of them.
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
     )

@@ -116,12 +116,28 @@ def test_a_version_made_from_a_draft_starts_from_the_production_before_it(agent)
     assert line.back() is True
 
 
+def test_a_version_starts_from_the_nearest_production_not_an_older_one(agent):
+    # Production today has the older one's value again.
+    line = Line(agent, ONE, ONE, TWO)
+    between = _hold(
+        _connect(agent, parent=line.started, commit="d"), TWO, status="archived"
+    )
+    line.version = _hold(
+        _connect(agent, parent=between, commit="e"), TWO, status="draft"
+    )
+
+    assert line.back() is True
+
+
 @pytest.mark.parametrize(
     ("legacy", "held", "back"),
     [
         pytest.param("version", TWO, True, id="its-own"),
         pytest.param("started", ONE, True, id="its-start"),
         pytest.param("started", TWO, False, id="its-start-but-holds-todays"),
+        pytest.param(
+            "started", {**TWO, "B": "x"}, True, id="its-start-and-holds-a-name-more"
+        ),
         pytest.param("today", ONE, False, id="production"),
     ],
 )

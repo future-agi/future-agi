@@ -291,7 +291,7 @@ describe("NudgeCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says a card closed because a value changed, and how to get its code", () => {
+  it("says a card closed because a value changed", () => {
     render(
       <NudgeCard
         turn={turnFor({
@@ -302,7 +302,7 @@ describe("NudgeCard", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Closed because a value was changed after this version was made. The same code is offered again with today's values after the next sync or upload.",
+      "Closed because a value was changed after this version was made.",
     );
     expect(screen.queryByRole("button")).toBeNull();
   });

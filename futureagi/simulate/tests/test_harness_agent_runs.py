@@ -663,7 +663,7 @@ class TestWarnings:
     def test_a_run_missing_a_required_value_is_created_and_the_preview_warns(
         self, user, workspace, storage, scheduled
     ):
-        # A missing required value warns on a run; builds refuse it.
+        # A missing required value warns on a run, as on a build.
         environment = _cached(user, workspace, "ar-w-var-run", storage)
         a2 = _a2(environment)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=a2).update(
