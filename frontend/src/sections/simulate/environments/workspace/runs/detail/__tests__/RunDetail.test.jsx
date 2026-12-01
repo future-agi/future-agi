@@ -372,6 +372,7 @@ const STATS = {
   total: 12,
   passed: 8,
   failed: 4,
+  failingCalls: 4,
   passRate: 74,
   durationS: 600,
   avgDurationMs: 50000,
@@ -2181,7 +2182,7 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
   const withCounts = (connected, failed) =>
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
-      stats: { ...STATS, connected, failed },
+      stats: { ...STATS, connected, failed: 1, failingCalls: failed },
       isLoading: false,
     });
   const unanalyzed = () => {
@@ -2219,6 +2220,13 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       expect(hook.request).not.toHaveBeenCalled();
     },
   );
+
+  it("does not offer a new diagnosis without its authoritative count", () => {
+    withCounts(15, undefined);
+    unanalyzed();
+    renderDetail();
+    expect(screen.getByRole("button", { name: "Debug failures" })).toBeDisabled();
+  });
 
   it("on a run the rule blocks, a diagnosis already made stays openable", async () => {
     withCounts(5, 0);

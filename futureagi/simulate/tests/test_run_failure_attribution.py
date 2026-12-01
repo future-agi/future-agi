@@ -10,6 +10,8 @@ from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
+    HostedHarnessConversation,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
@@ -46,6 +48,7 @@ def hosted(run, organization, workspace):
         idempotency_key=uuid4().hex,
         request_digest=uuid4().hex,
         schema_version="1.6",
+        current_attempt_number=1,
         seed=1,
         artifact_level="standard",
         max_artifact_bytes=1024,
@@ -177,3 +180,204 @@ def test_analytics_summary_keeps_a_plain_failed_call_in_the_run_verdict(
     assert summary["outcomes"]["error"] == 1
     assert summary["outcome_status"] == "failed"
     assert kpis.json()["failing_calls"] == 1
+
+
+def _seal(run, hosted, key, domain, *, sealed="errored", allocated=False):
+    job, attempt = hosted
+    body = {"status": sealed}
+    if domain:
+        body["failure"] = {"domain": domain}
+    metadata = {
+        "harness_outcome_status": "passed" if sealed == "passed" else "errored",
+        "hosted_harness_receipt": body,
+    }
+    call = _call(run, metadata=metadata)
+    scenario = HostedHarnessScenario.objects.create(
+        job=job, scenario_key=key, call_execution=None if allocated else call
+    )
+    allocation = (
+        HostedHarnessExecution.objects.create(
+            job=job,
+            source_scenario=scenario,
+            execution_key=key,
+            trial_index=1,
+            call_execution=call,
+        )
+        if allocated
+        else None
+    )
+    receipt = HostedHarnessReceipt.objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=scenario,
+        execution=allocation,
+        attempt_number=1,
+        digest="sha256:" + "1" * 64,
+        status=sealed,
+        body=body,
+    )
+    return call, receipt
+
+
+def test_persisted_health_and_grading_agree_for_each_call(run, hosted):
+    from django.db.models import F
+    from simulate.services.run_results_v3_queries import (
+        run_calls_queryset,
+        trial_calls_queryset,
+    )
+    from simulate.services.run_results_v3_scan import scan_call_values
+    from simulate.selectors.debug_failures import failing_call_count
+
+    execution, _ = run
+    expected = {}
+    for domain in (
+        "agent",
+        "world",
+        "environment",
+        "simulator",
+        "infra",
+        None,
+        "legacy",
+    ):
+        call, _ = _seal(
+            run,
+            hosted,
+            str(domain),
+            "world" if domain == "legacy" else domain,
+            sealed="failed" if domain == "legacy" else "errored",
+            allocated=domain in ("infra", "environment"),
+        )
+        expected[str(call.pk)] = (
+            ("failed", False) if domain == "agent" else ("error", True)
+        )
+        if domain == "world":
+            twin = _call(run, metadata=call.call_metadata)
+            expected[str(twin.pk)] = ("error", False)
+    for status, metadata, raw in [
+        ("failed", {}, "error"),
+        ("cancelled", {}, "cancelled"),
+        ("cancelled", {"harness_outcome_status": "skipped"}, "error"),
+    ]:
+        expected[str(_call(run, status=status, metadata=metadata).pk)] = (raw, False)
+    assert (
+        failing_call_count(execution) == 4
+    )  # agent, unlinked twin, transport and skipped
+    for qs in (
+        run_calls_queryset(execution),
+        trial_calls_queryset({execution.run_test_id: [execution.pk]}),
+    ):
+        assert {
+            str(pk): (raw, exempt)
+            for pk, raw, exempt in qs.annotate(
+                exempt=F("result_environment_error")
+            ).values_list("pk", "result_outcome", "exempt")
+        } == expected
+    scan = scan_call_values(execution, [], call_ids=list(expected))
+    assert {
+        row["id"]: (row["result_outcome"], row["result_environment_error"])
+        for row in scan
+    } == expected
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_graded_breakdown_keeps_health_buckets(auth_client, run, hosted, mixed):
+    execution, _ = run
+    _seal(run, hosted, "world", "world")
+    if mixed:
+        _seal(run, hosted, "agent", "agent")
+        _seal(run, hosted, "pass", None, sealed="passed")
+    analysis = auth_client.get(
+        f"/simulate/v3/test-executions/{execution.id}/analytics/"
+    ).json()
+    summary = analysis["summary"]
+    assert {k: summary["outcomes"][k] for k in ("passed", "failed", "error")} == {
+        "passed": int(mixed),
+        "failed": int(mixed),
+        "error": 1,
+    }
+    assert analysis["failure_breakdown"] == (
+        [{"reason": "Evaluation failure", "failures": 1, "share": 100}] if mixed else []
+    )
+    assert summary["outcome_status"] == ("failed" if mixed else "no_score")
+    assert summary["pass_rate"] == (50 if mixed else None)
+    row = auth_client.get(
+        f"/simulate/run-tests/{execution.run_test_id}/executions/"
+    ).json()["results"][0]
+    assert (
+        row["outcome_failed"],
+        row["outcome_errored"],
+        row["scored"],
+        row["pass_rate"],
+    ) == (int(mixed), 1, 2 * int(mixed), 50 if mixed else None)
+    assert auth_client.get(f"/simulate/test-executions/{execution.id}/kpis/").json()[
+        "failing_calls"
+    ] == int(mixed)
+
+
+def test_conversation_and_list_share_current_graded_failures(auth_client, run, hosted):
+    from simulate.services.hosted_harness import update_execution_counts
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+
+    execution, _ = run
+    job, _ = hosted
+    env = HostedHarnessJob.no_workspace_objects.get(pk=job.pk)
+    env.pk = uuid4()
+    env.run_id = uuid4()
+    env.idempotency_key = uuid4().hex
+    env.test_execution = None
+    env.save(force_insert=True)
+    job.environment = env
+    job.save(update_fields=["environment"])
+    conversation = HostedHarnessConversation.objects.create(
+        job=env, organization_id=env.organization_id, workspace_id=env.workspace_id
+    )
+    _seal(run, hosted, "keep", "agent", allocated=True)
+    _, replace = _seal(run, hosted, "replace", "agent", allocated=True)
+    _seal(run, hosted, "world", "world", allocated=True)
+    update_execution_counts(job)
+    job.refresh_from_db()
+    assert job.failed_count == 3
+
+    def check(expected):
+        [listed] = auth_client.get(
+            f"/simulate/run-tests/{execution.run_test_id}/executions/"
+        ).json()["results"]
+        assert listed["outcome_failed"] == expected
+        assert conversation_runs(conversation)["runs"][0]["failed"] == expected
+        assert (
+            conversation_overview(conversation)["recent_runs"][0]["failed"] == expected
+        )
+
+    check(2)
+    job.payload["metadata"] = {
+        "rerun_execution_keys": ["replace"],
+        "attempt_cycle_start": 2,
+    }
+    job.save(update_fields=["payload"])
+    update_execution_counts(job)
+    job.refresh_from_db()
+    assert job.failed_count == 2
+    check(1)
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash="u" * 64,
+        fence_hash="g" * 64,
+        expires_at=job.deadline_at,
+    )
+    replace.attempt = attempt
+    replace.attempt_number = 2
+    replace.save(update_fields=["attempt", "attempt_number"])
+    job.current_attempt_number = 2
+    job.save(update_fields=["current_attempt_number"])
+    update_execution_counts(job)
+    job.refresh_from_db()
+    assert job.failed_count == 3
+    check(2)
+    call = replace.execution.call_execution
+    call.deleted = True
+    call.save(update_fields=["deleted"])
+    check(1)
