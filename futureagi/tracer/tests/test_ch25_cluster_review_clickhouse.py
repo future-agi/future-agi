@@ -245,13 +245,28 @@ def test_source_schema_validation_on_real_metadata(layout):
                 "target_database": database,
             }
             if layout == "supported_empty":
-                plan = migrate.build_plan(
-                    migrate.ReadOnlySource(client),
-                    client,
-                    **kwargs,
-                    tables=["end_user_id_remap"],
-                )
-                assert set(plan.tables) == {"end_user_id_remap"} and plan.windows == []
+                # A distinct target: copying a database onto itself is refused.
+                with _ch_test_owned_database(PREFIX + "target_") as target:
+                    client.command(
+                        f"CREATE TABLE {target}.end_user_id_remap (old_id UUID,new_id UUID,version UInt64) ENGINE=ReplacingMergeTree(version) ORDER BY old_id"
+                    )
+                    plan = migrate.build_plan(
+                        migrate.ReadOnlySource(client),
+                        client,
+                        **{**kwargs, "target_database": target},
+                        tables=["end_user_id_remap"],
+                    )
+                    assert set(plan.tables) == {"end_user_id_remap"}
+                    assert plan.windows == []
+                    with pytest.raises(
+                        migrate.MigrationError, match="same physical storage"
+                    ):
+                        migrate.build_plan(
+                            migrate.ReadOnlySource(client),
+                            client,
+                            **kwargs,
+                            tables=["end_user_id_remap"],
+                        )
             else:
                 with pytest.raises(
                     migrate.MigrationError, match="source database|required source"

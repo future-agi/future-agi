@@ -175,6 +175,7 @@ def test_trace_dual_write_routes_through_the_durable_helper(monkeypatch, cluster
     monkeypatch.setattr(trace_writer, "_get_client", lambda: client)
     monkeypatch.setattr(trace_writer, "_trace_to_row", lambda t: ["row"])
     manager = SimpleNamespace(filter=lambda **kwargs: [object()])
+    manager.using = lambda alias: manager  # like a Django manager pinned to "default"
     fake = SimpleNamespace(all_objects=manager, objects=manager)
     monkeypatch.setattr(trace_models, "Trace", fake)
     trace_writer.mirror_traces_to_clickhouse(["t1"])
@@ -184,9 +185,13 @@ def test_trace_dual_write_routes_through_the_durable_helper(monkeypatch, cluster
     )
 
 
-def test_distributed_quorum_cannot_bypass_direct_local_trace_intent(monkeypatch, cluster_mode, settings):
+def test_distributed_quorum_cannot_bypass_direct_local_trace_intent(
+    monkeypatch, cluster_mode, settings
+):
     from tracer.services.clickhouse.v2 import trace_writer
-    from tracer.services.derived_metrics.base_list_current_source import SourceUnavailable
+    from tracer.services.derived_metrics.base_list_current_source import (
+        SourceUnavailable,
+    )
 
     settings.FI_SESSIONS_SOURCE_INTENTS_ENABLED = True
     settings.FI_SESSIONS_SOURCE_INTENT_LANE = "direct-local-mergetree-v1"
@@ -699,7 +704,9 @@ def test_migration_preflight_includes_exact_selected_copy_destinations(
     for table in selected:
         argv += ["--table", table]
     if mode == "cutover_check" and selected:
-        with pytest.raises(CommandError, match="global cutover requires an unfiltered plan"):
+        with pytest.raises(
+            CommandError, match="global cutover requires an unfiltered plan"
+        ):
             command.handle(**vars(parser.parse_args(argv)))
         assert not seen
         return
@@ -794,7 +801,9 @@ def test_native_plan_ddl_contains_no_secret(monkeypatch, topology):
     emitted = [sql for sql, _ in client.commands]
     dictionaries = [sql for sql in emitted if "DICTIONARY" in sql]
     assert len(dictionaries) == 6  # three original steps plus the separate 028 repair
-    assert sum(sql.startswith("CREATE OR REPLACE DICTIONARY") for sql in dictionaries) == 3
+    assert (
+        sum(sql.startswith("CREATE OR REPLACE DICTIONARY") for sql in dictionaries) == 3
+    )
     assert all("NAME futureagi_dictionary_source" in sql for sql in dictionaries)
     for sql, kwargs in client.commands:
         assert SECRET not in sql and SECRET not in repr(kwargs)
@@ -963,16 +972,46 @@ def test_session_delete_tombstone_routes_through_the_durable_helper(
         "_resolve_ch_session_fields",
         lambda request, pk: {"project_id": uuid.uuid4(), "external_session_id": "e"},
     )
+    import contextlib
+
+    from tracer.services import analysis_retention
+
+    project_id = uuid.uuid4()
+    monkeypatch.setattr(
+        trace_session,
+        "_resolve_ch_session_fields",
+        lambda request, pk: {"project_id": project_id, "external_session_id": "e"},
+    )
+    # The PostgreSQL overlay marker is committed first; only the ClickHouse
+    # marker that follows is under test here.
+    monkeypatch.setattr(trace_session.transaction, "atomic", contextlib.nullcontext)
+    locked = SimpleNamespace(
+        filter=lambda **kw: SimpleNamespace(values_list=lambda *a, **k: [project_id])
+    )
+    monkeypatch.setattr(
+        trace_session.Project,
+        "_base_manager",
+        SimpleNamespace(select_for_update=lambda **kw: locked),
+    )
+    overlay = SimpleNamespace(pk=1, project_id=project_id)
     monkeypatch.setattr(
         session_models.TraceSessionOverlay,
-        "objects",
+        "_base_manager",
         SimpleNamespace(
-            filter=lambda **kw: SimpleNamespace(delete=lambda: deleted.append(kw))
+            select_for_update=lambda **kw: SimpleNamespace(
+                get_or_create=lambda **kw: (overlay, True)
+            ),
+            filter=lambda **kw: SimpleNamespace(
+                update=lambda **fields: deleted.append(fields)
+            ),
         ),
+    )
+    monkeypatch.setattr(
+        analysis_retention, "retire_analysis_sources", lambda **kw: None
     )
     view = SimpleNamespace(kwargs={"pk": str(uuid.uuid4())})
     response = trace_session.TraceSessionView._destroy_ch_only_session(view, None)
-    assert response.status_code == 204 and deleted
+    assert response.status_code == 204 and deleted and deleted[0]["deleted"] is True
     ((kind, table, kwargs),) = client.calls
     assert (kind, table) == ("insert", "trace_sessions")
     assert kwargs["settings"]["insert_quorum"] == 2

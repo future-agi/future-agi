@@ -484,7 +484,9 @@ def _filters(spec, plan, window=None):
             clauses.append(
                 f"{_window_expr(spec, plan.window_hours)} = %(window_start)s"
             )
-            parameters["window_start"] = int(window.start) if window.start is not None else 0
+            parameters["window_start"] = (
+                int(window.start) if window.start is not None else 0
+            )
     return clauses, parameters
 
 
@@ -571,8 +573,15 @@ def validate_timestamp(value, option):
 
 
 def validate_plan_arguments(
-    *, steps, source_database, target_database, window_hours=24,
-    batch_rows=10_000, since=None, until=None, tables=None,
+    *,
+    steps,
+    source_database,
+    target_database,
+    window_hours=24,
+    batch_rows=10_000,
+    since=None,
+    until=None,
+    tables=None,
 ):
     """Pure validation shared by the CLI before connect and the planner."""
     _identifier(source_database, "source database")
@@ -594,7 +603,9 @@ def validate_plan_arguments(
     # _filters uses [since, until). Compare the normalized UTC bounds used by
     # SQL, not the caller's local dates/offsets; an empty range is not a copy.
     if since is not None and until is not None and since >= until:
-        raise MigrationError("--since must be earlier than --until after conversion to UTC")
+        raise MigrationError(
+            "--since must be earlier than --until after conversion to UTC"
+        )
     return copy, excluded, since, until
 
 
@@ -617,7 +628,9 @@ def storage_incarnation(client, database, names):
     for name, engine, full, table_id, server_id in rows:
         if engine != "Distributed":
             if server_id == zero_uuid or table_id == zero_uuid:
-                raise MigrationError("migration requires nonzero server and table UUIDs")
+                raise MigrationError(
+                    "migration requires nonzero server and table UUIDs"
+                )
             identities.append(("local", name, server_id, table_id, full))
             continue
         args = [a.strip("'`") for a in engine_arguments(full)]
@@ -638,15 +651,25 @@ def storage_incarnation(client, database, names):
             parameters={"db": database, "names": tuple(routed)},
             settings={"skip_unavailable_shards": 0},
         ).result_rows
-        if not members or len(remote) != len(members) * len(routed) or {
-            (int(i), name) for i, name, _, _ in remote
-        } != {(i, name) for i in range(1, len(members) + 1) for name in routed}:
-            raise MigrationError("incomplete physical storage identities across replicas")
+        if (
+            not members
+            or len(remote) != len(members) * len(routed)
+            or {(int(i), name) for i, name, _, _ in remote}
+            != {(i, name) for i in range(1, len(members) + 1) for name in routed}
+        ):
+            raise MigrationError(
+                "incomplete physical storage identities across replicas"
+            )
         if len({server for _, _, _, server in remote}) != len(members) or any(
             zero_uuid in (uid, server) for _, _, uid, server in remote
         ):
-            raise MigrationError("ambiguous physical server/table identities across replicas")
-        identities.extend((cluster, name, str(members[int(i) - 1]), server, uid) for i, name, uid, server in remote)
+            raise MigrationError(
+                "ambiguous physical server/table identities across replicas"
+            )
+        identities.extend(
+            (cluster, name, str(members[int(i) - 1]), server, uid)
+            for i, name, uid, server in remote
+        )
     return hashlib.sha256(json.dumps(sorted(identities)).encode()).hexdigest()
 
 
@@ -665,8 +688,13 @@ def build_plan(
     tables=None,
 ):
     copy, excluded, since, until = validate_plan_arguments(
-        steps=steps, source_database=source_database, target_database=target_database,
-        window_hours=window_hours, batch_rows=batch_rows, since=since, until=until,
+        steps=steps,
+        source_database=source_database,
+        target_database=target_database,
+        window_hours=window_hours,
+        batch_rows=batch_rows,
+        since=since,
+        until=until,
         tables=tables,
     )
     _, mv_sources = mv_layout(steps)
@@ -719,11 +747,9 @@ def build_plan(
         )
     plan.source_incarnation = storage_incarnation(source, source_database, plan.tables)
     plan.target_incarnation = storage_incarnation(target, target_database, plan.tables)
-    plan.windows = discover(source, plan)
-    # An empty explicitly selected table is a metadata-validation plan and has
-    # nothing to copy; permit it even when source and target are the same DB.
-    if plan.source_incarnation == plan.target_incarnation and plan.windows:
+    if plan.source_incarnation == plan.target_incarnation:
         raise MigrationError("source and target resolve to the same physical storage")
+    plan.windows = discover(source, plan)
     layout = sorted((w.key, w.rows, w.buckets) for w in plan.windows)
     plan.window_manifest = hashlib.sha256(json.dumps(layout).encode()).hexdigest()
     return plan
@@ -812,12 +838,19 @@ def backfill(
         expected = fingerprint(source, spec, plan.source_database, plan, window, bucket)
         present = fingerprint(target, spec, plan.target_database, plan, window, bucket)
         if chunk in checkpoint.done:
-            if checkpoint.done[chunk].get("source") != list(expected) or present != expected:
-                raise MigrationError(f"{chunk}: completed chunk differs from its receipt; reconcile before resuming")
+            if (
+                checkpoint.done[chunk].get("source") != list(expected)
+                or present != expected
+            ):
+                raise MigrationError(
+                    f"{chunk}: completed chunk differs from its receipt; reconcile before resuming"
+                )
             stats["skipped_done"] += 1
             continue
         if expected[0] == 0 and present != expected:
-            raise MigrationError(f"{chunk}: target contains rows absent from the source")
+            raise MigrationError(
+                f"{chunk}: target contains rows absent from the source"
+            )
         if expected[0] == 0:
             checkpoint.record(chunk, rows=0, source=list(expected), status="empty")
             continue
@@ -948,7 +981,9 @@ def cutover_check(
 ):
     """Verify; never switch anything. Returns (ok, report lines)."""
     if plan.scoped:
-        return False, ["global cutover requires an unfiltered plan; use --reconcile for scoped copies"]
+        return False, [
+            "global cutover requires an unfiltered plan; use --reconcile for scoped copies"
+        ]
     report, ok = [], True
     # Bucket hashes are additive modulo 2**64. Compare receipts with the fresh
     # whole-window hashes from reconciliation, without scanning the data again.
@@ -958,8 +993,12 @@ def cutover_check(
     for window, bucket in plan.chunks():
         receipt = checkpoint.done.get(chunk_id(window, bucket), {})
         value = receipt.get("source")
-        if (not isinstance(value, list) or len(value) != 2
-                or any(type(n) is not int or n < 0 for n in value) or receipt.get("rows") != value[0]):
+        if (
+            not isinstance(value, list)
+            or len(value) != 2
+            or any(type(n) is not int or n < 0 for n in value)
+            or receipt.get("rows") != value[0]
+        ):
             pending += 1
             continue
         count, digest = recorded.get(window.key, (0, 0))
@@ -969,7 +1008,8 @@ def cutover_check(
     report.append(f"checkpoint: {pending} pending chunk(s) or invalid receipts")
     ok &= not pending
     mismatched = [
-        key for key, left, _, equal in reconcile(source, target, plan)
+        key
+        for key, left, _, equal in reconcile(source, target, plan)
         if not equal or recorded.get(key) != left
     ]
     report.append(f"reconcile: {len(mismatched)} mismatched window(s)")
@@ -1019,10 +1059,7 @@ def rollback_plan(
         "4. Only after independent preservation/reconciliation may an operator authorize reversal.",
         f"   Original migration source: host={host} database={database}. This is NOT the endpoint for every client.",
         "   Recover the exact previous host, transport, port and database separately for each deployed role:",
-        *[
-            f"     {name}"
-            for name in sorted(endpoints)
-        ],
+        *[f"     {name}" for name in sorted(endpoints)],
         "Keep both databases and volumes until preservation and the rollback window are approved.",
         "This command executed no write, DROP, TRUNCATE or ALTER.",
     ]
