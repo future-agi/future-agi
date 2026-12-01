@@ -32632,7 +32632,7 @@ export const HarnessCompareCallApiCsatStatus = {
 
 export type HarnessCompareChangeApi = {
   up: boolean;
-  better: boolean;
+  better: boolean | null;
   /** The absolute change: ms, a tenth of CSAT, points of a score. */
   change: number;
 } | null;

@@ -198273,7 +198273,9 @@
                 },
                 "better": {
                     "title": "Better",
-                    "type": "boolean"
+                    "description": "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "change": {
                     "title": "Change",

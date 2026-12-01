@@ -72191,7 +72191,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                       zod
                         .object({
                           up: zod.boolean(),
-                          better: zod.boolean(),
+                          better: zod.union([
+                            zod
+                              .boolean()
+                              .describe(
+                                "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                              ),
+                            zod.null(),
+                          ]),
                           change: zod
                             .number()
                             .describe(
@@ -72210,7 +72217,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           zod
                             .object({
                               up: zod.boolean(),
-                              better: zod.boolean(),
+                              better: zod.union([
+                                zod
+                                  .boolean()
+                                  .describe(
+                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                  ),
+                                zod.null(),
+                              ]),
                               change: zod
                                 .number()
                                 .describe(
@@ -72233,7 +72247,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           zod
                             .object({
                               up: zod.boolean(),
-                              better: zod.boolean(),
+                              better: zod.union([
+                                zod
+                                  .boolean()
+                                  .describe(
+                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                  ),
+                                zod.null(),
+                              ]),
                               change: zod
                                 .number()
                                 .describe(
