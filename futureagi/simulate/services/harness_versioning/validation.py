@@ -1208,12 +1208,12 @@ def _check_held_landing(job: HostedHarnessJob) -> None:
     check would have dropped it, is checked now."""
     from simulate.services.harness_versioning.versions import lock_environment
 
-    if job.environment_id is None:
+    if job.environment is None:
         return
     locked = lock_environment(job.environment)
     default, landed = locked.agent_version, locked.environment_version
     nudge = landed.nudge if landed is not None else None
-    if default and nudge and nudge.trigger_agent_version_id == default.id:
+    if default and landed and nudge and nudge.trigger_agent_version_id == default.id:
         gate_agent_move(
             "land",
             locked,

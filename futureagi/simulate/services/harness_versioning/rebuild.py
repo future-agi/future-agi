@@ -387,6 +387,7 @@ def answer_rebuild(
             nudge.save(update_fields=["state", "updated_at"])
             replaced = True
         elif nudges.settle_older_values(locked, nudge):
+            nudge.state = State.REPLACED
             replaced = True
         else:
             for older in HarnessNudge.no_workspace_objects.select_for_update().filter(
@@ -402,7 +403,7 @@ def answer_rebuild(
                 )
             _queue(locked, nudge, facts, user=user)
     if replaced:
-        raise nudges._closed(SimpleNamespace(state=State.REPLACED))
+        raise nudges._closed(nudge)
     logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
     return nudge
 
@@ -414,9 +415,10 @@ def _refuse_older_values(environment_id: Any, nudge: HarnessNudge) -> None:
     with transaction.atomic():
         locked = nudges._head(environment_id, lock=True)
         current = _lock_nudge(locked, nudge.id) if locked is not None else None
-        settled = current is not None and nudges.settle_older_values(locked, current)
+        settled = locked and current and nudges.settle_older_values(locked, current)
     if settled:
-        raise nudges._closed(SimpleNamespace(state=State.REPLACED))
+        nudge.state = State.REPLACED
+        raise nudges._closed(nudge)
 
 
 def _queue(

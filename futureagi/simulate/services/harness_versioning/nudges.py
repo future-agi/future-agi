@@ -178,8 +178,9 @@ def settle_older_values(
     if card is not None:
         cards = cards.filter(id=card.id)
     closed = []
-    for one in cards.exclude(trigger_agent_version=None).order_by("created_at"):
-        version = one.trigger_agent_version
+    for one in cards.order_by("created_at"):
+        if (version := one.trigger_agent_version) is None:
+            continue
         today = _todays_values(locked, version)
         refused = takes_values_back(locked, version)
         if not refused and (card is not None or today is None):
@@ -233,7 +234,7 @@ def _write_card(
     default_moved = locked.agent_version_id == version.id
     built = getattr(locked.environment_version, "agent_version_id", None)
     runtime = _side_row(version.id)
-    base = AgentVersion._base_manager.filter(id=card.base_agent_version_id).first()
+    base = card.base_agent_version
     standing = _standing(locked, version.id, default_moved, runtime=runtime)
     if standing is not None and standing.state not in (State.PENDING, *_IN_FLIGHT):
         # An answer given before ``card`` was made did not stop it.
@@ -327,7 +328,7 @@ def _superseded(
     offered = AgentVersion._base_manager.filter(id=agent_version_id).first()
     return (
         is_default
-        or not agent_version_pickable(environment, agent_version_id)
+        or not (offered and agent_version_pickable(environment, agent_version_id))
         or takes_values_back(environment, offered)
         or environment_nudges.filter(
             state=State.PENDING,
@@ -1472,6 +1473,7 @@ def _raise_environment_nudge(
                 new.id,
             )
             return None
+        assert locked is not None  # else not _raisable
         existing = _standing(locked, new.id, default_moved, runtime=runtime)
         if existing is not None:
             if default_moved:
