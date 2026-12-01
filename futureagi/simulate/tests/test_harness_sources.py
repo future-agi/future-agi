@@ -390,12 +390,24 @@ def test_kb_reference_import_writes_private_snapshot_and_environment_draft(
             **patch,
             "scenarios.json": json.dumps(index).encode(),
             "proofs.json": json.dumps(proofs).encode(),
+            harness_source_generation.POLICY_CHECKS: json.dumps(verdicts).encode(),
         }
+
+    verdicts = {"source:writer": {"relates": True, "consistent": True, "why": "w"}}
+    resealed = {}
+    real_seal = harness_source_generation._seal
+
+    def seal(owner, environment_files, suite_files, **kwargs):
+        resealed["verdicts"] = kwargs.get("verdicts")
+        return real_seal(owner, environment_files, suite_files, **kwargs)
 
     monkeypatch.setattr(
         "simulate.services.harness_source_writer.author_additions", authored_patch
     )
+    monkeypatch.setattr(harness_source_generation, "_seal", seal)
     completed = harness_source_generation.process(generation.id)
+    # The writer's verdicts reach the reseal, which has no model to ask again.
+    assert json.loads(resealed["verdicts"]) == verdicts
     assert completed["state"] == "completed"
     assert len(completed["generated_scenarios"]) == len(templates)
     environment.refresh_from_db()

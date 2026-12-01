@@ -53,6 +53,8 @@ def summary(job) -> dict:
 
 
 _DISPATCH_ERROR = "source_generation_dispatch_failed"
+# ALK's judge verdict cache (fi.alk.harness.grounding.POLICY_CHECKS), kept at the suite root.
+POLICY_CHECKS = ".futureagi-policy-checks.json"
 
 
 def dispatch(identifier, *, attempt=None):
@@ -211,6 +213,7 @@ def _seal(
     schema_digest,
     generated_keys,
     requested_count,
+    verdicts=None,
 ):
     base = drafts._default_authoring(owner)
     if base is None:
@@ -220,6 +223,9 @@ def _seal(
     if not schema_digest or previous_digest is None:
         raise _unsealed()
     tree = archives.compose(environment, suite, base.sealed)
+    if verdicts:
+        # The writer's judge verdicts: the reseal has no model to ask again.
+        tree[POLICY_CHECKS] = verdicts
     if sum(map(len, tree.values())) > archives.MAX_ARCHIVE_INFLATED_BYTES:
         raise _unsealed()
     pin = {
@@ -251,6 +257,7 @@ def _seal(
         )
     except (KeyError, TypeError, ValueError):
         raise _unsealed() from None
+    output.pop(POLICY_CHECKS, None)
     split = archives.split_authoring(output)
     digest, resealed_agent_source = assembly.manifest_facts(split.sealed)
     metadata = drafts._sealed_metadata(split) if digest else {}
@@ -292,6 +299,7 @@ def _prepare(generation, owner, result, approved_ids, snapshot):
     patch = author_additions(
         owner, {**sides["environment"], **files}, pin, cases.values()
     )
+    verdicts = patch.pop(POLICY_CHECKS, None)
     try:
         goals = patch.pop("added-sub-goals.json", None)
         generated = _merge_additions(files, existing, patch, cases, approved_ids)
@@ -316,6 +324,7 @@ def _prepare(generation, owner, result, approved_ids, snapshot):
         schema_digest=generation.review.basis["schema_digest"],
         generated_keys=[one["scenario_key"] for one in generated],
         requested_count=generation.requested_count,
+        verdicts=verdicts,
     )
     return archive, digest, generated
 
