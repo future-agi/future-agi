@@ -30,7 +30,7 @@ export const compareRowsOf = (routes, callerName = null) => {
       lanes.push({ id: key, ...laneOf(kind, id, name, callerName) });
     return key;
   };
-  const rows = comparison.rows.map(({ column, same, differs = null }) => {
+  const rows = comparison.rows.map(({ column, same, differs }) => {
     const col = columns[column];
     return {
       column,
