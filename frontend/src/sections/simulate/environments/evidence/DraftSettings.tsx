@@ -16,11 +16,18 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
+import type { ManagementAPIErrorResponseApi } from "src/generated/api-contracts/api.schemas";
+import {
+  simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax,
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax,
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax,
+} from "src/generated/api-contracts/api.zod";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   useCreateEvidenceImport,
   useDraftAllPending,
 } from "src/api/simulate-environments/evidenceImports";
+import { EVIDENCE_DATASETS_KEY } from "src/api/simulate-environments/evidenceDatasets";
 import { MONO_FONT } from "../workspace/contract/contract.constants";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import { errorText } from "./evidence.constants";
@@ -55,20 +62,15 @@ type DraftSettingsProps = {
 );
 
 const SHOWN_IDS = 6;
-const SUITE_CHARS = 120;
-const MAX_TAGS = 10;
-const TAG_CHARS = 40;
+const SUITE_CHARS = simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax;
+const MAX_TAGS = simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax;
+const TAG_CHARS = simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax;
 
 const splitTags = (text: string) =>
   text
     .split(",")
     .map((tag) => tag.trim())
     .filter(Boolean);
-
-interface ApiError {
-  error?: string;
-  message?: string;
-}
 
 // Draft settings: the step every Add scenarios panel ends in. It says what was
 // picked, what to draft and where the drafts go, and what drafting costs,
@@ -150,7 +152,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const failure = draft.isError
     ? SETTINGS_COPY.draftFailed
     : create.isError
-      ? errorText(create.error as ApiError)
+      ? errorText(create.error as ManagementAPIErrorResponseApi)
       : null;
 
   return (
@@ -415,7 +417,7 @@ function ProductionLine({ picks }: { picks: DatasetPicks }) {
       }),
     onSuccess: () => {
       setTagged(true);
-      queryClient.invalidateQueries({ queryKey: ["evidence-datasets"] });
+      queryClient.invalidateQueries({ queryKey: [EVIDENCE_DATASETS_KEY] });
     },
   });
   const canTag = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);

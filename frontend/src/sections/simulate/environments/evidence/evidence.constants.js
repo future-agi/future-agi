@@ -2,6 +2,7 @@ import {
   MAX_EVIDENCE_SOURCES,
   MAX_IMPORT_KEPT_CHARS,
   MAX_TRANSCRIPT_CHARS,
+  MAX_TRANSCRIPTS,
 } from "src/api/simulate-environments/evidenceImports";
 import { sessionTracesLink } from "src/sections/projects/Insights/insightsLinks";
 
@@ -54,7 +55,7 @@ export const EVIDENCE_COPY = {
   dropHeading: "Choose files or drag & drop them here",
   dropFormats:
     "JSON messages (.json), User: / Agent: lines (.txt) or CSV with role and text (.csv)",
-  dropLimits: `Up to ${MAX_EVIDENCE_SOURCES} files, ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters each`,
+  dropLimits: `Up to ${MAX_TRANSCRIPTS} files, ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters each`,
   browseFiles: "Browse files",
   or: "or",
   removeFile: (name) => `Remove ${name}`,
@@ -73,7 +74,7 @@ export const EVIDENCE_COPY = {
   productionHelp: "Makes them regression tests. Can't be changed later.",
   transcriptTooLong: (name) =>
     `${name} is longer than ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters.`,
-  transcriptsTooMany: `Pick at most ${MAX_EVIDENCE_SOURCES} files.`,
+  transcriptsTooMany: `Pick at most ${MAX_TRANSCRIPTS} files.`,
   title: "Review imported evidence",
   subtitle: (count, kind) => {
     const plural = count === 1 ? "" : "s";

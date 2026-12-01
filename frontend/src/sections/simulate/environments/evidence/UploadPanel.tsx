@@ -22,7 +22,7 @@ import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import { Upload as UploadJs } from "src/components/upload";
 import {
-  MAX_EVIDENCE_SOURCES,
+  MAX_TRANSCRIPTS,
   MAX_TRANSCRIPT_CHARS,
   TRANSCRIPT_NAME_CHARS,
 } from "src/api/simulate-environments/evidenceImports";
@@ -194,7 +194,7 @@ function TranscriptMode({
       return;
     }
     if (!picked.length) return;
-    if (files.length + picked.length > MAX_EVIDENCE_SOURCES) {
+    if (files.length + picked.length > MAX_TRANSCRIPTS) {
       setFileProblem(EVIDENCE_COPY.transcriptsTooMany);
       return;
     }
@@ -337,7 +337,7 @@ function TranscriptMode({
             </Divider>
           </>
         )}
-        {files.length < MAX_EVIDENCE_SOURCES && (
+        {files.length < MAX_TRANSCRIPTS && (
           <Upload
             multiple
             hidePreview

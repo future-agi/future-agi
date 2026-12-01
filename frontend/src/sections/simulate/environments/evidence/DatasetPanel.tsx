@@ -55,6 +55,13 @@ interface Picks {
   ids: Set<string>;
 }
 
+// A dataset handed over before the list names it is known only by its rows.
+type ShownDataset = Pick<
+  EvidenceDataset,
+  "id" | "name" | "number_of_datapoints"
+> &
+  Partial<EvidenceDataset>;
+
 const datasetTag = (dataset: EvidenceDataset) =>
   dataset.is_production
     ? DATASET_COPY.production
@@ -98,7 +105,7 @@ export default function DatasetPanel({
     head.datasetName ?? "",
     Boolean(datasetId && !known && head.datasetName),
   );
-  const dataset: EvidenceDataset | null =
+  const dataset: ShownDataset | null =
     known ??
     lookup.data?.find((one) => one.id === datasetId) ??
     (datasetId && head.datasetName
@@ -325,7 +332,7 @@ function RowsPicker({
   onNext,
 }: {
   datasetId: string | null;
-  dataset: EvidenceDataset | null;
+  dataset: ShownDataset | null;
   picks: Picks;
   onPicks: (picks: Picks) => void;
   roles: Record<string, ColumnRole> | null;

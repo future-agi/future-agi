@@ -1,3 +1,4 @@
+import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import type {
   ColumnRole,
   DraftGoal,
@@ -9,7 +10,8 @@ import type {
 // Goal and starting-data words follow the design; the rest is ours.
 
 export const DRAFT_BATCH = 20;
-export const MAX_IMPORT_CASES = 2000;
+export const MAX_IMPORT_CASES =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
 
 const count = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string, many = `${one}s`) =>

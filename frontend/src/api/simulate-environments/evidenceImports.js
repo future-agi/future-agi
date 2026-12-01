@@ -3,20 +3,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax,
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemTextMax,
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax,
+} from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
 
 // Observe sessions or calls or dataset rows frozen as evidence for an
 // environment's tests, or transcripts a person added, and the review that
 // drafts and adds them (simulate/serializers/evidence_import.py).
 
-// The backend takes 1 to 20 transcripts per import, and 20 Observe ids
-// outside a filter selection.
+// Observe picks outside a filter selection, at most, per import.
 export const MAX_EVIDENCE_SOURCES = 20;
-// The longest transcript the backend reads, in characters.
-export const MAX_TRANSCRIPT_CHARS = 500_000;
+// The transcript limits of the create body, from the contract.
+export const MAX_TRANSCRIPTS =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax;
+export const MAX_TRANSCRIPT_CHARS =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemTextMax;
+export const TRANSCRIPT_NAME_CHARS =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
-export const TRANSCRIPT_NAME_CHARS = 120;
 // How often the review asks again while the builder drafts.
 const DRAFTING_POLL_MS = 10_000;
 
@@ -70,6 +78,7 @@ const refreshReviews = async (queryClient, envId) => {
 // transcript import carries its transcripts ({name, format, text}) and whether
 // the person says they come from production. A dataset's production tag lives
 // on the dataset. Every import says what to draft and where the drafts go.
+/** @returns {import("src/generated/api-contracts/api.schemas").EvidenceImportCreateApi} */
 const createBody = ({
   projectId,
   datasetId,
@@ -116,12 +125,15 @@ const createBody = ({
   };
 };
 
+/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
 export const createEvidenceImport = async (envId, body) =>
   (await axios.post(importsPath(envId), createBody(body))).data;
 
+/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
 export const getEvidenceImport = async (envId, importId) =>
   (await axios.get(importPath(envId, importId))).data;
 
+/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
 export const listEvidenceImports = async (envId) =>
   (await axios.get(importsPath(envId))).data;
 
@@ -130,7 +142,9 @@ export const listEvidenceImports = async (envId) =>
 export const discardEvidenceImport = async (envId, importId) =>
   (await axios.delete(importPath(envId, importId))).data;
 
-// Every waiting case at once (allPending), or the cases named.
+// Every waiting case at once (allPending), or the cases named. The reply is
+// the light review.
+/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportReviewApi>} */
 export const draftEvidenceCases = async (
   envId,
   importId,
@@ -143,6 +157,7 @@ export const draftEvidenceCases = async (
     )
   ).data;
 
+/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportAddResponseApi>} */
 export const addEvidenceCases = async (
   envId,
   importId,
