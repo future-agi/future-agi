@@ -8,7 +8,10 @@ const auth = vi.hoisted(() => ({
   session: vi.fn(),
   clear: vi.fn(),
 }));
-vi.mock("src/utils/Mixpanel", () => ({ resetUser: vi.fn() }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: vi.fn(),
+}));
 vi.mock("src/auth/context/jwt/utils", () => ({
   addToQueue: vi.fn(),
   clearTokens: auth.clear,
