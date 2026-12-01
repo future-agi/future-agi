@@ -59,11 +59,35 @@ export const REVIEW_POLL_MS = 10_000;
 export const MAX_IMPORT_SOURCES =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
 
-const importRoute = (envId: string, importId: string, tail: string) =>
-  apiPath(
-    `/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/${tail}`,
-    { id: envId, import_id: importId },
-  );
+// One literal path per route, so the API-surface check can read each one.
+const IMPORT_ROUTES = {
+  review: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/",
+      { id, import_id },
+    ),
+  stop: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/",
+      { id, import_id },
+    ),
+  reject: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/",
+      { id, import_id },
+    ),
+  merge: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/",
+      { id, import_id },
+    ),
+  runEpoch: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/",
+      { id, import_id },
+    ),
+};
+type ImportRoute = keyof typeof IMPORT_ROUTES;
 const casePath = (envId: string, importId: string, caseId: string) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/",
@@ -101,8 +125,7 @@ export const runnableCases = (cases: ReviewCase[]) =>
   cases.filter((one) => one.status === "drafted");
 
 export const getEvidenceReview = async (envId: string, importId: string) =>
-  (await axios.get<EvidenceReview>(importRoute(envId, importId, "review/")))
-    .data;
+  (await axios.get<EvidenceReview>(IMPORT_ROUTES.review(envId, importId))).data;
 
 // From the database only, so asking again is cheap: read while batches draft.
 export function useEvidenceReview(
@@ -148,14 +171,18 @@ export function useEvidenceCase(
 
 // Every write here answers with the review: keep it, and let the strip of
 // draft imports and the full import read again.
-function useReviewWrite<TBody>(envId: string, importId: string, tail: string) {
+function useReviewWrite<TBody>(
+  envId: string,
+  importId: string,
+  route: ImportRoute,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: async (body: TBody) =>
       (
         await axios.post<EvidenceReview>(
-          importRoute(envId, importId, tail),
+          IMPORT_ROUTES[route](envId, importId),
           body,
         )
       ).data,
@@ -168,27 +195,27 @@ function useReviewWrite<TBody>(envId: string, importId: string, tail: string) {
 
 // The batch drafting now finishes and is kept; no more batches start.
 export const useStopDrafting = (envId: string, importId: string) =>
-  useReviewWrite<Record<string, never>>(envId, importId, "draft/stop/");
+  useReviewWrite<Record<string, never>>(envId, importId, "stop");
 
 export const useRejectCases = (envId: string, importId: string) =>
   useReviewWrite<{ case_ids: string[]; reason: string }>(
     envId,
     importId,
-    "reject/",
+    "reject",
   );
 
 export const useMergeCases = (envId: string, importId: string) =>
   useReviewWrite<{ case_ids: string[]; keep: string }>(
     envId,
     importId,
-    "merge/",
+    "merge",
   );
 
 export const useRunImportEpoch = (envId: string, importId: string) =>
   useReviewWrite<{ case_ids: string[] } & EpochLaunchBody>(
     envId,
     importId,
-    "run-epoch/",
+    "runEpoch",
   );
 
 export function useEvidencePeek(
