@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
-from simulate.services import rl_sessions
+from simulate.services import rl_runs, rl_sessions
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 
@@ -166,3 +166,26 @@ class EpisodeRelayView(_TrainerView):
 
     def post(self, request, route, env_name=None):
         return self._relay(request, route, env_name)
+
+
+# --- RL path B: the agent runs here, only its model lives outside --------------------------
+
+
+class RunsView(_TrainerView):
+    """Start a train-split run whose agent calls the trainer's model; the split is not a field."""
+
+    def post(self, request):
+        run, created = rl_runs.start_run(
+            request,
+            _body(request),
+            idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+        )
+        return JsonResponse(rl_runs.run_view(run), status=201 if created else 200)
+
+
+class RunEpisodesView(_TrainerView):
+    def get(self, request, run_id):
+        run = rl_runs.run_of(request, run_id)
+        return JsonResponse(
+            {**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)}
+        )

@@ -2089,6 +2089,28 @@ def attach_observability_export_secret_refs(
     return dispatched
 
 
+def _with_policy_endpoint(payload: Mapping[str, Any], base_url: str) -> dict[str, Any]:
+    """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
+    which ALK hands only to the relay in front of the agent (RL path B)."""
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
+
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata["policy_endpoint"] = {"base_url": base_url}
+    document["metadata"] = metadata
+    agent = dict(document.get("agent") or {})
+    agent["secret_refs"] = {
+        **(agent.get("secret_refs") or {}),
+        POLICY_SECRET_ALIAS: {
+            "manager": "platform-config",
+            "key": POLICY_SECRET_ALIAS,
+            "purpose": POLICY_SECRET_PURPOSE,
+        },
+    }
+    document["agent"] = agent
+    return document
+
+
 def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
     """Every ingest key's two values, switched off, deleted or not; read and never created."""
     from accounts.models.user import OrgApiKey
@@ -3156,6 +3178,13 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
+        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+        # the relay in front of the agent reads it.
+        policy = policy_launch(job)
+        if policy is not None:
+            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None and release is None and adaptation is None
@@ -3183,6 +3212,8 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if policy is not None:
+            allowed_domains.add(_hostname_from_url(policy[0]))
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -3222,6 +3253,8 @@ class HostedHarnessGateway:
         dispatch_payload = _with_used_scenario_keys(
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
+        if policy is not None:
+            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )
@@ -4364,7 +4397,13 @@ class HostedHarnessGateway:
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                # A path-B run's trainer key is scrubbed from the sandbox's logs too.
+                policy = policy_launch(attempt.job)
+                if policy is not None:
+                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
@@ -6480,7 +6519,13 @@ def _provider_import_authoring_material(
 
 
 # Builder-chat state the server keeps on the job; ALK rejects its basis ``token``.
-_SERVER_ONLY_METADATA = ("conversation_checkpoints", "draft_saves", "evidence_adds")
+_SERVER_ONLY_METADATA = (
+    "conversation_checkpoints",
+    "draft_saves",
+    "evidence_adds",
+    # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
+    "policy_endpoint",
+)
 
 
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
