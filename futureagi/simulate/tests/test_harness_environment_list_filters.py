@@ -153,6 +153,40 @@ def test_status_filter_matches_the_status_each_row_reports(
 
 
 @pytest.mark.django_db
+def test_an_adaptation_and_a_design_review_both_wait_for_approval(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    adaptation = _payload(
+        _environment(agent, 1), metadata={"adaptation": {"mode": "review"}}
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": ADAPTATION_APPROVAL_PREFIX},
+    )
+    design = _payload(
+        _set(
+            _environment(agent, 2),
+            state=State.RECEIVED,
+            current_stage="awaiting_approval",
+        ),
+        metadata={"design_review": {"status": "awaiting_approval"}},
+    )
+    _set(_environment(agent, 3), state=State.QUEUED)
+
+    body = _get(auth_client, workspace, status="awaiting_approval")
+
+    assert _ids(body) == {str(adaptation.id), str(design.id)}
+    assert {row["status"] for row in body["results"]} == {"awaiting_approval"}
+    for wanted, count in body["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert body["status_counts"]["awaiting_approval"] == 2
+    assert body["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
 def test_agent_type_filter_matches_the_type_each_row_reports(
     auth_client, organization, workspace
 ):
