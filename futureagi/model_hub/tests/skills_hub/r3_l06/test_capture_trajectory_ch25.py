@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import ExitStack
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -190,9 +190,7 @@ def spans(ch, principal, monkeypatch):
                 payload_envelope=envelope,
                 input_item_hashes=hashes,
                 item_scope_id=SCOPE,
-                attributes_extra=json.dumps(
-                    {"__fi_promoted_input_key": "input.value"}
-                ),
+                attributes_extra=json.dumps({"__fi_promoted_input_key": "input.value"}),
             )
         rows.append(row)
         refs[name] = {
@@ -210,9 +208,7 @@ def spans(ch, principal, monkeypatch):
 
     def execute(self, sql, params=None, timeout_ms=None, settings=None, **kwargs):
         statements.append(sql)
-        result, columns = ch.native.execute(
-            sql, params or None, with_column_types=True
-        )
+        result, columns = ch.native.execute(sql, params or None, with_column_types=True)
         names = [name for name, _type in columns]
         return SimpleNamespace(
             data=[dict(zip(names, r, strict=True)) for r in result],

@@ -96,7 +96,10 @@ class TraceErrorAnalysisDB:
         """
         with get_reader() as reader:
             spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
-        return require_full_content(spans, consumer=TRACE_ERROR_ANALYSIS_CONSUMER)
+        checked: list[CHSpan] = require_full_content(
+            spans, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+        )
+        return checked
 
     def get_or_create_error_pattern(
         self,
@@ -261,7 +264,10 @@ class TraceErrorAnalysisDB:
             with get_reader() as reader:
                 spans = reader.list_by_trace(trace_id, project_id=str(project_id))
             errors = [s for s in spans if (s.status or "").upper() == "ERROR"]
-            return require_full_content(errors, consumer=TRACE_ERROR_ANALYSIS_CONSUMER)
+            checked: list[CHSpan] = require_full_content(
+                errors, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+            )
+            return checked
         except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
             # A trace whose content cannot be read is not "no error spans".
             raise

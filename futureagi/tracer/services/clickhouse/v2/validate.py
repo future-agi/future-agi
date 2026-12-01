@@ -68,7 +68,6 @@ from tracer.services.clickhouse.v2 import (  # noqa: E402
     trajectory_hydration as _trajectory,
 )
 
-
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log = structlog.get_logger("validate")
 
@@ -482,7 +481,7 @@ def _trajectory_items_query(ch):
             settings=_trajectory.items_query_settings(params),
         )
         names = list(result.column_names)
-        return [dict(zip(names, row)) for row in result.result_rows]
+        return [dict(zip(names, row, strict=True)) for row in result.result_rows]
 
     return run
 
@@ -746,7 +745,7 @@ def layer_b_deep_equal(
             parameters={"ids": tuple(chunk)},
         ).result_rows
         for row_tuple in rows:
-            d = dict(zip(ch_columns, row_tuple))
+            d = dict(zip(ch_columns, row_tuple, strict=True))
             ch_rows[d["id"]] = d
 
     hydration_error = None

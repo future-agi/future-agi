@@ -152,9 +152,7 @@ def _compact(source, *, created_at=OLD, drop_item=None, promoted=False):
         source.row["span_attributes"] = json.dumps(
             {"__fi_promoted_input_key": "input.value"}
         )
-    source.items = [
-        item for index, item in enumerate(items) if index != drop_item
-    ]
+    source.items = [item for index, item in enumerate(items) if index != drop_item]
 
 
 def _texts(result):
@@ -229,7 +227,9 @@ def test_inline_row_reads_the_same_in_every_read_state(principal, source):
     results = {}
     for state in (NOT_READY, READY, KILLED):
         with pinned_read_state(state):
-            results[state] = read_trace_source(principal=principal, trace_ref=source.ref)
+            results[state] = read_trace_source(
+                principal=principal, trace_ref=source.ref
+            )
     assert results[READY] == results[NOT_READY] == results[KILLED]
     assert _texts(results[NOT_READY]) == [
         ("request", USER_TEXT),
@@ -241,7 +241,9 @@ def test_inline_row_reads_the_same_in_every_read_state(principal, source):
     assert not source.items_sql
 
 
-def test_read_state_probe_failure_refuses_capture(principal, source, monkeypatch, settings):
+def test_read_state_probe_failure_refuses_capture(
+    principal, source, monkeypatch, settings
+):
     settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
     install_default_schema_probe(monkeypatch, error=RuntimeError("probe down"))
     try:

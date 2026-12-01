@@ -2724,13 +2724,13 @@ class AttributeReadSelector:
                         keys[key] = decoded[0]
                     elif json_attribute_mode == "scalars":
                         unsupported_value_seen = True
-        for key, attr_type, unsupported in promoted or ():
+        for key, promoted_type, unsupported in promoted or ():
             # The attribute an items_v1 row's sentinel stands for, typed as
             # the hydrated span would type it.
             if key in keys or key in stored_keys:
                 continue
-            if attr_type is not None:
-                keys[key] = attr_type
+            if promoted_type is not None:
+                keys[key] = promoted_type
             elif unsupported:
                 unsupported_value_seen = True
         return keys, unsupported_value_seen
@@ -2813,8 +2813,10 @@ class AttributeReadSelector:
             bool(row.get(field))
             for field in ("string_present", "number_present", "boolean_present")
         )
-        if promoted is None or typed or (
-            bool(row.get("legacy_present")) and exact_key not in _sentinel_keys()
+        if (
+            promoted is None
+            or typed
+            or (bool(row.get("legacy_present")) and exact_key not in _sentinel_keys())
         ):
             decoded = cls._decode_target_value(
                 row, json_attribute_mode=json_attribute_mode

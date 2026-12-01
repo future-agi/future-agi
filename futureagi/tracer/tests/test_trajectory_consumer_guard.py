@@ -71,9 +71,7 @@ def missing():
 # --------------------------------------------------------------------------- #
 # The central guard
 # --------------------------------------------------------------------------- #
-def test_require_full_content_reads_every_shape_and_names_the_consumer(
-    full, missing
-):
+def test_require_full_content_reads_every_shape_and_names_the_consumer(full, missing):
     inline = span()
     # Full and inline content pass, and the argument is handed back.
     assert require_full_content(full, consumer="c") is full
@@ -193,9 +191,7 @@ def playground(auth_client, organization, workspace, monkeypatch):
 
 
 @pytest.mark.django_db
-def test_eval_playground_span_id_items_v1_evaluates_the_full_content(
-    playground, full
-):
+def test_eval_playground_span_id_items_v1_evaluates_the_full_content(playground, full):
     response = playground.post(full)
     assert response.status_code == 200, response.data
     context = playground.run_eval.call_args.kwargs["span_context"]
@@ -265,9 +261,7 @@ def test_error_analysis_reads_full_content_and_refuses_a_preview(
     with pytest.raises(TrajectoryContentUnavailable):
         db.get_error_spans_for_trace(trace)
     full_error = replace(full, status="ERROR")
-    monkeypatch.setattr(
-        error_analysis, "get_reader", lambda: FakeReader([full_error])
-    )
+    monkeypatch.setattr(error_analysis, "get_reader", lambda: FakeReader([full_error]))
     (got,) = db.get_error_spans_for_trace(trace)
     assert got.input == FULL_INPUT
 
@@ -421,9 +415,7 @@ def test_observe_evidence_turns_full_or_unreadable(
         root = replace(
             root, project_id=str(observe_project.id), trace_session_id=session
         )
-        reader = FakeReader(
-            [root], activity_by_trace_ids=[], trace_ids_for_span_ids={}
-        )
+        reader = FakeReader([root], activity_by_trace_ids=[], trace_ids_for_span_ids={})
         monkeypatch.setattr(READER, lambda: reader)
         return observe_evidence(observe_project, kind, [source])[source]
 
@@ -535,9 +527,7 @@ def test_trace_to_graph_full_content_or_refused_without_postgres_fallback(
     monkeypatch.setattr(
         READER, lambda: FakeReader([replace(missing, observation_type="chain")])
     )
-    assert trace_to_graph._legacy_spans_from_clickhouse(
-        TRACE_ID, project_id=PROJECT_ID
-    )
+    assert trace_to_graph._legacy_spans_from_clickhouse(TRACE_ID, project_id=PROJECT_ID)
 
     monkeypatch.setattr(READER, lambda: FakeReader([missing]))
     fallback = Mock(return_value=[])
@@ -570,6 +560,7 @@ def test_trace_to_graph_view_answers_503_for_a_preview(
 # Falcon tools: read_trace_span and the trace explorer's _fetch_full_span
 # --------------------------------------------------------------------------- #
 def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
+    from ai_tools.base import ToolContext
     from ai_tools.tools.tracing.read_trace_span import (
         ReadTraceSpanInput,
         ReadTraceSpanTool,
@@ -584,7 +575,7 @@ def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
         monkeypatch.setattr(READER, lambda: FakeReader([chspan]))
         return ReadTraceSpanTool().execute(
             ReadTraceSpanInput(trace_id=TRACE_ID, span_id=chspan.id, exact=True),
-            SimpleNamespace(organization=None),
+            ToolContext(user=None, organization=None, workspace=None),
         )
 
     result = read(full)
@@ -600,6 +591,7 @@ def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
 def test_trace_explorer_keeps_the_marker_and_both_callers_refuse(
     organization, workspace, monkeypatch, full, missing
 ):
+    from ai_tools.base import ToolContext
     from ai_tools.tools.web import trace_explorer
     from tracer.models.project import Project
 
@@ -652,7 +644,7 @@ def test_trace_explorer_keeps_the_marker_and_both_callers_refuse(
                 action="span_detail",
                 query=marked["id"],
             ),
-            None,
+            ToolContext(user=None, organization=organization, workspace=workspace),
         )
     finally:
         trace_explorer.clear_context_data(eval_id)

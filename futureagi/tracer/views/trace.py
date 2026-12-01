@@ -6579,6 +6579,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             content_batch_size = settings.VOICE_CONTENT_MAX_BATCH_SIZE
+            content_min_remaining_ms = settings.VOICE_CONTENT_MIN_REMAINING_MS
 
             def hydrate_content_batch(
                 batch_rows: list[dict[str, Any]],
@@ -6598,7 +6599,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 content_query_attempts += 1
                 try:
                     content_timeout_ms = read_deadline.remaining_ms(
-                        settings.VOICE_CONTENT_MIN_REMAINING_MS
+                        content_min_remaining_ms
                     )
                     attrs_result = analytics.execute_ch_query(
                         attrs_query,
@@ -6656,7 +6657,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     run_items = analytics_items_query(
                         analytics,
                         timeout_ms=lambda: read_deadline.remaining_ms(
-                            settings.VOICE_CONTENT_MIN_REMAINING_MS
+                            content_min_remaining_ms
                         ),
                         base_settings=page_read_settings,
                     )

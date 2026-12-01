@@ -753,9 +753,7 @@ def load_users(
         # input and the last output.
         read = [span for group in recent for span in group[:USER_TURNS_PER_SESSION]]
         if _content_unavailable([ordered[0][0], *read, spans[-1]]):
-            units[end_user_id] = UnitText(
-                unit_id=end_user_id, content_unavailable=True
-            )
+            units[end_user_id] = UnitText(unit_id=end_user_id, content_unavailable=True)
             continue
         blocks = []
         for index, group in enumerate(recent, start=len(ordered) - len(recent) + 1):

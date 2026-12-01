@@ -563,12 +563,18 @@ def test_browse_object_promoted_value_is_typed_like_the_hydrated_object():
         },
         promoted=promoted,
     )
-    assert AttributeReadSelector._browse_row_keys(row, json_attribute_mode="all")[
-        0
-    ]["input.value"] == "json"
-    assert AttributeReadSelector._browse_row_keys(
-        row, json_attribute_mode="structured"
-    )[0]["input.value"] == "map"
+    assert (
+        AttributeReadSelector._browse_row_keys(row, json_attribute_mode="all")[0][
+            "input.value"
+        ]
+        == "json"
+    )
+    assert (
+        AttributeReadSelector._browse_row_keys(row, json_attribute_mode="structured")[
+            0
+        ]["input.value"]
+        == "map"
+    )
     # A structured value is the legacy scalar-mode degraded signal.
     keys, unsupported = AttributeReadSelector._browse_row_keys(
         row, json_attribute_mode="scalars"

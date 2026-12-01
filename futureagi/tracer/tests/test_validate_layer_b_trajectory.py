@@ -48,7 +48,7 @@ ITEM = '{"role":"user","content":"the full question"}'
 
 
 def _base(span_id, **changes):
-    row = {column: "" for column in validate.CH_INSERT_COLUMNS}
+    row = dict.fromkeys(validate.CH_INSERT_COLUMNS, "")
     row.update(
         project_id=PROJECT,
         id=span_id,
@@ -77,7 +77,9 @@ def _compacted(span_id, *, created_at=OLD, scope=SCOPE):
     return _base(
         span_id,
         input=PREVIEW,
-        attributes_extra=json.dumps({"k": "v", "__fi_promoted_input_key": "input.value"}),
+        attributes_extra=json.dumps(
+            {"k": "v", "__fi_promoted_input_key": "input.value"}
+        ),
         created_at=created_at,
         payload_encoding="items_v1",
         payload_envelope=json.dumps({"v": 2, "in": side}),
@@ -262,5 +264,7 @@ def test_unknown_read_state_fails_layer_b(expected, monkeypatch, settings):
     finally:
         trajectory_hydration.reset_read_state_cache()
     assert report["status"] == "fail"
-    assert report["reason"] == "trajectory_read_state_unavailable:read_state_probe_failed"
+    assert (
+        report["reason"] == "trajectory_read_state_unavailable:read_state_probe_failed"
+    )
     assert not any("FROM spans" in sql for sql in ch.statements)

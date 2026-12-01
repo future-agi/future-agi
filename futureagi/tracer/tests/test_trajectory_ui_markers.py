@@ -188,9 +188,7 @@ class _DetailAnalytics:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(("name", "items_v1", "present"), CASES)
-def test_trace_detail_header_carries_root_content_unavailable(
-    name, items_v1, present
-):
+def test_trace_detail_header_carries_root_content_unavailable(name, items_v1, present):
     from tracer.services.clickhouse.v2.query_builders.trace_detail import (
         retrieve_trace_detail_ch,
     )
@@ -207,9 +205,7 @@ def test_trace_detail_header_carries_root_content_unavailable(
     _expect(name, header["input"])
     _expect_marker(name, root)
     _expect_marker(name, header)
-    assert any("FROM trajectory_items" in q for q in analytics.queries) is (
-        items_v1
-    )
+    assert any("FROM trajectory_items" in q for q in analytics.queries) is (items_v1)
 
 
 # --------------------------------------------------------------------------- #

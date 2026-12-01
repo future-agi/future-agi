@@ -953,6 +953,6 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
             exact_key="input.value",
         )
     assert not any("payload_envelope" in s for s in pre040.analytics.statements)
-    assert not any(
-        "payload_encoding" in s for s in selector.executor.statements
-    ), "attribute discovery must keep the dev statement without 040"
+    assert not any("payload_encoding" in s for s in selector.executor.statements), (
+        "attribute discovery must keep the dev statement without 040"
+    )

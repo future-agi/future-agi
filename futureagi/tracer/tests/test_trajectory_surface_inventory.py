@@ -38,7 +38,9 @@ _SQL = re.compile(
 # list or FROM clause built in another literal is not seen: readers with a
 # runtime projection are pinned by hand in CONTENT_NAMED_HANDLING below.
 _CONTENT_SELECT = re.compile(r"\bSELECT\b", re.I)
-_CONTENT_FROM_SPANS = re.compile(r"\bFROM\s+(?:\{\}\.|[\w`\"]+\.)?`?spans`?(?!\w)", re.I)
+_CONTENT_FROM_SPANS = re.compile(
+    r"\bFROM\s+(?:\{\}\.|[\w`\"]+\.)?`?spans`?(?!\w)", re.I
+)
 _CONTENT_COLUMN = re.compile(
     r"(?<![\w'\"$])(input|output|payload_envelope)(?![\w'\"(])"
 )
@@ -371,8 +373,6 @@ CONTENT_NAMED_HANDLING: dict[str, str] = {
 
 
 def test_named_content_readers_have_a_recorded_disposition():
-    missing = sorted(
-        p for p in CONTENT_NAMED_HANDLING if not (FUTUREAGI / p).is_file()
-    )
+    missing = sorted(p for p in CONTENT_NAMED_HANDLING if not (FUTUREAGI / p).is_file())
     assert not missing, "named modules moved or were removed:\n" + "\n".join(missing)
     assert not set(CONTENT_NAMED_HANDLING) & set(CONTENT_READY_HANDLING)

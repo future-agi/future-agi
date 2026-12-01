@@ -177,16 +177,12 @@ def test_scan_root_inputs_full_equal_inline_and_previews_skipped(ch, monkeypatch
 # --------------------------------------------------------------------------- #
 # Insights trace units
 # --------------------------------------------------------------------------- #
-def test_insights_units_full_equal_inline_and_unavailable_when_killed(
-    ch, monkeypatch
-):
+def test_insights_units_full_equal_inline_and_unavailable_when_killed(ch, monkeypatch):
     from ee.agenthub.insights import units
 
     monkeypatch.setattr(units, "retained_spans", lambda _pid, spans: list(spans))
     monkeypatch.setattr(units, "_user_labels", lambda _ids: {})
-    monkeypatch.setattr(
-        READER, lambda: _reader(ch, source_arrivals_by_trace_ids={})
-    )
+    monkeypatch.setattr(READER, lambda: _reader(ch, source_arrivals_by_trace_ids={}))
 
     def load(project, state):
         with pinned_read_state(state):
