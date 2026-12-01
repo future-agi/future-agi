@@ -363,7 +363,7 @@ def _draft(case: EvidenceImportCase, world: dict[str, Any]) -> dict[str, Any] | 
 
 def _redaction_counts(case, evidence) -> list[dict[str, Any]]:
     """How many values of each kind redaction replaces in the source, with one
-    replacement as the example; never a value it replaced."""
+    replacement it puts in; never a value it replaced."""
     values = _texts([case], {case.source_id: evidence})
     found, _method, _reason = _analysed([text for *_, text in values])
     counts: Counter[str] = Counter()
@@ -374,7 +374,7 @@ def _redaction_counts(case, evidence) -> list[dict[str, Any]]:
             counts[group] += 1
             examples.setdefault(group, hit.replacement)
     return [
-        {"entity": group, "count": count, "example": examples[group]}
+        {"entity": group, "count": count, "replacement": examples[group]}
         for group, count in counts.most_common()
     ]
 

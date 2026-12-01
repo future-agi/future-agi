@@ -811,7 +811,7 @@ class EvidenceDraftNotesSerializer(serializers.Serializer):
 class EvidenceRedactionCountSerializer(serializers.Serializer):
     entity = serializers.ChoiceField(choices=get_args(RedactedEntity))
     count = serializers.IntegerField(min_value=0)
-    example = serializers.CharField(
+    replacement = serializers.CharField(
         allow_blank=True, help_text="One replacement, never the value it replaced."
     )
 
