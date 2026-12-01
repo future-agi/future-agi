@@ -1374,16 +1374,4 @@ LOGIN_ERROR_CODES = {
 
 err_dict.update(LOGIN_ERROR_CODES)
 
-# ── Signup Error Codes ───────────────────────────────────────────────────
-SIGNUP_ERROR_CODES = {
-    "SIGNUP_IP_RATE_LIMITED": [
-        "Too many accounts have been created from your network recently. Please try again later."
-    ],
-    "SIGNUP_DOMAIN_RATE_LIMITED": [
-        "Too many accounts have been created for your email domain recently. Please try again later."
-    ],
-}
-
-err_dict.update(SIGNUP_ERROR_CODES)
-
 # get_error_message("METRIC_VALID_CONTENT")

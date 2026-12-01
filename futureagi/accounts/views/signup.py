@@ -85,7 +85,6 @@ from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
-from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
 
@@ -236,6 +235,18 @@ def verify_recaptcha(token, action=None):
 
 SIGNUP_RATE_LIMIT_WINDOW_SECONDS = 24 * 60 * 60
 
+# Shown when a sign-up cap is reached; they do not reveal the counts.
+SIGNUP_CAP_MESSAGES = {
+    "SIGNUP_IP_RATE_LIMITED": (
+        "Too many accounts have been created from your network recently. "
+        "Please try again later."
+    ),
+    "SIGNUP_DOMAIN_RATE_LIMITED": (
+        "Too many accounts have been created for your email domain recently. "
+        "Please try again later."
+    ),
+}
+
 
 def _take_signup_slot(key):
     """Atomically count one signup against ``key``; returns the new count."""
@@ -269,18 +280,22 @@ def _refund_signup_slots(keys):
 
 
 def _signup_ip_bucket(client_ip):
-    """The bucket the per-IP cap counts ``client_ip`` in, or None if unreadable.
+    """The bucket the per-IP cap counts ``client_ip`` in, or None if it has none.
 
     An IPv4-mapped IPv6 address counts as its IPv4 address. Other IPv6
-    addresses count per /64, the block one client is usually given.
+    addresses count per /64, the block one client is usually given. A
+    loopback, link-local or unspecified address has no bucket: it is a hop
+    inside the deployment, not a client, and every sign-up would share it.
     """
     try:
         address = ipaddress.ip_address(client_ip)
     except ValueError:
         return None
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_loopback or address.is_link_local or address.is_unspecified:
+        return None
     if address.version == 6:
-        if address.ipv4_mapped is not None:
-            return str(address.ipv4_mapped)
         return str(ipaddress.IPv6Network((int(address), 64), strict=False))
     return str(address)
 
@@ -305,16 +320,22 @@ def _reserve_signup_slots(request, email):
     Without the cache the caps cannot be enforced, so signup answers 503, as
     the sign-up limit in ``AuthMonitoringMiddleware`` does.
     """
-    client_ip, _ = get_client_ip(request)
+    client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
-    ip_bucket = _signup_ip_bucket(client_ip)
+    # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
+    # back to when it ends on a proxy inside the deployment, such as the
+    # ingress pod. Counting it would put every sign-up in one bucket.
+    ip_bucket = _signup_ip_bucket(client_ip) if routable else None
     if ip_bucket is None and ip_limit > 0:
         # One shared bucket would cap every such signup site-wide; the domain
         # cap still applies.
-        logger.warning(
-            "signup_ip_cap_skipped", reason="unreadable_client_ip", domain=domain
-        )
+        try:
+            ipaddress.ip_address(client_ip)
+            reason = "non_public_client_ip"
+        except ValueError:
+            reason = "unreadable_client_ip"
+        logger.warning("signup_ip_cap_skipped", reason=reason, domain=domain)
         ip_limit = 0
     caps = (
         (
@@ -345,7 +366,7 @@ def _reserve_signup_slots(request, email):
                 logger.warning(
                     "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
                 )
-                message = get_error_message(error_code)
+                message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
                         status.HTTP_403_FORBIDDEN,

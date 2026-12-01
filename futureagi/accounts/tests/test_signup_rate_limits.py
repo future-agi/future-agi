@@ -20,12 +20,12 @@ from rest_framework import status
 from structlog.testing import capture_logs
 
 from accounts.views.signup import (
+    SIGNUP_CAP_MESSAGES,
     _refund_signup_slots,
     _signup_email_domain,
     _signup_ip_bucket,
     _take_signup_slot,
 )
-from tfc.utils.error_codes import get_error_message
 
 IP = "203.0.113.10"
 OTHER_IPS = ("203.0.113.11", "203.0.113.12", "203.0.113.13", "203.0.113.14")
@@ -122,7 +122,7 @@ class TestSignupIpCap:
         body = response.json()
         assert body["code"] == "SIGNUP_IP_RATE_LIMITED"
         assert body["result"]["error_code"] == "SIGNUP_IP_RATE_LIMITED"
-        assert body["result"]["error"] == get_error_message("SIGNUP_IP_RATE_LIMITED")
+        assert body["result"]["error"] == SIGNUP_CAP_MESSAGES["SIGNUP_IP_RATE_LIMITED"]
         assert not _user_exists(f"c@{DOMAIN}")
         # The refused attempt does not count.
         assert cache.get(_ip_key()) == 2
@@ -192,6 +192,25 @@ class TestSignupIpCap:
         skipped = [e for e in logs if e["event"] == "signup_ip_cap_skipped"]
         assert len(skipped) == 3
         assert skipped[0]["reason"] == "unreadable_client_ip"
+
+    @override_settings(
+        SIGNUP_MAX_PER_IP_PER_DAY=1, SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=0
+    )
+    @pytest.mark.parametrize("address", ["10.4.0.17", "192.168.1.1", "127.0.0.1"])
+    def test_private_or_internal_address_skips_the_ip_cap(
+        self, db, api_client, address
+    ):
+        """Resolution that ends on a proxy inside the deployment (the ingress
+        pod's private address) must not put every sign-up in one bucket."""
+        with capture_logs() as logs:
+            first = _signup(api_client, f"a@{DOMAIN}", ip=address)
+            second = _signup(api_client, f"b@{DOMAIN}", ip=address)
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert cache.get(_ip_key(address)) is None
+        skipped = [e for e in logs if e["event"] == "signup_ip_cap_skipped"]
+        assert [e["reason"] for e in skipped] == ["non_public_client_ip"] * 2
 
     @override_settings(
         SIGNUP_MAX_PER_IP_PER_DAY=0, SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=0
@@ -412,6 +431,13 @@ class TestCapKeys:
     def test_unreadable_address_has_no_bucket(self):
         assert _signup_ip_bucket("unknown") is None
         assert _signup_ip_bucket("") is None
+
+    @pytest.mark.parametrize(
+        "address",
+        ["127.0.0.1", "::1", "169.254.1.1", "fe80::1", "0.0.0.0", "::ffff:127.0.0.1"],
+    )
+    def test_deployment_internal_address_has_no_bucket(self, address):
+        assert _signup_ip_bucket(address) is None
 
     def test_domain_is_lowercased(self):
         assert _signup_email_domain('"a@b"@Example.COM') == "example.com"
