@@ -121,7 +121,7 @@ test('SIM-E2E-052: a forged runtime certificate is stripped and certification is
   }
 });
 
-test('SIM-E2E-053: a bundle from another ALK version asks for a fresh build', {
+test('SIM-E2E-053: a bundle from an unsupported generator version asks for a fresh build', {
   tag: ['@flow'], annotation: flowAnnotation({
     id: 'SIM-E2E-053', area: 'simulate',
     userGoal: 'A developer gets an actionable mismatch instead of running an incompatible bundle',
@@ -138,7 +138,7 @@ test('SIM-E2E-053: a bundle from another ALK version asks for a fresh build', {
   });
   await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ source, ...bundle, response: created }) });
   expect(created.status).toBe(409);
-  expect(created.body).toMatchObject({ error: 'bundle_version_mismatch', expected: '1', got: 'e2e-incompatible' });
+  expect(created.body).toMatchObject({ error: 'bundle_version_mismatch', expected: '2', got: 'e2e-incompatible' });
   const rows = await probe.pg(`SELECT id FROM simulate_hosted_harness_job
     WHERE organization_id = $1 AND workspace_id = $2 AND payload->'source'->>'bundle_artifact_id' = $3`,
   [actor.organizationId, actor.workspaceId, bundle.bundle_artifact_id]);

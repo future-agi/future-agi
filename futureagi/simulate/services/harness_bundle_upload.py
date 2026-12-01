@@ -129,11 +129,12 @@ def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> Uploaded
     """Resolve this workspace's upload and preserve its authoring archive unchanged."""
     body = load_uploaded_bundle(organization_id, workspace_id, payload["source"]["bundle_artifact_id"])
     bundle = check_uploaded_bundle(body)
-    expected = str(getattr(settings, "ALK_SANDBOX_VERSION", "") or "")
+    accepted = settings.HARNESS_BUNDLE_GENERATOR_VERSIONS
+    expected = ",".join(accepted)
     if not expected:
-        raise HostedHarnessError("bundle_version_unconfigured", "The sandbox ALK version is not configured", status_code=503)
-    if bundle.generator_version != expected:
-        raise HostedHarnessError("bundle_version_mismatch", "Rebuild the bundle with the sandbox ALK version", status_code=409,
+        raise HostedHarnessError("bundle_version_unconfigured", "The accepted bundle generator versions are not configured", status_code=503)
+    if bundle.generator_version not in accepted:
+        raise HostedHarnessError("bundle_version_mismatch", "Rebuild the bundle with an accepted bundle generator version", status_code=409,
                                  details={"expected": expected, "got": bundle.generator_version})
     key = archives.pair_key(organization_id, workspace_id or "none", body)
     archives.put_archive(key, body)

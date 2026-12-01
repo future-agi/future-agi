@@ -9,7 +9,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def bundle_files():
+def bundle_files(generator_version="1"):
     files = {"README.txt": b"minimal external environment\n"}
     manifest = {
         "schema_version": "futureagi.environment-bundle.v2",
@@ -19,7 +19,7 @@ def bundle_files():
         "metadata": {},
         "provenance": {"source_kind": "archive", "repository": None, "commit": None,
                        "source_digest": "a" * 64, "generator": "fi.alk.harness",
-                       "generator_version": "1", "adopted_files": [], "generated_files": []},
+                       "generator_version": generator_version, "adopted_files": [], "generated_files": []},
     }
     digest = hashlib.sha256(canonical(manifest))
     records = [{"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)} for path, data in files.items()]
@@ -32,15 +32,15 @@ def bundle_files():
     return files
 
 
-def authoring_files():
+def authoring_files(generator_version="1"):
     return {
         "contract.json": b'{"name":"minimal"}',
         "scenarios/example.json": b'{}',
         "handlers/example.py": b'# handler',
         "schema.sql": b'SELECT 1;',
-        **{f"environment-bundle/{path}": data for path, data in bundle_files().items()},
+        **{f"environment-bundle/{path}": data for path, data in bundle_files(generator_version).items()},
     }
 
 
-def bundle_archive():
-    return pack_archive(authoring_files())
+def bundle_archive(generator_version="1"):
+    return pack_archive(authoring_files(generator_version))

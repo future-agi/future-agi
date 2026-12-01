@@ -13,7 +13,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def archive(version="1", forged=False):
+def archive(version="2", forged=False):
     files = {"README.txt": b"minimal external environment\n"}
     manifest = {
         "schema_version": "futureagi.environment-bundle.v2", "name": "minimal",
