@@ -2139,17 +2139,11 @@ def conversation_runs(
     for receipt in receipts.order_by("scenario__number", "created_at"):
         body = receipt.body if isinstance(receipt.body, dict) else {}
         call = body.get("call") or {}
-        failure = body.get("failure") or {}
-        status = (
-            "failed"
-            if receipt.status == "errored" and failure.get("domain") == "agent"
-            else receipt.status
-        )
         calls.append(
             {
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
-                "status": status,
+                "status": receipt.status,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
