@@ -51,9 +51,7 @@ def platform_key_metadata(metadata, organization_id):
     """
     metadata = metadata if isinstance(metadata, dict) else {}
     reserved = set(reserved_key_metadata_names(metadata))
-    cleaned = {
-        name: value for name, value in metadata.items() if name not in reserved
-    }
+    cleaned = {name: value for name, value in metadata.items() if name not in reserved}
     if organization_id:
         cleaned["org_id"] = str(organization_id)
     return cleaned
