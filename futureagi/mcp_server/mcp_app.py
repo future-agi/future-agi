@@ -123,6 +123,12 @@ def _authenticate_and_set_context(
             "mcp_auth_coding_agent_key_refused", org=str(org_api_key.organization)
         )
         return None
+    # An RL trainer's key may call only the RL front door.
+    if org_api_key.type == "rl_trainer":
+        logger.warning(
+            "mcp_auth_rl_trainer_key_refused", org=str(org_api_key.organization)
+        )
+        return None
 
     if org_api_key.type == "system":
         user = (

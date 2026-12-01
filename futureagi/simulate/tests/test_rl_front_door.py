@@ -299,19 +299,22 @@ class _Client(APIClient):
         return super().request(**kwargs)
 
 
-def _key(organization, workspace, user):
+def _key(organization, workspace, user, kind="user"):
+    # An rl_trainer key acts as its minter and names no user, as minting makes it.
+    owner = {"minted_by": user} if kind == "rl_trainer" else {"user": user}
     return OrgApiKey.no_workspace_objects.create(
         name="trainer",
         organization=organization,
         workspace=workspace,
-        type="user",
-        user=user,
+        type=kind,
+        **owner,
     )
 
 
-@pytest.fixture
-def trainer(user, workspace):
-    key = _key(workspace.organization, workspace, user)
+# Every RL route takes a person's key and an RL trainer key alike.
+@pytest.fixture(params=["user", "rl_trainer"])
+def trainer(request, user, workspace):
+    key = _key(workspace.organization, workspace, user, request.param)
     client = _Client()
     client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
     return client
