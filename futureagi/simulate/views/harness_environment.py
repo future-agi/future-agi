@@ -20,7 +20,6 @@ from simulate.models import (
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
 from simulate.selectors.agent_environments import (
     environment_jobs,
-    listed_environment_jobs,
     owned_by,
 )
 from simulate.selectors.agent_fix_issue import issue_scenarios
@@ -186,6 +185,7 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     get_harness_provider,
+    listed_environments,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -372,11 +372,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # takes an environment action: neither has an agent to run or evaluate. Without
         # adaptations, an adaptation in review is listed until it's done; see LISTED.
         jobs = (
-            environment_jobs() if adaptations else listed_environment_jobs()
-        ).filter(organization=request_organization(request))
+            scope_jobs(
+                environment_jobs().filter(organization=request_organization(request)),
+                request,
+            )
+            if adaptations
+            else listed_environments(request)
+        )
         if not designs:
             jobs = jobs.exclude(payload__metadata__has_key="design")
-        return scope_jobs(jobs, request)
+        return jobs
 
     def _queryset(self, request, *, designs: bool = False, adaptations: bool = False):
         return annotate_for_list(
