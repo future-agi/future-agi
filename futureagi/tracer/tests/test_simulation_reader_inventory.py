@@ -1799,6 +1799,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_LIVE_SESSION_SPANS_TEMPLATE": filed(
             BY_ID_ALONE, why="session detail by session id"
         ),
+        "_PAGE_TRACE_SPANS_TEMPLATE": filed(
+            BY_ID_ALONE, why="session detail hydration by project and page trace IDs"
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_list": {
         (
