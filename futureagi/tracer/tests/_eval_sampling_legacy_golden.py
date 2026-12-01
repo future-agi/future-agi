@@ -1,9 +1,24 @@
-"""T2 byte oracle. Run the same corpus in two *separate* Django processes.
+"""T2 byte oracle for unmarked (legacy) sampling SQL.
 
-Use write_golden(path) on pristine dev 757330c, then check_golden(path) on
-its candidate. Only digests of synthetic statements/parameters leave either
-process. Do not regenerate the reference from candidate code. This helper
-neither connects to ClickHouse nor uses the candidate's imports on the base.
+The reference is a 500x9 table of digests of synthetic, seeded statements and
+parameters. No customer data is involved. Run the two halves in *separate*
+processes:
+
+* ``write_golden(path)`` on a clean commit that is already on dev (the base);
+* ``check_golden(path)`` on any candidate.
+
+A candidate can never write its own reference: its HEAD is not on dev.
+
+Refreshing the reference (after a dev change that legitimately alters legacy
+sampling SQL) is its own pull request whose diff is only the fixture. Generate
+it in CI or a sandbox, never on a laptop, with::
+
+    SAMPLING_BASE_GOLDEN_OUT=tracer/tests/fixtures/eval_sampling_legacy.json \
+    SAMPLING_GOLDEN_REASON="<why>" SAMPLING_GOLDEN_CHANGED_BY="<dev PR>" \
+    pytest tracer/tests/_eval_sampling_legacy_golden.py::test_export_reference_on_clean_base
+
+The PR body names which digests changed and why; it is gated like a behaviour
+change.
 """
 
 import hashlib
@@ -20,7 +35,8 @@ import pytest
 from tracer.services.eval_tasks.sampling.policy import policy_version, validate_policy
 from tracer.services.eval_tasks.sampling.query import SamplingQuery, live_scan_windows
 
-BASE = "757330cacff2f66c2284d447669b81504d1926d0"
+INITIAL_BASE = "757330cacff2f66c2284d447669b81504d1926d0"
+REFRESH_COMMAND = "pytest tracer/tests/_eval_sampling_legacy_golden.py::test_export_reference_on_clean_base"
 SNAPSHOT = datetime(2025, 7, 10, 12, tzinfo=UTC)
 PROJECT = "c721f100-7cc1-4959-bddd-e65da4a9a902"
 KINDS = (
@@ -140,34 +156,63 @@ def digest(index, kind):
     ).hexdigest()
 
 
-def write_golden(path):
+def _git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+    )
+
+
+def write_golden(path, *, reason="", changed_by=""):
     # Resolve against the imported implementation, not the caller's cwd.
     import tracer.services.eval_tasks.sampling.query as source
 
     root = Path(source.__file__).resolve().parents[5]
-    head = subprocess.check_output(
-        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
-    ).strip()
-    if head != BASE:
-        raise ValueError(f"The reference must come from clean dev {BASE}.")
-    subprocess.run(
-        ["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"], check=True
-    )
+    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    if _git(root, "diff", "--quiet", "HEAD", "--").returncode != 0:
+        raise ValueError("The reference must come from a clean tree.")
+    dev = os.environ.get("SAMPLING_GOLDEN_DEV_REF", "origin/dev")
+    if _git(root, "merge-base", "--is-ancestor", head, dev).returncode != 0:
+        raise ValueError(
+            f"The reference must come from a commit already on {dev}, not a candidate."
+        )
+    previous = None
+    target = Path(path)
+    if target.exists():
+        previous = json.loads(target.read_text()).get("base")
     rows = [[digest(i, k) for k in KINDS] for i in range(500)]
-    with Path(path).open("x") as out:
-        json.dump({"base": BASE, "kinds": KINDS, "rows": rows}, out)
+    header = {
+        "base": head,
+        "previous_base": previous,
+        "reason": reason,
+        "changed_by": changed_by,
+        "inputs": "synthetic seeded corpus; no customer data",
+    }
+    target.write_text(json.dumps({**header, "kinds": KINDS, "rows": rows}) + "\n")
 
 
 def check_golden(path):
     reference = json.loads(Path(path).read_text())
-    assert reference["base"] == BASE and reference["kinds"] == list(KINDS)
-    assert len(reference["rows"]) == 500
-    for i, row in enumerate(reference["rows"]):
-        for kind, expected in zip(KINDS, row, strict=True):
-            assert digest(i, kind) == expected, (i, kind)
+    base = reference.get("base", "?")
+    assert reference["kinds"] == list(KINDS) and len(reference["rows"]) == 500
+    differing = [
+        (i, kind)
+        for i, row in enumerate(reference["rows"])
+        for kind, expected in zip(KINDS, row, strict=True)
+        if digest(i, kind) != expected
+    ]
+    assert not differing, (
+        f"{len(differing)} legacy sampling SQL digest(s) differ from the reference "
+        f"generated on dev {base}: {differing[:20]}. If a dev change altered legacy "
+        f"SQL on purpose, refresh the reference in its own PR from a clean dev "
+        f"commit (see this module's docstring): {REFRESH_COMMAND}"
+    )
 
 
 @pytest.mark.django_db
 def test_export_reference_on_clean_base():
     """Explicit node only: this underscored helper isn't collected in normal CI."""
-    write_golden(os.environ["SAMPLING_BASE_GOLDEN_OUT"])
+    write_golden(
+        os.environ["SAMPLING_BASE_GOLDEN_OUT"],
+        reason=os.environ.get("SAMPLING_GOLDEN_REASON", ""),
+        changed_by=os.environ.get("SAMPLING_GOLDEN_CHANGED_BY", ""),
+    )
