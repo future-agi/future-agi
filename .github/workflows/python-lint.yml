@@ -131,7 +131,10 @@ jobs:
             [[ $base == "$trusted_ref" ]] || { echo "::error::Event base is not an ancestor of head."; exit 1; }
           fi
           file_policy_rc=0
-          if [[ $GITHUB_EVENT_NAME != push ]]; then
+          file_gate_path=.github/scripts/check_committed_files.py
+          # Runs only once the checker exists on the base or the head; before
+          # it is introduced there is no policy to apply.
+          if [[ $GITHUB_EVENT_NAME != push ]] && { git cat-file -e "$trusted_ref:$file_gate_path" 2>/dev/null || git cat-file -e "$HEAD_SHA:$file_gate_path" 2>/dev/null; }; then
             file_base=$trusted_ref
             if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
               # base_sha can be the previous unlanded queue entry. Scan from
@@ -147,7 +150,6 @@ jobs:
               [[ $file_base =~ ^[0-9a-f]{40}$ ]]
               git merge-base --is-ancestor "$file_base" "$trusted_ref"
             fi
-            file_gate_path=.github/scripts/check_committed_files.py
             file_gate="$RUNNER_TEMP/check_committed_files.py"
             if git cat-file -e "$file_base:$file_gate_path" 2>/dev/null; then
               git show "$file_base:$file_gate_path" > "$file_gate"
