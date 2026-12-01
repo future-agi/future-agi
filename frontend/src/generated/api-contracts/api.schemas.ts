@@ -33633,7 +33633,7 @@ export interface EvidenceExpectedDraftsApi {
 export interface EvidenceImportAddApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   expected_drafts: EvidenceExpectedDraftsApi;
@@ -33826,7 +33826,7 @@ export type EvidenceImportDraftApiShows = {
 export interface EvidenceImportDraftApi {
   /**
    * The import's waiting cases the environment's builder drafts, 20 at a time.
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids?: string[];
   /** Every waiting case of the import, instead of case_ids. */
@@ -34048,7 +34048,7 @@ export interface EvidenceImportReviewApi {
 export interface EvidenceImportMergeApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   /** The drafted case that stays; the others merge into it. */
@@ -34058,7 +34058,7 @@ export interface EvidenceImportMergeApi {
 export interface EvidenceImportRejectApi {
   /**
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
   /**
@@ -34109,7 +34109,7 @@ export interface EvidenceImportRunEpochApi {
   /**
    * The import's drafted cases to keep; every other case of the import is discarded.
    * @minItems 1
-   * @maxItems 2000
+   * @maxItems 6000
    */
   case_ids: string[];
 }
@@ -53853,48 +53853,14 @@ export interface TraceListQueryApi {
 }
 
 /**
- * Any valid JSON value.
- */
-export type TraceListTableRowApiInput = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type TraceListTableRowApiOutput = { [key: string]: unknown };
-
-/**
- * Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.
- */
-export interface TraceListTableRowApi {
-  /** @minLength 1 */
-  trace_id: string;
-  project_id?: string;
-  trace_name?: string;
-  start_time?: string;
-  created_at?: string;
-  latency?: number;
-  status?: string;
-  node_type?: string;
-  model?: string;
-  provider?: string;
-  user_id?: string;
-  cost?: number;
-  total_tokens?: number;
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  tags?: string[];
-  /** Any valid JSON value. */
-  input?: TraceListTableRowApiInput;
-  /** Any valid JSON value. */
-  output?: TraceListTableRowApiOutput;
-  [key: string]: unknown;
-}
-
-/**
  * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
  */
 export type TraceObserveListResultApiTraceCaptureCoverage = {
   [key: string]: { [key: string]: CaptureCoverageApi };
+};
+
+export type TraceObserveListResultApiTableItem = {
+  [key: string]: JsonValueApi;
 };
 
 export interface TraceObserveListResultApi {
@@ -53902,7 +53868,7 @@ export interface TraceObserveListResultApi {
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
   /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. */
-  table: TraceListTableRowApi[];
+  table: TraceObserveListResultApiTableItem[];
   config: TraceObserveColumnConfigApi[];
 }
 
@@ -53950,6 +53916,10 @@ export interface TraceObserveListQueryApi {
   interval?: string;
 }
 
+export type TraceVoiceCallListResponseApiResultsItem = {
+  [key: string]: JsonValueApi;
+};
+
 export type TraceVoiceCallListResponseApiQueryStatus =
   (typeof TraceVoiceCallListResponseApiQueryStatus)[keyof typeof TraceVoiceCallListResponseApiQueryStatus];
 
@@ -53965,27 +53935,6 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
   "canonical-json-sha256-v1": "canonical-json-sha256-v1",
 } as const;
 
-export interface TraceVoiceCallRowApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  trace_id: string;
-  project_id?: string;
-  call_id?: string;
-  phone_number?: string;
-  customer_name?: string;
-  status?: string;
-  call_type?: string;
-  ended_reason?: string;
-  call_summary?: string;
-  started_at?: string;
-  created_at?: string;
-  ended_at?: string;
-  duration_seconds?: number;
-  cost_cents?: number;
-  [key: string]: unknown;
-}
-
 export interface TraceVoiceCallListResponseApi {
   /** @minimum 0 */
   count: number;
@@ -53998,7 +53947,7 @@ export interface TraceVoiceCallListResponseApi {
   next: number | null;
   /** @minimum 1 */
   previous: number | null;
-  results: TraceVoiceCallRowApi[];
+  results: TraceVoiceCallListResponseApiResultsItem[];
   config: TraceObserveColumnConfigApi[];
   has_more: boolean;
   /** @minLength 1 */

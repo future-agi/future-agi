@@ -75322,7 +75322,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesParams
     import_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyCaseIdsMax = 2000;
+export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyCaseIdsMax = 6000;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyExpectedDraftsEnvironmentRevisionMin = 0;
 
@@ -75972,7 +75972,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesPara
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsDefault =
   [];
-export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsMax = 2000;
+export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsMax = 6000;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyAllPendingDefault =
   false;
@@ -76031,7 +76031,7 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesParams =
     import_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsMergeEvidenceCasesBodyCaseIdsMax = 2000;
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesBodyCaseIdsMax = 6000;
 
 export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesBody = zod.object({
   case_ids: zod
@@ -76288,7 +76288,7 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesParams =
     import_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyCaseIdsMax = 2000;
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyCaseIdsMax = 6000;
 
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyReasonMax = 255;
 
@@ -76814,7 +76814,7 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMargi
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax = 1000;
 
-export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax = 2000;
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax = 6000;
 
 export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
   surfaces: zod.array(zod.enum(["prompt", "tools", "settings", "code"])).min(1),
@@ -135612,32 +135612,10 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
     }),
     table: zod
       .array(
-        zod
-          .object({
-            trace_id: zod.string().min(1),
-            project_id: zod.string().optional(),
-            trace_name: zod.string().optional(),
-            start_time: zod.string().datetime({ offset: true }).optional(),
-            created_at: zod.string().optional(),
-            latency: zod.number().optional(),
-            status: zod.string().optional(),
-            node_type: zod.string().optional(),
-            model: zod.string().optional(),
-            provider: zod.string().optional(),
-            user_id: zod.string().optional(),
-            cost: zod.number().optional(),
-            total_tokens: zod.number().optional(),
-            prompt_tokens: zod.number().optional(),
-            completion_tokens: zod.number().optional(),
-            tags: zod.array(zod.string()).optional(),
-            input: jsonValueSchema.optional().describe("Any valid JSON value."),
-            output: jsonValueSchema
-              .optional()
-              .describe("Any valid JSON value."),
-          })
-          .describe(
-            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
-          ),
+        zod.record(
+          zod.string(),
+          jsonValueSchema.describe("Any valid JSON value."),
+        ),
       )
       .describe(
         "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
@@ -135840,23 +135818,7 @@ export const TracerTraceListVoiceCallsResponse = zod.object({
   next: zod.number().min(1).nullable(),
   previous: zod.number().min(1).nullable(),
   results: zod.array(
-    zod.object({
-      id: zod.string().min(1),
-      trace_id: zod.string().min(1),
-      project_id: zod.string().optional(),
-      call_id: zod.string().optional(),
-      phone_number: zod.string().optional(),
-      customer_name: zod.string().optional(),
-      status: zod.string().optional(),
-      call_type: zod.string().optional(),
-      ended_reason: zod.string().optional(),
-      call_summary: zod.string().optional(),
-      started_at: zod.string().optional(),
-      created_at: zod.string().optional(),
-      ended_at: zod.string().optional(),
-      duration_seconds: zod.number().optional(),
-      cost_cents: zod.number().optional(),
-    }),
+    zod.record(zod.string(), jsonValueSchema.describe("Any valid JSON value.")),
   ),
   config: zod.array(
     zod.object({

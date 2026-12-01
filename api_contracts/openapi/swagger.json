@@ -200643,7 +200643,7 @@
                         "type": "string",
                         "format": "uuid"
                     },
-                    "maxItems": 2000,
+                    "maxItems": 6000,
                     "minItems": 1
                 },
                 "expected_drafts": {
@@ -201049,7 +201049,7 @@
                         "format": "uuid"
                     },
                     "default": [],
-                    "maxItems": 2000
+                    "maxItems": 6000
                 },
                 "all_pending": {
                     "title": "All pending",
@@ -201508,7 +201508,7 @@
                         "type": "string",
                         "format": "uuid"
                     },
-                    "maxItems": 2000,
+                    "maxItems": 6000,
                     "minItems": 1
                 },
                 "keep": {
@@ -201532,7 +201532,7 @@
                         "type": "string",
                         "format": "uuid"
                     },
-                    "maxItems": 2000,
+                    "maxItems": 6000,
                     "minItems": 1
                 },
                 "reason": {
@@ -201619,7 +201619,7 @@
                         "type": "string",
                         "format": "uuid"
                     },
-                    "maxItems": 2000,
+                    "maxItems": 6000,
                     "minItems": 1
                 }
             }
@@ -246696,118 +246696,6 @@
                 }
             }
         },
-        "TraceListTableRow": {
-            "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
-            "required": [
-                "trace_id"
-            ],
-            "type": "object",
-            "properties": {
-                "trace_id": {
-                    "title": "Trace id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "trace_name": {
-                    "title": "Trace name",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "start_time": {
-                    "title": "Start time",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "latency": {
-                    "title": "Latency",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "node_type": {
-                    "title": "Node type",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "model": {
-                    "title": "Model",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "provider": {
-                    "title": "Provider",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "user_id": {
-                    "title": "User id",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "cost": {
-                    "title": "Cost",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "total_tokens": {
-                    "title": "Total tokens",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "prompt_tokens": {
-                    "title": "Prompt tokens",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "completion_tokens": {
-                    "title": "Completion tokens",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
-                },
-                "input": {
-                    "title": "Input",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "output": {
-                    "title": "Output",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                }
-            },
-            "additionalProperties": {
-                "x-json-value": true,
-                "description": "Any valid JSON value.",
-                "x-nullable": true
-            }
-        },
         "TraceObserveListResult": {
             "required": [
                 "metadata",
@@ -246834,7 +246722,13 @@
                     "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TraceListTableRow"
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
                     }
                 },
                 "config": {
@@ -246951,95 +246845,6 @@
                 }
             }
         },
-        "TraceVoiceCallRow": {
-            "required": [
-                "id",
-                "trace_id"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "trace_id": {
-                    "title": "Trace id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "call_id": {
-                    "title": "Call id",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "phone_number": {
-                    "title": "Phone number",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "customer_name": {
-                    "title": "Customer name",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "call_type": {
-                    "title": "Call type",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "ended_reason": {
-                    "title": "Ended reason",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "call_summary": {
-                    "title": "Call summary",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "started_at": {
-                    "title": "Started at",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "ended_at": {
-                    "title": "Ended at",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "duration_seconds": {
-                    "title": "Duration seconds",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "cost_cents": {
-                    "title": "Cost cents",
-                    "type": "number",
-                    "x-nullable": true
-                }
-            },
-            "additionalProperties": {
-                "x-json-value": true,
-                "description": "Any valid JSON value.",
-                "x-nullable": true
-            }
-        },
         "TraceVoiceCallListResponse": {
             "required": [
                 "count",
@@ -247090,7 +246895,13 @@
                 "results": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TraceVoiceCallRow"
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
                     }
                 },
                 "config": {

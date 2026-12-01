@@ -342,6 +342,33 @@ export function proveCandidates(opts: { environmentId: string }): { bundleId: st
   return runReviewSeed<{ bundleId: string }>('prove_candidates', { SEED_ENVIRONMENT_ID: opts.environmentId });
 }
 
+function runEpochSeed<T>(operation: string, importId: string): T {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
+    `epoch-seed-${suffix}.py`,
+    { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+  ) as T;
+}
+
+/**
+ * Stands in for the builder (the stack runs no builder sandbox): the evidence import's drafting batch ends with one
+ * scenario saved per case, landed through `evidence_drafts.land`, then the settled batch is forgotten. Returns the
+ * case ids it drafted. See e2e/lib/evidence_epoch_seed.py.
+ */
+export function landEvidenceBatch(opts: { importId: string }): { drafted: string[] } {
+  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
+}
+
+/**
+ * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job. See e2e/lib/evidence_epoch_seed.py.
+ */
+export function endEvidenceBaseline(opts: { importId: string }): { jobId: string; ending: { code: string; message: string } } {
+  return runEpochSeed('end_baseline', opts.importId);
+}
+
 /**
  * Seeds one completed chat call whose Participants record is already stored, for the Participants table flow
  * (`simulate/v3/call-executions/{id}/workers/`). The record is the shape `record_call_workers` writes
