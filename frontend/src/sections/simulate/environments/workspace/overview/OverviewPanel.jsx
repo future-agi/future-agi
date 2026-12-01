@@ -25,6 +25,10 @@ import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
 import ConnectAgentDrawer from "../agents/ConnectAgentDrawer";
 import { connectDesignEnvAgent } from "src/api/simulate-environments/designEnvironment";
+import {
+  useConnectEnvironmentAgent,
+  useEnvironmentAgentPick,
+} from "src/api/simulate-environments/environmentAgent";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
@@ -74,10 +78,13 @@ export default function OverviewPanel({
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const reduce = usePrefersReducedMotion();
-  // An environment built from a design connects its agent once it's saved.
+  // An environment built from a design connects its agent once it's saved:
+  // the browser-only design stub, or one the builder made on the server.
   const design = env.designBuild;
-  // Picked in place, saved as v1 or not.
-  const canConnect = !!design && !env.testSubject;
+  const fromDesign = Boolean(design || env.fromDesign);
+  const pick = useEnvironmentAgentPick(env.fromDesign ? env.id : null);
+  const { connect } = useConnectEnvironmentAgent(env.id);
+  const canConnect = fromDesign && !env.testSubject;
   // Also open while the URL asks for it, so it opens on a mounted Overview too.
   const [params, setParams] = useSearchParams();
   const agentDrawerShown =
@@ -118,7 +125,11 @@ export default function OverviewPanel({
           environment only has the agent left to connect. It leads the tab so
           it's seen on landing. */}
       <Collapse
-        in={design ? !env.testSubject : !agentConnected && !hasDerivedWorld}
+        in={
+          fromDesign
+            ? !env.testSubject && !pick
+            : !agentConnected && !hasDerivedWorld
+        }
         timeout={reduce ? 0 : undefined}
         unmountOnExit
       >
@@ -127,7 +138,9 @@ export default function OverviewPanel({
           envState={envState}
           onGo={onGo}
           scenarioCount={counts?.scenarios}
-          connect={design ? { onClick: () => setConnectOpen(true) } : undefined}
+          connect={
+            fromDesign ? { onClick: () => setConnectOpen(true) } : undefined
+          }
         />
       </Collapse>
       <Stack
@@ -228,6 +241,8 @@ export default function OverviewPanel({
 
       <AgentSummarySection
         subject={env.testSubject}
+        pick={pick}
+        onChange={canConnect ? () => setConnectOpen(true) : undefined}
         onManageVersions={
           canManageVersions ? () => setAgentDrawerOpen(true) : undefined
         }
@@ -306,12 +321,17 @@ export default function OverviewPanel({
         )}
       </Grid>
 
-      {design && (
+      {fromDesign && (
         <ConnectAgentDrawer
           open={connectOpen && canConnect}
           env={env}
+          current={pick}
           onClose={() => setConnectOpen(false)}
-          onPick={(agent) => connectDesignEnvAgent(env.id, agent)}
+          onPick={(picked) => {
+            if (design) connectDesignEnvAgent(env.id, picked);
+            else connect(picked);
+            setConnectOpen(false);
+          }}
         />
       )}
 

@@ -85,7 +85,9 @@ export const WORKSPACE_COPY = {
     "A simulation is running. Results land under Runs when it finishes.",
   failedTooltip: "This environment failed to build.",
   designTooltip:
-    "A designed environment has no agent of its own: use it with your agent or run ours.",
+    "A designed environment has no agent of its own. Connect your agent on the Overview to run it.",
+  designPickedTooltip:
+    "Connecting an agent is UI only for now, so runs can't use it yet.",
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",

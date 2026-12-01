@@ -20,7 +20,8 @@ export const UI_ONLY_FEATURES = Object.freeze({
   },
   connectAgent: {
     label: "Connect an agent",
-    ask: "an endpoint to attach or change the agent an environment tests",
+    ask: "an endpoint to attach one agent version to an existing environment, and its readiness for that pair",
+    note: "UI only: the pick is kept in this browser. Nothing is sent, so runs can't use it yet.",
   },
   syncAgent: {
     label: "Sync agent",

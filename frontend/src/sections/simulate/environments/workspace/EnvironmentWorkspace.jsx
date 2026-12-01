@@ -74,6 +74,7 @@ import { WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import DesignWorkspace from "../design/DesignWorkspace";
+import { useEnvironmentAgentPick } from "src/api/simulate-environments/environmentAgent";
 import {
   designApproved,
   designQuestion,
@@ -385,6 +386,7 @@ export default function EnvironmentWorkspace() {
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
   const designJob = metadata.design ? jobQuery.data : null;
+  const agentPick = useEnvironmentAgentPick(designJob ? envId : null);
   const designPanel = designJob ? (
     <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
       <DesignProgress
@@ -782,11 +784,13 @@ export default function EnvironmentWorkspace() {
   const backedName = evalDetailQuery.data?.overview?.name;
   const renamed = Boolean(env && backed && backedName);
   const displayEnv =
-    renamed || composition
+    renamed || composition || designJob
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          // Built by the builder from a design: it has no agent of its own.
+          ...(designJob ? { fromDesign: true } : {}),
         }
       : env;
 
@@ -865,7 +869,10 @@ export default function EnvironmentWorkspace() {
           !designJob && runnable && !runMutation.isPending && !detailBlock
         }
         runBlockedReason={runReason(
-          (designJob && WORKSPACE_COPY.designTooltip) ||
+          (designJob &&
+            (agentPick
+              ? WORKSPACE_COPY.designPickedTooltip
+              : WORKSPACE_COPY.designTooltip)) ||
             detailBlock ||
             blockedReason(
               envState,

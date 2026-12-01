@@ -1,14 +1,21 @@
 import PropTypes from "prop-types";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Controller, useForm, useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
+  Collapse,
   Fade,
   IconButton,
+  Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
+import FormProvider from "src/components/hook-form";
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
+import AgentVersionSelect from "src/sections/agent-playground/connected/detail/AgentVersionSelect";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
@@ -100,52 +107,79 @@ const metaOf = (agent) =>
     .filter(Boolean)
     .join(" · ");
 
-// The channel's agents to pick from, then the way to connect a new one.
-function PickAgent({ modality, value, onChange, onConnectNew }) {
+// Above this many agents of the type, the list gets a search box.
+const SEARCH_FROM = 6;
+
+const skeletonSx = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
+
+// The version to test: the agent's versions a page at a time, the one in
+// production picked first. A sample agent has no versions.
+function VersionField({ agent }) {
+  const { control, getValues, setValue } = useFormContext();
+  const detail = useAgentDetail(agent.sample ? null : agent.id);
+  const activeVersionId = detail.data?.activeVersionId;
+  useEffect(() => {
+    if (activeVersionId && !getValues("versionId"))
+      setValue("versionId", activeVersionId);
+  }, [activeVersionId, getValues, setValue]);
+  if (agent.sample)
+    return (
+      <Typography sx={{ ...T12, color: "text.secondary" }}>
+        {`Version to test: ${agent.latestLabel || "latest"}`}
+      </Typography>
+    );
+  return (
+    <Stack spacing={0.75} alignItems="flex-start">
+      <Typography sx={{ ...T12, color: "text.secondary" }}>
+        Version to test
+      </Typography>
+      {detail.isError ? (
+        <Typography sx={{ ...T12, color: "error.main" }}>
+          Couldn&apos;t load this agent&apos;s versions.
+        </Typography>
+      ) : (
+        <Controller
+          name="versionId"
+          control={control}
+          render={({ field }) => (
+            <AgentVersionSelect
+              agentId={agent.id}
+              value={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        />
+      )}
+    </Stack>
+  );
+}
+VersionField.propTypes = { agent: PropTypes.object.isRequired };
+
+/* First a way to connect a new agent of the environment's type, then the ones
+   already connected to pick from, with the version to test. Mounted only
+   while the drawer is open, so the lists load then. */
+function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const word = TYPE_WORD[modality];
-  const { agents, isLoading } = useWorldAgents(modality);
+  const reduce = usePrefersReducedMotion();
+  const [query, setQuery] = useState("");
+  const { agents: listed, isLoading } = useWorldAgents(modality);
   const { agents: all } = useWorldAgents();
-  const other = all.length - agents.length;
+  const agents = [
+    ...samples,
+    ...listed.filter((a) => !samples.some((s) => s.id === a.id)),
+  ];
+  const other = all.length - listed.length;
+  const shown = query
+    ? agents.filter((a) => a.name.toLowerCase().includes(query.toLowerCase()))
+    : agents;
   return (
     <Stack spacing={2.5}>
       <Box>
-        <Typography sx={{ ...T13, fontWeight: 600, mb: 0.75 }}>
-          {`Connected ${word} agents`}
-        </Typography>
-        {agents.length ? (
-          <Box
-            role="radiogroup"
-            aria-label={`Connected ${word} agents`}
-            sx={PANEL_SX}
-          >
-            {agents.map((a, i) => (
-              <AgentRow
-                key={a.id}
-                agent={a}
-                divider={i > 0}
-                selected={a.id === value}
-                onClick={() => onChange(a)}
-                meta={metaOf(a)}
-              />
-            ))}
-          </Box>
-        ) : (
-          <Typography sx={{ ...T12, color: "text.secondary" }}>
-            {isLoading ? "Loading agents…" : `No ${word} agents in Agents yet.`}
-          </Typography>
-        )}
-        {other > 0 && (
-          <Typography sx={{ ...T12, color: "text.secondary", mt: 1 }}>
-            {`${other} agent${other === 1 ? "" : "s"} on other channels ${other === 1 ? "isn't" : "aren't"} listed. This is a ${word} environment.`}
-          </Typography>
-        )}
-      </Box>
-      <Box sx={{ pt: 2, borderTop: "1px solid", borderColor: "divider" }}>
         <Typography sx={{ ...T13, fontWeight: 600 }}>
-          Not connected yet?
+          {`Connect a new ${word} agent`}
         </Typography>
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.25, mb: 1 }}>
-          {`Connect it here. Only the ways that bring a ${word} agent are shown.`}
+          {`From wherever it runs. Only the ways that bring a ${word} agent are shown.`}
         </Typography>
         <Button
           size="small"
@@ -158,28 +192,146 @@ function PickAgent({ modality, value, onChange, onConnectNew }) {
           {`Connect a ${word} agent`}
         </Button>
       </Box>
+      <Box sx={{ pt: 2, borderTop: "1px solid", borderColor: "divider" }}>
+        <Typography sx={{ ...T13, fontWeight: 600, mb: 0.75 }}>
+          Or pick one you&apos;ve connected
+        </Typography>
+        {agents.length > SEARCH_FROM && (
+          <FormSearchField
+            size="small"
+            placeholder={`Search ${word} agents`}
+            searchQuery={query}
+            onChange={(event) => setQuery(event.target.value)}
+            sx={{ mb: 1, width: "100%" }}
+          />
+        )}
+        {isLoading ? (
+          <Box sx={{ ...PANEL_SX, ...skeletonSx }}>
+            {[0, 1, 2].map((i) => (
+              <Stack
+                key={i}
+                spacing={0.5}
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderTop: i ? "1px solid" : "none",
+                  borderColor: "divider",
+                }}
+              >
+                <Skeleton width="40%" height={16} />
+                <Skeleton width="65%" height={14} />
+              </Stack>
+            ))}
+          </Box>
+        ) : shown.length ? (
+          <Box
+            role="radiogroup"
+            aria-label={`Connected ${word} agents`}
+            sx={PANEL_SX}
+          >
+            {shown.map((a, i) => (
+              <AgentRow
+                key={a.id}
+                agent={a}
+                divider={i > 0}
+                selected={a.id === picked?.id}
+                onClick={() => onPick(a)}
+                meta={metaOf(a)}
+              />
+            ))}
+          </Box>
+        ) : (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {query ? "No agents match." : `No ${word} agents connected yet.`}
+          </Typography>
+        )}
+        {other > 0 && (
+          <Typography sx={{ ...T12, color: "text.secondary", mt: 1 }}>
+            {`${other} agent${other === 1 ? "" : "s"} of other types ${other === 1 ? "isn't" : "aren't"} shown. Build another environment to test ${other === 1 ? "it" : "them"}.`}
+          </Typography>
+        )}
+        <Collapse in={!!picked} timeout={reduce ? 0 : "auto"} unmountOnExit>
+          {picked && (
+            <Box sx={{ pt: 2 }}>
+              <VersionField key={picked.id} agent={picked} />
+            </Box>
+          )}
+        </Collapse>
+      </Box>
     </Stack>
   );
 }
 PickAgent.propTypes = {
   modality: PropTypes.oneOf(["voice", "text"]).isRequired,
-  value: PropTypes.string,
-  onChange: PropTypes.func.isRequired,
+  samples: PropTypes.array.isRequired,
+  picked: PropTypes.object,
+  onPick: PropTypes.func.isRequired,
   onConnectNew: PropTypes.func.isRequired,
 };
 
+// The form's values for a pick kept from before, or an empty pick.
+const formFrom = (current) => ({
+  agent: current
+    ? {
+        id: current.agentId,
+        name: current.name,
+        source: current.source,
+        sample: current.sample,
+        latestLabel: current.versionLabel,
+      }
+    : null,
+  versionId: current?.versionId || "",
+});
+
 /**
- * Connect agent on a design's environment, saved or not: pick one of the channel's connected
- * agents, or connect a new one in a second drawer offering only the ways that
- * bring an agent of that channel. Connecting there adds a sample agent, as in
- * Build environment; picking isn't sent anywhere yet.
+ * Connect agent on an environment built from a design: connect a new agent of
+ * its type in a second drawer offering only the ways that bring one, or pick a
+ * connected one and the version to test. Connecting there adds a sample agent,
+ * as in Build environment; picking isn't sent anywhere yet.
  */
-export default function ConnectAgentDrawer({ open, env, onClose, onPick }) {
+export default function ConnectAgentDrawer({
+  open,
+  env,
+  current = null,
+  onClose,
+  onPick,
+}) {
   const reduce = usePrefersReducedMotion();
-  const modality = env?.agentType === "voice" ? "voice" : "text";
+  const modality =
+    (env?.agentType || env?.surface) === "voice" ? "voice" : "text";
   const word = TYPE_WORD[modality];
-  const [picked, setPicked] = useState(null);
   const [samples, setSamples] = useState([]);
+  const methods = useForm({ defaultValues: formFrom(current) });
+  const { watch, getValues, reset } = methods;
+  // Opening again starts from the pick already made.
+  useEffect(() => {
+    if (open) reset(formFrom(current));
+  }, [open, current, reset]);
+  const picked = watch("agent");
+  const versionId = watch("versionId");
+  const version = useAgentVersion(
+    picked && !picked.sample ? picked.id : null,
+    versionId || null,
+  );
+  const setPicked = useCallback(
+    (agent) => {
+      if (getValues("agent")?.id === agent.id) return;
+      reset({ agent, versionId: "" });
+    },
+    [getValues, reset],
+  );
+  const ready =
+    !!picked &&
+    (picked.sample || (!!versionId && !!version.data && !version.isError));
+  const submit = () =>
+    onPick({
+      agentId: picked.id,
+      name: picked.name,
+      versionId: picked.sample ? null : versionId,
+      versionLabel: picked.sample ? picked.latestLabel : version.data.label,
+      source: picked.source ?? null,
+      sample: Boolean(picked.sample),
+    });
   // { onConnected, item? } while the second drawer is open.
   const [connecting, setConnecting] = useState(null);
 
@@ -207,7 +359,7 @@ export default function ConnectAgentDrawer({ open, env, onClose, onPick }) {
           setConnecting(null);
         },
       },
-    [connecting, modality],
+    [connecting, modality, setPicked],
   );
   const Form = connecting?.item && FORMS_BY_PANEL[connecting.item.setup.panel];
 
@@ -223,17 +375,24 @@ export default function ConnectAgentDrawer({ open, env, onClose, onPick }) {
       >
         <Stack sx={{ height: "100%", minHeight: 0 }}>
           <Header
-            title={`Connect a ${word} agent`}
-            subtitle={`Pick the ${word} agent and version this environment tests.`}
+            title="Connect your agent"
+            subtitle={`This is a ${word} environment, so it tests a ${word} agent.`}
             onClose={onClose}
           />
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            <PickAgent
-              modality={modality}
-              value={picked?.id}
-              onChange={setPicked}
-              onConnectNew={() => setConnecting({})}
-            />
+            {/* Enter in the search box must not submit the page. */}
+            <FormProvider
+              methods={methods}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              <PickAgent
+                modality={modality}
+                samples={samples}
+                picked={picked}
+                onPick={setPicked}
+                onConnectNew={() => setConnecting({})}
+              />
+            </FormProvider>
           </Box>
           <Stack
             direction="row"
@@ -253,11 +412,11 @@ export default function ConnectAgentDrawer({ open, env, onClose, onPick }) {
               size="small"
               variant="contained"
               color="primary"
-              disabled={!picked}
-              onClick={() => onPick(picked)}
+              disabled={!ready}
+              onClick={submit}
               sx={BTN_SX}
             >
-              Pick an agent
+              {picked ? `Use ${picked.name} here` : "Pick an agent"}
             </Button>
           </Stack>
         </Stack>
@@ -310,8 +469,13 @@ export default function ConnectAgentDrawer({ open, env, onClose, onPick }) {
 }
 ConnectAgentDrawer.propTypes = {
   open: PropTypes.bool,
-  env: PropTypes.shape({ agentType: PropTypes.string }),
+  env: PropTypes.shape({
+    agentType: PropTypes.string,
+    surface: PropTypes.string,
+  }),
+  // The pick made before, so Change opens on it.
+  current: PropTypes.object,
   onClose: PropTypes.func.isRequired,
-  // (agent) the agent picked: { id, name, latestLabel, ... }.
+  // ({ agentId, name, versionId, versionLabel, source, sample }) the pick.
   onPick: PropTypes.func.isRequired,
 };
