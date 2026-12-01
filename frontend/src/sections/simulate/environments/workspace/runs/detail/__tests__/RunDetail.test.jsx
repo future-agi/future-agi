@@ -381,6 +381,13 @@ const STATS = {
   agentType: "voice",
 };
 
+const eligibleDebugRun = () =>
+  useRunDetail.mockReturnValue({
+    identity: IDENTITY,
+    stats: { ...STATS, total: 16, passed: 12, connected: 15 },
+    isLoading: false,
+  });
+
 const ENV = { id: "env-1", name: "Refund Copilot", platform: {} };
 
 // A fixture diagnosis view-model (the shape `useDebugAnalysis` returns).
@@ -1562,7 +1569,7 @@ describe("RunDetail", () => {
     // The run's failing count holds errored calls; its measured count does not.
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
-      stats: { ...STATS, failed: 19, measured: 18 },
+      stats: { ...STATS, total: 24, failed: 20, failingCalls: 19, measured: 18 },
       isLoading: false,
     });
     useDebugAnalysis.mockReturnValue(
@@ -1658,6 +1665,7 @@ describe("RunDetail", () => {
   });
 
   it("requests the diagnosis once when the drawer opens on an unanalyzed run", async () => {
+    eligibleDebugRun();
     const hook = debugHook({
       ...ANALYSIS,
       status: "not_requested",
@@ -1703,6 +1711,7 @@ describe("RunDetail", () => {
   });
 
   it("shows a refused request as an error with a retry, not an endless loader", async () => {
+    eligibleDebugRun();
     const hook = debugHook(
       { ...ANALYSIS, status: "not_requested", goals: [], oneOffs: [] },
       {
