@@ -407,9 +407,12 @@ describe("hard rule: dataset and upload", () => {
       target: { files: [csv] },
     });
 
-    // The dataset panel takes over, in the drawer, with every row ticked.
-    await waitFor(() =>
-      expect(card("From a dataset")).toHaveAttribute("aria-pressed", "true"),
+    // The dataset panel takes over, in the drawer, with every row ticked. The
+    // upload's progress is asked every 2 s, so this waits past the default.
+    await waitFor(
+      () =>
+        expect(card("From a dataset")).toHaveAttribute("aria-pressed", "true"),
+      { timeout: 15_000 },
     );
     expect(
       await screen.findByRole("checkbox", { name: "Pick row 1" }),
