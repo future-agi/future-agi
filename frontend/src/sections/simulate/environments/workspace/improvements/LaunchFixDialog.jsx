@@ -161,7 +161,9 @@ export const RunEpochButton = (props) => (
 // parts that may change and the limit; everything else is shown, not asked.
 // ``initialTargets`` (Run Epoch) picks the cases to fix instead of the
 // suggested ones. ``lead`` sits above the form in every state (New epoch's
-// agent field); ``navigateState`` goes with the move to the started epoch.
+// agent field), in the same place, so it keeps its focus as the form appears;
+// ``idle`` ({ body, action }) stands in for the form while there is no run to
+// set up. ``navigateState`` goes with every move this setup makes.
 export function LaunchFixSetup({
   open,
   onClose,
@@ -173,9 +175,15 @@ export function LaunchFixSetup({
   title,
   subtitle,
   lead,
+  idle,
   navigateState,
 }) {
   const navigate = useNavigate();
+  const go = (to) => {
+    if (navigateState) navigate(to, { state: navigateState });
+    else navigate(to);
+  };
+  const leadBox = lead ? <Box sx={{ mb: 2.5 }}>{lead}</Box> : null;
   const queryClient = useQueryClient();
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
     enabled: open,
@@ -232,6 +240,8 @@ export function LaunchFixSetup({
       </Typography>
     );
     if (lead) {
+      // No run yet: the caller's own state; else the run is loading or failed.
+      const waiting = !sourceRunId && idle;
       return (
         <SetupFrame
           titleId="launch-fix-title"
@@ -239,12 +249,12 @@ export function LaunchFixSetup({
           subtitle={subtitle}
           footer={
             <SetupFooter onCancel={onClose}>
-              <RunEpochButton disabled />
+              {waiting ? idle.action : <RunEpochButton disabled />}
             </SetupFooter>
           }
         >
-          {lead}
-          <Box sx={{ mt: 2.5 }}>{loadNote}</Box>
+          {leadBox}
+          {waiting ? idle.body : loadNote}
         </SetupFrame>
       );
     }
@@ -324,12 +334,7 @@ export function LaunchFixSetup({
         cost_limit_usd: costLimitOf(costLimit),
       });
       onClose();
-      const to = paths.dashboard.simulate.environments.improvement(
-        envId,
-        fix.id,
-      );
-      if (navigateState) navigate(to, { state: navigateState });
-      else navigate(to);
+      go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
     } catch (e) {
       const failure = fixErrorOf(e);
       // Another epoch started here first: read the options again, so the form
@@ -365,7 +370,7 @@ export function LaunchFixSetup({
                 variant="outlined"
                 onClick={() => {
                   onClose();
-                  navigate(next.href);
+                  go(next.href);
                 }}
                 data-testid="epoch-blocker-action"
               >
@@ -378,7 +383,7 @@ export function LaunchFixSetup({
         </SetupFooter>
       }
     >
-      {lead ? <Box sx={{ mb: 2.5 }}>{lead}</Box> : null}
+      {leadBox}
       <Typography sx={{ typography: "s2", mb: 1.5 }}>
         {reviewSentence({
           targets: targets.length,
@@ -554,7 +559,8 @@ export function LaunchFixSetup({
 LaunchFixSetup.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
-  envId: PropTypes.string.isRequired,
+  // Unset only while ``idle`` stands in: there is no run to set up yet.
+  envId: PropTypes.string,
   sourceRunId: PropTypes.string,
   initialTargets: PropTypes.arrayOf(PropTypes.string),
   initialNote: PropTypes.string,
@@ -562,6 +568,7 @@ LaunchFixSetup.propTypes = {
   title: PropTypes.node,
   subtitle: PropTypes.node,
   lead: PropTypes.node,
+  idle: PropTypes.shape({ body: PropTypes.node, action: PropTypes.node }),
   navigateState: PropTypes.object,
 };
 

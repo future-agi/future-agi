@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   Autocomplete,
@@ -19,6 +19,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import {
   FIX_LIVE_STATES,
+  fixLaunchOptionsKey,
   useEnvironmentFixRuns,
   useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
@@ -34,8 +35,6 @@ import SideDrawer from "src/sections/simulate/environments/components/SideDrawer
 import {
   LaunchFixSetup,
   RunEpochButton,
-  SetupFooter,
-  SetupFrame,
 } from "src/sections/simulate/environments/workspace/improvements/LaunchFixDialog";
 import { fixName } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
@@ -44,7 +43,6 @@ const AGENT_OPTIONS = 25;
 // The environments list's largest page; an agent's environments are read to the end.
 const ENVIRONMENTS_PAGE = 100;
 const LIVE_STATES = [...FIX_LIVE_STATES];
-const TITLE_ID = "new-epoch-title";
 const TITLE = "New epoch";
 const SUBTITLE =
   "Pick the agent to improve. It runs in the agent's main environment, the first one built for it.";
@@ -95,10 +93,17 @@ function useAgentEnvironments(agentId: string | null) {
       last?.next ? pages.length + 1 : undefined,
     enabled: !!agentId,
   });
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = query;
+  // A page that failed stops the reading: the drawer says so, never retries in a loop.
+  const more = !!hasNextPage && !isFetchNextPageError;
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage) fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (more && !isFetchingNextPage) fetchNextPage();
+  }, [more, isFetchingNextPage, fetchNextPage]);
   const environments = useMemo(
     () =>
       (query.data?.pages ?? [])
@@ -108,8 +113,8 @@ function useAgentEnvironments(agentId: string | null) {
   );
   return {
     environments,
-    loading: !!agentId && (query.isLoading || !!hasNextPage),
-    failed: !!query.error,
+    loading: !!agentId && (query.isLoading || more),
+    failed: !!query.error || isFetchNextPageError,
   };
 }
 
@@ -200,7 +205,13 @@ function AgentPicker({
     search: query,
     filters: {},
   });
-  const options = (data?.items ?? []) as AgentChoice[];
+  const items = (data?.items ?? []) as AgentChoice[];
+  // The picked agent stays an option after the search clears, even when it isn't
+  // on the first page of every agent.
+  const options =
+    value && !items.some((one) => one.id === value.id)
+      ? [value, ...items]
+      : items;
   return (
     <Autocomplete<AgentChoice>
       size="small"
@@ -284,13 +295,12 @@ export default function NewEpochDrawer({
     failed,
   } = useAgentEnvironments(withEnvironments ? agent.id : null);
   const pickable = all.filter((env) => env.epoch_pickable);
-  const environment =
-    pickable.find((env) => env.id === picked) ??
-    pickable.find(hasRun) ??
-    pickable[0];
+  // The main environment, the first one built, unless the person picks another.
+  const environment = pickable.find((env) => env.id === picked) ?? pickable[0];
   const sourceRunId = environment?.last_run?.test_execution_id;
-  const { options } = useFixLaunchOptions(sourceRunId, {
-    enabled: open && !!sourceRunId,
+  // Read once every page is in, so it is the main environment's run, not a newer one's.
+  const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
+    enabled: open && !!sourceRunId && !loading && !failed,
   });
   // An epoch already runs there: the newest live one of the environment is it,
   // since only one runs at a time.
@@ -300,15 +310,26 @@ export default function NewEpochDrawer({
     states: LIVE_STATES,
   });
   const running = (live.fixes[0] ?? null) as RunningEpoch | null;
-  const findingRunning = runningThere && live.isLoading;
+  // It ended since the options were read: read them again, once, so it holds
+  // nothing back. Still refused after that, the setup shows the server's reason.
+  const ended = runningThere && !live.isLoading && !live.error && !running;
+  const [reread, setReread] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (ended && sourceRunId && reread !== sourceRunId) {
+      setReread(sourceRunId);
+      queryClient.invalidateQueries({
+        queryKey: fixLaunchOptionsKey(sourceRunId),
+      });
+    }
+  }, [ended, sourceRunId, reread, queryClient]);
+  const findingRunning =
+    runningThere &&
+    !running &&
+    (live.isLoading || (ended && reread !== sourceRunId));
 
-  const close = () => {
-    setAgent(null);
-    setPicked("");
-    onClose();
-  };
   const go = (to: string) => {
-    close();
+    onClose();
     navigate(to, backTo ? { state: { backTo } } : undefined);
   };
 
@@ -398,38 +419,44 @@ export default function NewEpochDrawer({
     </Stack>
   );
 
-  // The setup, once there is a run to start from and nothing running there.
-  if (
-    agent &&
-    environment &&
-    sourceRunId &&
-    !findingRunning &&
-    !(runningThere && running)
-  ) {
-    return (
-      <SideDrawer open={open} onClose={close} width={640}>
-        <LaunchFixSetup
-          open={open}
-          onClose={close}
-          envId={environment.id}
-          sourceRunId={sourceRunId}
-          // The setup's own subtitle: what it searches for, scored where.
-          title={TITLE}
-          lead={lead}
-          navigateState={backTo ? { backTo } : undefined}
-        />
-      </SideDrawer>
-    );
-  }
+  // Counted but none listed (one still in review, say) reads as none yet.
+  const noEnvironment =
+    !!agent && (!withEnvironments || (!loading && !failed && !all.length));
+  const settled = !!options || !!optionsError;
+  // The setup, once its run's options are read and nothing runs there.
+  const ready =
+    !!agent &&
+    !!environment &&
+    !!sourceRunId &&
+    !loading &&
+    !failed &&
+    settled &&
+    !running &&
+    !findingRunning;
 
+  // Until then, what stands in for it, and the one thing to do next.
   let body: React.ReactNode = (
     <Steps title="How an epoch runs" steps={HOW_AN_EPOCH_RUNS} />
   );
   let action: React.ReactNode = <RunEpochButton disabled />;
-  // Counted but none listed (one still in review, say) reads as none yet.
-  const noEnvironment =
-    !!agent && (!withEnvironments || (!loading && !failed && !all.length));
-  if (agent && noEnvironment) {
+  const primary = (label: string, onClick: () => void) => (
+    <Button size="small" variant="contained" color="primary" onClick={onClick}>
+      {label}
+    </Button>
+  );
+  if (!agent || ready) {
+    // The steps above, or the setup itself.
+  } else if (failed) {
+    body = (
+      <Note testId="new-epoch-failed">
+        Could not read this agent&apos;s environments. Close and try again.
+      </Note>
+    );
+  } else if (loading) {
+    body = (
+      <Note testId="new-epoch-loading">{`Reading ${agent.name}'s environments…`}</Note>
+    );
+  } else if (noEnvironment) {
     body = (
       <Stack spacing={2.5}>
         <Note testId="new-epoch-no-environment">
@@ -438,87 +465,62 @@ export default function NewEpochDrawer({
         <Steps title="What happens next" steps={WHAT_HAPPENS_NEXT} />
       </Stack>
     );
-    action = (
-      <Button
-        size="small"
-        variant="contained"
-        color="primary"
-        onClick={() => setBuilding(true)}
-      >
-        Build environment
-      </Button>
-    );
-  } else if (agent && (loading || findingRunning)) {
-    body = (
-      <Note testId="new-epoch-loading">{`Reading ${agent.name}'s environments…`}</Note>
-    );
-  } else if (agent && failed) {
-    body = (
-      <Note testId="new-epoch-failed">
-        Could not read this agent&apos;s environments. Close and try again.
-      </Note>
-    );
-  } else if (agent && !pickable.length) {
+    action = primary("Build environment", () => setBuilding(true));
+  } else if (!environment) {
     body = (
       <Note testId="new-epoch-not-editable">
         {`Epoch changes agents uploaded to Future AGI or connected from GitHub. ${agent.name} runs outside Future AGI, so an epoch can't change it yet.`}
       </Note>
     );
-  } else if (agent && environment && !sourceRunId) {
+  } else if (!sourceRunId) {
     body = (
       <Note testId="new-epoch-no-run">
         {`${environment.name} has no run yet. An epoch starts from one, to see what fails. Run a simulation there first.`}
       </Note>
     );
-    action = (
-      <Button
-        size="small"
-        variant="contained"
-        color="primary"
-        onClick={() =>
-          go(paths.dashboard.simulate.environments.detail(environment.id))
-        }
-      >
-        Open environment
-      </Button>
+    action = primary("Open environment", () =>
+      go(paths.dashboard.simulate.environments.detail(environment.id)),
     );
-  } else if (agent && environment && running) {
+  } else if (!settled) {
+    body = (
+      <Note testId="new-epoch-loading">{`Reading ${environment.name}'s newest run…`}</Note>
+    );
+  } else if (running) {
     const name = fixName(running);
     body = (
       <Note testId="new-epoch-running">
         {`${name} is already improving ${agent.name} in ${environment.name}. One epoch runs in an environment at a time.`}
       </Note>
     );
-    action = (
-      <Button
-        size="small"
-        variant="contained"
-        color="primary"
-        onClick={() =>
-          go(
-            paths.dashboard.simulate.environments.improvement(
-              environment.id,
-              running.id,
-            ),
-          )
-        }
-      >
-        {`Open ${name}`}
-      </Button>
+    action = primary(`Open ${name}`, () =>
+      go(
+        paths.dashboard.simulate.environments.improvement(
+          environment.id,
+          running.id,
+        ),
+      ),
+    );
+  } else {
+    body = (
+      <Note testId="new-epoch-loading">{`Finding the epoch running in ${environment.name}…`}</Note>
     );
   }
 
+  // One setup throughout, so the agent field keeps its place and focus as the
+  // form appears under it.
   return (
-    <SideDrawer open={open} onClose={close} width={640}>
-      <SetupFrame
-        titleId={TITLE_ID}
+    <SideDrawer open={open} onClose={onClose} width={640}>
+      <LaunchFixSetup
+        open={open}
+        onClose={onClose}
+        envId={ready ? environment?.id : undefined}
+        sourceRunId={ready ? sourceRunId : undefined}
         title={TITLE}
         subtitle={SUBTITLE}
-        footer={<SetupFooter onCancel={close}>{action}</SetupFooter>}
-      >
-        {lead}
-        <Box sx={{ mt: 3 }}>{body}</Box>
-      </SetupFrame>
+        lead={lead}
+        idle={{ body, action }}
+        navigateState={backTo ? { backTo } : undefined}
+      />
       {building && agent && (
         <BuildEnvironmentDialog
           open

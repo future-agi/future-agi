@@ -1,13 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "vitest";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SnackbarProvider } from "notistack";
 import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
-import { resetFixRunFixtures } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import {
+  fixtureLaunchOptions,
+  resetFixRunFixtures,
+} from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
 
-// The Epoch API answers from the fixture store; the run every test starts from
-// is the fixture's te-run-6, whose launch options it knows.
+// The Epoch API answers from the fixture store: launch options for any run, the
+// launch, and each environment's epochs (env-fixture's newest live one is Epoch 15).
 vi.mock("src/utils/axios", async (importOriginal) => {
   const { withFakeFixRunsApi } = await import(
     "src/api/simulate-environments/__tests__/fixtures/fixRunsApi"
@@ -24,19 +29,6 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useNavigate: () => navigate,
 }));
-
-// Launch options as the server answers them, unless a test pins its own.
-const hooks = vi.hoisted(() => ({ options: null as object | null }));
-vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => {
-  const actual = await importOriginal<{
-    useFixLaunchOptions: (id: string, opts: object) => object;
-  }>();
-  return {
-    ...actual,
-    useFixLaunchOptions: (id: string, opts: object) =>
-      hooks.options ?? actual.useFixLaunchOptions(id, opts),
-  };
-});
 
 interface Agent {
   id: string;
@@ -56,21 +48,25 @@ const agent = (id: string, name: string, environmentCount: number): Agent => ({
 });
 const BOOKING = agent("agent-booking", "Booking agent", 2);
 const FRESH = agent("agent-fresh", "Fresh agent", 0);
-const AGENTS = [BOOKING, FRESH];
+// Past the first page of every agent: found only by its name.
+const RETURNS = agent("agent-returns", "Returns agent", 1);
+const AGENTS = [BOOKING, FRESH, RETURNS];
+const FIRST_PAGE = 2;
 
-// The agent list as the server answers one search: every agent, with an
-// environment or not.
+// The agent list as the server answers one search, with or without an environment.
 const asked = vi.hoisted(() => ({ agents: [] as object[] }));
 vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: (args: { search: string; filters: object }) => {
     asked.agents.push(args);
     const q = args.search.toLowerCase();
-    const items = AGENTS.filter((a) => a.name.toLowerCase().includes(q));
+    const items = q
+      ? AGENTS.filter((a) => a.name.toLowerCase().includes(q))
+      : AGENTS.slice(0, FIRST_PAGE);
     return { data: { items, total: items.length }, isFetching: false };
   },
 }));
 
-// One agent's environments, newest first and paged, as the list answers them.
+// Each agent's environments, newest first and paged, as the list answers them.
 const run = (id: string, number: number) => ({
   test_execution_id: id,
   run_number: number,
@@ -82,16 +78,22 @@ interface Environment {
   created_at: string;
   last_run: ReturnType<typeof run> | null;
 }
-let environments: Environment[];
+let environments: Record<string, Environment[]>;
+let failPage: number | null;
+let pagesAsked: number[];
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   listHarnessEnvironments: ({
     page,
     limit,
+    agentDefinitionId,
   }: {
     page: number;
     limit: number;
+    agentDefinitionId: string;
   }) => {
-    const all = [...environments].sort(
+    pagesAsked.push(page);
+    if (page === failPage) return Promise.reject(new Error("unavailable"));
+    const all = [...(environments[agentDefinitionId] ?? [])].sort(
       (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
     );
     const results = all.slice((page - 1) * limit, page * limit);
@@ -110,6 +112,25 @@ vi.mock(
     ),
   }),
 );
+
+const axios = (await import("src/utils/axios")).default as unknown as {
+  get: Mock;
+  post: Mock;
+};
+const realGet = axios.get.getMockImplementation()!;
+// The next launch-options answers, in order; then the fixture's own.
+let optionsQueue: object[];
+// Environments no epoch runs in: their epoch list answers empty.
+let quiet: Set<string>;
+const blocked = (code: string, message: string) => ({
+  ...fixtureLaunchOptions("te-run-6"),
+  blocked: { code, message },
+});
+const RUNNING = () =>
+  blocked(
+    "fix_run_active",
+    "An epoch is already running in this environment. Open it, or wait for it to finish.",
+  );
 
 const { default: NewEpochDrawer } = await import("../NewEpochDrawer");
 
@@ -133,7 +154,9 @@ function show() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const Providers = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <SnackbarProvider>{children}</SnackbarProvider>
+    </QueryClientProvider>
   );
   return render(
     <Providers>
@@ -142,29 +165,75 @@ function show() {
   );
 }
 
-async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole("combobox", { name: "Agent" }));
+const agentField = () => screen.getByRole("combobox", { name: "Agent" });
+
+async function pick(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  search = "",
+) {
+  await user.click(agentField());
+  if (search) {
+    await user.clear(agentField());
+    await user.type(agentField(), search);
+  }
   await user.click(
-    await screen.findByRole("option", { name: new RegExp(name) }),
+    await screen.findByRole("option", { name: new RegExp(`^${name}`) }),
   );
 }
 
 const runEpoch = () => screen.getByRole("button", { name: "Run Epoch" });
+const optionsAskedFor = () =>
+  axios.get.mock.calls
+    .filter(([url]) => String(url).endsWith("/launch-options/"))
+    .map(([, config]) => config?.params?.source_run_id);
 
 describe("NewEpochDrawer", () => {
   beforeEach(() => {
     resetFixRunFixtures();
     navigate.mockReset();
-    hooks.options = null;
+    axios.post.mockClear();
+    axios.get.mockClear();
     asked.agents = [];
-    environments = [
-      env(
-        "env-fixture",
-        "Booking line",
-        "2026-11-10T00:00:00Z",
-        run("te-run-6", 6),
-      ),
-    ];
+    failPage = null;
+    pagesAsked = [];
+    optionsQueue = [];
+    quiet = new Set();
+    axios.get.mockImplementation(
+      (url: string, config: { params?: Record<string, string> } = {}) => {
+        if (url.endsWith("/launch-options/") && optionsQueue.length) {
+          return Promise.resolve({ data: optionsQueue.shift() });
+        }
+        if (
+          url.endsWith("/agent-fix-runs/") &&
+          quiet.has(config.params?.environment_id ?? "")
+        ) {
+          return Promise.resolve({ data: { count: 0, results: [] } });
+        }
+        return realGet(url, config);
+      },
+    );
+    environments = {
+      [BOOKING.id]: [
+        env(
+          "env-fixture",
+          "Booking line",
+          "2026-11-10T00:00:00Z",
+          run("te-run-6", 6),
+        ),
+      ],
+      [RETURNS.id]: [
+        env(
+          "env-returns",
+          "Returns line",
+          "2026-11-12T00:00:00Z",
+          run("te-returns", 3),
+        ),
+      ],
+    };
+  });
+  afterEach(() => {
+    axios.get.mockImplementation(realGet);
   });
 
   it("finds any agent by a server-side search, one with no environment too", async () => {
@@ -178,28 +247,46 @@ describe("NewEpochDrawer", () => {
       "/dashboard/agents/connect",
     );
 
-    await user.click(screen.getByRole("combobox", { name: "Agent" }));
+    await user.click(agentField());
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Booking agentVoice · Upload · 2 environments",
       "Fresh agentVoice · Upload · No environment yet",
     ]);
-    await user.type(screen.getByRole("combobox", { name: "Agent" }), "fre");
+    await user.type(agentField(), "fre");
     await waitFor(() =>
       expect(asked.agents.at(-1)).toMatchObject({ search: "fre", filters: {} }),
     );
     expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
+  it("keeps an agent found by search picked once the search clears", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = userEvent.setup();
+    show();
+    await pick(user, RETURNS.name, "ret");
+
+    expect(agentField()).toHaveValue(RETURNS.name);
+    expect(await screen.findByText(/runs in Returns line/)).toBeInTheDocument();
+    expect(
+      warn.mock.calls.some(([m]) =>
+        String(m).includes("None of the options match"),
+      ),
+    ).toBe(false);
+    warn.mockRestore();
+  });
+
   it("sets the epoch up inline, in the same drawer, and starts it from there", async () => {
     const user = userEvent.setup();
     show();
+    // The agent field stays the same element from the first look to the setup
+    // under it, so it keeps its focus.
+    const field = agentField();
     await pick(user, BOOKING.name);
 
     // The Run Epoch setup a run's Debug failures opens, under the agent field.
     expect(await screen.findByText("Choose cases")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue(
-      BOOKING.name,
-    );
+    expect(agentField()).toBe(field);
+    expect(agentField()).toHaveValue(BOOKING.name);
     expect(screen.getByText("New epoch")).toBeInTheDocument();
     expect(
       screen.getByText("Voice · Upload · runs in Booking line"),
@@ -217,9 +304,21 @@ describe("NewEpochDrawer", () => {
     expect(how).toEqual({ state: { backTo: BACK } });
   });
 
+  it("sets the setup up again for another agent", async () => {
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+
+    await pick(user, RETURNS.name, "ret");
+    expect(await screen.findByText(/runs in Returns line/)).toBeInTheDocument();
+    await waitFor(() => expect(optionsAskedFor()).toContain("te-returns"));
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+  });
+
   it("starts in the agent's main environment, the first built, on whichever page it is", async () => {
     // 101 environments: the list's page holds 100, the first built is on page 2.
-    environments = [
+    environments[BOOKING.id] = [
       env(
         "env-fixture",
         "Booking line",
@@ -239,13 +338,60 @@ describe("NewEpochDrawer", () => {
     show();
     await pick(user, BOOKING.name);
 
-    const picker = await screen.findByRole("combobox", { name: "Environment" });
-    expect(picker).toHaveTextContent("Booking line");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Environment" }),
+      ).toHaveTextContent("Booking line"),
+    );
     expect(
       screen.getByText(
         "Voice · Upload · runs in Booking line · 100 more environments",
       ),
     ).toBeInTheDocument();
+    // Only the main environment's run was read: no setup before every page is in.
+    expect(new Set(optionsAskedFor())).toEqual(new Set(["te-run-6"]));
+  });
+
+  it("stays in the main environment when only a newer one has run, and says so", async () => {
+    environments[BOOKING.id] = [
+      env("env-main", "Booking line", "2026-11-01T00:00:00Z", null),
+      env(
+        "env-fixture",
+        "Later line",
+        "2026-11-09T00:00:00Z",
+        run("te-run-6", 6),
+      ),
+    ];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    expect(await screen.findByTestId("new-epoch-no-run")).toHaveTextContent(
+      "Booking line has no run yet.",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Booking line · no run yet");
+  });
+
+  it("says so when a later page of environments fails, and stops reading", async () => {
+    environments[BOOKING.id] = Array.from({ length: 101 }, (_, i) =>
+      env(
+        `env-${i}`,
+        `Line ${i}`,
+        `2026-11-01T00:${String(i % 60).padStart(2, "0")}:00Z`,
+        run(`te-${i}`, 1),
+      ),
+    );
+    failPage = 2;
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    expect(await screen.findByTestId("new-epoch-failed")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(pagesAsked.filter((page) => page === 2)).toHaveLength(1);
+    expect(optionsAskedFor()).toEqual([]);
   });
 
   it("hands an agent with no environment to the normal build", async () => {
@@ -266,7 +412,7 @@ describe("NewEpochDrawer", () => {
   });
 
   it("says why an agent we can only call can't start one yet", async () => {
-    environments = [
+    environments[BOOKING.id] = [
       env(
         "env-hosted",
         "Hosted line",
@@ -288,7 +434,7 @@ describe("NewEpochDrawer", () => {
   });
 
   it("sends an environment that never ran to run a simulation first", async () => {
-    environments = [
+    environments[BOOKING.id] = [
       env("env-unrun", "Unrun line", "2026-11-10T00:00:00Z", null),
     ];
     const user = userEvent.setup();
@@ -306,21 +452,7 @@ describe("NewEpochDrawer", () => {
   });
 
   it("opens the epoch already running there instead of starting a second", async () => {
-    // The fixture store's newest live epoch in env-fixture is Epoch 15.
-    const { fixtureLaunchOptions } = await import(
-      "src/api/simulate-environments/__tests__/fixtures/fixRuns"
-    );
-    hooks.options = {
-      options: {
-        ...fixtureLaunchOptions("te-run-6"),
-        blocked: {
-          code: "fix_run_active",
-          message: "An epoch is already running in this environment.",
-        },
-      },
-      isLoading: false,
-      error: null,
-    };
+    optionsQueue = [RUNNING()];
     const user = userEvent.setup();
     show();
     await pick(user, BOOKING.name);
@@ -328,6 +460,8 @@ describe("NewEpochDrawer", () => {
     expect(await screen.findByTestId("new-epoch-running")).toHaveTextContent(
       "Epoch 15 is already improving Booking agent in Booking line.",
     );
+    // Never the setup, blocked, on the way there.
+    expect(screen.queryByText("Choose cases")).toBeNull();
     expect(screen.queryByRole("button", { name: "Run Epoch" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Epoch 15" }));
     expect(navigate).toHaveBeenCalledWith(
@@ -336,8 +470,69 @@ describe("NewEpochDrawer", () => {
     );
   });
 
+  it("turns a launch another epoch beat into Open that epoch", async () => {
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+    await waitFor(() => expect(runEpoch()).toBeEnabled());
+
+    axios.post.mockImplementationOnce(() =>
+      Promise.reject({
+        statusCode: 409,
+        error: "fix_run_active",
+        message: "this environment already has an epoch in progress",
+      }),
+    );
+    optionsQueue = [RUNNING()];
+    await user.click(runEpoch());
+
+    expect(
+      await screen.findByRole("button", { name: "Open Epoch 15" }),
+    ).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("reads the options again once the epoch running there has ended", async () => {
+    // No epoch lives in env-quiet any more, though the options were read while one did.
+    environments[BOOKING.id] = [
+      env(
+        "env-quiet",
+        "Quiet line",
+        "2026-11-10T00:00:00Z",
+        run("te-run-6", 6),
+      ),
+    ];
+    quiet.add("env-quiet");
+    // Refused twice: the first read, and any second before the drawer reads again.
+    optionsQueue = [RUNNING(), RUNNING()];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+    await waitFor(() => expect(runEpoch()).toBeEnabled());
+  });
+
+  it("keeps the way back to the Epochs page on a blocked setup's next step", async () => {
+    const updating = () =>
+      blocked(
+        "environment_updating",
+        "This environment is updating. Run Epoch once the update finishes.",
+      );
+    optionsQueue = [updating(), updating()];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    // The setup reads the options again as it opens: blocked both times.
+    await waitFor(() => expect(optionsQueue).toHaveLength(0));
+    await user.click(await screen.findByTestId("epoch-blocker-action"));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate.mock.calls[0][1]).toEqual({ state: { backTo: BACK } });
+  });
+
   it("offers only environments Epoch can change, and switches the setup with them", async () => {
-    environments = [
+    environments[BOOKING.id] = [
       env(
         "env-fixture",
         "Booking line",
