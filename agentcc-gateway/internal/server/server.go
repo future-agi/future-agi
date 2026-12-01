@@ -336,12 +336,30 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			rc.Metadata[k] = v
 		}
 
-		provider, err := registry.Resolve(req.Model)
-		if err != nil {
-			rc.Release()
-			return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+		var provider providers.Provider
+		if handlers.orgProvidersOnly(ctx, rc) {
+			// The queuing key may use only its org's own providers, so the job
+			// is resolved by the same rules, never from the gateway config.
+			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Model, rc.Request = upstreamModel, &queued
+			}
+			provider = p
+		} else {
+			p, err := registry.Resolve(req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+			}
+			rc.Provider = p.ID()
+			provider = p
 		}
-		rc.Provider = provider.ID()
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
@@ -355,7 +373,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return nil
 		}
 
-		err = engine.Process(ctx, rc, providerCall)
+		err := engine.Process(ctx, rc, providerCall)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v

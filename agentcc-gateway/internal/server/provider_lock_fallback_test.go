@@ -74,6 +74,10 @@ func lockedFallbackUpstream(t *testing.T, id string, witness *lockedFallbackWitn
 	return s
 }
 
+// lockedFallbackInternalKey is an internal key without an org, which may use
+// the gateway's configured providers.
+const lockedFallbackInternalKey = "synthetic-internal-probe"
+
 func lockedFallbackConfig(a, b string, breaker bool) *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.Providers = map[string]config.ProviderConfig{
@@ -81,7 +85,12 @@ func lockedFallbackConfig(a, b string, breaker bool) *config.Config {
 		"b": {BaseURL: b, APIFormat: "openai", APIKey: "synthetic-operator-b", Models: []string{"backup-model"}},
 	}
 	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}}}
+	// The org key may use only its org's providers; an operator lock needs the
+	// internal key.
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
+		{Name: "synthetic-internal", Key: lockedFallbackInternalKey, KeyType: "internal"},
+	}
 	cfg.Routing = config.RoutingConfig{
 		DefaultStrategy: "least-latency",
 		Targets:         map[string][]config.RoutingTargetConfig{"primary-model": {{Provider: "a"}}},
@@ -243,7 +252,17 @@ func TestAcceptedProviderLockFallbackHTTP(t *testing.T) {
 					// B is the deterministic preferred candidate whenever routing competes.
 					srv.handlers.registry.Router().RecordLatency("a", 2*time.Millisecond)
 					srv.handlers.registry.Router().RecordLatency("b", time.Millisecond)
-					status, body, headers := lockedFallbackRequest(t, gateway, stream, lock, spoof)
+					key := "synthetic-org-probe"
+					if lock == "a" && !wantOrg {
+						// The org has no credentials for A, so the org key's lock is
+						// refused before any call; the operator lock uses the internal key.
+						status, body, _ := lockedFallbackRequest(t, gateway, stream, lock, spoof)
+						if calls := witness.snapshot(); status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") || len(calls) != 0 {
+							t.Fatalf("org key lock to operator A: status=%d calls=%q body=%s", status, calls, body)
+						}
+						key = lockedFallbackInternalKey
+					}
+					status, body, headers := lockedFallbackRequest(t, gateway, stream, lock, spoof, key)
 					calls := witness.snapshot()
 					t.Logf("witness calls=%q status=%d provider=%q lock=%q fallback=%q stream=%t terminal_done=%t body=%s", calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), headers.Get("x-agentcc-fallback-used"), stream, strings.Contains(body, "[DONE]"), body)
 					for _, call := range calls {
@@ -327,8 +346,10 @@ func TestAcceptedProviderLockAdminSetupHTTP(t *testing.T) {
 				status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "body", key.Key)
 				calls := witness.snapshot()
 				t.Logf("admin/public-client witness calls=%q status=%d provider=%q lock=%q stream=%t terminal_done=%t body=%s", calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), stream, strings.Contains(body, "[DONE]"), body)
-				if status != http.StatusBadGateway || len(calls) != 1 || !strings.HasPrefix(calls[0], "operator-a:primary-model:") || !strings.Contains(body, "synthetic primary unavailable") || strings.Contains(body, "[DONE]") {
-					t.Errorf("admin-created A-only client escaped lock: status=%d calls=%q body=%s", status, calls, body)
+				// The admin-created key is a byok key whose org has no provider
+				// credentials, so its lock to the operator's A is refused.
+				if status != http.StatusForbidden || len(calls) != 0 || !strings.Contains(body, "provider_lock_not_allowed") || strings.Contains(body, "[DONE]") {
+					t.Errorf("admin-created A-only client reached an operator provider: status=%d calls=%q body=%s", status, calls, body)
 				}
 			})
 		}
@@ -379,7 +400,12 @@ func TestAcceptedProviderLockBreakerHTTP(t *testing.T) {
 						}
 						defer lease.Abandon()
 					}
-					status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "header")
+					// Without org credentials for A only the internal key may lock to it.
+					key := lockedFallbackInternalKey
+					if org {
+						key = "synthetic-org-probe"
+					}
+					status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "header", key)
 					calls := witness.snapshot()
 					t.Logf("breaker witness state=%s org=%t calls=%q status=%d provider=%q lock=%q terminal_done=%t body=%s", cb.State(), org, calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), strings.Contains(body, "[DONE]"), body)
 					wantStatus, wantCalls, wantError := http.StatusServiceUnavailable, 0, "circuit_open"
@@ -440,7 +466,7 @@ func TestAcceptedProviderLockCancellationHTTP(t *testing.T) {
 					t.Fatal(err)
 				}
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer synthetic-org-probe")
+				req.Header.Set("Authorization", "Bearer "+lockedFallbackInternalKey)
 				req.Header.Set("x-agentcc-provider-lock", "a")
 				done := make(chan error, 1)
 				go func() {

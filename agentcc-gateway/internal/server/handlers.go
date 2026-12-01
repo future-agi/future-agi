@@ -595,8 +595,9 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 	if p, id, upstream, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil && providerAllowedByLock(rc, id) {
 		return p, id, upstream, true
 	}
-	// Keep the credential eligibility already established for an explicit lock,
-	// but only for that accepted provider, never any other operator candidate.
+	// An accepted lock may reach a model only the gateway's routing serves, on
+	// the locked provider alone. A key limited to its org's providers is still
+	// served only with the org's credentials for that provider.
 	if (h.orgProvidersOnly(ctx, rc) && rc.Metadata["provider_locked"] != "true") || ctx.Err() != nil {
 		return nil, "", model, false
 	}
@@ -606,6 +607,9 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 		return nil, "", model, false
 	}
 	p := overrides.apply(result.Provider.ID(), result.Provider)
+	if p == result.Provider && h.orgProvidersOnly(ctx, rc) {
+		return nil, "", model, false
+	}
 	if result.ModelOverride != "" {
 		model = result.ModelOverride
 	}
@@ -1261,10 +1265,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				models.WriteError(w, models.ErrForbidden(err.Error()))
 				return
 			}
-			p, ok := h.registry.GetProvider(lockTarget)
-			if !ok {
-				models.WriteError(w, models.ErrNotFound("provider_not_found",
-					fmt.Sprintf("Locked provider %q not found", lockTarget)))
+			p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+			if err != nil {
+				models.WriteErrorFromError(w, err)
 				return
 			}
 			providerLocked = true
@@ -1357,8 +1360,10 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// using rc.Metadata["timeout_ms"] which was populated above.
 
 	// Traffic mirroring (async, fire-and-forget).
-	// Copy request fields before rc is released to the pool.
-	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream {
+	// Copy request fields before rc is released to the pool. Mirror targets are
+	// configured providers, so a key limited to its org's providers is never
+	// mirrored.
+	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) {
 		reqCopy := *rc.Request
 
 		// Build production info for shadow result capture.
@@ -1436,6 +1441,30 @@ func (h *Handlers) orgProvidersOnly(ctx context.Context, rc *models.RequestConte
 // that have a key type but no request context, such as the model listings.
 func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType string) bool {
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
+}
+
+// resolveLockedProvider returns the provider an accepted provider lock names.
+// A key limited to its org's own providers gets the org's instance of that
+// provider, built with the org's credentials, and is refused when the org has
+// no enabled credentials for it. Other keys get the configured provider.
+func (h *Handlers) resolveLockedProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, lockTarget string) (providers.Provider, error) {
+	if h.orgProvidersOnly(ctx, rc) {
+		if p := h.applyOrgProviderOverride(orgID, orgCfg, lockTarget, nil); p != nil {
+			return p, nil
+		}
+		return nil, &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    "provider_lock_not_allowed",
+			Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
+		}
+	}
+	p, ok := h.registry.GetProvider(lockTarget)
+	if !ok {
+		return nil, models.ErrNotFound("provider_not_found",
+			fmt.Sprintf("Locked provider %q not found", lockTarget))
+	}
+	return p, nil
 }
 
 // globalModelsVisible reports whether r may see the global provider catalog.
