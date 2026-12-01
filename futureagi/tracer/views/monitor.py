@@ -76,6 +76,13 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     return max(page_number, 0), max(page_size, 1)
 
 
+def _monitor_list_status(monitor) -> str:
+    """Alert-list status: a monitor without a project cannot run."""
+    if monitor.project_id is None:
+        return "needs_project"
+    return "triggered" if monitor.has_unresolved_logs else "healthy"
+
+
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
@@ -166,7 +173,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if project_ids:
             query_Set = query_Set.filter(project_id__in=project_ids)
 
-        if status_filters:
+        if {"triggered", "healthy"} & set(status_filters):
+            # A monitor without a project is never evaluated, so it is neither
+            # healthy nor triggered; the list labels it ``needs_project``.
+            query_Set = query_Set.filter(project__isnull=False)
             if "triggered" in status_filters and "healthy" not in status_filters:
                 query_Set = query_Set.filter(has_unresolved_logs=True)
             elif "healthy" in status_filters and "triggered" not in status_filters:
@@ -520,9 +530,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "updated_at": monitor_dict["updated_at"],
                     "metric_type": monitor_dict["metric_name"],
                     "filters": monitor_dict.get("filters"),
-                    "status": (
-                        "triggered" if monitor_obj.has_unresolved_logs else "healthy"
-                    ),
+                    "status": _monitor_list_status(monitor_obj),
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,

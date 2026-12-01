@@ -16,8 +16,10 @@ import uuid
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
+from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -33,6 +35,7 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
+from simulate.selectors.agent_environments import in_scope
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -308,10 +311,7 @@ def request_workspace(request):
 
 def scope_jobs(queryset, request):
     """Apply the exact tenant scope captured by the submitting request."""
-    workspace = request_workspace(request)
-    if workspace is None:
-        return queryset.filter(workspace__isnull=True)
-    return queryset.filter(workspace=workspace)
+    return queryset.filter(in_scope(request_workspace(request)))
 
 
 def _scoped_job(request, pk):
@@ -1587,9 +1587,10 @@ def _secret_ref_minter(secret_values):
     return mint
 
 
-def _mint_sandbox_values(request) -> Response | None:
+def _mint_sandbox_values(request, minted: list | None = None) -> Response | None:
     """Store submitted values as the sandbox server's refs, in place of the names-only
-    ones seeded for them; refused without an organization."""
+    ones seeded for them; refused without an organization. ``minted`` collects the
+    stored rows' (organization, key) so a caller that only checks can remove them."""
     from simulate.services.harness_credentials import mint_secret_refs
 
     data = request.validated_data
@@ -1606,11 +1607,26 @@ def _mint_sandbox_values(request) -> Response | None:
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    data["agent"]["secret_refs"] = {
-        **data["agent"]["secret_refs"],
-        **mint_secret_refs(organization, secret_values),
-    }
+    keys: list = []
+    try:
+        refs = mint_secret_refs(organization, secret_values, keys)
+    finally:
+        # Recorded as each row is stored, so a value that fails part way still
+        # leaves the earlier rows removable.
+        if minted is not None:
+            minted.extend((organization, key) for key in keys)
+    data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
     return None
+
+
+def _remove_minted_values(minted) -> None:
+    """Delete the vault rows a check stored, so a check leaves none behind."""
+    from simulate.models import HostedHarnessSecret
+
+    for organization, key in minted:
+        HostedHarnessSecret.all_objects.filter(
+            organization=organization, name=key
+        ).delete()
 
 
 class HostedHarnessProvider:
@@ -1778,6 +1794,19 @@ class HostedHarnessProvider:
             connected_runtime = None
             version_bound = False
         connected_build = connected_runtime is not None
+        source = payload.get("source") or {}
+        if (
+            not connected_build
+            and source.get("kind") == "github"
+            and source.get("commit_sha")
+            and source.get("commit_sha_explicit") is True
+        ):
+            # A scanned branch head is not an explicit pin. Only the caller's
+            # separate intent signal opts this environment out of watching.
+            payload["metadata"] = {
+                **(payload.get("metadata") or {}),
+                "agent_source_explicit_commit": True,
+            }
         if (
             not connected_build
             and (payload.get("source") or {}).get("kind") == "provider"
@@ -1949,12 +1978,65 @@ class HostedHarnessProvider:
         from simulate.services.harness_usage import builder_turn_credit_totals
 
         organization = request_organization(request)
-        jobs = scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                user_runs(), organization=organization
-            ),
-            request,
-        ).order_by("-created_at")[:100]
+        workspace = request_workspace(request)
+        jobs = HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), organization=organization, workspace=workspace
+        ).order_by("-created_at", "-id")
+        params = getattr(request, "query_params", {})
+        if "page_size" in params or "cursor" in params:
+            try:
+                size = int(params.get("page_size", 100))
+                if not 1 <= size <= 100:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response(
+                    build_error_envelope(
+                        "page_size must be 1 to 100",
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        code="invalid_page_size",
+                    ),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            salt = f"hosted-job-inventory:{getattr(organization, 'pk', None)}:{getattr(workspace, 'pk', None)}"
+            if "cursor" in request.query_params:
+                try:
+                    created, pk = signing.loads(
+                        request.query_params["cursor"], salt=salt
+                    )
+                except signing.BadSignature:
+                    return Response(
+                        build_error_envelope(
+                            "Invalid job cursor",
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            code="invalid_cursor",
+                        ),
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                jobs = jobs.filter(
+                    Q(created_at__lt=created) | Q(created_at=created, pk__lt=pk)
+                )
+            rows = list(
+                jobs.values(
+                    "id",
+                    "run_id",
+                    "name",
+                    "state",
+                    "current_stage",
+                    "created_at",
+                    "scenario_count",
+                    "completed_count",
+                    "failed_count",
+                )[: size + 1]
+            )
+            next_cursor = None
+            if len(rows) > size:
+                rows.pop()
+                last = rows[-1]
+                next_cursor = signing.dumps(
+                    (last["created_at"].isoformat(), str(last["id"])), salt=salt
+                )
+            return Response({"results": rows, "next_cursor": next_cursor})
+        jobs = jobs[:100]
         turn_totals = builder_turn_credit_totals([job.id for job in jobs])
         return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
 
@@ -2119,7 +2201,11 @@ class HostedHarnessProvider:
     def run(self, request, pk) -> Response:
         """Create and dispatch one immutable selected-scenario simulation Run."""
 
-        from simulate.selectors.held_back import coding_agent_key, refusal_body
+        from simulate.selectors.held_back import (
+            coding_agent_key,
+            refusal_body,
+            refuse_coding_agent_split,
+        )
         from simulate.services.harness_verify import require_default_suite
         from simulate.services.harness_versioning.run_warnings import created_run
         from simulate.services.hosted_harness import (
@@ -2152,7 +2238,9 @@ class HostedHarnessProvider:
                 return response
             raise
         coder = coding_agent_key(request)
+        split = request.validated_data.get("split")
         try:
+            refuse_coding_agent_split(request, split)
             if coder is not None:
                 # The cases a coding agent may not run are chosen before its first run,
                 # and it runs only the default suite.
@@ -2168,6 +2256,9 @@ class HostedHarnessProvider:
             )
             if "scenario_ids" in request.validated_data:
                 scenario_keys = list(request.validated_data["scenario_ids"])
+            elif split is not None:
+                # A split's scenarios are its lock's: the run resolves them.
+                scenario_keys = []
             else:
                 # Run all: every scenario of the chosen suite, resolved here, then
                 # planned and checked as a list.
@@ -2183,6 +2274,7 @@ class HostedHarnessProvider:
             child, created = create_selected_harness_run(
                 environment,
                 scenario_keys=scenario_keys,
+                split=split,
                 trials=request.validated_data["trials"],
                 idempotency_key=idempotency_key,
                 seed=request.validated_data.get("seed"),
@@ -2499,6 +2591,7 @@ class HostedHarnessProvider:
             HostedHarnessError,
             VersionPicks,
             create_selected_harness_run,
+            requested_scenario_keys,
         )
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2537,7 +2630,7 @@ class HostedHarnessProvider:
 
         environment = job.environment or job
         prior_metadata = (job.payload or {}).get("metadata") or {}
-        scenario_keys = list(prior_metadata.get("selected_scenario_keys") or [])
+        scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
             scenario_keys = list(
                 environment.scenario_registrations.order_by(
@@ -2559,6 +2652,7 @@ class HostedHarnessProvider:
             trials=trials,
             idempotency_key=str(uuid4()),
             rerun_of=job if job.environment_id is not None else None,
+            split=job.split,
             picks=(
                 VersionPicks(agent_version_id=credentials_agent.id)
                 if credentials_agent is not None
@@ -3695,6 +3789,51 @@ class SandboxHarnessProvider:
 
         return HarnessSandboxClient()
 
+    # The sandbox server is shared by every organization on an install, and its job
+    # list is not scoped. The platform records which organization and workspace
+    # created each job (its saved environment row) and answers only for those.
+    @staticmethod
+    def _tenant_rows(request):
+        from simulate.models import HarnessEnvironmentCredentials
+        from simulate.services.harness_credentials import request_scope
+        from tfc.middleware.workspace_context import get_current_workspace
+
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return HarnessEnvironmentCredentials.no_workspace_objects.none()
+        if workspace is None:
+            # Saving the row without a workspace lets the save hooks fill in the
+            # request's current one (same organization only); read it back the same way.
+            current = get_current_workspace()
+            if current is not None and current.organization_id == organization.id:
+                workspace = current
+        return HarnessEnvironmentCredentials.no_workspace_objects.filter(
+            organization=organization, workspace=workspace
+        )
+
+    @classmethod
+    def _owns(cls, request, pk) -> bool:
+        return bool(cls._tenant_rows(request).filter(harness_job_id=str(pk)).exists())
+
+    @staticmethod
+    def _job_id(item) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        job = item.get("job")
+        value = (job.get("job_id") if isinstance(job, dict) else None) or item.get(
+            "job_id"
+        )
+        return str(value) if value else None
+
+    @staticmethod
+    def _not_found() -> Response:
+        return Response(
+            build_error_envelope(
+                "harness job not found", status_code=status.HTTP_404_NOT_FOUND
+            ),
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
     def rerun_saved(
         self,
         job_id: str,
@@ -3814,17 +3953,56 @@ class SandboxHarnessProvider:
         return {key: value for key, value in flat.items() if value is not None}
 
     def create(self, request) -> Response:
+        from simulate.services.harness_credentials import (
+            request_scope,
+            save_environment_credentials,
+        )
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
 
+        organization, workspace = request_scope(request)
+        if organization is None:
+            return Response(
+                build_error_envelope("an organization is required"),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         refused = _mint_sandbox_values(request)
         if refused is not None:
             return refused
         try:
             payload = self._flatten_source(request.validated_data)
             result = self._client().submit(payload)
+            job_id = self._job_id(result)
+            if job_id:
+                try:
+                    save_environment_credentials(
+                        job_id,
+                        environment_values={},
+                        secret_refs=payload.get("secret_refs") or {},
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                except Exception:
+                    # A job nobody can see is no use: stop it and say so plainly.
+                    logger.exception(
+                        "sandbox_harness_job_unrecorded", extra={"job_id": job_id}
+                    )
+                    try:
+                        self._client().cancel(job_id)
+                    except Exception:
+                        logger.exception(
+                            "sandbox_harness_job_cancel_failed",
+                            extra={"job_id": job_id},
+                        )
+                    return Response(
+                        build_error_envelope(
+                            "the job could not be recorded; it was cancelled",
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        ),
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except HarnessSandboxRejected as exc:
@@ -3841,14 +4019,16 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        owned = set(self._tenant_rows(request).values_list("harness_job_id", flat=True))
         try:
-            return Response(self._client().list_jobs())
+            jobs = self._client().list_jobs()
         except HarnessSandboxRejected as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except HarnessSandboxUnavailable as exc:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
         from simulate.services.harness_sandbox import (
@@ -3856,7 +4036,14 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
-        refused = _mint_sandbox_values(request)
+        # The check reads the submitted values through refs the sandbox server can
+        # resolve; they are for this check only, so the rows go once it answers.
+        minted: list = []
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
         if refused is not None:
             return refused
         try:
@@ -3870,6 +4057,8 @@ class SandboxHarnessProvider:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        finally:
+            _remove_minted_values(minted)
         return Response(_sandbox_preflight_body(request.validated_data, report))
 
     def retrieve(self, request, pk) -> Response:
@@ -3889,6 +4078,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().get(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -3904,6 +4095,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().cancel(str(pk)))
         except HarnessSandboxRejected as exc:
@@ -3919,6 +4112,8 @@ class SandboxHarnessProvider:
             HarnessSandboxUnavailable,
         )
 
+        if not self._owns(request, pk):
+            return self._not_found()
         try:
             return Response(self._client().adjust(str(pk), request.validated_data))
         except HarnessSandboxRejected as exc:
@@ -4079,11 +4274,11 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
     wanted = lifecycle["wanted"]
     archived_keys = set(lifecycle["archived_views"])
     if wanted == "archived":
+        from simulate.services.harness_scenario_actions import archived_snapshot
+
         rows = ScenarioRows()
         for row in lifecycle["archived_rows"]:
-            content = (
-                row.archived_content if isinstance(row.archived_content, dict) else {}
-            )
+            content, _ = archived_snapshot(row)
             rows.append(as_member(row, content) if content else row)
         return rows, None
     if drafted is not None:

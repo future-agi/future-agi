@@ -1,4 +1,5 @@
-import { expect, request, test as base, type Route } from '@playwright/test';
+import { expect, request, type Route } from '@playwright/test';
+import { test as base } from './skills-screenshot-redaction';
 import { backendRequestContext, firstHopOptions } from './backend-transport';
 import { E2E } from './env';
 

@@ -23,6 +23,7 @@ from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.tests.test_tool_generation import CONTRACT_PATH
 from mcp_server.tool_generation import ToolGenerationError, generate_tool_manifest
 from mcp_server.usage_helpers import get_enabled_tools
+from simulate.views.agent_fix_issue import AgentFixIssueJobViewSet
 from tfc import ee_gating
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
@@ -31,6 +32,7 @@ IMPORTS = "/simulate/api/harness-environments/{id}/evidence-imports/"
 IMPORT = IMPORTS + "{import_id}/"
 EPOCHS = "/simulate/api/agent-fix-runs/"
 CANDIDATE = EPOCHS + "{id}/candidates/{candidate_id}/"
+ISSUE_EPOCHS = "/simulate/api/agent-fix-issues/"
 
 OPEN = [
     ("get_debug_failures", "GET", DEBUG_FAILURES),
@@ -54,7 +56,22 @@ EPOCH = [
     ("get_epoch_candidate_patch", "GET", CANDIDATE + "patch/"),
     ("make_epoch_candidate_default", "POST", CANDIDATE + "make-default/"),
     ("open_epoch_candidate_pull_request", "POST", CANDIDATE + "pull-request/"),
+    ("get_issue_epoch_plan", "GET", ISSUE_EPOCHS + "plan/"),
+    ("list_issue_epochs", "GET", ISSUE_EPOCHS),
+    ("start_issue_epoch", "POST", ISSUE_EPOCHS),
+    ("get_issue_epoch", "GET", ISSUE_EPOCHS + "{id}/"),
+    ("run_issue_epoch", "POST", ISSUE_EPOCHS + "{id}/run/"),
+    ("stop_issue_epoch", "POST", ISSUE_EPOCHS + "{id}/stop/"),
 ]
+# Run Epoch from an Error Feed issue: each tool and the view action it calls.
+ISSUE_ACTIONS = {
+    "get_issue_epoch_plan": "plan",
+    "list_issue_epochs": "list",
+    "start_issue_epoch": "create",
+    "get_issue_epoch": "retrieve",
+    "run_issue_epoch": "run",
+    "stop_issue_epoch": "stop",
+}
 OPEN_NAMES = {name for name, _, _ in OPEN}
 EPOCH_NAMES = {name for name, _, _ in EPOCH}
 # Tools whose call starts billed model work.
@@ -63,6 +80,8 @@ SPENDING = {
     "draft_evidence_import",
     "launch_epoch",
     "retry_epoch",
+    "start_issue_epoch",
+    "run_issue_epoch",
 }
 
 migration = import_module("mcp_server.migrations.0005_enable_epoch_tool_group")
@@ -92,6 +111,22 @@ def test_tools_reuse_mounted_operations(registry, name, method, path):
     view = resolve(concrete).func
     cls = getattr(view, "cls", None) or getattr(view, "view_class", None)
     assert cls is not None
+
+
+@pytest.mark.parametrize(
+    "name,method,path", [entry for entry in EPOCH if entry[0] in ISSUE_ACTIONS]
+)
+def test_issue_epoch_tools_call_the_issue_view_action(registry, name, method, path):
+    """Each tool for Run Epoch from an issue resolves to the action that serves it, so
+    the plan route is not read as a job ID and no tool lands on another view."""
+    tool = registry.get(name)
+    concrete = path
+    for field in tool.request["parameters"]["path"]:
+        concrete = concrete.replace("{" + field + "}", str(uuid4()))
+    view = resolve(concrete).func
+
+    assert view.cls is AgentFixIssueJobViewSet
+    assert view.actions[method.lower()] == ISSUE_ACTIONS[name]
 
 
 @pytest.mark.parametrize("name", sorted(OPEN_NAMES | EPOCH_NAMES))
