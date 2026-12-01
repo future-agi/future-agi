@@ -887,6 +887,20 @@ def _agent_changed_refusal() -> HostedHarnessError:
     )
 
 
+def _require_open_at(review: dict[str, Any], revision: str) -> None:
+    if review.get("status") == APPROVED and revision not in (
+        review_revision(review),
+        review_revision({**review, "status": AWAITING_APPROVAL}),
+    ):
+        raise HostedHarnessError(
+            "design_review_changed",
+            "Someone approved a different version of this design; that one is "
+            "being built",
+            status_code=409,
+        )
+    _require_open(review)
+
+
 def _require_revision(review: dict[str, Any], revision: str) -> None:
     if review_revision(review) != revision:
         raise HostedHarnessError(
@@ -945,14 +959,14 @@ def approve(
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     first = review_for(job)
-    _require_open(first)
+    _require_open_at(first, revision)
     _require_revision(first, revision)
     edits = first.get("edits") or []
     contract_key = _store_approved_contract(job, first) if edits else ""
     try:
         with transaction.atomic():
             locked, review = _locked(job)
-            _require_open(review)
+            _require_open_at(review, revision)
             if locked.state != HostedHarnessJob.State.RECEIVED:
                 raise HostedHarnessError(
                     "design_review_not_waiting",

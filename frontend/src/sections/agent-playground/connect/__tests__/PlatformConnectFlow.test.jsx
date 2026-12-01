@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { handleError } from "src/utils/queryErrorHandler";
 import PlatformConnectFlow from "../PlatformConnectFlow";
 
 const mockNavigate = vi.fn();
@@ -22,6 +27,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 const enqueueSnackbar = vi.fn();
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
+  enqueueSnackbar: (...args) => enqueueSnackbar(...args),
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
 
@@ -33,7 +39,14 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
 
 const renderFlow = (platform) =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          mutationCache: new MutationCache({ onError: handleError }),
+          defaultOptions: { mutations: { retry: false } },
+        })
+      }
+    >
       <PlatformConnectFlow platform={platform} />
     </QueryClientProvider>,
   );
@@ -163,6 +176,55 @@ describe("PlatformConnectFlow", () => {
     mockPost.mockReturnValue(new Promise(() => {}));
     fireEvent.click(connect());
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("shows a refusal once, on its field and nowhere else", async () => {
+    const message =
+      "Vapi has no assistant with this ID; check the ID and try again";
+    mockPost.mockRejectedValue({
+      code: "provider_agent_not_found",
+      error: message,
+      result: message,
+      statusCode: 422,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    expect(await screen.findAllByText(message)).toHaveLength(1);
+    await act(async () => {});
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("toasts any other refusal once", async () => {
+    mockPost.mockRejectedValue({
+      error: "Agent name already exists",
+      result: "Agent name already exists",
+      statusCode: 400,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    await act(async () => {});
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a rate-limited provider above the footer", async () => {
+    const message =
+      "The provider is limiting requests right now; try again in a minute";
+    mockPost.mockRejectedValueOnce({
+      code: "provider_rate_limited",
+      error: message,
+      statusCode: 503,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("keeps any other refusal as a toast", async () => {

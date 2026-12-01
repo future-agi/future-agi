@@ -48,7 +48,7 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, t
                     'the review is approved with one edit that removes notify',
                     'the approved design is stored on the environment, apart from the copy the review opened with',
                     'the design read back after approval marks notify removed and is approved'],
-    browserChecks: ['notify leaves the design and the page says it was removed',
+    browserChecks: ['notify leaves the design and the page says once that it was removed',
                     'the Removed list shows both removals, each with its own Undo',
                     'undoing the first removal brings Change address back and leaves notify listed with its own Undo',
                     'approve sends the revision the page shows'],
@@ -74,14 +74,17 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, t
     await page.goto(`/dashboard/simulate/environments/${seed.environmentId}`);
     await useCaseRemove.click({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: undoRemoving(USE_CASE) })).toBeVisible({ timeout: UI_READY });
-    await expect(useCaseRemove).toHaveCount(0);
+    await expect(useCaseRemove).toHaveCount(0, { timeout: UI_READY });
   });
 
   await test.step('browser: remove notify from the design', async () => {
     await page.getByRole('button', { name: removeNamed('notify') }).click({ timeout: UI_READY });
-    await expect(page.getByText(removedFromPlan('notify'))).toBeVisible({ timeout: UI_READY });
-    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first()).toBeVisible();
+    const removedLine = page.getByText(removedFromPlan('notify'));
+    await expect(removedLine).toHaveCount(1, { timeout: UI_READY });
+    await expect(removedLine).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0, { timeout: UI_READY });
+    await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first())
+      .toBeVisible({ timeout: UI_READY });
     await expect.poll(removedListed, { timeout: UI_READY })
       .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')]);
   });
@@ -90,7 +93,7 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, t
     await page.getByRole('button', { name: undoRemoving(USE_CASE) }).click({ timeout: UI_READY });
     await expect.poll(removedListed, { timeout: UI_READY }).toEqual([undoRemoving('notify')]);
     await expect(useCaseRemove).toBeVisible({ timeout: UI_READY });
-    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0, { timeout: UI_READY });
   });
 
   const shown = await actor.api.get<Review>(reviewPath);

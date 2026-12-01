@@ -71,13 +71,13 @@ const REFUSAL_FIELDS = {
   provider_agent_not_found: "agentId",
   provider_key_rejected: "apiKey",
 };
-const UNREACHABLE = "provider_unreachable";
+const BANNER_CODES = new Set(["provider_unreachable", "provider_rate_limited"]);
 const refusalOf = (error) => {
   const body = error?.response?.data || error;
   const code = body?.code;
   if (REFUSAL_FIELDS[code])
     return { field: REFUSAL_FIELDS[code], text: refusalText(error) };
-  if (code === UNREACHABLE) return { banner: true, text: refusalText(error) };
+  if (BANNER_CODES.has(code)) return { banner: true, text: refusalText(error) };
   return null;
 };
 
@@ -175,6 +175,7 @@ export default function PlatformConnectFlow({ platform }) {
     );
 
   const save = useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () =>
       (await axios.post(endpoints.agentDefinitions.create, payload())).data,
     onSuccess: (data) => {
