@@ -40,8 +40,10 @@ func TestAsyncSubmitRefusedForLicenceAuthorizedRequest(t *testing.T) {
 		t.Fatal("could not obtain a licence-authorized context")
 	}
 
+	// The request also carries a key the store accepts, so only the licence
+	// can be the reason it is refused.
 	h := asyncCallerHandlers()
-	r := asyncCallerRequest(http.MethodPost, "", "").WithContext(licensed)
+	r := asyncCallerRequest(http.MethodPost, "", "synthetic-a").WithContext(licensed)
 	r.Header.Set("x-agentcc-async", "true")
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
@@ -54,4 +56,7 @@ func TestAsyncSubmitRefusedForLicenceAuthorizedRequest(t *testing.T) {
 	if h.asyncStore.Count() != 0 {
 		t.Fatalf("a job was queued for a licence-authorized request: count=%d", h.asyncStore.Count())
 	}
+
+	// Without the licence context the same key queues a job.
+	asyncCallerSubmit(t, asyncCallerHandlers(), "synthetic-a")
 }
