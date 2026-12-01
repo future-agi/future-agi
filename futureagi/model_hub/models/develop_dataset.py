@@ -11,8 +11,6 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -23,6 +21,8 @@ from model_hub.models.choices import (
     StatusType,
 )
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
 
 
 # Pydantic schema for eval reasons
@@ -97,6 +97,9 @@ class Dataset(BaseModel):
         validators=[validate_dataset_source_choice],
         default=DatasetSourceChoices.BUILD.value,
     )
+    # A person tagged its rows as production traffic: evidence imports of it make
+    # regression tests.
+    is_production = models.BooleanField(default=False, db_default=False)
     name = models.CharField(max_length=2000)
     column_order = ArrayField(
         models.CharField(max_length=100),  # Specify the max length for each tag

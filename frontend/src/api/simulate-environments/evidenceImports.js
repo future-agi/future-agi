@@ -237,8 +237,9 @@ export function useDraftEvidenceCases(envId, importId) {
       // The server may already be drafting. Read the review, not another POST.
       return refreshReview(queryClient, envId, importId);
     },
-    onSuccess: (data) => {
-      queryClient.setQueryData(evidenceImportKey(envId, importId), data);
+    // The answer is the light review shape, not this cache's full import: read it again.
+    onSuccess: () => {
+      refreshReview(queryClient, envId, importId);
       refreshImports(queryClient, envId);
     },
   });

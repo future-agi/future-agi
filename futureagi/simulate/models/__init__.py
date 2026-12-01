@@ -18,7 +18,7 @@ from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
-from .evidence_import import EvidenceImport, EvidenceImportCase
+from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -64,6 +64,7 @@ from .hosted_harness import (
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .readiness_fix import ReadinessFixRun
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -84,6 +85,7 @@ __all__ = [
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
     "ProviderCredentials",
@@ -153,4 +155,5 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "ReadinessFixRun",
 ]

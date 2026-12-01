@@ -1993,6 +1993,9 @@ class GetDatasetsView(APIView):
                         "derived_datasets": dataset.derived_datasets_count,
                         "created_at": dataset.created_at.strftime("%Y-%m-%d %H:%M"),
                         "dataset_type": dataset.model_type,
+                        "source": dataset.source,
+                        "is_production": dataset.is_production,
+                        "updated_at": dataset.updated_at,
                     }
                 )
 
@@ -5879,6 +5882,8 @@ class EditDatasetBehaviorView(APIView):
                 dataset.dataset_config = {
                     "dismiss_banner": dataset_config.get("dismiss_banner")
                 }
+            if "is_production" in request.validated_data:
+                dataset.is_production = request.validated_data["is_production"]
 
             # Update dataset name if provided
             if dataset_name:
