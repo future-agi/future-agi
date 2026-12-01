@@ -754,3 +754,25 @@ class TestRead:
             "example",
         ):
             assert hidden not in text
+
+
+def test_upload_and_credentials_keep_outstanding_replacement(
+    auth_client, user, workspace, storage, scheduled,
+):
+    from simulate.services.harness_agent_versions import change_credentials, credential_set
+
+    environment = _environment(user, workspace, "src-inherit", storage, edit=_archive)
+    _store_secrets(user.organization, environment)
+    replacement = change_credentials(environment, secret_values={"OPENAI_API_KEY": "replacement"})
+    _, uploaded = _made(_post(auth_client, environment, {
+        "archive_artifact_id": str(_uploaded(storage, user)),
+    }))
+    assert _side(uploaded).parent.agent_version_id == replacement.id
+    assert credential_set(_side(uploaded)).env["OPENAI_API_KEY"] == "replacement"
+    response = auth_client.post(
+        f"{BASE}/{environment.id}/secrets/compare/",
+        {"values": {"OPENAI_API_KEY": "replacement"}}, format="json",
+    )
+    assert response.json() == {"OPENAI_API_KEY": "unchanged"}
+    changed = change_credentials(environment, secret_values={"EXTRA": "added"}, activate=False)
+    assert credential_set(_side(changed)).env["OPENAI_API_KEY"] == "replacement"

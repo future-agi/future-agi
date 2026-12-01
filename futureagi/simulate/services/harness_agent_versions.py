@@ -1380,7 +1380,7 @@ def change_credentials(
             if environment.agent_version_id
             else None
         )
-        if parent is not None and activate:
+        if parent is not None:
             parent = _outstanding_request(environment, parent) or parent
     if parent is None:
         raise _agent_versions_unavailable()

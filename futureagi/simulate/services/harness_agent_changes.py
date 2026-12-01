@@ -1164,7 +1164,10 @@ def change_agent_source(
     if parent is None:
         raise _agent_versions_unavailable()
     environment.agent_version = parent
-    facts = _facts(environment)
+    parent = _outstanding_request(environment, parent) or parent
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
     kind = facts.source_kind
     current = copy.deepcopy(facts.agent_payload or {})
     env_source = dict((environment.payload or {}).get("source") or {})
