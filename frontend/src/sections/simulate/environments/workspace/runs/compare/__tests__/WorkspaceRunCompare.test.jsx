@@ -180,6 +180,18 @@ describe("RunCompare, runs of a split", () => {
     expect(colour(flagged)).not.toBe(colour(worse));
     expect(colour(flagged)).not.toBe(colour(better));
   });
+
+  it("greys only a null verdict, never a change that leaves it out", () => {
+    renderWithRouter(
+      <>
+        <DiffArrow change={{ up: true, better: null, text: "500ms" }} />
+        <DiffArrow change={{ up: true, text: "500ms" }} />
+      </>,
+    );
+    const [flagged, unstated] = screen.getAllByTestId("diff-arrow");
+    const colour = (el) => getComputedStyle(el).color;
+    expect(colour(unstated)).not.toBe(colour(flagged));
+  });
 });
 
 describe("RunCompare", () => {

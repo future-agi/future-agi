@@ -39,14 +39,16 @@ RunDot.propTypes = {
   colorIndex: PropTypes.number,
 };
 
-// A change against the baseline: an arrow the way it moved, green when that's
-// better and red when worse, grey when the run isn't comparable (better is
-// null). Screen readers hear both in words.
 const TONE = { true: "status.success.fg", false: "status.danger.fg" };
 
+// A change against the baseline: an arrow the way it moved, green when that's
+// better and red when worse, grey when the run isn't comparable (better is
+// null). Screen readers hear the movement, and the verdict only when the run
+// is judged.
 export function DiffArrow({ change }) {
   if (!change) return null;
-  const tone = TONE[change.better] ?? "text.secondary";
+  const tone =
+    change.better === null ? "text.secondary" : TONE[change.better] ?? "inherit";
   return (
     <Stack
       component="span"

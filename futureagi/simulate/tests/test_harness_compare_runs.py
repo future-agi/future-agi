@@ -1349,7 +1349,11 @@ def test_a_run_not_comparable_shows_its_changes_without_better_or_worse():
     from simulate.services.run_compare_page import _with_diffs
 
     base = _diff_call(latency_ms=400.0, csat=8.0)
-    slower = _diff_call(latency_ms=900.0, csat=6.0)
+    slower = _diff_call(
+        latency_ms=900.0,
+        csat=6.0,
+        sub_goal_results=[{"name": "a", "passed": True}, {"name": "b"}],
+    )
 
     calls = _with_diffs(
         {"base": [base], "judged": [slower], "flagged": [slower]}, "base", {"judged"}
@@ -1359,6 +1363,8 @@ def test_a_run_not_comparable_shows_its_changes_without_better_or_worse():
     assert judged["measures"]["latency"] == {"up": True, "better": False, "change": 500}
     assert flagged["measures"]["latency"] == {"up": True, "better": None, "change": 500}
     assert flagged["measures"]["csat"]["better"] is None
+    assert judged["sub_goals"] == {"up": False, "better": False, "change": 1}
+    assert flagged["sub_goals"] == {"up": False, "better": None, "change": 1}
     assert calls["base"][0]["diff"] is None
 
 
