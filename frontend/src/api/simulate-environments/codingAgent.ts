@@ -58,7 +58,7 @@ export function codingAgentSetup(setupUrl: string): string {
     "Skip this if the `fagi` command already works here.",
     "",
     "1. Install the Future AGI CLI: `npm install -g @future-agi/cli`. To run it without installing, use `npx @future-agi/cli` in place of `fagi` in each command.",
-    "2. Sign in: `fagi login`.",
+    "2. Sign in: `fagi auth login`.",
     `3. Optional: add the Future AGI MCP server to your coding agent, so it can read this brief and the verdict as tools. The steps for Claude Code, Cursor and Codex are at ${setupUrl}.`,
   ].join("\n");
 }
