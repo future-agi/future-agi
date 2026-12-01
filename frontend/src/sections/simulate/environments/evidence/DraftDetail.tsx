@@ -157,8 +157,14 @@ function Sections({
     [REVIEW_COPY.evidenceRows.artifacts, "missing"],
     [REVIEW_COPY.evidenceRows.state, heldOf(detail.starting_state?.status)],
   ];
-  const actors = draft?.actors?.filter((actor) => actor?.name) ?? [];
-  const fixture = Object.keys(draft?.fixture ?? {});
+  const actors = draft?.actors ?? [];
+  // The seeded records, when the fixture is a record set; any other JSON names none.
+  const fixture =
+    draft?.fixture &&
+    typeof draft.fixture === "object" &&
+    !Array.isArray(draft.fixture)
+      ? Object.keys(draft.fixture)
+      : [];
   const checks = draft?.sub_goals ?? [];
   return (
     <>
@@ -227,7 +233,7 @@ function Sections({
               ]),
               ...actors.map((actor): [ReactNode, ReactNode] => [
                 REVIEW_COPY.person,
-                REVIEW_COPY.actor(actor.name as string),
+                REVIEW_COPY.actor(actor.id),
               ]),
               ...(detail.tools ?? []).map((tool): [ReactNode, ReactNode] => [
                 REVIEW_COPY.tool,
@@ -252,7 +258,7 @@ function Sections({
           <Rows
             rows={detail.redaction_counts.map((one): [ReactNode, ReactNode] => [
               `${REVIEW_COPY.entities[one.entity] ?? REVIEW_COPY.entities.other} · ${one.count}`,
-              `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.example)}`,
+              `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.replacement)}`,
             ])}
           />
         ) : (

@@ -3,7 +3,6 @@ import { vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
 import type {
-  CaseDraft,
   EpochDefaults,
   EvidenceCaseDetail,
   EvidencePeek,
@@ -173,17 +172,15 @@ export const caseDetail = (
     sub_goals: [
       { name: "Checks the order", what: "", critical: true, new: true },
     ],
-    actors: [{ name: "Caller A", role: "customer" }],
+    actors: [{ id: "caller", instruction: "Ask for a refund on order ORD-1." }],
     door_problem: null,
-  } as unknown as CaseDraft,
+  },
   notes: {
     happened: "The agent refunded a live order.",
     assumptions: ["The order was cancelled before the call."],
   },
   evidence_class: "synthetic",
-  redaction_counts: [
-    { entity: "names", count: 2, example: "Person B" },
-  ] as unknown as EvidenceCaseDetail["redaction_counts"],
+  redaction_counts: [{ entity: "names", count: 2, replacement: "Person B" }],
   tools: [
     { name: "lookup_order", in_world: true },
     { name: "crm_note", in_world: false },

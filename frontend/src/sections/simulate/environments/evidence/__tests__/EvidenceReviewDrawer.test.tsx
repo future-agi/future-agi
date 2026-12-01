@@ -330,6 +330,15 @@ describe("EvidenceReviewDrawer", () => {
     expect(await tooltipOf(run)).toBe("Your plan doesn't include Epoch.");
   });
 
+  it("names a draft's actor by its id and a redaction by its replacement", async () => {
+    open();
+    const detail = await screen.findByTestId("draft-detail-c1");
+    expect(await within(detail).findByText("→ caller")).toBeInTheDocument();
+    expect(
+      within(detail).getByText("Fake value · e.g. Person B"),
+    ).toBeInTheDocument();
+  });
+
   it("opens the source in a new tab, never this one", async () => {
     open();
     const detail = await screen.findByTestId("draft-detail-c1");
