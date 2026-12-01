@@ -22,6 +22,10 @@ const RULE_TOO_LONG = `A rule can be at most ${MAX_RULE_LENGTH} characters`;
 // futureagi/simulate/services/harness_design_contract.py (_numbered, prefix "rule").
 const RULE_ID = 'rule-1';
 const RULE_TEXT = 'Run check_otp before any refund';
+const REMOVE = 'Remove';
+const undoRemoving = (label: string) => `Undo removing ${label}`;
+// The third of CONTRACT.real_use_cases in e2e/lib/design-review-seed.ts.
+const USE_CASE = 'Change address';
 // Table from futureagi/simulate/models/hosted_harness.py (HostedHarnessJob.Meta.db_table).
 const JOBS_TABLE = 'simulate_hosted_harness_job';
 
@@ -40,22 +44,29 @@ interface StoredReview {
   reviewed_contract_key: string;
 }
 
-test('SIM-E2E-051: a person reviews a read design, removes a tool, rewords a rule and approves exactly what is on screen', {
+test('SIM-E2E-051: a person reviews a read design, removes and restores items, rewords a rule, then approves what is on screen', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-051', area: 'simulate',
     userGoal: 'A developer reviews the design read from their agent, takes out a tool the test world should not '
-      + 'have, rewords a rule, and approves the design they see so the build starts from it',
+      + 'have, puts back a use case removed by mistake, rewords a rule, and approves the design they see so the '
+      + 'build starts from it',
     steps: ['seed an environment whose read design waits for approval (e2e/lib/design-review-seed.ts)',
-            'open the environment', 'remove the notify tool from the design',
+            'open the environment', 'remove the Change address use case from the design',
+            'remove the notify tool from the design',
+            'undo removing Change address from the Removed list',
+            'read the design again (GET harness-environments/<id>/design-review/)',
             'reword the first rule past 2000 characters, then to a shorter wording, and save it',
             'read the design again (GET harness-environments/<id>/design-review/)',
             'approve and build'],
-    backendChecks: ['the review is approved with the notify removal and the saved rewording of rule-1',
+    backendChecks: ['after the undo the design holds only the notify removal',
+                    'the review is approved with the notify removal and the saved rewording of rule-1',
                     'the approved design is stored on the environment, apart from the copy the review opened with',
                     'the design read back after approval marks notify removed, holds the new rule-1 wording, '
                       + 'and is approved'],
     browserChecks: ['notify leaves the design and the page says it was removed',
+                    'the Removed list shows both removals, each with its own Undo',
+                    'undoing the first removal brings Change address back and leaves notify listed with its own Undo',
                     'a rule over 2000 characters says so, keeps every character, and cannot be saved',
                     'approve sends the revision the page shows'],
   }),
@@ -68,12 +79,45 @@ test('SIM-E2E-051: a person reviews a read design, removes a tool, rewords a rul
   const reworded = `${RULE_TEXT}, checked by ${name}`;
   await testInfo.attach('minted', { contentType: 'application/json', body: JSON.stringify({ reworded }) });
 
-  await test.step('browser: remove notify from the design', async () => {
+  const useCaseRemove = page.locator('div')
+    .filter({ has: page.getByText(USE_CASE, { exact: true }) })
+    .filter({ has: page.getByRole('button', { name: REMOVE, exact: true }) })
+    .last()
+    .getByRole('button', { name: REMOVE, exact: true });
+  const removedUndos = page.getByRole('button', { name: /^Undo removing / });
+  const removedListed = () => removedUndos.evaluateAll(
+    (buttons) => buttons.map((button) => button.getAttribute('aria-label')),
+  );
+
+  await test.step('browser: remove the Change address use case', async () => {
     await page.goto(`/dashboard/simulate/environments/${seed.environmentId}`);
+    await useCaseRemove.click({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: undoRemoving(USE_CASE) })).toBeVisible({ timeout: UI_READY });
+    await expect(useCaseRemove).toHaveCount(0);
+  });
+
+  await test.step('browser: remove notify from the design', async () => {
     await page.getByRole('button', { name: removeNamed('notify') }).click({ timeout: UI_READY });
     await expect(page.getByText(removedFromPlan('notify'))).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
     await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first()).toBeVisible();
+    await expect.poll(removedListed, { timeout: UI_READY })
+      .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')]);
+  });
+
+  await test.step('browser: undo the first removal from the Removed list', async () => {
+    await page.getByRole('button', { name: undoRemoving(USE_CASE) }).click({ timeout: UI_READY });
+    await expect.poll(removedListed, { timeout: UI_READY }).toEqual([undoRemoving('notify')]);
+    await expect(useCaseRemove).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0);
+  });
+
+  const undone = await actor.api.get<Review>(reviewPath);
+  await testInfo.attach('review-after-undo', { contentType: 'application/json', body: JSON.stringify(undone) });
+
+  await test.step('api: after the undo the design holds only the notify removal', async () => {
+    expect(undone.edits.map(({ op, kind, id }) => ({ op, kind, id })))
+      .toEqual([{ op: 'remove', kind: 'tool', id: 'notify' }]);
   });
 
   await test.step('browser: an over-long rule is refused on the page, a shorter one is saved', async () => {
