@@ -54508,192 +54508,220 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
   limit: zod.number().min(1).optional(),
 });
 
-export const SimulateAgentDefinitionsListResponseItem = zod.object({
-  id: zod.string().uuid().optional(),
-  agent_name: zod.string().min(1).optional().describe("Name of the AI agent"),
-  agent_type: zod.enum(["voice", "text"]).optional(),
-  contact_number: zod
-    .union([
-      zod.string().min(1).describe("Phone number associated with the AI agent"),
-      zod.null(),
-    ])
-    .optional(),
-  inbound: zod
-    .boolean()
-    .optional()
-    .describe("Whether the agent handles inbound calls"),
-  target_speaks_first: zod
-    .union([
-      zod
-        .boolean()
-        .describe(
-          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-        ),
-      zod.null(),
-    ])
-    .optional(),
-  description: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Detailed description of the AI agent's purpose and capabilities",
-    ),
-  assistant_id: zod
-    .union([
-      zod.string().min(1).describe("External identifier for the assistant"),
-      zod.null(),
-    ])
-    .optional(),
-  provider: zod
-    .union([
-      zod.string().min(1).describe("Provider of the AI agent"),
-      zod.null(),
-    ])
-    .optional(),
-  language: zod
-    .union([
-      zod
-        .enum([
-          "ar",
-          "bg",
-          "zh",
-          "cs",
-          "da",
-          "nl",
-          "en",
-          "fi",
-          "fr",
-          "de",
-          "el",
-          "hi",
-          "hu",
-          "id",
-          "it",
-          "ja",
-          "ko",
-          "ms",
-          "no",
-          "pl",
-          "pt",
-          "ro",
-          "ru",
-          "sk",
-          "es",
-          "sv",
-          "tr",
-          "uk",
-          "vi",
-        ])
-        .describe("Language of the agent"),
-      zod.null(),
-    ])
-    .optional(),
-  languages: zod
-    .union([
-      zod.array(
-        zod
-          .enum([
-            "ar",
-            "bg",
-            "zh",
-            "cs",
-            "da",
-            "nl",
-            "en",
-            "fi",
-            "fr",
-            "de",
-            "el",
-            "hi",
-            "hu",
-            "id",
-            "it",
-            "ja",
-            "ko",
-            "ms",
-            "no",
-            "pl",
-            "pt",
-            "ro",
-            "ru",
-            "sk",
-            "es",
-            "sv",
-            "tr",
-            "uk",
-            "vi",
-          ])
-          .describe("Language of the agent"),
-      ),
-      zod.null(),
-    ])
-    .optional(),
-  websocket_url: zod
-    .union([
-      zod
+export const SimulateAgentDefinitionsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.union([zod.string().url().min(1), zod.null()]),
+  previous: zod.union([zod.string().url().min(1), zod.null()]),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
         .string()
-        .url()
         .min(1)
-        .describe("WebSocket URL for real-time communication with the agent"),
-      zod.null(),
-    ])
-    .optional(),
-  websocket_headers: zod
-    .union([
-      zod
-        .object({})
-        .passthrough()
-        .describe("Headers to be sent to the websocket server"),
-      zod.null(),
-    ])
-    .optional(),
-  workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
-  knowledge_base: zod.union([zod.string().uuid(), zod.null()]).optional(),
-  organization: zod
-    .string()
-    .uuid()
-    .optional()
-    .describe("Organization this agent definition belongs to"),
-  created_at: zod.string().datetime({ offset: true }).optional(),
-  updated_at: zod.string().datetime({ offset: true }).optional(),
-  latest_version: zod.string().optional(),
-  latest_version_id: zod.string().optional(),
-  model_details: zod
-    .union([
-      zod.object({}).passthrough().describe("Details of the model"),
-      zod.null(),
-    ])
-    .optional(),
-  model: zod
-    .union([zod.string().min(1).describe("Model of the agent"), zod.null()])
-    .optional(),
-  agent_kind: zod.union([zod.string().min(1), zod.null()]).optional(),
-  source: zod.union([zod.string().min(1), zod.null()]).optional(),
-  version_count: zod.number().optional(),
-  environment_count: zod.number().optional(),
-  tested_by_environment: zod.boolean().optional(),
-  environments: zod
-    .array(
-      zod.object({
-        id: zod.string().uuid(),
-        name: zod.string().min(1),
-      }),
-    )
-    .optional(),
-  observe_project: zod
-    .union([
-      zod.object({
-        id: zod.string().uuid(),
-        name: zod.string().min(1),
-      }),
-      zod.null(),
-    ])
-    .optional(),
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe("Phone number associated with the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .union([
+          zod
+            .boolean()
+            .describe(
+              "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .union([
+          zod.string().min(1).describe("External identifier for the assistant"),
+          zod.null(),
+        ])
+        .optional(),
+      provider: zod
+        .union([
+          zod.string().min(1).describe("Provider of the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
+      language: zod
+        .union([
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+          zod.null(),
+        ])
+        .optional(),
+      languages: zod
+        .union([
+          zod.array(
+            zod
+              .enum([
+                "ar",
+                "bg",
+                "zh",
+                "cs",
+                "da",
+                "nl",
+                "en",
+                "fi",
+                "fr",
+                "de",
+                "el",
+                "hi",
+                "hu",
+                "id",
+                "it",
+                "ja",
+                "ko",
+                "ms",
+                "no",
+                "pl",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "es",
+                "sv",
+                "tr",
+                "uk",
+                "vi",
+              ])
+              .describe("Language of the agent"),
+          ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_url: zod
+        .union([
+          zod
+            .string()
+            .url()
+            .min(1)
+            .describe(
+              "WebSocket URL for real-time communication with the agent",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_headers: zod
+        .union([
+          zod
+            .object({})
+            .passthrough()
+            .describe("Headers to be sent to the websocket server"),
+          zod.null(),
+        ])
+        .optional(),
+      workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      knowledge_base: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      latest_version: zod
+        .union([
+          zod.number().describe("Get the latest version number for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      latest_version_id: zod
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Get the latest version id for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      model_details: zod
+        .union([
+          zod.object({}).passthrough().describe("Details of the model"),
+          zod.null(),
+        ])
+        .optional(),
+      model: zod
+        .union([zod.string().min(1).describe("Model of the agent"), zod.null()])
+        .optional(),
+      agent_kind: zod.union([zod.string().min(1), zod.null()]).optional(),
+      source: zod.union([zod.string().min(1), zod.null()]).optional(),
+      version_count: zod.number().optional(),
+      environment_count: zod.number().optional(),
+      tested_by_environment: zod.boolean().optional(),
+      environments: zod
+        .array(
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+        )
+        .optional(),
+      observe_project: zod
+        .union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+          zod.null(),
+        ])
+        .optional(),
+    }),
+  ),
 });
-export const SimulateAgentDefinitionsListResponse = zod.array(
-  SimulateAgentDefinitionsListResponseItem,
-);
 
 /**
  * Bulk soft-delete agent definitions.

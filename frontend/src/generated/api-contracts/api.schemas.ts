@@ -24343,14 +24343,6 @@ export const AgentDefinitionListResponseApiAgentType = {
   text: "text",
 } as const;
 
-export type AgentDefinitionListResponseApiWebsocketHeaders = {
-  [key: string]: unknown;
-} | null;
-
-export type AgentDefinitionListResponseApiModelDetails = {
-  [key: string]: unknown;
-} | null;
-
 export interface RunEnvironmentRefApi {
   id: string;
   /** @minLength 1 */
@@ -24362,6 +24354,14 @@ export interface ObserveProjectRefApi {
   /** @minLength 1 */
   name: string;
 }
+
+export type AgentDefinitionListResponseApiWebsocketHeaders = {
+  [key: string]: unknown;
+} | null;
+
+export type AgentDefinitionListResponseApiModelDetails = {
+  [key: string]: unknown;
+} | null;
 
 export interface AgentDefinitionListResponseApi {
   readonly id?: string;
@@ -24454,8 +24454,8 @@ export interface AgentDefinitionListResponseApi {
   readonly organization?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-  readonly latest_version?: string;
-  readonly latest_version_id?: string;
+  latest_version?: number | null;
+  latest_version_id?: string | null;
   model_details?: AgentDefinitionListResponseApiModelDetails;
   model?: string | null;
   agent_kind?: string | null;
@@ -24465,6 +24465,15 @@ export interface AgentDefinitionListResponseApi {
   readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi | null;
+}
+
+export interface AgentDefinitionListPaginatedResponseApi {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  total_pages: number;
+  current_page: number;
+  results: AgentDefinitionListResponseApi[];
 }
 
 export interface AgentDefinitionBulkDeleteRequestApi {
