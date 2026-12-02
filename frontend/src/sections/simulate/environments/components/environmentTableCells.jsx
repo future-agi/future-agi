@@ -26,8 +26,13 @@ export const NumberCell = ({ getValue }) => {
 };
 NumberCell.propTypes = { getValue: PropTypes.func };
 
-export const AgentTypeCell = ({ getValue }) => {
-  const m = MODALITY[getValue?.()] || UNIDENTIFIED_MODALITY;
+export const AgentTypeCell = ({ getValue, row }) => {
+  // A design's builder picks the type, so until then it isn't decided.
+  const m =
+    MODALITY[getValue?.()] ||
+    (row?.original?.design
+      ? { ...UNIDENTIFIED_MODALITY, label: "Not decided yet" }
+      : UNIDENTIFIED_MODALITY);
   return (
     <Stack
       direction="row"
@@ -46,7 +51,7 @@ export const AgentTypeCell = ({ getValue }) => {
     </Stack>
   );
 };
-AgentTypeCell.propTypes = { getValue: PropTypes.func };
+AgentTypeCell.propTypes = { getValue: PropTypes.func, row: PropTypes.object };
 
 export const NameCell = ({ row }) => {
   const { name, envVersion } = row?.original || {};

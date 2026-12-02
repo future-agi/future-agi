@@ -174,7 +174,7 @@ export default function OverviewPanel({
       >
         <Fact
           label={OVERVIEW_COPY.facts.channel}
-          value={surface?.label ?? "-"}
+          value={surface?.label ?? (fromDesign ? "Not decided yet" : "-")}
         />
         <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
         {/* Domain, direction, source and mode are real §6 fields; a client-only

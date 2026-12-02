@@ -75,11 +75,7 @@ import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import DesignWorkspace from "../design/DesignWorkspace";
 import { useEnvironmentAgentPick } from "src/api/simulate-environments/environmentAgent";
-import {
-  designApproved,
-  designQuestion,
-  typeQuestion,
-} from "../design/designQuestion";
+import { designApproved, designQuestion } from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
 
@@ -181,7 +177,9 @@ export default function EnvironmentWorkspace() {
   // is the one while its source review is still open.
   const reviewOpen =
     Boolean(reviewId) &&
-    !["accepted", "cancelled", "expired"].includes(metadata.source_review?.state);
+    !["accepted", "cancelled", "expired"].includes(
+      metadata.source_review?.state,
+    );
   const reviewStage =
     ["awaiting_source_review", "source_review_dispatch_pending"].includes(
       jobStage,
@@ -533,9 +531,7 @@ export default function EnvironmentWorkspace() {
     const designState = Object.values(DESIGN_STATE).includes(stage)
       ? stage
       : null;
-    const question =
-      metadata.design && designQuestion(designJob?.conversation);
-    const askingType = metadata.design && typeQuestion(designJob?.conversation);
+    const question = metadata.design && designQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -555,7 +551,8 @@ export default function EnvironmentWorkspace() {
         !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
-      Boolean(metadata.design) && (reviewStage || Boolean(question) || drafting);
+      Boolean(metadata.design) &&
+      (reviewStage || Boolean(question) || drafting);
     return (
       <Box
         sx={{
@@ -605,7 +602,6 @@ export default function EnvironmentWorkspace() {
             canEdit={canEdit}
             question={question}
             drafting={drafting}
-            typeQuestion={askingType || null}
             progress={designPanel}
             requirements={metadata.design?.requirements}
             modality={metadata.design?.modality}
