@@ -3365,11 +3365,6 @@ class DatasetBehaviorRequestSerializer(serializers.Serializer):
     )
     column_config = serializers.JSONField(required=False, default=dict)
     dataset_config = serializers.JSONField(required=False, default=dict)
-    is_production = serializers.BooleanField(
-        required=False,
-        help_text="Tag the rows as production traffic: evidence imports of the "
-        "dataset make regression tests.",
-    )
 
 
 class DatasetCellValueField(serializers.Field):

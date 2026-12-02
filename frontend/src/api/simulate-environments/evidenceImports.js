@@ -9,6 +9,7 @@ import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax,
 } from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
+import { designNotSaved, isDesignEnvId } from "./designEnvironment";
 
 // Observe sessions or calls or dataset rows frozen as evidence for an
 // environment's tests, or transcripts a person added, and the review that
@@ -128,8 +129,10 @@ export const createBody = ({
 };
 
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
-export const createEvidenceImport = async (envId, body) =>
-  (await axios.post(importsPath(envId), createBody(body))).data;
+export const createEvidenceImport = async (envId, body) => {
+  if (isDesignEnvId(envId)) throw designNotSaved();
+  return (await axios.post(importsPath(envId), createBody(body))).data;
+};
 
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
 export const getEvidenceImport = async (envId, importId) =>
@@ -137,7 +140,7 @@ export const getEvidenceImport = async (envId, importId) =>
 
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
 export const listEvidenceImports = async (envId) =>
-  (await axios.get(importsPath(envId))).data;
+  isDesignEnvId(envId) ? [] : (await axios.get(importsPath(envId))).data;
 
 // Nothing of it added: the import goes, and a transcript's stored text with
 // it. Some of it added: only the cases not added go.

@@ -49,7 +49,6 @@ const datasetsPage = {
         created_at: "2026-11-30 09:12",
         dataset_type: "GenerativeLLM",
         source: "build",
-        is_production: false,
         updated_at: "2026-11-30T09:12:44.120000Z",
       },
     ],
