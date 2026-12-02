@@ -565,7 +565,10 @@ export default function DesignReviewStage({ envId, sources = null }) {
 
       {blocker && <ReviewBanner {...blocker} />}
 
-      <ReviewBrief brief={review.brief} />
+      <ReviewBrief
+        brief={review.brief}
+        sourceCount={sources?.items?.length || 0}
+      />
 
       {sourcesSection(waiting, canEdit && (waiting || retryAccept))}
 

@@ -73,6 +73,7 @@ export const REVIEW_COPY = {
   },
   descriptionFallback: "Proposed from the agent's prompt, code and tools",
   sourcesValue: "The agent alone",
+  sourcesWithFiles: (count) => `The agent and ${plural(count, "source")}`,
   channel: { chat: "Chat", voice: "Voice" },
   noAgent: "None yet. Connect one after you save",
   unsupported: "Can't be built here",

@@ -52,14 +52,19 @@ ReviewBanner.propTypes = {
   onClick: PropTypes.func,
 };
 
-export default function ReviewBrief({ brief }) {
+export default function ReviewBrief({ brief, sourceCount = 0 }) {
   const agent = brief?.agent;
   const rows = [
     [
       REVIEW_COPY.briefRows.description,
       brief?.description || REVIEW_COPY.descriptionFallback,
     ],
-    [REVIEW_COPY.briefRows.sources, REVIEW_COPY.sourcesValue],
+    [
+      REVIEW_COPY.briefRows.sources,
+      sourceCount > 0
+        ? REVIEW_COPY.sourcesWithFiles(sourceCount)
+        : REVIEW_COPY.sourcesValue,
+    ],
     [
       REVIEW_COPY.briefRows.channel,
       REVIEW_COPY.channel[brief?.channel] || REVIEW_COPY.channel.chat,
@@ -138,6 +143,7 @@ export default function ReviewBrief({ brief }) {
 }
 
 ReviewBrief.propTypes = {
+  sourceCount: PropTypes.number,
   brief: PropTypes.shape({
     description: PropTypes.string,
     channel: PropTypes.string,
