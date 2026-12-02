@@ -172,3 +172,28 @@ describe('runtime copy (§2.1, UX-06)', () => {
     document.querySelectorAll('a').forEach((anchor) => expect(anchor).not.toHaveAttribute('target'));
   });
 });
+
+describe('display names for producer-reported values', () => {
+  const inherited = ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf'];
+
+  it('reads only own keys, so inherited names fall back', () => {
+    for (const value of inherited) {
+      expect(copy.viaName(value)).toBe(value);
+      expect(copy.errorTypeName(value)).toBe('other');
+      expect(copy.failedLoadChip('refund-policy', value)).toBe('refund-policy · load failed · other error');
+      expect(copy.consumerLine({ label: 'app', channel: value })).toBe(`app · ${value}`);
+      expect(copy.ownName(copy.EVIDENCE, value, value)).toBe(value);
+      expect(copy.ownName(copy.EVIDENCE, value, null)).toBeNull();
+    }
+  });
+
+  it('still names known values and passes unknown ones through', () => {
+    expect(copy.viaName('host.codex')).toBe('Codex');
+    expect(copy.viaName('sdk.read_file')).toBe('sdk.read_file');
+    expect(copy.errorTypeName('local_modification')).toBe('changed on disk');
+    expect(copy.consumerLine({ label: 'app', channel: 'mcp' })).toBe('app · MCP');
+    expect(copy.ownName(copy.EVIDENCE, 'agent_read')).toBe('Read by the agent');
+    expect(copy.ownName(copy.EVIDENCE, undefined, 'fallback')).toBe('fallback');
+    expect(copy.ownName(copy.EVIDENCE, 42, 'fallback')).toBe('fallback');
+  });
+});

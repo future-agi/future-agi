@@ -94,6 +94,7 @@ func main() {
 		log.Error("chwriter init failed", "err", err)
 		os.Exit(1)
 	}
+	writer.SetLogger(log)
 	defer writer.Close()
 
 	if !cfg.Auth.IsEnabled() {

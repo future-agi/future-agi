@@ -227,6 +227,59 @@ export const shortDigest = (digest) => {
 export const isAdaptationApproval = (question) =>
   String(question?.prompt || "").startsWith("Use this binding for ");
 
+// A design's steps (environment-releases.md §7.9), each done once the builder's tool for it
+// succeeded. Building starts only after the person approves the proposal, so the first build
+// tool to succeed marks the design approved.
+export const DESIGN_STEPS = [
+  {
+    key: "approved",
+    label: "Design approved",
+    activeLabel: "Preparing your design",
+    tools: [
+      "create_schema",
+      "define_tool",
+      "add_policy_rule",
+      "import_rows",
+      "save_world",
+    ],
+  },
+  {
+    key: "world",
+    label: "World, tools and rules built",
+    activeLabel: "Building the world, tools and rules",
+    tools: ["save_world"],
+  },
+  {
+    key: "suite",
+    label: "Scenarios written and proved",
+    activeLabel: "Writing and proving scenarios",
+    tools: ["check_design"],
+  },
+  {
+    key: "sealed",
+    label: "Sealed as your environment",
+    activeLabel: "Sealing your environment",
+    tools: ["finish_design"],
+  },
+];
+
+// The failure codes of a design that can be continued from its checkpoint.
+export const CONTINUABLE_DESIGN_CODES = ["design_waiting", "design_unfinished"];
+
+export const designProgress = (conversation) => {
+  const done = new Set();
+  for (const event of conversation?.events || []) {
+    if (event?.kind !== "tool_result" || event?.payload?.is_error) continue;
+    const tool = String(event?.payload?.tool || "");
+    for (const step of DESIGN_STEPS) {
+      if (step.tools.some((one) => tool === one || tool.endsWith(`__${one}`))) {
+        done.add(step.key);
+      }
+    }
+  }
+  return done;
+};
+
 // The answers that workbench takes as yes; any other keeps the binding open.
 const ADAPTATION_YES = new Set(["yes", "y", "true", "approve", "approved", "ok"]);
 export const isAdaptationYes = (answer) =>

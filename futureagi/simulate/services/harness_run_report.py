@@ -13,7 +13,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.harness_releases import _error, _visible, held_composition
 from simulate.services.hosted_harness import current_run_receipts
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
@@ -43,10 +43,11 @@ def differing_fields(first: dict[str, Any], second: dict[str, Any]) -> list[str]
     differing = [
         field for field in COMPARABLE_FIELDS if first.get(field) != second.get(field)
     ]
-    if (first.get("selection") or {}).get("scenario_keys") != (
-        second.get("selection") or {}
-    ).get("scenario_keys"):
-        differing.append("selection.scenario_keys")
+    first_selection = first.get("selection") or {}
+    second_selection = second.get("selection") or {}
+    for field in ("scenario_keys", "trials"):
+        if first_selection.get(field) != second_selection.get(field):
+            differing.append(f"selection.{field}")
     return differing
 
 
@@ -55,7 +56,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def _root(suite: HarnessSuiteRelease) -> HarnessSuiteRelease:
-    while (parent := suite.parent) is not None:
+    while suite.parent_id and (parent := suite.parent) is not None:
         suite = parent
     return suite
 
@@ -141,6 +142,10 @@ def run_report(
     suite = _visible(
         HarnessSuiteRelease, environment.organization, manifest["suite"]["digest"]
     )
+    if suite is None:
+        raise _error(
+            "release_not_found", "the run's suite release no longer exists", 404
+        )
     by_key = {entry["key"]: entry for entry in suite.manifest["scenarios"]}
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
@@ -185,6 +190,7 @@ def run_report(
         differing = differing_fields(manifest, baseline_manifest)
         comparability = {
             "baseline_run_id": baseline_run_id,
+            "baseline_trials": baseline_manifest["selection"]["trials"],
             "comparable": not differing,
             "differing": differing,
         }
