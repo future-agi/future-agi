@@ -60223,7 +60223,7 @@ export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPagePar
      */
     cursor?: number;
     /**
-     * Only the scenarios a run of this split would run, as the run plan names them; absent lists every scenario.
+     * Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.
      */
     split?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit;
   };

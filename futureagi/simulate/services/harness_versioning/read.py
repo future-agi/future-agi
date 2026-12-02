@@ -951,7 +951,10 @@ def suite_member_page(
 
 def _split_keys(job: HostedHarnessJob, suite_version_id: Any, split: str) -> list[str]:
     """The scenarios a run of ``split`` on this suite version would run, as the run
-    plan resolves them. A list read never runs the agent, so its blob is not read."""
+    plan resolves them for the default environment and agent versions; with other
+    picks, the run plan's ``scenario_keys`` is the answer. Pins resolve with
+    ``documents=actors_enabled()``, as a run does; a list read never runs the agent,
+    so its credential blob is not read."""
     from simulate.services.harness_versioning.locked_versions import select_split
 
     pins = resolve_run_pins(
