@@ -110,15 +110,27 @@ export const leadSentence = ({ subject, agents, projects, compare }) => {
 };
 
 // Failed loads and contents (§7.3 items 1 and 2, UX-04).
-const ERROR_TYPE = { integrity: "integrity", authorization: "authorization", lease: "lease", not_found: "not found", other: "other" };
+const ERROR_TYPE = {
+  integrity: "integrity",
+  authorization: "authorization",
+  lease: "lease",
+  not_found: "not found",
+  local_modification: "changed on disk",
+  other: "other",
+};
 export const errorTypeName = (type) => ERROR_TYPE[type] || "other";
 export const ERROR_TYPE_DETAIL = Object.freeze({
   integrity: "integrity check",
   authorization: "not authorized",
   lease: "lease expired",
   not_found: "not found",
+  local_modification: "changed on disk",
   other: "other error",
 });
+// SKILL-LOAD-EMITTER §1.4: display names for the host `fi.skill.load.via`
+// values. Any other via value is shown as reported.
+export const VIA_NAMES = Object.freeze({ "host.claude-code": "Claude Code", "host.codex": "Codex" });
+export const viaName = (via) => VIA_NAMES[via] || via;
 export const failedLoadsSentence = ({ total, name, windowValue, byErrorType = {} }) => {
   const parts = Object.entries(byErrorType)
     .filter(([, count]) => count > 0)

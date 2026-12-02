@@ -3139,6 +3139,11 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The locked version whose test split was held back; null for a sample.",
     )
+    read_cases_left_out = serializers.IntegerField(
+        min_value=0,
+        help_text="Cases of the lock's test split a coding agent had already read, left"
+        " out of the held-back cases; 0 for a sample.",
+    )
 
 
 NUDGE_STATES = tuple(HarnessNudge.State.values)

@@ -38807,6 +38807,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+      post: {
+        operationId:
+          "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixCodingAgentChanges",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-runs/coding-agent-brief/": {
       get: {
         operationId: "simulate_api_agent-fix-runs_brief",
@@ -63861,6 +63881,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "must_pass_regressions",
         "patch_available",
         "pull_request_url",
+        "changed_files",
       ],
       type: "object",
       properties: {
@@ -63938,6 +63959,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pull_request_url: {
           title: "Pull request url",
           type: "string",
+        },
+        changed_files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixChangedFile",
+          },
         },
       },
     },
@@ -64092,6 +64119,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "The prompt the coding agent follows, in markdown.",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixCodingAgentChanges: {
+      required: ["source_run_id"],
+      type: "object",
+      properties: {
+        source_run_id: {
+          title: "Source run id",
+          type: "string",
+          format: "uuid",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        base_commit: {
+          title: "Base commit",
+          description:
+            "A GitHub agent's change is refused unless this is the brief's base_commit.",
+          type: "string",
+          default: "",
+          maxLength: 64,
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+        },
+        budget_credits: {
+          title: "Budget credits",
+          description:
+            "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        files: {
+          description:
+            "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixSentFile",
+          },
+          default: [],
+        },
+        deleted_paths: {
+          description: "Each file of the brief the change deletes.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 1024,
+            minLength: 1,
+          },
+          default: [],
         },
       },
     },
@@ -87203,6 +87290,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "limited_validation",
         "held_back_by",
         "locked_version",
+        "read_cases_left_out",
       ],
       type: "object",
       properties: {
@@ -87273,6 +87361,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         locked_version: {
           $ref: "#/definitions/RunLockedVersionLabel",
+        },
+        read_cases_left_out: {
+          title: "Read cases left out",
+          description:
+            "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -117394,6 +117489,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixChangedFile: {
+      required: ["path", "added", "removed"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        added: {
+          title: "Added",
+          type: "integer",
+          minimum: 0,
+        },
+        removed: {
+          title: "Removed",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     AgentFixFailure: {
       required: ["code", "message"],
       type: "object",
@@ -117558,6 +117674,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max: {
           title: "Max",
           type: "integer",
+        },
+      },
+    },
+    AgentFixSentFile: {
+      description:
+        "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+      required: ["path", "content"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        content: {
+          title: "Content",
+          type: "string",
         },
       },
     },
@@ -135124,13 +135258,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessRunReportComparability: {
-      required: ["baseline_run_id", "comparable", "differing"],
+      required: [
+        "baseline_run_id",
+        "baseline_trials",
+        "comparable",
+        "differing",
+      ],
       type: "object",
       properties: {
         baseline_run_id: {
           title: "Baseline run id",
           type: "string",
           minLength: 1,
+        },
+        baseline_trials: {
+          title: "Baseline trials",
+          type: "integer",
         },
         comparable: {
           title: "Comparable",
@@ -159182,6 +159325,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 4,
           minimum: 1,
+        },
+        changed_files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixChangedFile",
+          },
         },
       },
       "x-nullable": true,
