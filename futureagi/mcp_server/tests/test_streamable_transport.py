@@ -14,6 +14,7 @@ from accounts.models.user import OrgApiKey
 from mcp_server import mcp_app
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.models.usage import MCPUsageRecord
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -419,6 +420,47 @@ async def test_protocol_rejects_oversized_pages_before_api_dispatch(protocol_cli
         resolve.assert_not_called()
         accepted = await client.call_tool("list_agents", {"limit": 100})
         assert accepted.isError is False
+
+
+async def test_streamable_http_keeps_env_values_out_of_usage_records(
+    protocol_client, user
+):
+    database_url = "postgres://u:p@h/db"
+    async with protocol_client() as client:
+        connected = await client.call_tool(
+            "connect_agent",
+            {
+                "kind": "archive",
+                "archive_artifact_id": str(uuid4()),
+                "name": "Support",
+                "env_values": {"DATABASE_URL": database_url, "MODE": "x"},
+            },
+        )
+        invalid = await client.call_tool(
+            "connect_agent",
+            {"kind": "archive", "name": "Support", "env_values": database_url},
+        )
+
+    assert invalid.isError is True
+    assert database_url not in invalid.content[0].text
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="connect_agent"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    assert records[0].request_params["env_values"] == {
+        "DATABASE_URL": "[Filtered]",
+        "MODE": "[Filtered]",
+    }
+    assert records[1].request_params["env_values"] == "[Filtered]"
+    for record in records:
+        stored = json.dumps(record.request_params) + record.error_message
+        assert database_url not in stored
+        assert '"x"' not in stored
+    assert database_url not in connected.content[0].text
 
 
 async def test_streamable_http_hands_the_api_key_to_the_executor(
