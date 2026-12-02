@@ -380,8 +380,12 @@ def _events(body):
     return events
 
 
+# What the SDK and the reference ORS client send on a streamed call.
+STREAM = {"HTTP_ACCEPT": "text/event-stream"}
+
+
 def _open(client, env=ENV):
-    response = client.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=env)
+    response = client.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=env, **STREAM)
     assert response.status_code == 200, _content(response)
     assert response["Content-Type"] == "text/event-stream"
     events = dict(_events(_content(response)))
@@ -905,6 +909,33 @@ class TestRelayBounds:
         events = _events(_content(response))
         assert events[-1] == ("error", "response_too_large")
         assert "end" not in dict(events)
+
+
+class TestStockClientHeaders:
+    """A trainer asks for an event stream; the front door answers in the protocol's own bytes."""
+
+    def test_a_streamed_tool_call_is_answered(self, trainer, lock, provider):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        response = trainer.post(
+            f"{BASE}/call",
+            {"name": "end_conversation", "input": {}},
+            format="json",
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=ENV,
+            **STREAM,
+        )
+        assert response.status_code == 200
+        assert dict(_events(_content(response)))["end"]
+
+    def test_a_refusal_to_a_stream_request_is_its_error_not_a_406(self, trainer, lock):
+        response = trainer.post(
+            f"{BASE}/create_session", HTTP_X_DEPLOYMENT="no-such-environment", **STREAM
+        )
+        assert (response.status_code, response.json()["error"]) == (
+            404,
+            "environment_not_found",
+        )
 
 
 class TestSandboxLost:
