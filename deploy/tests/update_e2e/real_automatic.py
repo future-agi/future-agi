@@ -402,12 +402,21 @@ COMMAND_OPERATIONS = frozenset((
 # Group words whose real operation is a later word (`docker image inspect`,
 # `docker compose --project-name ... up`).
 COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
+TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
 FAILED_COMMAND_TAIL_BYTES = 4096
+FAILED_COMMAND_TAIL_LINES = 20
 FAILED_COMMANDS_KEPT = 64
+# Lines that look like an env assignment (`FOO_TOKEN=...`) or a URL carrying
+# a user name or password (`https://user:pass@host`).
+ENV_ASSIGNMENT = re.compile(r'[A-Z_][A-Z0-9_]{2,}=')
+URL_USERINFO = re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+(:[^/\s@]*)?@')
 
 
 def command_operation(args):
     """The first fixed subcommand word, plus the next fixed one after a group word."""
+    # Only docker tools: bin/update keeps its own output in the private log.
+    if not args or Path(str(args[0])).name not in TAIL_EXECUTABLES:
+        return None
     words = [str(arg) for arg in args[1:] if str(arg) in COMMAND_OPERATIONS]
     if not words:
         return None
@@ -416,20 +425,45 @@ def command_operation(args):
     return words[0]
 
 
-def failed_command_tail(path, secret_values=()):
-    """The redacted last 4 KiB of a failed command's stderr, or None if unreadable.
+def drop_credential_lines(lines):
+    """Remove whole lines that look like they carry a credential.
 
-    Redact a wider window first, then cut, so the cut cannot split a value the
-    filter would otherwise have matched.
+    redacted_tail masks only the patterns it knows, so a line it half-masked
+    can still leak the rest of a value. Dropping the whole line is safer than
+    masking part of it: an env assignment or a URL with a user name or
+    password is never needed to explain why a command failed.
+    """
+    return [line for line in lines
+            if not ENV_ASSIGNMENT.search(line) and not URL_USERINFO.search(line)]
+
+
+def failed_command_tail(path, secret_values=()):
+    """The redacted end of a failed command's stderr, or None if unreadable.
+
+    Keeps at most the last 20 lines and 4 KiB. Redact and filter a wider
+    window first, then cut, so the cut cannot split a value the filters would
+    otherwise have matched.
     """
     try:
         with open(path, 'rb') as source:
-            source.seek(max(0, os.fstat(source.fileno()).st_size - 32768))
+            start = max(0, os.fstat(source.fileno()).st_size - 32768)
+            source.seek(start)
             raw = source.read(32768)
     except OSError:
         return None
-    text = redacted_tail(raw, secret_values, limit=32768).encode('utf-8')
-    return text[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
+    text = redacted_tail(raw, secret_values, limit=32768)
+    # Split on '\n' only, so a stray '\r' cannot split a name from its value.
+    lines = text.split('\n')
+    if start > 0 or len(text) >= 32768:
+        # The window began mid-line, or redacted_tail lengthened the text and
+        # cut its front, so the first line may be the back half of a value
+        # whose name was cut off. Neither filter can see it.
+        lines = lines[1:]
+    if lines and lines[-1] == '':
+        lines.pop()  # the final newline, not a 21st line
+    lines = drop_credential_lines(lines)[-FAILED_COMMAND_TAIL_LINES:]
+    kept = ''.join(line + '\n' for line in lines).encode('utf-8')
+    return kept[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
 
 
 def _leaf_identities(paths):
@@ -1335,29 +1369,35 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                                                started, stderr)
             if check:
                 # Same redacted, bounded tail as the artifact, so the test
-                # failure text says why without the private logs.
+                # failure text says why without the private logs. A command
+                # whose operation is not on the closed list shows no tail.
                 described = entry["executable"]
-                if "operation" in entry:
-                    described += " " + entry["operation"]
-                raise RuntimeError("{} failed ({}, exit {}); stderr tail:\n{}".format(
-                    name, described, result.returncode,
-                    entry["stderr_tail"] or "(unavailable)"))
+                if "operation" not in entry:
+                    raise RuntimeError("{} failed ({}, exit {}); stderr tail withheld"
+                                       " (operation not on the closed list)".format(
+                                           name, described, result.returncode))
+                raise RuntimeError(
+                    "{} failed ({} {}, exit {}); stderr tail:\n{}".format(
+                        name, described, entry["operation"], result.returncode,
+                        entry["stderr_tail"] or "(unavailable)"))
         return result
 
     def record_failed_command(self, name, args, outcome, returncode, started, stderr):
         """Add a failed or timed-out command to the uploaded command-diagnostics.json.
 
         The command-NNNN.* files stay private. This summary names only the
-        executable and fixed operation, never the argv, and keeps a redacted
-        stderr tail. Only the most recent failures are kept, so polling loops
-        cannot grow it without bound.
+        executable and fixed operation, never the argv. It keeps a redacted
+        stderr tail only when the operation is on the closed list; otherwise
+        the stderr_tail key is left out. A null stderr_tail means the stderr
+        file could not be read. Only the most recent failures are kept, so
+        polling loops cannot grow it without bound.
         """
         entry = dict(name=name, executable=Path(str(args[0])).name, outcome=outcome,
-                     seconds=round(time.monotonic() - started, 3),
-                     stderr_tail=failed_command_tail(stderr, self._secret_values))
+                     seconds=round(time.monotonic() - started, 3))
         operation = command_operation(args)
         if operation is not None:
             entry["operation"] = operation
+            entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
         if returncode is not None:
             entry["exit_code"] = returncode
         path = self.evidence / "command-diagnostics.json"

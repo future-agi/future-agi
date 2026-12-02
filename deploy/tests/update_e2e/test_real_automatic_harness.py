@@ -920,7 +920,7 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         self.assertIn('command-0001 failed (docker inspect, exit 3)', message)
         self.assertIn('Error: No such object: deadbeef', message)
         for private in ('sk-live-0123456789abcdef', 'generated-secret-value',
-                        'private-argv'):
+                        'private-argv', 'API_KEY'):
             self.assertNotIn(private, text)
             self.assertNotIn(private, message)
         # A tolerated failure is still listed; it does not raise.
@@ -938,12 +938,72 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         self.assertEqual(record['returncode'], 0)
 
     def test_stderr_tail_is_bounded_to_4_kib(self):
+        # 40 whole lines of about 600 bytes (under the 32 KiB read window),
+        # so the 20-line cap leaves about 12 KiB and the 4 KiB cap must cut.
         path = self.evidence / 'large.stderr'
-        path.write_bytes('é'.encode() * 50000 + b'\nfinal error line\n')
+        lines = ['line {:02d} '.format(n) + 'é' * 300 for n in range(1, 40)]
+        path.write_text('\n'.join(lines) + '\nfinal error line\n', encoding='utf-8')
         tail = real.failed_command_tail(path)
         self.assertLessEqual(len(tail.encode('utf-8')), 4096)
+        self.assertLessEqual(len(tail.splitlines()), 20)
         self.assertTrue(tail.endswith('final error line\n'))
         self.assertIsNone(real.failed_command_tail(self.evidence / 'missing.stderr'))
+
+    def test_stderr_tail_keeps_only_the_last_20_lines(self):
+        path = self.evidence / 'many.stderr'
+        path.write_text(''.join('line {}\n'.format(n) for n in range(1, 51)))
+        tail = real.failed_command_tail(path)
+        self.assertEqual(tail.splitlines(),
+                         ['line {}'.format(n) for n in range(31, 51)])
+        self.assertNotIn('line 30\n', tail)
+
+    def test_stderr_tail_drops_a_partial_first_line(self):
+        # The 32 KiB window starts inside this value, after its name.
+        path = self.evidence / 'partial.stderr'
+        path.write_bytes(b'A_KEY=' + b'v' * 40000 + b'\nError: real\n')
+        self.assertEqual(real.failed_command_tail(path), 'Error: real\n')
+        # Exactly 32 KiB, so the read starts at 0, but masking `a` makes the
+        # text 9 characters longer and redacted_tail cuts `A_KEY=vvv` off.
+        path.write_bytes(b'A_KEY=' + b'v' * 50 + b'\n' + b'B_KEY=' + b'x' * 32696
+                         + b'\ntoken=a\n')
+        self.assertEqual(real.failed_command_tail(path), 'token=[REDACTED]\n')
+
+    def test_credential_lines_are_dropped_not_masked(self):
+        stderr = (b'ENV FOO_SECRET=abc\npulling https://u:p@host/repo\n'
+                  b'Error: manifest unknown\n')
+        docker = self.fake('docker', stderr, 1)
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command([str(docker), 'pull', 'private-argv'])
+        text, data = self.diagnostics()
+        message = str(raised.exception)
+        self.assertEqual(data['commands'][0]['stderr_tail'],
+                         'Error: manifest unknown\n')
+        self.assertIn('Error: manifest unknown', message)
+        for private in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host', 'pulling',
+                        'host/repo', 'private-argv'):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, message)
+
+    def test_off_list_operation_is_listed_without_a_tail(self):
+        docker = self.fake('docker', b'Error: private-detail from daemon\n', 2)
+        args = [str(docker), 'version', '--format', 'private-argv']
+        self.assertIsNone(real.command_operation(args))
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command(args)
+        text, data = self.diagnostics()
+        row = data['commands'][0]
+        observed = tuple(row[key] for key in
+                         ('name', 'executable', 'outcome', 'exit_code'))
+        self.assertEqual(observed, ('command-0001', 'docker', 'failed', 2))
+        self.assertIsInstance(row['seconds'], float)
+        self.assertNotIn('operation', row)
+        self.assertNotIn('stderr_tail', row)
+        message = str(raised.exception)
+        self.assertIn('command-0001 failed (docker, exit 2); stderr tail withheld',
+                      message)
+        for private in ('private-detail', 'private-argv'):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, message)
 
     def test_timeout_is_listed_as_timed_out_without_exit_code(self):
         def hang(argv, **kwargs):
@@ -965,11 +1025,19 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
             (['docker', '--context', 'c', 'image', 'inspect', 'x'], 'image inspect'),
             (['docker', 'compose', '--env-file', '/p/.env', 'up', '-d'], 'compose up'),
             (['docker', 'exec', 'id', 'clickhouse-client', '--password', 'pw'], 'exec'),
-            (['/x/bin/update', 'setup', '--yes'], 'setup'),
+            (['/x/bin/docker-compose', '-p', 'p', 'up', '-d'], 'up'),
+            # Only docker tools get an operation, so only they can get a tail.
+            (['/x/bin/update', 'setup', '--yes'], None),
+            (['python3', 'x', 'run'], None),
             (['python3', '-c', 'private code'], None))
         for args, operation in cases:
             with self.subTest(args=args):
                 self.assertEqual(real.command_operation(args), operation)
+
+    def test_env_like_names_with_digits_are_dropped(self):
+        kept = real.drop_credential_lines(
+            ['KEY1=abc', 'S3_TOKEN=abc', 'level=error msg=boom', 'Error: no such image'])
+        self.assertEqual(kept, ['level=error msg=boom', 'Error: no such image'])
 
     def test_sequence_ignores_the_diagnostics_file(self):
         (self.evidence / 'command-0007.json').write_text('{}')
