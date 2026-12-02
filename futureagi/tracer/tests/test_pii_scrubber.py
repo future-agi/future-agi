@@ -385,6 +385,12 @@ class TestIsContentKey:
 CONVERSION_KEYS = ("fi.llm.input", "fi.llm.output", "raw.input", "raw.output")
 # The adapters' copies of the input and output text.
 ADAPTER_COPY_KEYS = ("query", "response")
+# OTel GenAI attributes the adapter keeps, which hold model or user text.
+GENAI_TEXT_KEYS = (
+    "gen_ai.tool.call.arguments",
+    "gen_ai.tool.call.result",
+    "gen_ai.system_instructions",
+)
 
 
 class TestConversionKeys:
@@ -395,7 +401,9 @@ class TestConversionKeys:
     RAW = "Escalations go to jane.doe@example.com"
     SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
 
-    @pytest.mark.parametrize("key", CONVERSION_KEYS + ADAPTER_COPY_KEYS)
+    @pytest.mark.parametrize(
+        "key", CONVERSION_KEYS + ADAPTER_COPY_KEYS + GENAI_TEXT_KEYS
+    )
     def test_each_key_is_scrubbed(self, key):
         from tracer.utils.pii_scrubber import _is_content_key, scrub_span_attributes
 
@@ -941,6 +949,15 @@ class TestParsedAdapterCopyKeys:
         if source == "openllmetry":
             # Any traceloop.* key marks an OpenLLMetry span.
             return {"traceloop.workflow.name": "support", **indexed}
+        if source == "gen_ai_tool":
+            # An OTel GenAI tool span; the adapter keeps gen_ai.* attributes.
+            return {
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": "send_email",
+                "gen_ai.tool.call.arguments": self.ARGUMENTS,
+                "gen_ai.tool.call.result": self.OUTPUT,
+                "gen_ai.system_instructions": self.INPUT,
+            }
         return indexed
 
     def _parsed(self, source):
@@ -1042,6 +1059,25 @@ class TestParsedAdapterCopyKeys:
         for column in ("span_attributes", "eval_attributes"):
             assert stored[column][key] == {"to": "<EMAIL_ADDRESS>"}
         assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_gen_ai_tool_and_instruction_text_is_stored_as_tokens(self):
+        from tracer.utils.adapters import normalize_span_attributes
+
+        spans = self._parsed("gen_ai_tool")
+        normalize_span_attributes(spans)
+        attributes = spans[0]["attributes"]
+        assert attributes["gen_ai.trace.source"] == "traceai"
+        assert attributes["gen_ai.tool.call.arguments"] == self.ARGUMENTS
+
+        stored = self._converted(spans)
+
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+        for column in ("span_attributes", "eval_attributes"):
+            kept = stored[column]
+            assert "<EMAIL_ADDRESS>" in json.dumps(kept["gen_ai.tool.call.arguments"])
+            assert kept["gen_ai.tool.call.result"] == self.SCRUBBED_OUTPUT
+            assert kept["gen_ai.system_instructions"] == self.SCRUBBED_INPUT
+            assert kept["gen_ai.tool.name"] == "send_email"
 
 
 # ---------------------------------------------------------------------------

@@ -157,9 +157,10 @@ def _get_operator_config() -> dict:
 # Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
 # ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
 # ``response`` are where the adapters copy the last user message and the first
-# output message.  All of
-# them are matched by their whole name, before the other rules, so no
-# structural suffix can exclude them and siblings such as
+# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes, and its
+# tool-call arguments and result and its system instructions are model or user
+# text too.  All of them are matched by their whole name, before the other
+# rules, so no structural suffix can exclude them and siblings such as
 # ``fi.llm.input_messages`` keep the handling the rules below give them.
 #
 # A tool call's ``.function.arguments`` hold model or user text, so they are
@@ -168,7 +169,17 @@ def _get_operator_config() -> dict:
 # ``.function.name`` is.
 # ---------------------------------------------------------------------------
 _CONTENT_KEYS_EXACT = frozenset(
-    {"fi.llm.input", "fi.llm.output", "raw.input", "raw.output", "query", "response"}
+    {
+        "fi.llm.input",
+        "fi.llm.output",
+        "raw.input",
+        "raw.output",
+        "query",
+        "response",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.tool.call.result",
+        "gen_ai.system_instructions",
+    }
 )
 
 _CONTENT_KEY_SUBSTRINGS = (
