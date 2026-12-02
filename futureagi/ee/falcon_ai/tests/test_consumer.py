@@ -620,3 +620,217 @@ def test_reconnect_replays_buffered_stream_only_to_owner(
         assert REPLAY_TOOL_MARKER not in str(frames)
     # Neither status nor events were read for the other callers.
     assert reads == []
+
+
+def _seed_messages(conversation, contents):
+    """Store alternating user/assistant messages, oldest first, in the past."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from ee.falcon_ai.models import Message
+
+    start = timezone.now() - timedelta(hours=1)
+    for n, content in enumerate(contents):
+        message = Message.objects.create(
+            conversation=conversation,
+            role="assistant" if n % 2 else "user",
+            content=content,
+        )
+        Message.objects.filter(pk=message.pk).update(
+            created_at=start + timedelta(seconds=n)
+        )
+
+
+def _chat_consumer(user, workspace):
+    consumer = _make_consumer(query_string="", user=user)
+    consumer.user = user
+    consumer.organization = user.organization
+    consumer.organization_id = str(user.organization.id)
+    consumer.workspace = workspace
+    consumer.workspace_id = str(workspace.id)
+    return consumer
+
+
+async def _model_input_for_turn(user, workspace, conversation, question):
+    """Send one chat turn and return the messages the model would be given.
+
+    The agent loop is mocked; compaction and message building copy the order
+    in AgentLoop.run. _model_calls_for_turn runs the real loop instead.
+    """
+    from ee.falcon_ai.context_manager import ContextManager
+
+    consumer = _chat_consumer(user, workspace)
+
+    with (
+        patch("ee.falcon_ai.consumers.check_usage") as mock_check_usage,
+        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch("ee.falcon_ai.consumers.AgentLoop") as mock_agent_loop,
+        patch.object(
+            FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock
+        ),
+        patch.object(
+            FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+        ),
+        patch.object(FalconAIConsumer, "_emit_chat_usage"),
+    ):
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        agent = mock_agent_loop.return_value
+        agent.partial_content = None
+        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        agent.run = AsyncMock(
+            return_value={
+                "id": str(uuid.uuid4()),
+                "content": "Answer.",
+                "tool_calls": [],
+                "completion_card": None,
+                "model_used": "turing_large",
+                "mode": "general",
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
+        )
+
+        await consumer.receive_json(
+            {
+                "type": "chat",
+                "conversation_id": str(conversation.id),
+                "message": question,
+            }
+        )
+        task = consumer._agent_task
+        assert task is not None
+        await task
+
+    agent.run.assert_awaited_once()
+    run_kwargs = agent.run.call_args.kwargs
+    loaded = mock_agent_loop.call_args.kwargs["conversation"]
+    summarizer = SimpleNamespace(
+        generate_summary=AsyncMock(return_value="Earlier turns.")
+    )
+    manager = ContextManager()
+    loaded, history = await manager.compact_if_needed(
+        loaded, run_kwargs["history_messages"], summarizer
+    )
+    return manager.prepare_messages(
+        "System.",
+        history,
+        run_kwargs["user_message"],
+        context_summary=loaded.context_summary,
+    )
+
+
+async def _model_calls_for_turn(user, workspace, conversation, question):
+    """Send one chat turn through the real agent loop with a stubbed model.
+
+    Returns the message lists the model was streamed and the summary stub.
+    """
+    consumer = _chat_consumer(user, workspace)
+    calls = []
+
+    async def stream_with_retry(messages, tools=None, **kwargs):
+        calls.append([dict(m) for m in messages])
+        yield {
+            "choices": [{"delta": {"content": "Answer."}, "finish_reason": "stop"}],
+            "model": "turing_large",
+        }
+
+    with (
+        patch("ee.falcon_ai.consumers.check_usage") as mock_check_usage,
+        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch("ee.falcon_ai.agent.FalconLLMClient") as mock_llm_client,
+        patch.object(
+            FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock
+        ),
+        patch.object(
+            FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+        ),
+        patch.object(FalconAIConsumer, "_emit_chat_usage"),
+    ):
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        llm_client = mock_llm_client.return_value
+        llm_client.stream_with_retry = stream_with_retry
+        llm_client.generate_summary = AsyncMock(return_value="Earlier turns.")
+        llm_client._gateway_cost = 0
+
+        await consumer.receive_json(
+            {
+                "type": "chat",
+                "conversation_id": str(conversation.id),
+                "message": question,
+            }
+        )
+        task = consumer._agent_task
+        assert task is not None
+        await task
+
+    errors = [
+        c.args[0]
+        for c in consumer.send_json.call_args_list
+        if c.args[0].get("type") == "error"
+    ]
+    assert errors == []
+    return calls, llm_client.generate_summary
+
+
+@pytest.mark.django_db(transaction=True)
+class TestChatHistoryWindow:
+    @pytest.mark.asyncio
+    async def test_long_conversation_keeps_the_newest_messages(
+        self, user, workspace, conversation
+    ):
+        from asgiref.sync import sync_to_async
+
+        contents = [f"History message {n}" for n in range(1, 33)]
+        contents[30] = "History message 31 with marker ref-7341"
+        await sync_to_async(_seed_messages)(conversation, contents)
+        question = "What reference did I just give you?"
+
+        messages = await _model_input_for_turn(user, workspace, conversation, question)
+
+        sent = [m["content"] for m in messages]
+        assert sent[-3:] == [
+            "History message 31 with marker ref-7341",
+            "History message 32",
+            question,
+        ]
+        assert sent.count(question) == 1
+
+    @pytest.mark.asyncio
+    async def test_agent_loop_streams_the_newest_messages(
+        self, user, workspace, conversation
+    ):
+        from asgiref.sync import sync_to_async
+
+        contents = [f"History message {n}" for n in range(1, 33)]
+        contents[30] = "History message 31 with marker ref-7341"
+        await sync_to_async(_seed_messages)(conversation, contents)
+        question = "What reference did I just give you?"
+
+        calls, summarize = await _model_calls_for_turn(
+            user, workspace, conversation, question
+        )
+
+        [messages] = calls
+        summarize.assert_awaited_once()
+        sent = [m["content"] for m in messages]
+        assert sent[-3:] == [
+            "History message 31 with marker ref-7341",
+            "History message 32",
+            question,
+        ]
+        assert sent.count(question) == 1
+
+    @pytest.mark.asyncio
+    async def test_current_question_is_sent_once(self, user, workspace, conversation):
+        from asgiref.sync import sync_to_async
+
+        await sync_to_async(_seed_messages)(
+            conversation, ["First question", "First answer"]
+        )
+        question = "Second question"
+
+        messages = await _model_input_for_turn(user, workspace, conversation, question)
+
+        sent = [m["content"] for m in messages if m["role"] != "system"]
+        assert sent == ["First question", "First answer", question]

@@ -201,9 +201,9 @@ class AgentLoop:
         # its own investigation over this socket and caches the synthesis. Falcon
         # answers the follow-up turns (which arrive without the skill) against that
         # synthesis. Falls through to the normal loop if no cluster is in context.
-        # First exchange = no assistant turn yet. (The user's message is already
-        # saved to history by the consumer before we get here, so we can't test
-        # `not history_messages` — check for a prior assistant reply instead.)
+        # First exchange = no assistant turn yet. (Callers may pass history that
+        # already holds a user message, so we can't test `not history_messages`
+        # — check for a prior assistant reply instead.)
         _is_first_turn = not any(
             m.get("role") == "assistant" for m in (history_messages or [])
         )
