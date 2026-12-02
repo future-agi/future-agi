@@ -148,7 +148,8 @@ def land_release_pair(
     missing = [key for key in keys if key not in rows]
     if missing:
         raise ReleasePairError(f"no scenario rows for {', '.join(missing)}")
-    unnumbered = [key for key in keys if rows[key].number is None]
+    numbers = {key: row.number for key, row in rows.items() if row.number is not None}
+    unnumbered = [key for key in keys if key not in numbers]
     if unnumbered:
         raise UnnumberedScenarios(
             f"scenario rows with no number: {', '.join(unnumbered)}"
@@ -194,7 +195,7 @@ def land_release_pair(
                     suite_version_id=suite.id,
                     scenario_id=rows[key].id,
                     scenario_key=key,
-                    number=rows[key].number,
+                    number=numbers[key],
                     content=_content(rows[key]),
                 )
                 for key in keys

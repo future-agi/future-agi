@@ -598,12 +598,6 @@ class TestNotIndexed:
 
         migration = import_module("simulate.migrations.0137_release_backed_versions")
 
-        def changed(*args, **kwargs):
-            raise AssertionError("the migration called live service code")
-
-        # Its fill is frozen: whatever the live one becomes, the migration lands the same.
-        monkeypatch.setattr(release_versions, "land_release_pair", changed)
-        monkeypatch.setattr(release_versions, "backfill_release_versions", changed)
         broken = compositions._hosted(
             organization,
             workspace,
@@ -628,6 +622,12 @@ class TestNotIndexed:
             .apps
         )
 
+        def changed(*args, **kwargs):
+            raise AssertionError("the migration called live service code")
+
+        # Its fill is frozen: whatever the live one becomes, the migration lands the same.
+        monkeypatch.setattr(release_versions, "land_release_pair", changed)
+        monkeypatch.setattr(release_versions, "backfill_release_versions", changed)
         # caplog, not structlog's capture_logs: building the test database ran this
         # migration, which cached its logger before any capture could hook it.
         caplog.clear()
