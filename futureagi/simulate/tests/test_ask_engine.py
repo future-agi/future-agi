@@ -12,9 +12,12 @@ ones.
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -29,6 +32,7 @@ from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services import ask_engine as engine
+from simulate.services import call_evidence
 from simulate.services.ask_engine import (
     MAX_GRADING_AT_ONCE_PER_ORG,
     TEMPLATE_TAG,
@@ -45,7 +49,8 @@ from simulate.services.ask_selection import (
     check_before_launch,
     freeze_selection,
 )
-from simulate.services.call_evidence import Kind
+from simulate.services.call_evidence import Cause, Evidence, Kind
+from simulate.services.call_evidence import State as EvidenceState
 from simulate.services.canonical_json import canonical_digest
 
 # The grading runs the real decision-model evaluator, which ships in ee/.
@@ -1797,3 +1802,124 @@ def test_a_claimed_row_with_no_answer_holds_one_of_the_organisations_places_unti
     assert claim_at(just_after) == just_after
     waiting.refresh_from_db()
     assert waiting.claimed_at == just_after
+
+
+# --- evidence holds no call content, signed address or key --------------------------
+
+# What the person's own words, a signed link and a key look like when they reach a
+# note: the run's own notice (text from the uploaded record) is quoted by the reader.
+_QUOTED_NOTICE = (
+    "Upload of https://store.example/rec.wav?X-Amz-Signature=SIGN4TURE9f3a&"
+    "X-Amz-Credential=AKIAKEY7f3a failed. The caller said: my card is 4111 1111 "
+    "1111 1111, api_key=sk-live-KEY7f3a"
+)
+_LEAKS = ("store.example", "SIGN4TURE9f3a", "AKIAKEY7f3a", "4111", "sk-live-KEY7f3a")
+
+
+@pytest.mark.django_db
+def test_a_note_quoting_the_runs_own_notice_is_not_kept_on_the_answer_row(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+
+    def read(call, kinds, **_):
+        return {
+            kind: Evidence(
+                kind=kind,
+                state=EvidenceState.NOT_CAPTURED,
+                cause=Cause.NOT_UPLOADED,
+                note=_QUOTED_NOTICE,
+            )
+            for kind in kinds
+        }
+
+    with patch.object(engine, "read_call_evidence", side_effect=read):
+        _grade_all(ask)
+
+    rows = _rows(ask)
+    assert {r.state for r in rows} == {STATE.UNMEASURED}
+    for row in rows:
+        stored = json.dumps(row.evidence)
+        assert not [leak for leak in _LEAKS if leak in stored], stored
+        assert row.evidence["agent_instructions"]["note"] is None
+        assert row.evidence["agent_instructions"]["cause"] == "not_uploaded"
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "It could not be read just now.",
+        "812 characters; instructions are never cut.",
+        "33554433 bytes stored.",
+        "9100 characters.",
+    ],
+)
+@pytest.mark.django_db
+def test_the_notes_the_reader_writes_itself_are_kept_as_written(
+    note, organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+
+    def read(call, kinds, **_):
+        return {
+            kind: Evidence(
+                kind=kind,
+                state=EvidenceState.NOT_CAPTURED,
+                cause=Cause.TOO_LARGE,
+                note=note,
+            )
+            for kind in kinds
+        }
+
+    with patch.object(engine, "read_call_evidence", side_effect=read):
+        _grade_all(ask)
+
+    assert {r.evidence["agent_instructions"]["note"] for r in _rows(ask)} == {note}
+
+
+def test_every_source_the_reader_names_is_a_fixed_word():
+    """A source is stored on the row as the reader names it, so it must never be
+    built from the call: each is a literal word, or passed on from one."""
+    tree = ast.parse(Path(call_evidence.__file__).read_text())
+    words: list[str] = []
+    passed_on: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {
+            "_present",
+            "_present_unread",
+            "_sized",
+            "_tool_record",
+        }:
+            source = node.args[1]
+            if isinstance(source, ast.Constant):
+                words.append(source.value)
+            else:
+                passed_on.add(ast.unparse(source))
+        if (
+            isinstance(node, ast.Assign)
+            and ast.unparse(node.targets[0]) == "source"
+            and isinstance(node.value, ast.Constant)
+        ):
+            words.append(node.value.value)
+        if isinstance(node, ast.FunctionDef) and node.name in {
+            "_whole_instructions",
+            "_copied_prompt",
+        }:
+            for ret in ast.walk(node):
+                if isinstance(ret, ast.Return) and isinstance(ret.value, ast.Tuple):
+                    last = ret.value.elts[-1]
+                    if isinstance(last, ast.Constant):
+                        words.append(last.value)
+                    else:
+                        passed_on.add(ast.unparse(last))
+
+    assert len(words) > 15
+    assert all(re.fullmatch(r"[a-z_]+", word) for word in words), words
+    assert passed_on <= {"source"}, passed_on
+
+
+def test_only_the_notes_the_reader_writes_itself_are_storable():
+    assert call_evidence.storable_note(None) is None
+    assert call_evidence.storable_note(_QUOTED_NOTICE) is None
+    assert call_evidence.storable_note("2 pieces of evidence were not uploaded") is None
+    assert call_evidence.storable_note("812 characters.") == "812 characters."

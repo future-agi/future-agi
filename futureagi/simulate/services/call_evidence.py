@@ -166,6 +166,22 @@ class Evidence:
     reader_version: int = READER_VERSION
 
 
+# The notes the reader writes itself: a fixed sentence or a count of what was too
+# large. Any other note quotes the run's own notice, which is text from the uploaded
+# record and may hold a signed link, a key or a word of the call.
+_OWN_NOTE = re.compile(
+    r"It could not be read just now\."
+    r"|\d+ characters; instructions are never cut\."
+    r"|\d+ bytes stored\."
+    r"|\d+ characters\."
+)
+
+
+def storable_note(note: str | None) -> str | None:
+    """The note to keep on a stored record: only one the reader wrote itself."""
+    return note if note is not None and _OWN_NOTE.fullmatch(note) else None
+
+
 @dataclass(frozen=True)
 class HostedTrial:
     """The hosted run a call was a trial of, as far as the reader needs it."""

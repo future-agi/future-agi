@@ -74,6 +74,7 @@ from simulate.services.call_evidence import (
     State,
     kind_for_key,
     read_call_evidence,
+    storable_note,
 )
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -1145,7 +1146,7 @@ def _grade(row) -> dict[str, Any]:
             "digest": item.digest,
             "cut": item.cut,
             "marks": list(item.marks),
-            "note": item.note,
+            "note": storable_note(item.note),
         }
         for kind, item in read.items()
     }
