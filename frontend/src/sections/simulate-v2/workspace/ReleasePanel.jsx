@@ -1,9 +1,10 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
+  IconButton,
   MenuItem,
   Stack,
   TextField,
@@ -32,6 +33,7 @@ import { envLabelOf } from "../_mock/envVersionKinds";
 import { RlClientCode, RlScaleFacts } from "./RlScaleFacts";
 import { RlKeyRow, RlRefusal, RlRewardLine, RlSessions } from "./RlAccessParts";
 import RlGuideDrawer from "./RlGuideDrawer";
+import SideDrawer from "../components/SideDrawer";
 
 /*
   An environment release (catalogue.md, rl.md): five release checks gate
@@ -68,6 +70,9 @@ export default function ReleasePanel({
   /* Versions as the header names them, not the world's internal labels. */
   const shown = (label) => envLabelOf(env, envState, label);
   const [runningHere, setRunning] = useState(false);
+  /* RL access opens over Overview; an old /rl link lands here with it open. */
+  const { step } = useParams();
+  const [rlOpen, setRlOpen] = useState(step === "rl");
   /* The environment page starts them by itself on a new version. */
   const running =
     runningHere ||
@@ -330,43 +335,22 @@ export default function ReleasePanel({
         )}
       </Stack>
 
-      {/* ── RL access lives in its own tab ── */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
-      >
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-          RL access
-        </Typography>
-        {locked ? (
-          <Box
-            component="button"
-            type="button"
-            onClick={() => onGo?.("rl")}
-            sx={{
-              border: 0,
-              p: 0,
-              background: "none",
-              cursor: "pointer",
-              font: "inherit",
-              typography: "s2",
-              fontWeight: 600,
-              color: "text.primary",
-              textDecoration: "underline",
-            }}
-          >
-            Open
-          </Box>
-        ) : (
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {unsaved
-              ? "Save this release, then lock it, so rewards stay comparable."
-              : "Lock this release first, so rewards stay comparable."}
-          </Typography>
-        )}
-      </Stack>
+      {/* ── RL access: part of the release it depends on ── */}
+      <RlAccessRow
+        env={env}
+        envState={envState}
+        unsaved={unsaved}
+        onManage={() => setRlOpen(true)}
+      />
+      {locked && (
+        <RlAccessDrawer
+          open={rlOpen}
+          onClose={() => setRlOpen(false)}
+          env={env}
+          envState={envState}
+          patch={patch}
+        />
+      )}
 
       {confirmLock && (
         <ConfirmDialog
@@ -411,92 +395,117 @@ ReleasePanel.propTypes = {
   own: PropTypes.bool,
 };
 
-/* The RL access tab: a split, tool format, the reward, a workspace key, the
-   calls, and what it ran. Needs a locked release. */
-export function RlAccessTab({ env, envState, patch, onGo }) {
+/* The release's RL access, one line: locked → open, with its keys and
+   sessions and Manage; not locked → what it needs first. */
+function RlAccessRow({ env, envState, unsaved, onManage }) {
   const locked = envState.lockedRelease;
-  const [split, setSplit] = useState("train");
-  const unsaved = !!env?.builtFrom?.releaseStep && !env?.releaseSavedAt;
-  const st = checksStateOf(env, envState);
-  const [confirmLock, setConfirmLock] = useState(false);
-  if (!locked) {
-    return (
-      <Box sx={{ p: 2 }}>
-        <Stack
-          spacing={1}
-          alignItems="flex-start"
-          sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2 }}
-        >
-          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            RL access
-          </Typography>
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {unsaved
-              ? "Save this release, then lock it, so rewards stay comparable."
-              : "Lock this release first, so rewards stay comparable."}
+  const sessions = envState.rlSessions || [];
+  const running = sessions.filter((x) => x.status === "Running").length;
+  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
+    >
+      <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+        RL access
+      </Typography>
+      {locked ? (
+        <>
+          <Typography
+            noWrap
+            sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+          >
+            {[
+              `Open on release ${envLabelOf(env, envState, locked.version)}`,
+              sessions.length ? plural(sessions.length, "session") : null,
+              running ? `${running} running` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </Typography>
           <Button
             size="small"
-            variant="contained"
-            color="primary"
-            disabled={!patch}
-            onClick={() =>
-              st.ready && !unsaved ? setConfirmLock(true) : onGo?.("overview")
-            }
-            startIcon={<Iconify icon="solar:lock-keyhole-linear" width={14} />}
+            variant="outlined"
+            onClick={onManage}
+            sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
           >
-            {st.ready && !unsaved ? "Lock this release" : "Go to Overview"}
+            Manage
           </Button>
-        </Stack>
-        {confirmLock && (
-          <ConfirmDialog
-            open
-            onClose={() => setConfirmLock(false)}
-            PaperProps={{ sx: { maxWidth: 480 } }}
-            title={`Lock release ${envLabelOf(env, envState, st.version)}?`}
-            content={
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                Fixes which scenarios are train and which are test, hides the
-                test answers, and pins the scorer. Before locking you can still
-                move scenarios between train and test or change the scorer;
-                after, you can&apos;t.
-              </Typography>
-            }
-            action={
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                onClick={() => {
-                  setConfirmLock(false);
-                  patch?.(lockPatch(env, envState));
-                }}
-              >
-                Lock release
-              </Button>
-            }
-          />
-        )}
-      </Box>
-    );
-  }
-  return (
-    <Box sx={{ p: 2 }}>
-      <RlAccess
-        env={env}
-        envState={envState}
-        patch={patch}
-        split={split}
-        onSplit={setSplit}
-      />
-    </Box>
+        </>
+      ) : (
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {unsaved
+            ? "Save this release, then lock it, so rewards stay comparable."
+            : "Lock this release first, so rewards stay comparable."}
+        </Typography>
+      )}
+    </Stack>
   );
 }
-RlAccessTab.propTypes = {
+RlAccessRow.propTypes = {
+  env: PropTypes.object.isRequired,
+  envState: PropTypes.object.isRequired,
+  unsaved: PropTypes.bool,
+  onManage: PropTypes.func,
+};
+
+/* Everything a trainer needs on a locked release: split, tool format, the
+   reward, a workspace key, the code, and the sessions it ran. */
+function RlAccessDrawer({ open, onClose, env, envState, patch }) {
+  const [split, setSplit] = useState("train");
+  const locked = envState.lockedRelease;
+  return (
+    <SideDrawer open={open} onClose={onClose} width={720}>
+      <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2.5,
+            py: 1.75,
+            borderBottom: 1,
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <Box flex={1} minWidth={0}>
+            <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
+              RL access
+            </Typography>
+            <Typography
+              noWrap
+              sx={{ typography: "s2", color: "text.secondary" }}
+            >
+              {`Locked release ${envLabelOf(env, envState, locked.version)} · ${env?.name || "this environment"}`}
+            </Typography>
+          </Box>
+          <IconButton size="small" onClick={onClose} aria-label="Close">
+            <Iconify icon="solar:close-linear" width={20} />
+          </IconButton>
+        </Stack>
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+          <RlAccess
+            env={env}
+            envState={envState}
+            patch={patch}
+            split={split}
+            onSplit={setSplit}
+          />
+        </Box>
+      </Box>
+    </SideDrawer>
+  );
+}
+RlAccessDrawer.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
   env: PropTypes.object.isRequired,
   envState: PropTypes.object.isRequired,
   patch: PropTypes.func,
-  onGo: PropTypes.func,
 };
 
 function RlAccess({ env, envState, patch, split, onSplit }) {

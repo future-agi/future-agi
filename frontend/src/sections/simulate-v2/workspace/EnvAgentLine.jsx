@@ -528,11 +528,13 @@ export default function EnvAgentLine({
                 minWidth: 0,
               }}
             >
-              {`Ready to run · ${
-                compat.scope.blocked.length
-                  ? `${compat.scope.blocked.length} of ${compat.scope.requested} scenarios blocked for this agent`
-                  : "no scenario blocked for this agent"
-              }`}
+              {/* "Ready" only for what can run: all blocked can't run at all,
+                  some blocked runs the rest. */}
+              {!compat.scope.blocked.length
+                ? "Ready to run · no scenario blocked for this agent"
+                : compat.scope.runnable > 0
+                  ? `Ready to run ${compat.scope.runnable} of ${compat.scope.requested} scenarios · ${compat.scope.blocked.length} blocked for this agent`
+                  : `Can't run with this agent · all ${compat.scope.requested} scenarios blocked`}
             </Typography>
             <Button
               variant="outlined"

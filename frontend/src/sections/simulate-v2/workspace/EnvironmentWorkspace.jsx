@@ -230,7 +230,6 @@ import { builderPromptFor, builderStepsFor } from "../compat/BuilderFixChat";
 import BuilderRail from "./BuilderRail";
 import { readBuilderCollapsed, writeBuilderCollapsed } from "./builderCollapse";
 import OverviewPanel from "./OverviewPanel";
-import { RlAccessTab } from "./ReleasePanel";
 import ScenariosStep from "./ScenariosStep";
 import EvalsStep from "./EvalsStep";
 import RunsPanel from "./RunsPanel";
@@ -304,7 +303,6 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
-  { id: "rl", label: "RL access", icon: "solar:key-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];
@@ -330,7 +328,6 @@ const tabHintOf = (id, env) =>
       "Every epoch this environment scored, wherever it started: a run, an Error Feed issue or a goal.",
     actors:
       "The other people in a conversation, such as a manager or colleague, each with their own goal.",
-    rl: "Open sessions from your own trainer: split, API key, the calls and what ran.",
     history:
       "Every environment and agent version, newest first. Roll back makes a new version from an older one.",
     settings: "How this environment is built and how runs behave inside it.",
@@ -341,7 +338,6 @@ const PANEL_IDS = TABS.map((t) => t.id);
 const UNBUILT_HIDDEN_TABS = [
   "runs",
   "improvements",
-  "rl",
   "history",
 ];
 
@@ -1535,9 +1531,11 @@ export default function EnvironmentWorkspace() {
     ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
     : TABS;
 
-  /* The environment's Analytics tab was removed (3 Dec); the Runs tab
-     already charts pass rate over runs. Old links land on Runs. */
-  const stepId = step === "analytics" ? "runs" : step;
+  /* Removed tabs (3 Dec): Analytics (Runs already charts pass rate) and RL
+     access (now in Overview's Release card, opened from Manage). Old links
+     land on Runs and on Overview with RL access open. */
+  const stepId =
+    step === "analytics" ? "runs" : step === "rl" ? "overview" : step;
   const panel =
     PANEL_IDS.includes(stepId) &&
     !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(stepId))
@@ -5032,13 +5030,6 @@ export default function EnvironmentWorkspace() {
                     envState={envState}
                     patch={patch}
                     locked={readOnlyEnv || !!viewingOlder}
-                  />
-                ) : panel === "rl" ? (
-                  <RlAccessTab
-                    env={worldEnv}
-                    envState={envState}
-                    patch={patch}
-                    onGo={go}
                   />
                 ) : panel === "history" ? (
                   <HistoryPage
