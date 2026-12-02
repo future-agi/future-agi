@@ -38,6 +38,10 @@ def run(organization, workspace):
 @pytest.fixture
 def hosted(run, organization, workspace):
     execution, _ = run
+    return _hosted_job(execution, organization, workspace)
+
+
+def _hosted_job(execution, organization, workspace):
     deadline = timezone.now() + timedelta(hours=1)
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
@@ -182,7 +186,9 @@ def test_analytics_summary_keeps_a_plain_failed_call_in_the_run_verdict(
     assert kpis.json()["failing_calls"] == 1
 
 
-def _seal(run, hosted, key, domain, *, sealed="errored", allocated=False):
+def _seal(
+    run, hosted, key, domain, *, sealed="errored", allocated=False, scenario=None
+):
     job, attempt = hosted
     body = {"status": sealed}
     if domain:
@@ -192,7 +198,7 @@ def _seal(run, hosted, key, domain, *, sealed="errored", allocated=False):
         "hosted_harness_receipt": body,
     }
     call = _call(run, metadata=metadata)
-    scenario = HostedHarnessScenario.objects.create(
+    scenario = scenario or HostedHarnessScenario.objects.create(
         job=job, scenario_key=key, call_execution=None if allocated else call
     )
     allocation = (
@@ -211,7 +217,7 @@ def _seal(run, hosted, key, domain, *, sealed="errored", allocated=False):
         attempt=attempt,
         scenario=scenario,
         execution=allocation,
-        attempt_number=1,
+        attempt_number=attempt.attempt_number,
         digest="sha256:" + "1" * 64,
         status=sealed,
         body=body,
@@ -423,6 +429,65 @@ def test_run_list_trial_pass_rate_excludes_errors(auth_client, run, hosted):
     assert shown_rate() == 100
     _call(run, metadata=linked.call_metadata)
     assert shown_rate() == 100
+
+
+def test_listed_runs_grade_only_their_own_current_attempt(run, hosted):
+    from simulate.services.hosted_harness_conversation import conversation_runs
+    from simulate.services.run_outcome import (
+        receipt_counts,
+        receipt_outcome_counts,
+        run_outcome,
+    )
+
+    execution, scenario = run
+    a, _ = hosted
+    conversation = _conversation(a)
+    _, stale = _seal(run, hosted, "refund", "agent")
+    second = HostedHarnessAttempt.objects.create(
+        job=a,
+        attempt_number=2,
+        token_hash="u" * 64,
+        fence_hash="g" * 64,
+        expires_at=a.deadline_at,
+    )
+    _seal(
+        run,
+        (a, second),
+        "refund",
+        None,
+        sealed="passed",
+        allocated=True,
+        scenario=stale.scenario,
+    )
+    a.current_attempt_number = 2
+    a.save(update_fields=["current_attempt_number"])
+
+    other = TestExecution.objects.create(
+        run_test=execution.run_test, status="completed"
+    )
+    b, first = _hosted_job(other, a.organization, a.workspace)
+    b.environment = conversation.job
+    b.save(update_fields=["environment"])
+    _seal((other, scenario), (b, first), "refund", "agent")
+
+    def check():
+        rows = conversation_runs(conversation)["runs"]
+        assert {row["run_id"]: (row["measured"], row["pass_rate"]) for row in rows} == {
+            str(a.pk): (1, 100),
+            str(b.pk): (1, 0),
+        }
+        tallies = receipt_outcome_counts([a.pk, b.pk])
+        for job, rate in ((a, 100), (b, 0)):
+            verdict = run_outcome(
+                status="completed", counts=receipt_counts(tallies[job.pk])
+            )
+            assert (verdict["scored"], verdict["pass_rate"]) == (1, rate)
+
+    check()
+    # Legacy jobs at zero still own their attempt-one receipts, but not A's.
+    b.current_attempt_number = 0
+    b.save(update_fields=["current_attempt_number"])
+    check()
 
 
 def test_conversation_and_list_share_current_graded_failures(
