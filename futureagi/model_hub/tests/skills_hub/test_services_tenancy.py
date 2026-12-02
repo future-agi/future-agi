@@ -277,6 +277,15 @@ def test_library_filters_by_latest_frontmatter(
     # Non-text values compare by their JSON text.
     assert match("user-invocable", "true") == [hub_skill]
     assert match("allowed-tools", "grep", "contains") == [hub_skill]
+    # A present key with a null value compares as the JSON text "null".
+    assert match("review", "null") == [hub_skill]
+    assert match("review", "UL", "contains") == [hub_skill]
+    assert match("review", "null", "not_equals") == [other]
+    assert match("review", "null", "not_contains") == [other]
+    assert match("review", "bob", "not_equals") == [hub_skill, other]
+    # An absent key still never matches a value, even "null".
+    assert match("metadata.team", "null") == []
+    assert match("metadata.team", "null", "not_equals") == [hub_skill, other]
     # LIKE wildcards in a value are literal characters.
     assert match("code", "a%b_c", "contains") == [hub_skill]
     assert match("code", "a%c", "contains") == []
@@ -287,6 +296,7 @@ def test_library_filters_by_latest_frontmatter(
     assert found(search="help frontmatter.metadata.owner:bob") == [hub_skill]
     assert found(search="release frontmatter.metadata.owner:bob") == []
     assert found(search="frontmatter.code:axx frontmatter.code:YC") == [other]
+    assert found(search="frontmatter.review:null") == [hub_skill]
     assert found(**owner_bob, search="frontmatter.code:axx") == []
     # Malformed tokens stay plain search text and do not count toward the limit.
     assert found(search="frontmatter.1:bob") == []

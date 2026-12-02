@@ -6,8 +6,19 @@ import re
 from datetime import timedelta
 from uuid import UUID
 
-from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet, Sum
+from django.db.models import (
+    Count,
+    Exists,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Sum,
+    TextField,
+    Value,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -96,12 +107,23 @@ def _frontmatter_q(key: str, op: str, value: str) -> Q:
     latest = HubSkillVersion.objects.filter(
         skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
     )
-    if op.removeprefix("not_") == "equals":
-        matched = latest.alias(fm=KeyTextTransform(last, parent)).filter(fm=value)
-    elif op.removeprefix("not_") == "contains":
-        matched = latest.alias(fm=KeyTextTransform(last, parent)).filter(
-            fm__icontains=value
+    if op.removeprefix("not_") in {"equals", "contains"}:
+        # ->> / #>> yield SQL NULL for a JSON null; a present key compares by
+        # its JSON text "null" instead, while an absent key never matches.
+        present = latest.alias(fm_json=KeyTransform(last, parent)).filter(
+            fm_json__isnull=False
         )
+        present = present.alias(
+            fm=Coalesce(
+                KeyTextTransform(last, parent),
+                Value("null"),
+                output_field=TextField(),
+            )
+        )
+        if op.removeprefix("not_") == "equals":
+            matched = present.filter(fm=value)
+        else:
+            matched = present.filter(fm__icontains=value)
     elif op in {"is_set", "is_not_set"}:
         # A present key whose YAML value is null still counts as set.
         matched = latest.alias(fm=KeyTransform(last, parent)).filter(fm__isnull=False)
