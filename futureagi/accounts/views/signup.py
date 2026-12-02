@@ -1,6 +1,7 @@
 import binascii
 import ipaddress
 import os
+from dataclasses import dataclass
 from datetime import timedelta
 
 import requests
@@ -138,19 +139,48 @@ class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
 account_activation_token = AccountActivationTokenGenerator()
 
 
-def _recaptcha_refused(reason, level="warning", **fields):
-    """Log one ``recaptcha_rejected`` event naming why a token was refused, and
-    return False so callers can ``return _recaptcha_refused(...)``.
+@dataclass(frozen=True)
+class RecaptchaResult:
+    """The verdict on one reCAPTCHA token.
 
+    ``ok`` is whether the token passes. ``score`` is the score Google gave it
+    (0.0 to 1.0), or None when there is none: verification disabled or not
+    reached, or an answer without a numeric score. ``reason`` names why a
+    token was refused (the ``reason`` of its ``recaptcha_rejected`` event),
+    is ``"disabled"`` when verification is switched off, and None on a pass.
+    """
+
+    ok: bool
+    score: float | None = None
+    reason: str | None = None
+
+    def __bool__(self):
+        return self.ok
+
+
+def _recaptcha_score(answer):
+    """The numeric score in Google's ``answer`` as a float, or None."""
+    score = answer.get("score")
+    if isinstance(score, bool) or not isinstance(score, int | float):
+        return None
+    return float(score)
+
+
+def _recaptcha_refused(reason, level="warning", *, result_score=None, **fields):
+    """Log one ``recaptcha_rejected`` event naming why a token was refused, and
+    return the refusal so callers can ``return _recaptcha_refused(...)``.
+
+    ``result_score`` is the numeric score Google gave the token, when it gave
+    one; it goes on the returned result, not in the log.
     ``fields`` carry only the verdict's own fields (action, score, hostname,
     error codes); never the token, the secret, an email or an IP address.
     """
     getattr(logger, level)("recaptcha_rejected", reason=reason, **fields)
-    return False
+    return RecaptchaResult(ok=False, score=result_score, reason=reason)
 
 
-def verify_recaptcha(token, action=None):
-    """Verify the reCAPTCHA (v3) token with Google.
+def verify_recaptcha_result(token, action=None):
+    """Verify the reCAPTCHA (v3) token with Google; returns a ``RecaptchaResult``.
 
     A token passes only if Google says it is valid, its score is at least
     RECAPTCHA_MIN_SCORE, it was issued for ``action`` (when given) and, when
@@ -169,7 +199,7 @@ def verify_recaptcha(token, action=None):
     """
     if not RECAPTCHA_ENABLED:
         logger.debug("recaptcha verification skipped (disabled)")
-        return True
+        return RecaptchaResult(ok=True, reason="disabled")
 
     secret_key = RECAPTCHA_SECRET_KEY
     if not secret_key:
@@ -195,7 +225,7 @@ def verify_recaptcha(token, action=None):
         # Google unreachable, an HTTP error status, a body that is not JSON or
         # not a JSON object: fail closed, at error level so a spike alerts.
         logger.exception("recaptcha_rejected", reason="verification_error")
-        return False
+        return RecaptchaResult(ok=False, reason="verification_error")
 
     logger.info(
         "recaptcha_checked",
@@ -204,6 +234,7 @@ def verify_recaptcha(token, action=None):
         score=result.get("score"),
         hostname=result.get("hostname"),
     )
+    numeric_score = _recaptcha_score(result)
 
     if result.get("success") is not True:
         error_codes = result.get("error-codes")
@@ -217,20 +248,41 @@ def verify_recaptcha(token, action=None):
         return _recaptcha_refused(
             "invalid",
             level="error" if secret_rejected else "warning",
+            result_score=numeric_score,
             error_codes=error_codes,
         )
     if action and result.get("action") != action:
         return _recaptcha_refused(
-            "action", expected=action, actual=result.get("action")
+            "action",
+            result_score=numeric_score,
+            expected=action,
+            actual=result.get("action"),
         )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
     if not isinstance(score, int | float) or score < minimum:
-        return _recaptcha_refused("score", score=score, minimum=minimum)
+        # The log keeps the score as Google sent it (it may be missing or not
+        # a number); the result carries only a numeric one.
+        return _recaptcha_refused(
+            "score", result_score=numeric_score, score=score, minimum=minimum
+        )
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
     if hostnames and str(result.get("hostname") or "").lower() not in hostnames:
-        return _recaptcha_refused("hostname", hostname=result.get("hostname"))
-    return True
+        return _recaptcha_refused(
+            "hostname",
+            result_score=numeric_score,
+            hostname=result.get("hostname"),
+        )
+    return RecaptchaResult(ok=True, score=numeric_score)
+
+
+def verify_recaptcha(token, action=None):
+    """Whether the reCAPTCHA (v3) token passes, as a bool.
+
+    The same check as ``verify_recaptcha_result``, for callers that need only
+    the verdict; use that function to read the score as well.
+    """
+    return verify_recaptcha_result(token, action=action).ok
 
 
 SIGNUP_RATE_LIMIT_WINDOW_SECONDS = 24 * 60 * 60
@@ -309,8 +361,95 @@ def _signup_email_domain(email):
         return domain
 
 
+def _signup_ip_prefix(ip_bucket):
+    """The IPv4 /24 the per-network cap counts ``ip_bucket`` in, or None.
+
+    ``ip_bucket`` is what ``_signup_ip_bucket`` returned. Only an IPv4 bucket
+    has a /24; an IPv6 client is already counted per /64 by the per-IP cap.
+    """
+    if ip_bucket is None:
+        return None
+    try:
+        address = ipaddress.ip_address(ip_bucket)
+    except ValueError:
+        # An IPv6 bucket is a /64 network, not an address.
+        return None
+    if address.version != 4:
+        return None
+    return str(ipaddress.IPv4Network((int(address), 24), strict=False))
+
+
+# Public suffixes of two labels under which the registered domain is the last
+# three labels (``example.co.uk``) rather than the last two. A built-in subset
+# of the Public Suffix List, one line per country code: the common company,
+# network, organisation, education and government second levels. No
+# public-suffix library is a direct dependency, and one that downloads the list
+# at run time is not wanted on the signup path. Add only entries that are on
+# the Public Suffix List: a wrong entry gives every subdomain of a registered
+# domain its own count.
+_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset(
+    """
+    com.ar edu.ar gob.ar net.ar org.ar
+    asn.au com.au edu.au gov.au id.au net.au org.au
+    com.br edu.br gov.br net.br org.br
+    ac.cn com.cn edu.cn gov.cn net.cn org.cn
+    com.co edu.co gov.co org.co
+    com.eg edu.eg gov.eg org.eg
+    com.hk edu.hk gov.hk net.hk org.hk
+    ac.id co.id go.id or.id
+    ac.il co.il gov.il net.il org.il
+    ac.in co.in edu.in gov.in net.in org.in res.in
+    ac.jp ad.jp co.jp ed.jp go.jp gr.jp lg.jp ne.jp or.jp
+    ac.ke co.ke go.ke or.ke
+    ac.kr co.kr go.kr ne.kr or.kr
+    com.mx edu.mx gob.mx net.mx org.mx
+    com.my edu.my gov.my net.my org.my
+    com.ng edu.ng gov.ng org.ng
+    ac.nz co.nz govt.nz net.nz org.nz
+    com.pe edu.pe gob.pe
+    com.ph edu.ph gov.ph net.ph org.ph
+    com.pk edu.pk gov.pk net.pk org.pk
+    com.sa edu.sa gov.sa org.sa
+    com.sg edu.sg gov.sg net.sg org.sg
+    ac.th co.th go.th or.th
+    com.tr edu.tr gov.tr net.tr org.tr
+    com.tw edu.tw gov.tw net.tw org.tw
+    com.ua edu.ua gov.ua
+    ac.uk co.uk gov.uk ltd.uk me.uk net.uk nhs.uk org.uk plc.uk police.uk
+    com.vn edu.vn gov.vn net.vn org.vn
+    ac.za co.za gov.za net.za org.za
+    """.split()
+)
+
+
+def _signup_registered_domain(domain):
+    """The registered domain (eTLD+1) of the email ``domain``, conservatively.
+
+    ``domain`` is what ``_signup_email_domain`` returned. The answer is its
+    last two labels, or its last three when the last two are one of
+    ``_MULTI_LABEL_PUBLIC_SUFFIXES``; ``a.example.com`` and ``b.example.com``
+    both give ``example.com``, ``mail.example.co.uk`` gives ``example.co.uk``.
+
+    Limitation: a multi-label public suffix outside that set (``com.uy``,
+    private suffixes such as ``github.io``) is taken for a registered domain.
+    Every organisation under it then shares one daily count, so signups from
+    unrelated organisations, or throwaway addresses under that suffix, can use
+    up the cap and refuse all of them until the window ends. Extend the set
+    when a suffix in real use turns up.
+    """
+    labels = [label for label in domain.split(".") if label]
+    if len(labels) > 2 and ".".join(labels[-2:]) in _MULTI_LABEL_PUBLIC_SUFFIXES:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
 def _reserve_signup_slots(request, email):
-    """Count this signup against the caps on its client IP and email domain.
+    """Count this signup against the sign-up limits.
+
+    Four caps apply: per client IP (an IPv6 client per /64), per IPv4 /24,
+    per exact email domain and per registered email domain (eTLD+1, so
+    subdomains share a count). The keys carry the IP bucket or the domain,
+    never the email address.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
     when a cap is already reached, and then nothing stays reserved. Otherwise
@@ -322,14 +461,16 @@ def _reserve_signup_slots(request, email):
     """
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
+    registered_domain = _signup_registered_domain(domain)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    prefix_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PREFIX_PER_DAY", 10)
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
     ip_bucket = _signup_ip_bucket(client_ip) if routable else None
-    if ip_bucket is None and ip_limit > 0:
+    if ip_bucket is None and (ip_limit > 0 or prefix_limit > 0):
         # One shared bucket would cap every such signup site-wide; the domain
-        # cap still applies.
+        # caps still apply.
         try:
             ipaddress.ip_address(client_ip)
             reason = "non_public_client_ip"
@@ -337,6 +478,11 @@ def _reserve_signup_slots(request, email):
             reason = "unreadable_client_ip"
         logger.warning("signup_ip_cap_skipped", reason=reason, domain=domain)
         ip_limit = 0
+        prefix_limit = 0
+    ip_prefix = _signup_ip_prefix(ip_bucket)
+    if ip_prefix is None:
+        # IPv6: the per-IP cap already counts the client's whole /64.
+        prefix_limit = 0
     caps = (
         (
             "ip",
@@ -345,9 +491,21 @@ def _reserve_signup_slots(request, email):
             "SIGNUP_IP_RATE_LIMITED",
         ),
         (
+            "ip_prefix",
+            f"signup_created_net_{ip_prefix}",
+            prefix_limit,
+            "SIGNUP_IP_RATE_LIMITED",
+        ),
+        (
             "domain",
             f"signup_created_domain_{domain}",
             getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            "SIGNUP_DOMAIN_RATE_LIMITED",
+        ),
+        (
+            "registered_domain",
+            f"signup_created_regdomain_{registered_domain}",
+            getattr(settings, "SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY", 10),
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -363,9 +521,7 @@ def _reserve_signup_slots(request, email):
                 # them back a second time.
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
-                logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
-                )
+                logger.warning("signup_rate_limited", reason=reason, domain=domain)
                 message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
@@ -468,16 +624,22 @@ def user_signup(request):
 
         is_local = os.getenv("ENV_TYPE") == "local"
 
+        # The reCAPTCHA score of this signup, kept on the request for later
+        # checks; None when verification is skipped or gave no score. It is
+        # not stored anywhere yet.
+        request.recaptcha_score = None
         if is_local or is_oss():
             logger.debug(
                 "recaptcha verification skipped",
                 reason="local environment" if is_local else "oss deployment",
             )
-        elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
-            return _gm.bad_request("reCAPTCHA verification failed")
         else:
-            logger.info("recaptcha verification passed")
+            verdict = verify_recaptcha_result(recaptcha_token, action="signup")
+            request.recaptcha_score = verdict.score
+            if not verdict.ok:
+                logger.error("recaptcha verification failed", reason=verdict.reason)
+                return _gm.bad_request("reCAPTCHA verification failed")
+            logger.info("recaptcha verification passed", score=verdict.score)
 
         # Check if a user with the provided email already exists
         if User.objects.filter(email=email).exists():
@@ -501,9 +663,10 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Cap the accounts one client IP or one email domain can create, under
-        # the same condition as reCAPTCHA: an OSS or local install serves its
-        # own users, often from one address, so it is never capped.
+        # Cap the accounts one client IP or network, or one email domain, can
+        # create, under the same condition as reCAPTCHA: an OSS or local
+        # install serves its own users, often from one address, so it is never
+        # capped.
         reserved_slots = []
         if not (is_local or is_oss()):
             refused, reserved_slots = _reserve_signup_slots(request, email)

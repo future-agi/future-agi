@@ -1700,6 +1700,16 @@ SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
+# The same window for all addresses in one IPv4 /24 (IPv6 is left to the
+# per-IP cap's /64), and for one registered email domain (eTLD+1), so that
+# a.example.com and b.example.com share a count. The /24 cap is off (0) unless
+# set: signups spread over many networks pass it.
+SIGNUP_MAX_PER_IP_PREFIX_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_IP_PREFIX_PER_DAY", "0") or "0"
+)
+SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY", "10") or "10"
+)
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
