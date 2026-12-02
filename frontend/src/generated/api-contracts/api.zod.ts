@@ -63067,6 +63067,7 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -81848,6 +81849,7 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -82277,6 +82279,7 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])

@@ -133764,6 +133764,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "phone",
             "auto",
             "hosted_agent",
+            "mcp_client",
           ],
         },
         mode: {
