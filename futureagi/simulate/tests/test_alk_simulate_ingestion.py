@@ -2021,6 +2021,54 @@ class TestRecordingUpload:
         assert resp.status_code == 400
         assert resp.json()["status"] is False
 
+    def test_small_recording_is_stored_from_a_temporary_file(
+        self, auth_client, run_test
+    ):
+        import hashlib
+        from unittest.mock import MagicMock
+
+        from django.core.files.uploadedfile import (
+            SimpleUploadedFile,
+            TemporaryUploadedFile,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        content = b"RIFF" + bytes(range(256)) * 16
+        stored = {}
+
+        def put_object(**kwargs):
+            stored["data"] = kwargs["data"]
+            stored["body"] = kwargs["data"].read()
+            stored["length"] = kwargs["length"]
+
+        fake_client = MagicMock()
+        fake_client.put_object.side_effect = put_object
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=fake_client,
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.com/recording.wav",
+            ),
+        ):
+            resp = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/recording/",
+                {
+                    "file": SimpleUploadedFile("call.wav", content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                },
+                format="multipart",
+            )
+
+        assert resp.status_code == 200, resp.content
+        # Even a tiny upload goes to disk rather than an in-memory upload, and
+        # storage streams it from that file.
+        assert isinstance(stored["data"], TemporaryUploadedFile)
+        assert stored["body"] == content
+        assert stored["length"] == len(content)
+
 
 # ---------------------------------------------------------------------------
 # Hosted runner (chat / TEXT mode)
