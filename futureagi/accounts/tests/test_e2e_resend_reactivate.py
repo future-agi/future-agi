@@ -11,11 +11,13 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.hashers import make_password
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.admin import CustomUserAdmin
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -47,6 +49,7 @@ MEMBER_REMOVE_URL = "/accounts/organization/members/remove/"
 MEMBER_REACTIVATE_URL = "/accounts/organization/members/reactivate/"
 DEACTIVATE_URL = "/accounts/user/deactivate/"
 DELETE_USERS_URL = "/accounts/delete-users/"
+WORKSPACE_INVITE_URL = "/accounts/workspace/invite/"
 
 
 def _ws_member_list_url(workspace_id):
@@ -1212,6 +1215,20 @@ def _reactivate(client, account):
     )
 
 
+def _turn_off_in_admin(account):
+    """Untick "active" on the account's Django admin change page. The change
+    form saves a copy loaded from the row."""
+    loaded = User.objects.get(pk=account.pk)
+    loaded.is_active = False
+    CustomUserAdmin(User, AdminSite()).save_model(
+        RequestFactory().post(f"/admin/accounts/user/{account.pk}/change/"),
+        loaded,
+        None,
+        True,
+    )
+    account.refresh_from_db()
+
+
 @pytest.fixture(params=["save", "row_update"])
 def deactivate(request):
     """Turn an account off with a plain ``save()``, or with a direct row update
@@ -2128,6 +2145,47 @@ class TestReactivateAnAccountWithNoRecordedSource:
 
         assert former_member.deactivation_source is None
 
+    def test_refused_with_the_setting_at_its_default(
+        self, former_member, deactivate, owner_client, org, default_ws
+    ):
+        # No override: the setting is off unless the environment turns it on.
+        deactivate(former_member, org)
+
+        self._assert_refused(owner_client, org, default_ws, former_member)
+
+        assert former_member.deactivation_source is None
+
+    @pytest.mark.parametrize("unsourced_on", [False, True])
+    def test_an_invitee_never_active_is_not_turned_on(
+        self, unsourced_on, owner, owner_client, org, default_ws
+    ):
+        # Invited and never active: no stamp, no sign-in, no invite pending,
+        # and an inactive membership here that is kept.
+        invitee = User.objects.create_user(
+            email="never_active_member@test.com",
+            password="pass123",
+            name="Never Active",
+            organization=org,
+            invited_by=owner,
+            is_active=False,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=invitee,
+            organization=org,
+            defaults={"role": "Member", "level": Level.MEMBER, "is_active": False},
+        )
+        OrganizationMembership.all_objects.filter(
+            user=invitee, organization=org
+        ).update(is_active=False)
+        invitee.refresh_from_db()
+        assert invitee.ever_activated is False
+        assert invitee.deactivation_source is None
+
+        with override_settings(ACCOUNT_REACTIVATE_UNSOURCED=unsourced_on):
+            self._assert_refused(owner_client, org, default_ws, invitee)
+
+        assert invitee.activated_at is None
+
     def test_turned_back_on_by_its_only_organization(
         self, former_member, deactivate, owner, owner_client, org, default_ws
     ):
@@ -2202,13 +2260,22 @@ class TestReactivateAnAccountWithNoRecordedSource:
         assert former_member.deactivation_source is None
 
     @pytest.mark.parametrize("unsourced_on", [False, True])
-    def test_staff_marked_account_is_refused_by_its_only_organization(
-        self, unsourced_on, former_member, deactivate, owner_client, org, default_ws
+    def test_account_turned_off_in_the_admin_is_refused_by_its_only_organization(
+        self, unsourced_on, former_member, owner_client, org, default_ws
     ):
-        deactivate(former_member, org)
+        _turn_off_in_admin(former_member)
+        assert former_member.is_active is False
+        assert former_member.deactivation_source == DEACTIVATION_SOURCE_STAFF
+        # Not the last owner, so the deactivate endpoint goes ahead. Set after
+        # the admin save, which writes the whole row.
         User.objects.filter(pk=former_member.pk).update(
-            deactivation_source=DEACTIVATION_SOURCE_STAFF
+            organization_role=OrganizationRoles.MEMBER
         )
+        # The organization then turns the member off too: the memberships go
+        # inactive and the recorded source stays.
+        _deactivate_by_org(owner_client, former_member)
+        assert former_member.deactivation_source == DEACTIVATION_SOURCE_STAFF
+        assert not _has_active_membership(former_member, org)
         other_memberships = OrganizationMembership.all_objects.filter(
             user=former_member, deleted=False
         ).exclude(organization=org)
@@ -2218,6 +2285,53 @@ class TestReactivateAnAccountWithNoRecordedSource:
             self._assert_refused(owner_client, org, default_ws, former_member)
 
         assert former_member.deactivation_source == DEACTIVATION_SOURCE_STAFF
+
+
+def _workspace_invite(client, email, workspace):
+    return client.post(
+        WORKSPACE_INVITE_URL,
+        {
+            "emails": [email],
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "workspace_ids": [str(workspace.id)],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+class TestWorkspaceInviteOfADeactivatedAccount:
+    """The workspace invite gives a deactivated account no membership, so
+    Reactivate still finds the one it turns back on."""
+
+    def test_refused_and_reactivate_still_brings_it_back(
+        self, former_member, owner_client, org, default_ws
+    ):
+        still_active = _make_user(
+            org, "ws_invite_active@example.com", "Member", Level.MEMBER, default_ws
+        )
+        _deactivate_by_org(owner_client, former_member)
+        assert former_member.deactivation_source == str(org.id)
+
+        allowed = _workspace_invite(owner_client, still_active.email, default_ws)
+        refused = _workspace_invite(owner_client, former_member.email, default_ws)
+
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(refused.json())
+        former_member.refresh_from_db()
+        assert former_member.is_active is False
+        assert former_member.deactivation_source == str(org.id)
+        assert not _has_active_membership(former_member, org)
+
+        resp = _reactivate(owner_client, former_member)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        assert former_member.deactivation_source is None
+        assert _has_active_membership(former_member, org)
 
 
 @pytest.mark.django_db

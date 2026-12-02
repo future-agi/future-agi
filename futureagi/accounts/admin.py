@@ -15,6 +15,7 @@ from accounts.models.gcp_marketplace import (
     GCPUsageReportStatus,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
 
@@ -119,6 +120,14 @@ class CustomUserAdmin(UserAdmin):
         return (
             super().get_queryset(request).select_related("organization", "invited_by")
         )
+
+    def save_model(self, request, obj, form, change):
+        if change and not obj.is_active:
+            # Unticking "active" on an account that is on records staff as
+            # the ones who turned it off, so no organization turns it back on
+            # through Reactivate. An account already off keeps its source.
+            obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(Workspace)

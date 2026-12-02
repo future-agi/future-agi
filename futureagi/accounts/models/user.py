@@ -44,7 +44,8 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
-# ``User.deactivation_source`` for an account turned off through staff tooling.
+# ``User.deactivation_source`` for an account turned off through staff tooling:
+# unticking "active" in the Django admin records it (CustomUserAdmin).
 DEACTIVATION_SOURCE_STAFF = "staff"
 
 # When ``User.activated_at`` was added. An accepted invite for an account's

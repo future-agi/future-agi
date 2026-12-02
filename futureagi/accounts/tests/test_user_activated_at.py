@@ -10,8 +10,11 @@ account created before the stamp existed.
 from datetime import timedelta
 
 import pytest
+from django.contrib.admin.sites import AdminSite
+from django.test import RequestFactory
 from django.utils import timezone
 
+from accounts.admin import CustomUserAdmin
 from accounts.models import User
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
@@ -338,3 +341,68 @@ class TestDeactivationSource:
         assert account.name == "Renamed Member"
         assert account.is_active is False
         assert account.deactivation_source == str(stamp_org.id)
+
+
+def _save_in_admin(account, **changes):
+    """Save the account from the Django admin's user change page, with these
+    fields changed on a copy loaded from the row, as the change form does."""
+    loaded = User.objects.get(pk=account.pk)
+    for name, value in changes.items():
+        setattr(loaded, name, value)
+    CustomUserAdmin(User, AdminSite()).save_model(
+        RequestFactory().post(f"/admin/accounts/user/{account.pk}/change/"),
+        loaded,
+        None,
+        True,
+    )
+    account.refresh_from_db()
+
+
+@pytest.mark.django_db
+class TestTurnedOffInTheAdmin:
+    """Staff unticking "active" in the Django admin records staff as the ones
+    who turned the account off."""
+
+    def test_unticking_active_records_staff(self):
+        account = _create("admin-off@futureagi.com")
+
+        _save_in_admin(account, is_active=False)
+
+        assert account.is_active is False
+        assert account.deactivation_source == DEACTIVATION_SOURCE_STAFF
+        assert account.is_deactivated is True
+
+    def test_an_account_already_off_keeps_its_source(self, stamp_org):
+        account = _create("admin-already-off@futureagi.com")
+        account.deactivate_account(stamp_org.id)
+
+        _save_in_admin(account, name="Renamed Member")
+
+        assert account.name == "Renamed Member"
+        assert account.is_active is False
+        assert account.deactivation_source == str(stamp_org.id)
+
+    def test_editing_an_invitee_records_nothing(self, inviter, stamp_org):
+        account = _create(
+            "admin-invitee@futureagi.com",
+            is_active=False,
+            invited_by=inviter,
+            organization=stamp_org,
+        )
+
+        _save_in_admin(account, name="Renamed Invitee")
+
+        assert account.name == "Renamed Invitee"
+        assert account.is_active is False
+        assert account.activated_at is None
+        assert account.deactivation_source is None
+        assert account.is_deactivated is False
+
+    def test_ticking_active_again_clears_the_source(self):
+        account = _create("admin-on-again@futureagi.com")
+        _save_in_admin(account, is_active=False)
+
+        _save_in_admin(account, is_active=True)
+
+        assert account.is_active is True
+        assert account.deactivation_source is None
