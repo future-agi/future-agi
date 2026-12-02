@@ -112,6 +112,10 @@ describe("UploadConnectFlow", () => {
     expect(
       screen.getByText("Connect the uploaded folder anyway"),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-support")).toHaveTextContent(
+      "the whole folder · agent.py",
+    );
+    expect(screen.queryByText(/repository root/)).toBeNull();
   });
 
   it("sends one connect for two clicks until the first settles", () => {
