@@ -1975,17 +1975,20 @@ def template_source_columns(
         connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
         try:
             connection.execute("PRAGMA trusted_schema=OFF")
+            # PRAGMA statements, unlike the pragma_*() functions, cannot be
+            # shadowed by a table or view of that name in the file.
             return {
-                table: list(
-                    connection.execute(
-                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
-                        (table,),
+                table: [
+                    (name, column_type, int(bool(notnull or pk)))
+                    for _, name, column_type, notnull, _, pk in connection.execute(
+                        f"PRAGMA table_info({_quoted_table(table)})"
                     )
-                )
-                for (table,) in connection.execute(
-                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
-                )
-                if table not in _INTERNAL_TABLES
+                ]
+                for schema, table, kind, *_ in connection.execute("PRAGMA table_list")
+                if schema == "main"
+                and kind == "table"
+                and not _is_sqlite_internal(table)
+                and table not in _INTERNAL_TABLES
             }
         finally:
             connection.close()
@@ -1996,12 +1999,19 @@ def _quoted_table(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _is_sqlite_internal(name: str) -> bool:
+    """SQLite's own tables, as ``name LIKE 'sqlite_%'`` selects them."""
+    return len(name) > 6 and name[:6].lower() == "sqlite"
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
+        # Read as written: no journal files beside it, no schema-run functions.
+        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
         try:
+            connection.execute("PRAGMA trusted_schema=OFF")
             tables = []
             for (name,) in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -2013,11 +2023,11 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                 cursor = connection.execute(
                     f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
                 )
+                # A PRAGMA, unlike the pragma_table_info() function, cannot be
+                # shadowed by a table or view of that name in the world file.
                 types = {
                     row[1]: row[2] or "TEXT"
-                    for row in connection.execute(
-                        "SELECT * FROM pragma_table_info(?)", (name,)
-                    )
+                    for row in connection.execute(f"PRAGMA table_info({table})")
                 }
                 tables.append(
                     {

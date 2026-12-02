@@ -506,8 +506,11 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
             handle.write(data)
             handle.flush()
             try:
-                connection = sqlite3.connect(f"file:{handle.name}?mode=ro", uri=True)
+                connection = sqlite3.connect(
+                    f"file:{handle.name}?immutable=1&mode=ro", uri=True
+                )
                 try:
+                    connection.execute("PRAGMA trusted_schema=OFF")
                     names = [
                         row[0]
                         for row in connection.execute(
@@ -517,13 +520,9 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
                     tables = {}
                     for name in names:
                         quoted = '"' + name.replace('"', '""') + '"'
-                        keys = [
-                            row[1]
-                            for row in connection.execute(
-                                "select * from pragma_table_info(?)", (name,)
-                            )
-                            if row[5]
-                        ]
+                        # A PRAGMA cannot be shadowed by a table or view in the file.
+                        info = connection.execute(f"PRAGMA table_info({quoted})")
+                        keys = [row[1] for row in info if row[5]]
                         tables[name] = {}
                         # A table name cannot be a parameter: it is quoted, and read from the
                         # file's own sqlite_master, never from a request.
