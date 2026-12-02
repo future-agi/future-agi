@@ -1166,6 +1166,8 @@ class AddApiColumnView(APIView):
             scope = dataset if dataset is not None else dataset_for_cell(cell)
             return resolve_secret_value(secret_id, scope)
 
+        # Set once the request returns, so a later failure reads as a bad response.
+        response = None
         try:
             # Process parameters
             processed_params = {}
@@ -1271,7 +1273,7 @@ class AddApiColumnView(APIView):
         except Exception as exc:
             # A handled per-cell failure: never log or return str(exc), whose
             # text can hold the request URL with resolved Secret params.
-            error = classify_api_call_error(exc)
+            error = classify_api_call_error(exc, after_response=response is not None)
             if error is None:
                 logger.exception(
                     "api_column_call_unexpected_error", error_type=type(exc).__name__

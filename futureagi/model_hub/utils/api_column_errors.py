@@ -61,6 +61,9 @@ INVALID_JSON_ERROR = ApiColumnCellError(
 RESPONSE_TOO_LARGE_ERROR = ApiColumnCellError(
     "response_too_large", "The API response was too large."
 )
+INVALID_RESPONSE_ERROR = ApiColumnCellError(
+    "invalid_response", "The API response could not be read."
+)
 INVALID_URL_ERROR = ApiColumnCellError("request_invalid", INVALID_URL_MESSAGE)
 REQUEST_INVALID_ERROR = ApiColumnCellError(
     "request_invalid", "The API request could not be sent as configured."
@@ -119,8 +122,14 @@ def _transport_error(exc: BaseException) -> BaseException | None:
     return cause
 
 
-def classify_api_call_error(exc: BaseException) -> ApiColumnCellError | None:
-    """Return the handled cell error for ``exc``, or None if it is unexpected."""
+def classify_api_call_error(
+    exc: BaseException, *, after_response: bool = False
+) -> ApiColumnCellError | None:
+    """Return the handled cell error for ``exc``, or None if it is unexpected.
+
+    ``after_response`` is True when ``exc`` was raised after the request
+    returned a response, while its body was decoded or parsed.
+    """
     if isinstance(exc, ApiColumnError):
         return api_column_error_cell(exc)
     if isinstance(exc, json.JSONDecodeError):
@@ -133,8 +142,15 @@ def classify_api_call_error(exc: BaseException) -> ApiColumnCellError | None:
         return ApiColumnCellError(
             "http_error", f"The API returned HTTP {status_code}.", status_code
         )
+    # The request was sent and answered: a charset that cannot decode the
+    # body, or a JSON body json.loads refuses (an over-long integer literal).
+    if after_response and isinstance(exc, ValueError):
+        return INVALID_RESPONSE_ERROR
     cause = _transport_error(exc)
     if cause is not None:
+        # The body arrived but did not decode with its Content-Encoding.
+        if isinstance(cause, urllib3.exceptions.DecodeError):
+            return INVALID_RESPONSE_ERROR
         # NewConnectionError is a subclass of ConnectTimeoutError, so the
         # order of these checks matters.
         if isinstance(cause, urllib3.exceptions.SSLError):

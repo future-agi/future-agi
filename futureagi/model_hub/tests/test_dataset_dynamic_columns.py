@@ -1406,6 +1406,14 @@ SECRET_FAILURE = (
 )
 UNEXPECTED_MESSAGE = "Unexpected error while calling the API."
 REQUEST_INVALID_MESSAGE = "The API request could not be sent as configured."
+INVALID_RESPONSE_MESSAGE = "The API response could not be read."
+HTTP_500_MESSAGE = "The API returned HTTP 500."
+HTTP_500_INFOS = {
+    "reason": HTTP_500_MESSAGE,
+    "error_code": "http_error",
+    "response_status": 500,
+}
+CONNECTION_MESSAGE = "Could not connect to the API host."
 
 
 def _api_config(
@@ -1492,6 +1500,21 @@ def _oversized_upstream():
         [chunk] * (_DEFAULT_MAX_BODY_BYTES // len(chunk) + 1)
     )
     return response
+
+
+def _undecodable_upstream():
+    """A 200 whose gzip body does not decode, after the request was sent."""
+    response = _upstream(200, headers={"Content-Encoding": "gzip"})
+    response.stream.side_effect = urllib3.exceptions.DecodeError(
+        "Received response with content-encoding: gzip, but failed to decode it."
+    )
+    return response
+
+
+def _long_integer_upstream():
+    """A 200 JSON body json.loads refuses with a plain ValueError (Python
+    limits int parsing to 4300 digits by default)."""
+    return _ok_upstream('{"n": ' + "1" * 5000 + "}")
 
 
 def _submit_inline(fn, *args):
@@ -1603,6 +1626,18 @@ REQUEST_FAILURES = [
         id="response_too_large",
     ),
     pytest.param(
+        _undecodable_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="undecodable_body",
+    ),
+    pytest.param(
+        _long_integer_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="integer_over_digit_limit",
+    ),
+    pytest.param(
         _header_value_error,
         "request_invalid",
         REQUEST_INVALID_MESSAGE,
@@ -1613,6 +1648,23 @@ REQUEST_FAILURES = [
         "request_invalid",
         REQUEST_INVALID_MESSAGE,
         id="non_latin1_header_value",
+    ),
+]
+
+# Both copies of the create task: the module whose ThreadPoolExecutor is
+# patched, the activity, and its extra keyword arguments.
+API_COLUMN_WORKERS = [
+    pytest.param(
+        "dynamic_columns",
+        add_api_column_async,
+        {"is_rerun": False},
+        id="dynamic_columns",
+    ),
+    pytest.param(
+        "develop_dataset",
+        develop_dataset_views.add_api_column_async,
+        {},
+        id="develop_dataset",
     ),
 ]
 
@@ -1903,6 +1955,37 @@ class TestAddApiColumnCallFailures:
         assert column.status == StatusType.COMPLETED.value
         assert sentry_transport.events == []
 
+    def test_worker_rerun_missing_secret_fails_every_cell(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        # The last row has no cell yet, as for a row added after the first run.
+        _running_cells(dataset, column, rows[:2])
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=True,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
     def test_preview_api_call_missing_secret(
         self, auth_client, api_dataset, sentry_transport
     ):
@@ -1922,6 +2005,39 @@ class TestAddApiColumnCallFailures:
         assert SECRET_NOT_FOUND_MESSAGE in json.dumps(response.json())
         open_pool.assert_not_called()
         assert sentry_transport.events == []
+
+    def test_preview_api_call_request_failure_shows_only_the_safe_reason(
+        self, auth_client, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, rows = api_dataset
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": dataset.id, "operation_type": "api_call"},
+        )
+        # Valid, so the config check passes; the secret is in the query string.
+        config = _api_config(params=_leaky_params())
+
+        with _public_pool(*[_protocol_error() for _ in rows]) as (_, open_pool):
+            response = auth_client.post(url, {"config": config}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        request = open_pool.return_value.request
+        assert request.call_count == len(rows)
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        results = response.json()["result"]["preview_results"]
+        assert len(results) == len(rows)
+        expected = [
+            CONNECTION_MESSAGE,
+            {"reason": CONNECTION_MESSAGE, "error_code": "connection_error"},
+        ]
+        outputs = [json.loads(result["output"]) for result in results]
+        assert outputs == [expected] * len(rows)
+        response_text = json.dumps(response.json())
+        assert SECRET_VALUE not in response_text
+        assert API_HOST not in response_text
+        _assert_handled_quietly(
+            caplog, sentry_transport, "connection_error", count=len(rows)
+        )
 
     def test_conditional_api_branch_failure_is_error(self, api_dataset, organization):
         _, _, rows = api_dataset
@@ -1993,6 +2109,92 @@ class TestAddApiColumnCallFailures:
         _assert_handled_quietly(
             caplog, sentry_transport, "secret_unavailable", count=len(rows)
         )
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_http_error_fails_every_cell(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_upstream(500) for _ in rows]) as (_, open_pool):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        assert open_pool.return_value.request.call_count == len(rows)
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == HTTP_500_INFOS
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error", count=len(rows))
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_partial_failure(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        outcomes = [_ok_upstream("ok"), _upstream(500), _ok_upstream("ok")]
+
+        with _public_pool(*outcomes):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        # The develop_dataset copy does not order its rows, so the failed cell
+        # is found by its status rather than by its row.
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        errors =[cell for cell in cells if cell.status == CellStatus.ERROR.value]
+        passes = [cell for cell in cells if cell.status == CellStatus.PASS.value]
+        assert len(errors) == 1
+        assert len(passes) == 2
+        assert errors[0].value is None
+        assert json.loads(errors[0].value_infos) == HTTP_500_INFOS
+        for cell in passes:
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.PARTIAL_COMPLETED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error")
+
+    def test_legacy_worker_success_completes(self, api_dataset, sentry_transport):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_ok_upstream("ok") for _ in rows]):
+            _run_api_worker(
+                "develop_dataset",
+                develop_dataset_views.add_api_column_async,
+                _api_config(),
+                dataset.id,
+                1,
+                column.id,
+            )
+
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.PASS.value
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+        assert sentry_transport.events == []
 
 
 # =============================================================================
