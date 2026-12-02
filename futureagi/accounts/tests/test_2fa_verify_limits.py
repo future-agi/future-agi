@@ -1,5 +1,6 @@
 """Second-factor verification limits: per challenge and per account."""
 
+import json
 import threading
 import uuid
 from types import SimpleNamespace
@@ -49,22 +50,40 @@ def _start_new_short_window(account):
     cache.delete(f"2fa_rate:{account.id}:{FIFTEEN_MINUTES}")
 
 
+class _ReadTogether:
+    """The cache, except that every reader of one challenge waits until all of
+    them have read it, so no attempt is counted before every attempt has read."""
+
+    def __init__(self, key, parties):
+        self.key = key
+        self.barrier = threading.Barrier(parties, timeout=10)
+
+    def __getattr__(self, name):
+        return getattr(cache, name)
+
+    def get(self, key, *args, **kwargs):
+        value = cache.get(key, *args, **kwargs)
+        if key == self.key:
+            self.barrier.wait()
+        return value
+
+
 @pytest.mark.unit
 def test_concurrent_attempts_on_one_challenge_get_only_the_allowed_number():
     challenge_id = create_challenge(_account(), ["totp"])
-    start = threading.Barrier(20)
+    together = _ReadTogether(f"2fa_challenge:{challenge_id}", 20)
     passed = []
 
     def attempt():
-        start.wait()
         if validate_challenge(challenge_id) is not None:
             passed.append(1)
 
-    threads = [threading.Thread(target=attempt) for _ in range(20)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with patch.object(two_factor_challenge, "cache", together):
+        threads = [threading.Thread(target=attempt) for _ in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
     assert len(passed) == MAX_ATTEMPTS
     assert validate_challenge(challenge_id) is None
@@ -202,10 +221,14 @@ def test_recovery_code_verification_holds_the_account_limit(api_client, user):
     _refused(response)
 
 
-@pytest.mark.django_db
-def test_passkey_verification_holds_the_account_limit(api_client, user):
-    _use_up_account_window(user)
-
+def _passkey_verify(api_client, user):
+    """A passkey verification that passes every check but the limits."""
+    session_id = "limit-test-session"
+    cache.set(
+        f"webauthn_auth_challenge:{session_id}",
+        json.dumps({"challenge": "dGVzdA", "user_id": str(user.id)}),
+        timeout=120,
+    )
     with patch(
         "accounts.views.two_factor_views.verify_authentication"
     ) as verify_authentication:
@@ -214,8 +237,28 @@ def test_passkey_verification_holds_the_account_limit(api_client, user):
             {
                 "challenge_token": create_challenge(user, ["passkey"]),
                 "credential": {},
+                "session_id": session_id,
             },
             format="json",
         )
+    return response, verify_authentication
+
+
+@pytest.mark.django_db
+def test_passkey_verification_succeeds_within_the_account_limit(api_client, user):
+    response, verify_authentication = _passkey_verify(api_client, user)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert "access" in response.json()
+    verify_authentication.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_passkey_verification_holds_the_account_limit(api_client, user):
+    _use_up_account_window(user)
+
+    response, verify_authentication = _passkey_verify(api_client, user)
+
     _refused(response)
+    assert "Invalid or expired verification session." in response.content.decode()
     verify_authentication.assert_not_called()

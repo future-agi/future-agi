@@ -50,6 +50,10 @@ def create_challenge(user, available_methods):
         "user_id": str(user.id),
         "email": getattr(user, "email", ""),
         "methods": available_methods,
+        # No longer read here. Kept for one release: the previous version reads
+        # it, so a pod still running that version during a rollout or a revert
+        # can verify a challenge this version created.
+        "attempts": 0,
         "created_at": time.time(),
     }
     cache.set(
