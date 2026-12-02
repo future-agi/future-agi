@@ -515,6 +515,9 @@ describe("AgentDefinitionTab", () => {
     async (_kind, source, agentKind, origin, note) => {
       renderPlatformAgent(source, agentKind, origin);
       expect(await screen.findByText(note)).toBeInTheDocument();
+      expect(
+        screen.getByText(`Read-only · read from ${note.split(" ")[2]}`),
+      ).toBeInTheDocument();
       expect(screen.queryByText(/SDK platform/)).toBeNull();
       expect(screen.queryByText(/from the code/)).toBeNull();
     },
@@ -527,7 +530,8 @@ describe("AgentDefinitionTab", () => {
       expect(
         await screen.findByText("Entered by you on 14-10-2026"),
       ).toBeInTheDocument();
-      expect(screen.queryByText(/Read from/)).toBeNull();
+      expect(screen.getByText("Read-only · entered by you")).toBeInTheDocument();
+      expect(screen.queryByText(/read from/i)).toBeNull();
       expect(screen.queryByText(/SDK platform/)).toBeNull();
     },
   );

@@ -176,7 +176,7 @@ describe("BuildEnvironmentDialog", () => {
     fireEvent.click(buildButton());
     await waitFor(() =>
       expect(mockSnackbar).toHaveBeenCalledWith(
-        "the idempotency key was already used for a different request",
+        "This build was already sent with different settings. Press Build environment again to send it as a new build.",
         { variant: "error" },
       ),
     );
