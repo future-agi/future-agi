@@ -138,6 +138,9 @@ class Command(BaseCommand):
                 failed += 1
                 logger.exception("missing_kb_embedding_restore_failed", kb_id=kb_id)
                 # Roll back partial vectors so a re-run retries this KB cleanly.
+                # This soft-deletes (deleted = 1). Tombstoned rows are ignored by
+                # the `present` check (deleted = 0), and a retry re-inserts fresh
+                # rows with new ids, so tombstones never block it.
                 try:
                     remover = KBIndexer()
                     try:

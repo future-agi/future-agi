@@ -682,10 +682,10 @@ class ClickHouseVectorDB:
         """
         Tombstone (``deleted = 1``) every live chunk of one knowledge-base file.
 
-        Soft-delete counterpart of the hard ``delete_chunks`` in the embedding
-        manager: scopes by ``eval_id`` (the KB id) plus the ``file_id`` and
-        ``organization_id`` metadata entries. All three scopes are required so
-        the mutation can never widen to a whole KB or another tenant.
+        Used by ``EmbeddingManager.soft_delete_file_chunks``. Scopes by
+        ``eval_id`` (the KB id) plus the ``file_id`` and ``organization_id``
+        metadata entries. All three scopes are required so the mutation can
+        never widen to a whole KB or another tenant.
         """
         if not kb_id or not file_id or not organization_id:
             raise ValueError("kb_id, file_id and organization_id are required")
