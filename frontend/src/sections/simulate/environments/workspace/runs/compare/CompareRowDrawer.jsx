@@ -37,7 +37,12 @@ function CallTranscript({ callId }) {
 }
 CallTranscript.propTypes = { callId: PropTypes.string.isRequired };
 
-function CallColumn({ run, task, onOpenCall }) {
+function CallColumn({
+  run,
+  task,
+  emptyText = COMPARE_COPY.notRun,
+  onOpenCall,
+}) {
   const outcome = task ? runOutcome(task.status) : null;
   return (
     <Stack
@@ -100,7 +105,7 @@ function CallColumn({ run, task, onOpenCall }) {
           <CallTranscript callId={task.id} />
         ) : (
           <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>
-            {COMPARE_COPY.notRun}
+            {emptyText}
           </Typography>
         )}
       </Box>
@@ -110,6 +115,7 @@ function CallColumn({ run, task, onOpenCall }) {
 CallColumn.propTypes = {
   run: PropTypes.object.isRequired,
   task: PropTypes.object,
+  emptyText: PropTypes.string,
   onOpenCall: PropTypes.func.isRequired,
 };
 
@@ -134,10 +140,18 @@ export default function CompareRowDrawer({
     ? trials.find((one) => one.trialIndex === trialIndex) ?? trials[0]
     : null;
   const calls = trial?.calls ?? row?.calls ?? {};
-  const columns = runs.map((run) => ({
-    run,
-    task: calls[run.id]?.[0] ?? null,
-  }));
+  const columns = runs.map((run) => {
+    const ran = row?.results?.[run.id];
+    return {
+      run,
+      task: calls[run.id]?.[0] ?? null,
+      // It ran the scenario, just fewer trials than the one picked.
+      emptyText:
+        trial && ran?.trialsRun && ran.result !== "not_run"
+          ? COMPARE_COPY.ranTrials(ran.trialsRun)
+          : COMPARE_COPY.notRun,
+    };
+  });
   const title =
     columns.find(({ task }) => task)?.task.sourceScenario ||
     row?.scenario ||
@@ -220,11 +234,12 @@ export default function CompareRowDrawer({
             direction="row"
             sx={{ flex: 1, minHeight: 0, overflowX: "auto" }}
           >
-            {columns.map(({ run, task }) => (
+            {columns.map(({ run, task, emptyText }) => (
               <CallColumn
                 key={run.id}
                 run={run}
                 task={task}
+                emptyText={emptyText}
                 onOpenCall={onOpenCall}
               />
             ))}

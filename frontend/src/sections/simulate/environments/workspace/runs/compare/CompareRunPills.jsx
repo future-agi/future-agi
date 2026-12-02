@@ -23,6 +23,7 @@ import { compareRunColorValue } from "./compareCells";
 // runs not yet compared can be added until the comparison is full.
 export default function CompareRunPills({
   runs,
+  showTrials = false,
   candidates = [],
   canRemove,
   full,
@@ -83,6 +84,9 @@ export default function CompareRunPills({
                 {run.measured ? ` ${run.passed}/${run.measured}` : ""}
               </>
             )}
+            {showTrials &&
+              run.trials != null &&
+              ` · ${COMPARE_COPY.trialCount(run.trials)}`}
           </Typography>
           {run.isBaseline && (
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -162,10 +166,13 @@ CompareRunPills.propTypes = {
       passRate: PropTypes.number,
       passed: PropTypes.number,
       measured: PropTypes.number,
+      trials: PropTypes.number,
     }),
   ).isRequired,
   candidates: PropTypes.array,
   canRemove: PropTypes.bool.isRequired,
+  // Runs asked for different trial counts: each chip says its own.
+  showTrials: PropTypes.bool,
   full: PropTypes.bool.isRequired,
   onRemove: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,

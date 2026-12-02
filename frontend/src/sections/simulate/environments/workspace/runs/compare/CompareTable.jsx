@@ -536,17 +536,22 @@ function CompareTable({
                 </Stack>
               </TableCell>
             );
-          if (!task)
+          if (!task) {
+            // A run that ran the scenario but has no call for this trial ran fewer trials.
+            const ranFewer =
+              trialOf != null ? row.scenarioResults?.[run.id]?.trialsRun : null;
             return (
               <TableCell key={key} sx={bodyCellSx}>
                 {key === firstLineKey &&
-                (!result || result.result === "not_run") ? (
+                (ranFewer || !result || result.result === "not_run") ? (
                   <Stack direction="row" spacing={1} alignItems="center">
                     {marker}
                     <Typography
                       sx={{ typography: "s2", color: "text.disabled" }}
                     >
-                      {COMPARE_COPY.notRun}
+                      {ranFewer
+                        ? COMPARE_COPY.ranTrials(ranFewer)
+                        : COMPARE_COPY.notRun}
                     </Typography>
                   </Stack>
                 ) : (
@@ -554,6 +559,7 @@ function CompareTable({
                 )}
               </TableCell>
             );
+          }
           if (key === STATUS_COLUMN.key)
             return (
               <CompareStatusCell
@@ -611,6 +617,8 @@ function CompareTable({
         calls: trial.calls,
         trialIndex: trial.trialIndex,
         results: null,
+        // The scenario's per-run results, so a trial line knows who ran fewer trials.
+        scenarioResults: row.results,
         trials: null,
       };
       const linesOfTrial = rowLines(trialRow, runs);

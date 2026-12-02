@@ -72,4 +72,26 @@ describe("CompareRowDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Trial 1" }));
     expect(onPickTrial).toHaveBeenCalledWith(1);
   });
+
+  it("says a run ran fewer trials, not that it never ran, when it has no call for the picked trial", () => {
+    const runs = [...RUNS, { id: "run-2", ordinal: 2, colorIndex: 1 }];
+    const call = (n) => ({ id: `a-t${n}`, trialIndex: n, status: "passed" });
+    const row = {
+      ...rowOf("a"),
+      results: {
+        "run-1": { result: "passed", trialsRun: 2 },
+        "run-2": { result: "passed", trialsRun: 1 },
+      },
+      trials: [
+        { trialIndex: 1, calls: { "run-1": [call(1)], "run-2": [call(9)] } },
+        { trialIndex: 2, calls: { "run-1": [call(2)], "run-2": [] } },
+      ],
+    };
+    render(
+      <CompareRowDrawer row={row} runs={runs} trialIndex={2} {...props()} />,
+    );
+
+    expect(screen.getByText("Ran 1 trial")).toBeInTheDocument();
+    expect(screen.queryByText("Not run")).toBeNull();
+  });
 });

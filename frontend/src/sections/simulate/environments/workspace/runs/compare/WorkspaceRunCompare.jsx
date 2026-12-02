@@ -311,6 +311,12 @@ export function RunCompare({ env, envState }) {
         ]
       : [];
   });
+  // Runs that asked for different trial counts say theirs on their chip;
+  // otherwise the subtitle says it once.
+  const trialCounts = new Set(
+    runs.map((run) => run.trials).filter((n) => n != null),
+  );
+  const sameTrials = trialCounts.size === 1 ? [...trialCounts][0] : null;
   const openIndex = openRow
     ? screenRows.findIndex((r) => r.rowId === openRow.rowId)
     : -1;
@@ -486,11 +492,11 @@ export function RunCompare({ env, envState }) {
               sx={{ typography: "s2", color: "text.subtitle" }}
             >
               {data
-                ? COMPARE_COPY.subtitle(
+                ? `${COMPARE_COPY.subtitle(
                     runs.length,
                     data.count,
                     data.changedCount,
-                  )
+                  )}${sameTrials ? ` · ${COMPARE_COPY.trialsEach(sameTrials)}` : ""}`
                 : COMPARE_COPY.heading}
             </Typography>
           </Box>
@@ -498,6 +504,7 @@ export function RunCompare({ env, envState }) {
         </Stack>
         <CompareRunPills
           runs={runs}
+          showTrials={trialCounts.size > 1}
           candidates={candidates}
           // From the URL: a loading comparison still shows the previous runs.
           canRemove={runIds.length > MIN_COMPARE_RUNS}

@@ -103,6 +103,8 @@ export function mapCompareRun(raw) {
         ? null
         : Math.round(raw.scenario_pass_rate),
     scenarioCounts: raw?.scenario_result_counts ?? null,
+    // Trials per scenario this run asked for.
+    trials: ex.trials ?? null,
     statusCounts: raw?.status_counts ?? {},
     histograms: raw?.histograms ?? {},
   };

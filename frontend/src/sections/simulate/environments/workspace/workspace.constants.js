@@ -761,6 +761,10 @@ export const COMPARE_COPY = {
   showDiffHint:
     "Arrows show each call's change against the baseline run's call for the same trial.",
   notRun: "Not run",
+  // A run that ran the scenario, but fewer trials than the line shows.
+  ranTrials: (n) => `Ran ${n} ${n === 1 ? "trial" : "trials"}`,
+  trialCount: (n) => `${n} ${n === 1 ? "trial" : "trials"}`,
+  trialsEach: (n) => `${n} ${n === 1 ? "trial" : "trials"} each`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   diffSpoken: ({ up, better, text }) =>
