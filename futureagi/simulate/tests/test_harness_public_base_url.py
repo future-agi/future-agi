@@ -242,4 +242,3 @@ def test_reruns_are_refused_without_an_https_public_url(settings, configured, er
 
     assert saved.value.code == error
     assert calls.value.code == error
-
