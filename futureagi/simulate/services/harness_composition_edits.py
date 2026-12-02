@@ -207,7 +207,7 @@ def _applied(
         "suite": {"digest": row.digest, "name": row.name, "object_key": row.object_key},
         "trajectories": trajectories if isinstance(trajectories, dict) else {},
     }
-    if binding["mode"] == "tool_routed":
+    if isinstance(proof, dict) and binding["mode"] == "tool_routed":
         updated["binding_proof"] = proof
         updated["alignment"] = {
             **(composition.get("alignment") or {}),
@@ -268,11 +268,12 @@ def promote_composition_checkpoint(
             if basis != current:
                 stale = current
             else:
-                suite = personas = None
+                changed_suite = None
                 if change is not None:
                     composition, suite, personas = _applied(
                         environment, composition, change
                     )
+                    changed_suite = suite, personas, change / "suite"
                 checkpoints[conversation_id] = {
                     "digest": digest,
                     "sequence": sequence,
@@ -284,13 +285,13 @@ def promote_composition_checkpoint(
                 payload["metadata"] = metadata
                 environment.payload = payload
                 fields = ["payload", "updated_at"]
-                if suite is not None:
-                    environment.scenario_count = len(suite["scenarios"])
+                if changed_suite is not None:
+                    environment.scenario_count = len(changed_suite[0]["scenarios"])
                     environment.content_updated_at = timezone.now()
                     fields += ["scenario_count", "content_updated_at"]
                 environment.save(update_fields=fields)
-                if suite is not None and change is not None:
-                    suite_dir = change / "suite"
+                if changed_suite is not None:
+                    suite, personas, suite_dir = changed_suite
                     index_scenarios(
                         environment,
                         scenario_documents(

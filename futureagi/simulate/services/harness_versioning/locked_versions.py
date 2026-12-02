@@ -476,12 +476,15 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     its test split: its check runs use the same pair. The launch reads it once and
     records it, so an unlock mid-Epoch changes nothing."""
     if run.locked_version_id is not None:
-        return _splits(
-            HarnessLockedVersion.no_workspace_objects.get(id=run.locked_version_id)
-        )
+        return locked_version_splits(run.locked_version_id)
     if run.environment_version_id is None or run.suite_version_id is None:
         return None
     return pair_locked_version(run.environment_version_id, run.suite_version_id)
+
+
+def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
+    """The locked version, with its splits."""
+    return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
 
 
 def pair_locked_version(
