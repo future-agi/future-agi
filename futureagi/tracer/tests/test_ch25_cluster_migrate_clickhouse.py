@@ -1029,7 +1029,9 @@ def test_target_with_a_later_additive_schema_copies_and_defaults(databases, tmp_
         "trajectory_items" not in plan.tables
     )  # absent in the source: nothing to copy
     checkpoint = migrate.Checkpoint(tmp_path / "ckpt.jsonl", plan.identity)
-    migrate.backfill(reader, target, plan, checkpoint, log=lambda line: None)
+    stats = migrate.backfill(reader, target, plan, checkpoint, log=lambda line: None)
+    # One node: every copy is visible at once, and the wait is reported as such.
+    assert (stats["visibility_waits"], stats["visibility_wait_max_s"]) == (0, 0.0)
     results = migrate.reconcile(reader, target, plan)
     assert results and all(equal for *_, equal in results), results
     # Pre-040 rows read as inline payloads with no item pointers (040's defaults).

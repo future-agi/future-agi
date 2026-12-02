@@ -946,7 +946,13 @@ def backfill(
     sleep=time.sleep,
 ):
     """Copy every pending chunk; return counters. Raises on a refused chunk."""
-    stats = {"inserted_chunks": 0, "skipped_done": 0, "already_present": 0, "rows": 0}
+    stats: dict[str, float] = {
+        "inserted_chunks": 0,
+        "skipped_done": 0,
+        "already_present": 0,
+        "rows": 0,
+    }
+    waits: list[float] = []
     if not plan.windows and "empty-plan" not in checkpoint.done:
         checkpoint.record("empty-plan", rows=0, source=[0, 0], status="empty")
     warmed = False
@@ -998,14 +1004,27 @@ def backfill(
             settings={"insert_deduplication_token": dedup_token(plan, chunk, expected)},
             env=env,
         )
+        # durable_raw_insert applies the cluster write profile: a foreground
+        # (synchronous) Distributed insert, distributed_foreground_insert=1,
+        # under the deployment's insert quorum. The acknowledgement means every
+        # shard's chosen replica committed its rows, not that each sibling has
+        # fetched them yet, hence the bounded re-read below.
+        paused: list[float] = []
+
+        def pause(seconds, _paused=paused):
+            _paused.append(seconds)
+            sleep(seconds)
+
         after = _await_visible(
-            lambda: fingerprint(
+            lambda spec=spec, window=window, bucket=bucket: fingerprint(
                 target, spec, plan.target_database, plan, window, bucket
             ),
             expected,
             clock=clock,
-            sleep=sleep,
+            sleep=pause,
         )
+        if paused:
+            waits.append(sum(paused))
         if after != expected:
             raise MigrationError(
                 f"{chunk}: target fingerprint differs after copy; stopped"
@@ -1016,6 +1035,12 @@ def backfill(
         stats["inserted_chunks"] += 1
         stats["rows"] += expected[0]
         log(f"copied {chunk} rows={expected[0]}")
+    # Replica lag at volume: how many copies had to wait to become visible.
+    stats["visibility_waits"] = len(waits)
+    stats["visibility_wait_max_s"] = round(max(waits), 3) if waits else 0.0
+    stats["visibility_wait_p50_s"] = (
+        round(sorted(waits)[len(waits) // 2], 3) if waits else 0.0
+    )
     return stats
 
 
