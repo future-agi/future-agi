@@ -110,7 +110,7 @@ class Playable:
 
     @classmethod
     def of(cls, lock: HarnessLockedVersion) -> Playable:
-        return cls(lock, locked_version_splits(lock).splits)
+        return cls(lock, locked_version_splits(lock.id).splits)
 
     @property
     def name(self) -> str:
