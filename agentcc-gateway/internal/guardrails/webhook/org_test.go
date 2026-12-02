@@ -20,6 +20,8 @@ func TestWebhookForOrgRefusesInternalAddresses(t *testing.T) {
 
 	targets := []string{
 		local.URL,
+		// A name: refused by the dial-time check on the address it resolves to.
+		strings.Replace(local.URL, "127.0.0.1", "localhost", 1),
 		"http://127.0.0.1:9/check",
 		"http://169.254.169.254/latest/meta-data/",
 		"http://[::1]:9/check",

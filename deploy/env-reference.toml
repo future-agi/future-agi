@@ -1954,9 +1954,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
-    default = "the gateway's control plane URL and `https://api.futureagi.com`; Helm adds the API URL"
+    default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
-    text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, `127.0.0.1` and `::1` count as the same host."
+    text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, `127.0.0.1` and `::1` count as the same host."
 
     [[part.section.row]]
     keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]

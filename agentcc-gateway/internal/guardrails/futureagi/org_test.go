@@ -133,9 +133,11 @@ func TestFutureAGIForOrgLoopbackThatIsNotThePlatformIsRefused(t *testing.T) {
 	seen := make(chan [2]string, 1)
 	srv := passingEvalServer(t, seen)
 
-	for name, base := range map[string]string{
-		"other port": srv.URL,
-		"with path":  "http://localhost:1/internal",
+	// Each base_url would reach srv if it counted as the platform origin.
+	for name, c := range map[string]struct{ base, origin string }{
+		"other port": {srv.URL, "http://localhost:1"},
+		"with path":  {srv.URL + "/internal", srv.URL},
+		"bare query": {srv.URL + "?", srv.URL},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := NewForOrg("org-check", map[string]interface{}{
@@ -143,11 +145,14 @@ func TestFutureAGIForOrgLoopbackThatIsNotThePlatformIsRefused(t *testing.T) {
 				"eval_id":    "15",
 				"api_key":    "org-key",
 				"secret_key": "org-secret",
-				"base_url":   base,
-			}, true, "http://localhost:1")
+				"base_url":   c.base,
+			}, true, c.origin)
 			result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
 			if result.Pass || result.Err == nil {
 				t.Fatalf("got pass=%v err=%v, want a refused call", result.Pass, result.Err)
+			}
+			if !strings.Contains(result.Message, "not allowed") {
+				t.Errorf("message = %q, want the refusal", result.Message)
 			}
 		})
 	}
@@ -171,6 +176,9 @@ func TestIsPlatformOrigin(t *testing.T) {
 		"https://user@api.example.com":   false,
 		"https://api.example.com/?a=b":   false,
 		"https://api.example.com/#frag":  false,
+		"https://api.example.com?":       false,
+		"https://api.example.com/?":      false,
+		"https://api.example.com#":       false,
 		"http://api.example.com":         false,
 		"https://api.example.com.evil.x": false,
 		"not a url":                      false,
@@ -189,7 +197,9 @@ func TestFutureAGIForOrgRefusesInternalAddresses(t *testing.T) {
 	defer local.Close()
 
 	for _, allowPrivate := range []bool{false, true} {
-		for _, base := range []string{local.URL, "http://169.254.169.254"} {
+		// localhost is a name: the refusal comes from the dial-time check on
+		// the address it resolves to.
+		for _, base := range []string{local.URL, strings.Replace(local.URL, "127.0.0.1", "localhost", 1), "http://169.254.169.254"} {
 			g := NewForOrg("org-check", map[string]interface{}{
 				"provider":   "futureagi",
 				"eval_id":    "15",

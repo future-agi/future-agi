@@ -23,6 +23,8 @@ func TestExternalForOrgRefusesInternalAddresses(t *testing.T) {
 	for _, allowPrivate := range []bool{false, true} {
 		for _, cfg := range []map[string]interface{}{
 			{"provider": "lakera", "api_key": "synthetic", "endpoint": local.URL},
+			// A name: refused by the dial-time check on the address it resolves to.
+			{"provider": "lakera", "api_key": "synthetic", "endpoint": strings.Replace(local.URL, "127.0.0.1", "localhost", 1)},
 			{"provider": "lakera", "api_key": "synthetic", "endpoint": "http://169.254.169.254/latest/meta-data/"},
 			{"provider": "crowdstrike", "client_id": "id", "client_secret": "synthetic", "base_url": local.URL},
 		} {

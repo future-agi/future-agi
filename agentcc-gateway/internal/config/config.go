@@ -1096,7 +1096,9 @@ type OrgProvidersConfig struct {
 	// self-hosted install), so a check whose base_url is exactly one of these
 	// origins connects like the operator's checks do, with the organization's
 	// own keys only. The control plane URL and https://api.futureagi.com are
-	// always included. Set with AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
+	// always included, and so is BASE_URL when set: the API's own address,
+	// which a Docker install's gateway reads from the same .env. Set with
+	// AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
 	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
@@ -1533,6 +1535,11 @@ func loadFromEnv(cfg *Config) {
 				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
 			}
 		}
+	}
+	// The API's BASE_URL, which it names in each organization's Future AGI
+	// check. Docker installs set it in .env, which their gateway reads too.
+	if v := strings.TrimSpace(os.Getenv("BASE_URL")); v != "" {
+		cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, v)
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.

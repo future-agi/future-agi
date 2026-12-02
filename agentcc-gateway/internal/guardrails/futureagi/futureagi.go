@@ -107,10 +107,14 @@ func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool, platf
 
 // isPlatformOrigin reports whether raw names exactly one of origins: the same
 // scheme, host and port, with nothing else in raw but an optional "/" path.
+// A "?" or "#" anywhere, even with nothing after it, is something else.
 // Loopback hosts (localhost, 127.0.0.0/8, ::1) count as one host.
 func isPlatformOrigin(raw string, origins []string) bool {
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery ||
 		(u.Path != "" && u.Path != "/") || u.Opaque != "" {
 		return false
 	}
