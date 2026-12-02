@@ -7,10 +7,12 @@ organization and workspace, since only that whole set is unique.
 If lookup fails, redact projects whose settings could not be resolved.
 """
 
+from collections.abc import Iterable
 from uuid import UUID
 
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 
 from tracer.models.project import PROJECT_TYPES, Project
 
@@ -136,3 +138,26 @@ def invalidate_pii_cache(
         for trace_type in _TRACE_TYPES:
             keys.append(_cache_key(org_id, workspace, trace_type, project_name))
     cache.delete_many(keys)
+
+
+def invalidate_pii_cache_on_commit(
+    projects: Iterable[tuple[str, str, UUID | str | None]],
+) -> None:
+    """Invalidate each (org_id, project_name, workspace_id) once the write commits.
+
+    Creating, renaming or deleting a project changes which project a name refers
+    to, so a setting cached for that name before the write must not outlive it.
+    Outside a transaction the cache is cleared at once.
+    """
+    pending = list(dict.fromkeys(projects))
+    if not pending:
+        return
+
+    def invalidate() -> None:
+        for org_id, project_name, workspace_id in pending:
+            try:
+                invalidate_pii_cache(org_id, project_name, workspace_id)
+            except Exception:  # noqa: BLE001 - cache deletes are best effort
+                logger.warning("pii_cache_invalidation_failed")
+
+    transaction.on_commit(invalidate)

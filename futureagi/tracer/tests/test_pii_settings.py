@@ -8,6 +8,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 MANAGER = "tracer.models.project.Project.no_workspace_objects"
+PUBLISH = "tracer.services.project_deletion.publish_project_invalidation"
 
 
 @pytest.fixture(autouse=True)
@@ -281,6 +282,108 @@ class TestSameNamedProjects:
         ProjectView().perform_update(serializer)
 
         assert _redacts(batch, org_id, workspace_id) is True
+
+
+def _setting(name, org_id, workspace_id):
+    from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+    batch = {(name, "observe")}
+    return get_pii_settings_for_projects(batch, org_id, workspace_id)[name]
+
+
+def _named_project(organization, workspace, name, enabled):
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    return Project.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={"pii_redaction_enabled": enabled},
+    )
+
+
+@pytest.mark.django_db
+class TestProjectWritesClearTheCachedSetting:
+    """Creating, renaming or deleting a project changes what its name refers to."""
+
+    def test_a_rename_onto_a_cached_name_applies_the_renamed_project_setting(
+        self, auth_client, organization, workspace, django_capture_on_commit_callbacks
+    ):
+        project = _named_project(organization, workspace, "draft", True)
+        org_id = str(organization.id)
+        for workspace_id in (None, str(workspace.id)):  # cached before the rename
+            assert _setting("support", org_id, workspace_id) is False
+            assert _setting("draft", org_id, workspace_id) is True
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/update_project_name/",
+                {"project_id": str(project.id), "name": "support"},
+                format="json",
+            )
+
+        assert response.status_code == 200
+        for workspace_id in (None, str(workspace.id)):
+            assert _setting("support", org_id, workspace_id) is True
+            assert _setting("draft", org_id, workspace_id) is False
+
+    def test_a_project_created_on_a_cached_name_applies_its_setting(
+        self, auth_client, organization, workspace, django_capture_on_commit_callbacks
+    ):
+        org_id = str(organization.id)
+        for workspace_id in (None, str(workspace.id)):  # cached before the create
+            assert _setting("support", org_id, workspace_id) is False
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "support",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "observe",
+                    "metadata": {"pii_redaction_enabled": True},
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200
+        for workspace_id in (None, str(workspace.id)):
+            assert _setting("support", org_id, workspace_id) is True
+
+    @pytest.mark.parametrize("bulk", [True, False])
+    def test_a_delete_clears_the_cached_setting(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+        bulk,
+    ):
+        project = _named_project(organization, workspace, "support", True)
+        org_id = str(organization.id)
+        workspaces = ("default", str(workspace.id))
+        keys = [_key("support", workspace=ws, org=org_id) for ws in workspaces]
+        for workspace_id in (None, str(workspace.id)):  # cached before the delete
+            assert _setting("support", org_id, workspace_id) is True
+        assert [cache.get(key) for key in keys] == [True, True]
+
+        with mock.patch(PUBLISH), django_capture_on_commit_callbacks(execute=True):
+            if bulk:
+                response = auth_client.delete(
+                    "/tracer/project/",
+                    {"project_ids": [str(project.id)], "project_type": "observe"},
+                    format="json",
+                )
+            else:
+                response = auth_client.delete(f"/tracer/project/{project.id}/")
+
+        assert response.status_code == 200
+        assert [cache.get(key) for key in keys] == [None, None]
+        for workspace_id in (None, str(workspace.id)):
+            assert _setting("support", org_id, workspace_id) is False
 
 
 class TestInvalidatePiiCache:
