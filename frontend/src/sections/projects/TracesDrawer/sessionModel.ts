@@ -9,17 +9,17 @@
 // (tracer/services/instant_eval_rows.py).
 //
 // The agent side (`agentText`): an array, or one under `messages`, is a chat
-// when some item has a string `role`; it gives the content of its last item
-// whose role is assistant, ai, agent, model or bot, and nothing when there is
-// none. Any other object gives its first string field among content, text,
-// message, output, answer, result and response, never `input` or `query`.
-// Anything else shows its raw text.
+// when some item is a message; it gives the content of its last message whose
+// role is assistant, ai, agent, model or bot, and nothing when there is none.
+// A message is an item with a string `role`, a LangChain or LangGraph message
+// with a `type` (human, ai, ..., or a class name such as AIMessageChunk) and
+// `content`, or a serialised constructor object (`lc`, `kwargs`). Any other
+// object gives its first string field among content, text, message, output,
+// answer, result and response, never `input` or `query`. Anything else shows
+// its raw text.
 //
-// The backend's `_agent_text` (tracer/selectors/observe_evidence.py) applies
-// the same rule, and also reads LangChain and LangGraph messages as a chat:
-// items with a `type` (human, ai, ...) and `content` instead of a role, and
-// serialised constructor objects (`lc`, `kwargs`). This file does not, so an
-// output holding only those shows its raw text here.
+// The backend's `_agent_text` and `_as_message`
+// (tracer/selectors/observe_evidence.py) apply the same rules.
 
 export interface SessionTraceRow {
   trace_id: string;
@@ -120,6 +120,106 @@ function chatMessages(parsed: unknown): unknown[] | null {
   return hasRole ? messages : null;
 }
 
+const LANGCHAIN_TYPES = new Set([
+  "human",
+  "ai",
+  "system",
+  "tool",
+  "function",
+  "chat",
+  "developer",
+]);
+// A class name in a message's `type`, or last in a constructor's `id`, reads as
+// its base role.
+const LANGCHAIN_CLASSES = new Map([
+  ["HumanMessage", "human"],
+  ["HumanMessageChunk", "human"],
+  ["AIMessage", "ai"],
+  ["AIMessageChunk", "ai"],
+  ["SystemMessage", "system"],
+  ["ToolMessage", "tool"],
+  ["FunctionMessage", "function"],
+  ["ChatMessage", "chat"],
+]);
+
+// Truthiness as the backend reads it: empty strings, arrays and objects, zero,
+// null and false are all false.
+function isTruthy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (isRecord(value)) return Object.keys(value).length > 0;
+  return Boolean(value);
+}
+
+interface AgentMessage {
+  role: string;
+  content: unknown;
+}
+
+function mapClass(name: string): string {
+  return LANGCHAIN_CLASSES.get(name) ?? name;
+}
+
+// An item's role and content when it is a chat message, as the backend's
+// `_as_message`: a LangChain constructor object, an object with a string
+// `role`, or a LangChain message whose `type` is its role.
+function asMessage(item: unknown): AgentMessage | null {
+  if (!isRecord(item)) return null;
+  const kwargs = item.kwargs;
+  if (isTruthy(item.lc) && item.type === "constructor" && isRecord(kwargs)) {
+    const ids = item.id;
+    const name =
+      Array.isArray(ids) && ids.length > 0 ? String(ids[ids.length - 1]) : "";
+    let named = isTruthy(kwargs.type)
+      ? String(kwargs.type)
+      : (LANGCHAIN_CLASSES.get(name) ?? "");
+    named = mapClass(named);
+    if (named === "chat" && typeof kwargs.role === "string") {
+      named = kwargs.role;
+    }
+    return { role: named, content: kwargs.content };
+  }
+  const role = item.role;
+  const kind = typeof item.type === "string" ? mapClass(item.type) : null;
+  if (
+    !isTruthy(role) &&
+    kind !== null &&
+    LANGCHAIN_TYPES.has(kind) &&
+    "content" in item
+  ) {
+    return { role: kind, content: item.content };
+  }
+  if (typeof role === "string") return { role, content: item.content };
+  return null;
+}
+
+// The agent side's chat: the messages of an array, or of one held under
+// `messages`. Null when it holds no message, e.g. a list of documents.
+function agentChat(parsed: unknown): AgentMessage[] | null {
+  const items =
+    isRecord(parsed) && Array.isArray(parsed.messages)
+      ? parsed.messages
+      : parsed;
+  if (!Array.isArray(items)) return null;
+  const found: AgentMessage[] = [];
+  for (const item of items) {
+    const message = asMessage(item);
+    if (message) found.push(message);
+  }
+  return found.length > 0 ? found : null;
+}
+
+function lastAgentMessage(messages: AgentMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (AGENT_ROLES.has(messages[i].role)) {
+      const content = messages[i].content;
+      return content === null || content === undefined
+        ? ""
+        : contentText(content);
+    }
+  }
+  return "";
+}
+
 function firstTextField(
   object: Record<string, unknown>,
   keys: string[],
@@ -156,8 +256,8 @@ export function agentText(value: unknown): string {
   const text = asText(value);
   const parsed = parseJSON(text);
   if (parsed === undefined) return text;
-  const messages = chatMessages(parsed);
-  if (messages) return lastMessage(messages, AGENT_ROLES) ?? "";
+  const messages = agentChat(parsed);
+  if (messages) return lastAgentMessage(messages);
   if (isRecord(parsed)) {
     const field = firstTextField(parsed, AGENT_TEXT_KEYS);
     if (field !== null) return field;

@@ -105,6 +105,84 @@ describe("agentText", () => {
     const wrapped = JSON.stringify({ messages: ["doc one", "doc two"] });
     expect(agentText(wrapped)).toBe(wrapped);
   });
+
+  it("reads a typed LangChain chat, the last ai message winning", () => {
+    const output = JSON.stringify([
+      { type: "human", content: "q" },
+      { type: "ai", content: "draft" },
+      { type: "ai", content: "final answer" },
+    ]);
+    expect(agentText(output)).toBe("final answer");
+  });
+
+  it("reads a chunk class name as its base role", () => {
+    const output = JSON.stringify([
+      { type: "HumanMessage", content: "q" },
+      { type: "AIMessageChunk", content: "streamed reply" },
+    ]);
+    expect(agentText(output)).toBe("streamed reply");
+  });
+
+  it("reads an array of constructor objects", () => {
+    const output = JSON.stringify([
+      {
+        lc: 1,
+        type: "constructor",
+        id: ["langchain", "schema", "messages", "HumanMessage"],
+        kwargs: { content: "q" },
+      },
+      {
+        lc: 1,
+        type: "constructor",
+        id: ["langchain", "schema", "messages", "AIMessage"],
+        kwargs: { content: "constructed reply" },
+      },
+    ]);
+    expect(agentText(output)).toBe("constructed reply");
+  });
+
+  it("reads constructor objects under a messages object", () => {
+    const output = JSON.stringify({
+      messages: [
+        {
+          lc: 1,
+          type: "constructor",
+          id: ["langchain_core", "messages", "ai", "AIMessage"],
+          kwargs: { type: "ai", content: "graph reply" },
+        },
+      ],
+    });
+    expect(agentText(output)).toBe("graph reply");
+  });
+
+  it("reads a ChatMessage's role from kwargs.role", () => {
+    const message = (role: string, content: string) => ({
+      lc: 1,
+      type: "constructor",
+      id: ["langchain", "schema", "messages", "ChatMessage"],
+      kwargs: { role, content },
+    });
+    expect(
+      agentText(
+        JSON.stringify([message("user", "q"), message("assistant", "a")]),
+      ),
+    ).toBe("a");
+    expect(agentText(JSON.stringify([message("user", "q")]))).toBe("");
+  });
+
+  it("is empty for a typed list with no agent message", () => {
+    const output = JSON.stringify([{ type: "human", content: "only q" }]);
+    expect(agentText(output)).toBe("");
+  });
+
+  it("keeps role-based chats unchanged beside typed ones", () => {
+    const output = JSON.stringify([
+      { role: "user", content: "q" },
+      { role: "assistant", content: "role reply" },
+      { type: "human", content: "later q" },
+    ]);
+    expect(agentText(output)).toBe("role reply");
+  });
 });
 
 describe("readableText", () => {
