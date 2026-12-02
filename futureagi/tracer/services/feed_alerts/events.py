@@ -479,7 +479,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
     is_pagerduty = delivery.channel_id == PAGERDUTY_DELIVERY_CHANNEL
     connection = (
         None
-        if is_pagerduty
+        if is_pagerduty or rule.slack_connection_id is None
         else IntegrationConnection.no_workspace_objects.filter(
             pk=rule.slack_connection_id,
             organization_id=rule.organization_id,

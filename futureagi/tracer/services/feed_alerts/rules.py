@@ -335,7 +335,7 @@ class FeedAlertRuleSerializer(serializers.Serializer):
                 connection = _connection(
                     merged.get("slack_connection_id"), organization, workspace
                 )
-                channel_id = merged.get("slack_channel_id")
+                channel_id = merged.get("slack_channel_id") or ""
                 channel_name = (
                     current.slack_channel_name
                     if current is not None
