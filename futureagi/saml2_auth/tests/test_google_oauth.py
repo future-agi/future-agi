@@ -25,12 +25,16 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from django.core.cache import cache
 from django.urls import reverse
 from django.utils.http import urlsafe_base64_decode
+from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework.test import APIClient
+from structlog.testing import capture_logs
 
+from accounts.authentication import login_service_unavailable_result
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
+from accounts.views.signup import SIGNUP_CAP_MESSAGES
 from saml2_auth import google_oauth, views
 
 CLIENT_ID = "synthetic-google-client"
@@ -789,6 +793,151 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             "synthetic-uppercase-token-marker",
         ):
             assert marker not in rendered
+
+
+OAUTH_SIGNUP_IP = "203.0.113.20"
+
+
+@pytest.fixture
+def signup_capped(settings, monkeypatch):
+    """Sign-up caps on, as on a cloud deployment: not OSS and not local."""
+    settings.SIGNUP_MAX_PER_IP_PER_DAY = 3
+    settings.SIGNUP_MAX_PER_IP_PREFIX_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 5
+    settings.SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY = 10
+    monkeypatch.setenv("ENV_TYPE", "test")
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    monkeypatch.setattr("accounts.views.signup.is_oss", lambda: False)
+    # Keep the new account's follow-up jobs and analytics off the network.
+    monkeypatch.setattr("accounts.utils.process_post_registration", lambda *_: None)
+    monkeypatch.setattr("accounts.utils.track_mixpanel_event", lambda *_: None)
+    monkeypatch.setattr("accounts.utils.mixpanel_tracker.set_details", lambda *_: None)
+
+
+def _oauth_signup(identity_server, provider, email):
+    identity_server["email"] = email
+    identity_server["issue"](claims={"email": email})
+    callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
+    return APIClient().get(
+        reverse(callback), {"code": CODE}, REMOTE_ADDR=OAUTH_SIGNUP_IP
+    )
+
+
+def _cap_keys(domain, registered):
+    return (
+        f"signup_created_ip_{OAUTH_SIGNUP_IP}",
+        f"signup_created_domain_{domain}",
+        f"signup_created_regdomain_{registered}",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("signup_capped")
+@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+def test_oauth_signup_takes_the_sign_up_slots(identity_server, provider):
+    email = "oauth-new@team.example.com"
+
+    response = _oauth_signup(identity_server, provider, email)
+
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["sso_token"]
+    assert query["is_new_user"] == ["true"]
+    assert User.objects.filter(email=email).exists()
+    for key in _cap_keys("team.example.com", "example.com"):
+        assert cache.get(key) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("signup_capped")
+@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+def test_oauth_signup_at_the_cap_is_refused(identity_server, settings, provider):
+    settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 1
+    email = "oauth-late@team.example.com"
+    ip_key, domain_key, regdomain_key = _cap_keys("team.example.com", "example.com")
+    cache.set(domain_key, 1, 60)
+    before, users = AuthToken.objects.count(), User.objects.count()
+
+    response = _oauth_signup(identity_server, provider, email)
+
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["denied"] == ["true"]
+    reason = urlsafe_base64_decode(query["reason"][0])
+    assert reason == SIGNUP_CAP_MESSAGES["SIGNUP_DOMAIN_RATE_LIMITED"].encode()
+    assert "sso_token" not in query
+    assert AuthToken.objects.count() == before
+    assert User.objects.count() == users
+    assert not User.objects.filter(email=email).exists()
+    # The refused attempt does not count, and the IP slot is given back.
+    assert cache.get(domain_key) == 1
+    assert cache.get(ip_key) == 0
+    assert cache.get(regdomain_key) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("signup_capped")
+@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+def test_oauth_signup_without_an_account_gives_the_slots_back(
+    identity_server, monkeypatch, provider
+):
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "false")
+    personal = "oauth-personal@gmail.com"
+
+    response = _oauth_signup(identity_server, provider, personal)
+
+    query = parse_qs(urlparse(response["Location"]).query)
+    reason = urlsafe_base64_decode(query["reason"][0])
+    assert reason == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    assert not User.objects.filter(email=personal).exists()
+    for key in _cap_keys("gmail.com", "gmail.com"):
+        assert cache.get(key) == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("signup_capped")
+@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+def test_oauth_signup_while_the_cache_is_down_is_refused(
+    identity_server, monkeypatch, provider
+):
+    def unreachable(_key):
+        raise RedisConnectionError("unreachable")
+
+    monkeypatch.setattr("accounts.views.signup._take_signup_slot", unreachable)
+    email = "oauth-cache-down@team.example.com"
+    before, users = AuthToken.objects.count(), User.objects.count()
+
+    with capture_logs() as logs:
+        response = _oauth_signup(identity_server, provider, email)
+
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["denied"] == ["true"]
+    reason = urlsafe_base64_decode(query["reason"][0])
+    assert reason == login_service_unavailable_result()["error"].encode()
+    assert "sso_token" not in query
+    assert AuthToken.objects.count() == before
+    assert User.objects.count() == users
+    assert not User.objects.filter(email=email).exists()
+    refused = [e for e in logs if e["event"] == "oauth_signup_rate_limited"]
+    assert [e["error_code"] for e in refused] == ["LOGIN_SERVICE_UNAVAILABLE"]
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("signup_capped")
+@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+def test_existing_user_signs_in_when_the_cap_is_reached(
+    identity_server, google_user, settings, provider
+):
+    settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 1
+    ip_key, domain_key, _ = _cap_keys("example.test", "example.test")
+    cache.set(domain_key, 1, 60)
+    before = AuthToken.objects.filter(user=google_user, is_active=True).count()
+
+    response = _oauth_signup(identity_server, provider, EMAIL)
+
+    _assert_signed_in(response, google_user, before)
+    assert cache.get(domain_key) == 1
+    assert cache.get(ip_key) is None
 
 
 def test_request_logging_preserves_non_sso_queries_and_callback_input():

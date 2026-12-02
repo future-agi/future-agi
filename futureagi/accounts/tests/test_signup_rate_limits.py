@@ -79,8 +79,8 @@ def no_outbound_email():
 def capped(no_outbound_email, settings):
     """A deployment where signup is capped: not OSS, not local, reCAPTCHA ok.
 
-    The accounts conftest switches the caps off; this turns on the defaults,
-    and a test's own ``override_settings`` still wins.
+    The accounts conftest switches the caps off; this turns them all on, and
+    a test's own ``override_settings`` still wins.
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 3
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 5
@@ -465,6 +465,21 @@ class TestSignupRegisteredDomainCap:
         assert cache.get(_regdomain_key("example-two.co.uk")) == 1
         assert cache.get(_regdomain_key("co.uk")) is None
 
+    @override_settings(
+        SIGNUP_MAX_PER_IP_PER_DAY=0,
+        SIGNUP_MAX_PER_IP_PREFIX_PER_DAY=0,
+        SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY=1,
+    )
+    def test_domains_under_an_unknown_suffix_count_apart(self, db, api_client):
+        first = _signup(api_client, "a@example-one.com.pl")
+        other = _signup(api_client, "b@example-two.com.pl")
+
+        assert first.status_code == 200
+        assert other.status_code == 200
+        assert cache.get(_regdomain_key("example-one.com.pl")) == 1
+        assert cache.get(_regdomain_key("example-two.com.pl")) == 1
+        assert cache.get(_regdomain_key("com.pl")) is None
+
     @override_settings(SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY=0)
     def test_zero_disables_the_registered_domain_cap(self, db, api_client):
         cache.set(_regdomain_key(), 100, 60)
@@ -784,8 +799,28 @@ class TestCapKeys:
             ("a.xn--bcher-kva.example", "xn--bcher-kva.example"),
             ("a.example.com.", "example.com"),
             ("localhost", "localhost"),
-            # Not in the built-in set: everything under it shares one count.
-            ("a.example.com.uy", "com.uy"),
+            ("example.de", "example.de"),
+            # A country code whose last two labels are not in the built-in set:
+            # the whole domain, so that no unknown suffix is one shared count.
+            ("a.example.com.uy", "a.example.com.uy"),
+            ("a.example.com.uy.", "a.example.com.uy"),
+            ("example.com.pl", "example.com.pl"),
+            ("hr.example.com.pl", "hr.example.com.pl"),
+            ("a.example.net.ua", "a.example.net.ua"),
+            ("a.example.sch.uk", "a.example.sch.uk"),
+            ("a.example.de", "a.example.de"),
+            # Country codes used like generic top-level domains group as .com.
+            ("a.example.io", "example.io"),
+            ("b.mail.example.ai", "example.ai"),
+            # ...unless the second level is a common public one.
+            ("a.example.com.io", "a.example.com.io"),
+            ("a.example.org.ai", "a.example.org.ai"),
+            # A shared parent counts each tenant on its own.
+            ("contoso.onmicrosoft.com", "contoso.onmicrosoft.com"),
+            ("onmicrosoft.com", "onmicrosoft.com"),
+            ("team-one.github.io", "team-one.github.io"),
+            ("app-one.herokuapp.com", "app-one.herokuapp.com"),
+            ("a.site-one.vercel.app", "a.site-one.vercel.app"),
         ],
     )
     def test_registered_domain(self, domain, expected):

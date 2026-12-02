@@ -385,8 +385,8 @@ def _signup_ip_prefix(ip_bucket):
 # network, organisation, education and government second levels. No
 # public-suffix library is a direct dependency, and one that downloads the list
 # at run time is not wanted on the signup path. Add only entries that are on
-# the Public Suffix List: a wrong entry gives every subdomain of a registered
-# domain its own count.
+# the Public Suffix List: a wrong entry gives every subdomain of one registered
+# domain under that suffix its own count, so subdomains no longer add up.
 _MULTI_LABEL_PUBLIC_SUFFIXES = frozenset(
     """
     com.ar edu.ar gob.ar net.ar org.ar
@@ -421,35 +421,105 @@ _MULTI_LABEL_PUBLIC_SUFFIXES = frozenset(
     """.split()
 )
 
+# Two-letter top-level domains that are sold and used like generic ones
+# (``example.io``). Under them the last two labels are grouped as under
+# ``.com``, unless the second level is one of ``_GENERIC_SECOND_LEVEL_LABELS``.
+_GENERIC_USE_COUNTRY_CODES = frozenset({"ai", "io", "me", "tv"})
+
+# Second-level labels that are public suffixes under many country codes
+# (``com.io``, ``org.ai``, ``co.me``).
+_GENERIC_SECOND_LEVEL_LABELS = frozenset(
+    {"ac", "co", "com", "edu", "gov", "net", "org"}
+)
+
+# Shared hosting parents where each subdomain belongs to a different owner
+# (``contoso.onmicrosoft.com``, ``someone.github.io``), so they count apart:
+# the full domain is counted, never the parent.
+_SHARED_PARENT_DOMAINS = frozenset(
+    {
+        "amazonaws.com",
+        "appspot.com",
+        "azurewebsites.net",
+        "blogspot.com",
+        "cloudfront.net",
+        "github.io",
+        "gitlab.io",
+        "herokuapp.com",
+        "netlify.app",
+        "onmicrosoft.com",
+        "pages.dev",
+        "vercel.app",
+    }
+)
+
+
+def _is_country_code_label(label):
+    """Whether the top-level ``label`` is a country code: two ASCII letters."""
+    return len(label) == 2 and label.isascii() and label.isalpha()
+
 
 def _signup_registered_domain(domain):
-    """The registered domain (eTLD+1) of the email ``domain``, conservatively.
+    """The domain the registered-domain cap counts the email ``domain`` in.
 
-    ``domain`` is what ``_signup_email_domain`` returned. The answer is its
-    last two labels, or its last three when the last two are one of
-    ``_MULTI_LABEL_PUBLIC_SUFFIXES``; ``a.example.com`` and ``b.example.com``
-    both give ``example.com``, ``mail.example.co.uk`` gives ``example.co.uk``.
+    ``domain`` is what ``_signup_email_domain`` returned. With its labels
+    (empty ones from a trailing dot dropped), the first rule that applies
+    gives the answer:
 
-    Limitation: a multi-label public suffix outside that set (``com.uy``,
-    private suffixes such as ``github.io``) is taken for a registered domain.
-    Every organisation under it then shares one daily count, so signups from
-    unrelated organisations, or throwaway addresses under that suffix, can use
-    up the cap and refuse all of them until the window ends. Extend the set
-    when a suffix in real use turns up.
+    1. Two labels or fewer: the domain itself (``example.de``, ``co.uk``).
+    2. The last two labels are one of ``_MULTI_LABEL_PUBLIC_SUFFIXES``: the
+       last three (``mail.example.co.uk`` gives ``example.co.uk``).
+    3. The top-level label is a country code (``_is_country_code_label``)
+       not in ``_GENERIC_USE_COUNTRY_CODES``: the whole domain
+       (``a.example.com.uy`` and ``a.example.de`` give themselves).
+    4. The top-level label is in ``_GENERIC_USE_COUNTRY_CODES`` and the second
+       level is one of ``_GENERIC_SECOND_LEVEL_LABELS``: the whole domain
+       (``a.example.com.io``).
+    5. The last two labels are one of ``_SHARED_PARENT_DOMAINS``: the whole
+       domain (``contoso.onmicrosoft.com`` gives itself).
+    6. Otherwise the last two labels: ``a.example.com`` and ``a.example.io``
+       give ``example.com`` and ``example.io``.
+
+    Rules 3 and 4 cover country codes whose second levels are not all in the
+    set: there the last two labels may be a public suffix (``com.pl``,
+    ``net.ua``) shared by unrelated organisations, so they are never used as
+    one count. The cost is that subdomains under such a country code
+    (``a.example.de``, ``b.example.de``) are counted apart, each also under
+    the exact-domain cap.
+
+    Limitation: rule 6 still takes any shared parent not in
+    ``_SHARED_PARENT_DOMAINS`` for a registered domain, so every address
+    under it shares one count.
+    Internationalised (``xn--``) country codes are treated as generic
+    top-level domains too.
     """
     labels = [label for label in domain.split(".") if label]
-    if len(labels) > 2 and ".".join(labels[-2:]) in _MULTI_LABEL_PUBLIC_SUFFIXES:
+    if len(labels) <= 2:
+        return ".".join(labels)
+    last_two = ".".join(labels[-2:])
+    if last_two in _MULTI_LABEL_PUBLIC_SUFFIXES:
         return ".".join(labels[-3:])
-    return ".".join(labels[-2:])
+    top, second = labels[-1], labels[-2]
+    if _is_country_code_label(top) and (
+        top not in _GENERIC_USE_COUNTRY_CODES or second in _GENERIC_SECOND_LEVEL_LABELS
+    ):
+        return ".".join(labels)
+    if last_two in _SHARED_PARENT_DOMAINS:
+        return ".".join(labels)
+    return last_two
 
 
 def _reserve_signup_slots(request, email):
     """Count this signup against the sign-up limits.
 
     Four caps apply: per client IP (an IPv6 client per /64), per IPv4 /24,
-    per exact email domain and per registered email domain (eTLD+1, so
-    subdomains share a count). The keys carry the IP bucket or the domain,
-    never the email address.
+    per exact email domain and per registered email domain (the domain
+    ``_signup_registered_domain`` gives; its rules say when subdomains share
+    a count). The keys carry the IP bucket or the domain, never the email
+    address.
+
+    Two callers use it: ``user_signup`` for the sign-up form, and
+    ``create_capped_account`` for a first sign-in with Google, GitHub or
+    Microsoft.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
     when a cap is already reached, and then nothing stays reserved. Otherwise
@@ -463,7 +533,7 @@ def _reserve_signup_slots(request, email):
     domain = _signup_email_domain(email)
     registered_domain = _signup_registered_domain(domain)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
-    prefix_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PREFIX_PER_DAY", 10)
+    prefix_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PREFIX_PER_DAY", 0)
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -505,7 +575,7 @@ def _reserve_signup_slots(request, email):
         (
             "registered_domain",
             f"signup_created_regdomain_{registered_domain}",
-            getattr(settings, "SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY", 10),
+            getattr(settings, "SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY", 0),
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -550,6 +620,53 @@ def _reserve_signup_slots(request, email):
             [],
         )
     return None, reserved
+
+
+def signup_caps_apply():
+    """Whether the sign-up caps apply on this deployment.
+
+    Under the same condition as reCAPTCHA: an OSS or local install serves its
+    own users, often from one address, so it is never capped.
+    """
+    return not (os.getenv("ENV_TYPE") == "local" or is_oss())
+
+
+class SignupCapReached(Exception):
+    """The sign-up caps refused a new account; the message is the one to show.
+
+    ``error_code`` says why: the ``error_code`` of the refusal, such as
+    ``SIGNUP_DOMAIN_RATE_LIMITED`` for a reached cap or
+    ``LOGIN_SERVICE_UNAVAILABLE`` when the cache could not be reached.
+    """
+
+    def __init__(self, message="", error_code=None):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def create_capped_account(request, data, **signup_kwargs):
+    """``first_signup(data, **signup_kwargs)`` under the sign-up caps.
+
+    For paths that create an account outside ``user_signup``, such as a first
+    sign-in with Google, GitHub or Microsoft. The slots are taken as there and
+    given back when no account is created. Raises ``SignupCapReached`` with the
+    message ``user_signup`` would send when a cap is reached or the cache is
+    unavailable.
+    """
+    reserved = []
+    if signup_caps_apply():
+        refused, reserved = _reserve_signup_slots(request, data["email"])
+        if refused is not None:
+            result = refused.data.get("result") or {}
+            raise SignupCapReached(
+                result.get("error") or "", error_code=result.get("error_code")
+            )
+    try:
+        return first_signup(data, **signup_kwargs)
+    except Exception:
+        # No account was created, so this sign-up does not count.
+        _refund_signup_slots(reserved)
+        raise
 
 
 def _login_payload(user):
@@ -664,11 +781,9 @@ def user_signup(request):
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         # Cap the accounts one client IP or network, or one email domain, can
-        # create, under the same condition as reCAPTCHA: an OSS or local
-        # install serves its own users, often from one address, so it is never
-        # capped.
+        # create (never on an OSS or local install, see signup_caps_apply).
         reserved_slots = []
-        if not (is_local or is_oss()):
+        if signup_caps_apply():
             refused, reserved_slots = _reserve_signup_slots(request, email)
             if refused is not None:
                 return refused
