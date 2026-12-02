@@ -338,12 +338,15 @@ def connect_agent(
 
 
 def found_check_required(definition: AgentDefinition) -> bool:
-    """An agent connected on its own is built or run only once someone confirmed
-    what its first reading found."""
+    """A code agent connected on its own is built or run only once someone confirmed
+    what its first reading found. A Vapi, Retell, LiveKit or phone agent's
+    definition is read from its platform or entered by hand, so nothing waits."""
     if definition.found_checked_at is not None:
         return False
     return HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition.id, trigger=Trigger.CONNECT
+        agent_definition_id=definition.id,
+        trigger=Trigger.CONNECT,
+        source_kind__in=(SourceKind.GITHUB, SourceKind.ARCHIVE),
     ).exists()
 
 

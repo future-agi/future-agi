@@ -50,6 +50,8 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 # The provider a connector reads its agent from, when the two names differ.
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
 KIND_CREDENTIALS = "credentials"
@@ -61,6 +63,40 @@ KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL)
 class VersionChange:
     version: AgentVersion
     created: bool
+
+
+def connected_payload(
+    connector: str,
+    *,
+    target: str,
+    inbound: bool,
+    speaks_first: bool | None,
+    prompt: str = "",
+    livekit_url: str = "",
+) -> dict[str, Any]:
+    chat = connector == "retell_chat"
+    config: dict[str, Any] = {}
+    if connector in _TARGET_KEYS:
+        config[_TARGET_KEYS[connector]] = target
+    elif connector == "livekit":
+        config.update(agent_name=target, livekit_url=livekit_url)
+    elif connector == "phone":
+        config["phone_number"] = target
+    if not chat:
+        config["inbound"] = inbound
+        config["target_speaks_first"] = speaks_first
+    if connector in _CONFIGURED_KINDS:
+        config["target_system_prompt"] = prompt
+    payload: dict[str, Any] = {
+        "connector": connector,
+        "mode": "connect_only",
+        "config": {
+            name: value for name, value in config.items() if value not in (None, "")
+        },
+    }
+    if not chat:
+        payload["call_direction"] = "inbound" if inbound else "outbound"
+    return payload
 
 
 def environment_of(
@@ -345,7 +381,8 @@ def provider_sync(
 ) -> AgentVersion:
     """Read the agent as its provider holds it now. The first Sync records what it
     found on the parent; a later one that finds a change makes a version carrying
-    the new document, and the parent stands when nothing changed."""
+    the new document, and the parent stands when nothing changed. A parent made
+    before versions were checked always gets a checked version, so it can be built."""
     from simulate.services.agent_definition import resolve_api_key_for_version
     from simulate.services.agent_setup import stored_agent
     from simulate.services.provider_profile import (
@@ -379,34 +416,35 @@ def provider_sync(
     )
     digest = profile_digest(profile)
     document = profile_document(provider, assistant_id, profile, modality=modality)
-    known = source.get("profile_digest")
-    current = stored_agent(parent.id, include_stale=True)
-    if known is None and current is None:
-        # The first look at this agent: what it holds now is what the parent is.
-        store_provider_document(parent, document)
-        if read:
-            _read_synced(parent)
-        return parent
-    changed = (
-        known != digest
-        if known is not None
-        else (current or {}).get("setup_hash") != document["setup_hash"]
-    )
-    if not changed:
-        return parent
-    prompt = "\n\n".join(
-        str(unit.get("instructions") or "")
-        for unit in document["behaviour"]
-        if unit.get("instructions")
-    )
+    if parent_source is not None:
+        known = source.get("profile_digest")
+        current = stored_agent(parent.id, include_stale=True)
+        if known is None and current is None:
+            # The first look at this agent: what it holds now is what the parent is.
+            store_provider_document(parent, document)
+            if read:
+                _read_synced(parent)
+            return parent
+        changed = (
+            known != digest
+            if known is not None
+            else (current or {}).get("setup_hash") != document["setup_hash"]
+        )
+        if not changed:
+            return parent
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
         source={"kind": "provider", "profile_digest": digest},
-        prompt=prompt or None,
+        prompt=document_prompt(document) or None,
         agent_payload=(
-            {"connector": connector, "config": {"assistant_id": assistant_id}}
+            connected_payload(
+                connector,
+                target=assistant_id,
+                inbound=definition.inbound,
+                speaks_first=definition.target_speaks_first,
+            )
             if parent_source is None
             else None
         ),
@@ -424,6 +462,14 @@ def provider_sync(
         tools=len(document["tools"]),
     )
     return version
+
+
+def document_prompt(document: Mapping[str, Any]) -> str:
+    return "\n\n".join(
+        str(unit.get("instructions") or "")
+        for unit in document.get("behaviour") or []
+        if unit.get("instructions")
+    )
 
 
 def store_provider_document(
@@ -650,6 +696,7 @@ def manual_version(
             status_code=422,
         )
     connector = str(definition.provider or "")
+    connector = _CONNECTOR_ALIASES.get(connector, connector)
     if runtime is None and connector not in _CONFIGURED_KINDS:
         if settings:
             raise HostedHarnessError(
@@ -902,11 +949,17 @@ def build_preflight(
     runtime = _runtime(version)
     label = f"v{version.version_number}"
     if runtime is None:
+        connector = str(definition.provider or "")
+        remedy = (
+            "Add a version of the agent"
+            if _CONNECTOR_ALIASES.get(connector, connector) in _CONFIGURED_KINDS
+            else "Sync the agent"
+        )
         check(
             "version",
             False,
             f"{label} can't be built from here: it was made before agent versions"
-            " were checked. Sync the agent to make a version that can be built",
+            f" were checked. {remedy} to make a version that can be built",
         )
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)

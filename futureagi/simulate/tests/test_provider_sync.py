@@ -42,6 +42,7 @@ from simulate.services.provider_profile import (
 from simulate.tasks.harness_agent_versions import (
     read_harness_agent_version_contract,
 )
+from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_design_review import CONTRACT
 from simulate.tests.test_harness_design_review_reading import _received
 from simulate.tests.test_hosted_harness_conversation import storage  # noqa: F401
@@ -58,6 +59,7 @@ SCHEDULE_DESIGN_READING = f"{TASKS}.schedule_design_reading"
 PREFLIGHT = "simulate.services.harness_agent_versions._schedule_preflight"
 SANDBOX = "simulate.services.agent_reading_sandbox"
 ACTIVITY_INFO = "tfc.logging.temporal.context.try_activity_info"
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 READ_CONTRACT = {**copy.deepcopy(CONTRACT), "reading_inputs": {}}
 read_contract_activity = read_harness_agent_version_contract._original_func
 
@@ -338,32 +340,72 @@ def classic_agent(organization, workspace):
 
 
 class TestSyncWithoutSideRow:
-    def test_a_change_at_the_provider_makes_a_provider_version(self, classic_agent):
-        first = _sync(classic_agent, VAPI)
-        assert first.version_number == 1
-        assert AgentVersionSetup.no_workspace_objects.filter(
-            agent_version=first
-        ).exists()
-        changed = copy.deepcopy(VAPI)
-        changed["model"]["messages"][0]["content"] = "Book rooms and upsell."
-
-        version = _sync(classic_agent, changed)
+    def test_the_first_sync_makes_a_checked_provider_version(self, classic_agent):
+        version = _sync(classic_agent, VAPI)
 
         assert version.version_number == 2
         runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
             agent_version=version
         )
+        assert runtime.trigger == Trigger.PROVIDER_SYNC
         assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
-        assert runtime.source["provider"] == "vapi"
-        assert runtime.source["assistant_id"] == "asst-1"
-        assert runtime.source["profile_digest"] == profile_digest(_safe(changed))
+        assert runtime.source == {
+            "provider": "vapi",
+            "assistant_id": "asst-1",
+            "profile_digest": profile_digest(_safe(VAPI)),
+        }
         assert runtime.agent_payload["connector"] == "vapi"
+        assert runtime.agent_payload["config"]["assistant_id"] == "asst-1"
         assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
         assert (
             ProviderCredentials.objects.get(agent_version=version).get_api_key()
             == "sk-vapi-key-123456"
         )
+        assert AgentVersionSetup.no_workspace_objects.filter(
+            agent_version=version
+        ).exists()
+        assert _sync(classic_agent, VAPI).id == version.id
         assert _versions(classic_agent) == [1, 2]
+
+    def test_a_sync_that_finds_no_change_unblocks_the_build(self, classic_agent):
+        first = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
+        agent_versions.store_provider_document(
+            first,
+            profile_document("vapi", "asst-1", _safe(VAPI), modality="voice"),
+            at_connect=True,
+        )
+        assert agent_versions.build_preflight(classic_agent, None)["ok"] is False
+
+        version = _sync(classic_agent, VAPI)
+        with patch(NUDGE):
+            _preflight(version)
+
+        first.refresh_from_db()
+        version.refresh_from_db()
+        assert version.version_number == 2
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert first.status == AgentVersion.StatusChoices.ARCHIVED
+        preflight = agent_versions.build_preflight(classic_agent, None)
+        assert preflight["ok"] is True
+        assert preflight["version_id"] == str(version.id)
+        assert preflight["checks"][0]["message"] == "v2 is ready"
+
+    def test_a_change_at_the_provider_makes_a_provider_version(self, classic_agent):
+        first = _sync(classic_agent, VAPI)
+        with patch(NUDGE):
+            _preflight(first)
+        changed = copy.deepcopy(VAPI)
+        changed["model"]["messages"][0]["content"] = "Book rooms and upsell."
+
+        version = _sync(classic_agent, changed)
+
+        assert version.version_number == 3
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version=version
+        )
+        assert runtime.source["profile_digest"] == profile_digest(_safe(changed))
+        assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
+        assert _versions(classic_agent) == [1, 2, 3]
 
 
 @pytest.fixture

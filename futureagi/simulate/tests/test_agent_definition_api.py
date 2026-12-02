@@ -20,11 +20,19 @@ from django.db import DatabaseError, connection
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.agent_setup import AgentVersionSetup
+from simulate.services.agent_connect import found_check_required
+from simulate.services.agent_setup import stored_agent
 from simulate.services.agent_versions import sync_version
-from simulate.services.provider_profile import CONNECT_SDK_VERSION, profile_for_version
+from simulate.services.provider_profile import (
+    CONNECT_SDK_VERSION,
+    PLATFORM_SDK_VERSION,
+    profile_digest,
+    profile_for_version,
+)
+from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from simulate.views import agent_definition as agent_definition_views
 from tracer.services import observability_switch
@@ -524,6 +532,308 @@ class TestCreateAgentDefinition:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+
+CREATE_URL = "/simulate/agent-definitions/create/"
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+Trigger = HarnessAgentVersionRuntime.Trigger
+SourceKind = HarnessAgentVersionRuntime.SourceKind
+Status = HarnessAgentVersionRuntime.PreflightStatus
+
+
+def _connect_vapi(auth_client, name, **overrides):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "vapi",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": False,
+            "authentication_method": "api_key",
+            "api_key": "sk-vapi-key-123456",
+            "assistant_id": "asst-1",
+            "livekit_max_concurrency": 5,
+            **overrides,
+        },
+        format="json",
+    )
+
+
+def _connect_livekit(auth_client, name):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "livekit_bridge",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": True,
+            "description": "Greet callers.",
+            "livekit_agent_name": "front-desk",
+            "livekit_url": "wss://lk.example.com",
+            "livekit_api_key": "lk-key-123456",
+            "livekit_api_secret": "lk-secret-123456",
+            "livekit_config_json": {},
+            "livekit_max_concurrency": 5,
+        },
+        format="json",
+    )
+
+
+def _connect_phone(auth_client, name):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "others",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": False,
+            "description": "Answer the clinic line.",
+            "contact_number": "+14155550100",
+        },
+        format="json",
+    )
+
+
+def _created_version(response):
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    return AgentVersion.objects.get(agent_definition_id=response.json()["agent"]["id"])
+
+
+def _runtime_of(version):
+    return HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+
+def _check_of(auth_client, version):
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{version.agent_definition_id}/build-preflight/"
+    ).json()
+    return body["ok"], body["checks"][0]["message"]
+
+
+def _pass_check(version):
+    with patch(NUDGE):
+        _preflight(version)
+    version.refresh_from_db()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestConnectMakesACheckedVersion:
+    """A Vapi, Retell, LiveKit or phone agent connected on the Agents page gets its
+    first version the way a code agent does: checked, then production."""
+
+    def test_a_vapi_agent_gets_a_provider_version_with_its_document(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(_connect_vapi(auth_client, "Harbor checked"))
+
+        runtime = _runtime_of(version)
+        stored = stored_agent(version.id, with_raw_setup=True)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.PROVIDER
+        assert runtime.source == {
+            "provider": "vapi",
+            "assistant_id": "asst-1",
+            "profile_digest": profile_digest(stored["extension"]["profile"]),
+        }
+        assert runtime.agent_payload["connector"] == "vapi"
+        assert runtime.agent_payload["mode"] == "connect_only"
+        assert runtime.agent_payload["config"] == {
+            "assistant_id": "asst-1",
+            "inbound": True,
+            "target_speaks_first": False,
+        }
+        assert runtime.agent_payload["definition_owner"] == "connected"
+        assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
+        assert runtime.preflight_status == Status.PENDING
+        assert version.status == AgentVersion.StatusChoices.DRAFT
+        assert version.description == "Book rooms politely."
+        assert version.commit_message == "Connected from Agents"
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.assistant_id, row.max_concurrency) == (
+            "vapi",
+            "asst-1",
+            5,
+        )
+        assert row.get_api_key() == "sk-vapi-key-123456"
+        setup = AgentVersionSetup.objects.get(agent_version=version)
+        assert setup.sdk_version == CONNECT_SDK_VERSION
+        assert not found_check_required(version.agent_definition)
+
+    def test_a_vapi_agent_builds_once_its_check_passes(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(_connect_vapi(auth_client, "Harbor build"))
+
+        assert _check_of(auth_client, version) == (False, "v1 is pending")
+
+        _pass_check(version)
+
+        assert _runtime_of(version).preflight_status == Status.PASSED
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_vapi_agent_whose_document_cant_be_read_still_gets_a_version(
+        self, auth_client
+    ):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(_connect_vapi(auth_client, "Harbor unread"))
+
+        runtime = _runtime_of(version)
+        assert runtime.source == {"provider": "vapi", "assistant_id": "asst-1"}
+        assert not AgentVersionSetup.objects.filter(agent_version=version).exists()
+        _pass_check(version)
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_vapi_agent_syncs_from_its_connect_version(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(_connect_vapi(auth_client, "Harbor synced"))
+            synced = sync_version(version.agent_definition)
+
+        assert synced.id == version.id
+        assert version.agent_definition.version_count == 1
+
+    def test_a_retell_chat_agent_keeps_a_retell_key_row(self, auth_client):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client,
+                    "Retell chat",
+                    agent_type="text",
+                    provider="retell_chat",
+                )
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.source == {"provider": "retell_chat", "assistant_id": "asst-1"}
+        assert runtime.agent_payload["config"] == {"agent_id": "asst-1"}
+        assert "call_direction" not in runtime.agent_payload
+        assert set(runtime.credential_fingerprints) == {"RETELL_API_KEY"}
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.assistant_id) == ("retell", "asst-1")
+
+    def test_a_livekit_agent_gets_a_livekit_version(self, auth_client):
+        version = _created_version(_connect_livekit(auth_client, "Front desk"))
+
+        runtime = _runtime_of(version)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.LIVEKIT
+        assert runtime.source == {"agent_name": "front-desk"}
+        assert runtime.agent_payload["connector"] == "livekit"
+        assert runtime.agent_payload["config"] == {
+            "agent_name": "front-desk",
+            "livekit_url": "wss://lk.example.com",
+            "inbound": True,
+            "target_speaks_first": True,
+            "target_system_prompt": "Greet callers.",
+        }
+        assert set(runtime.credential_fingerprints) == {
+            "LIVEKIT_URL",
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+        }
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.agent_name, row.server_url) == (
+            "livekit",
+            "front-desk",
+            "wss://lk.example.com",
+        )
+        assert row.get_api_secret() == "lk-secret-123456"
+        assert row.max_concurrency == 5
+        setup = AgentVersionSetup.objects.get(agent_version=version)
+        assert (setup.sdk_version, setup.origin) == (
+            PLATFORM_SDK_VERSION,
+            AgentVersionSetup.Origin.READING,
+        )
+        assert version.configuration_snapshot["livekit_agent_name"] == "front-desk"
+        detail = auth_client.get(
+            f"/simulate/agent-definitions/{version.agent_definition_id}/"
+        ).json()
+        assert detail["source"] == "livekit"
+        assert detail["found_check"]["required"] is False
+
+        assert _check_of(auth_client, version) == (False, "v1 is pending")
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_phone_agent_gets_a_phone_version(self, auth_client):
+        version = _created_version(_connect_phone(auth_client, "Clinic line"))
+
+        runtime = _runtime_of(version)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.PHONE
+        assert runtime.source == {
+            "phone_number": "+14155550100",
+            "call_direction": "inbound",
+        }
+        assert runtime.agent_payload["config"] == {
+            "phone_number": "+14155550100",
+            "inbound": True,
+            "target_speaks_first": False,
+            "target_system_prompt": "Answer the clinic line.",
+        }
+        assert runtime.credential_fingerprints == {}
+        assert not ProviderCredentials.objects.filter(agent_version=version).exists()
+        assert AgentVersionSetup.objects.filter(agent_version=version).exists()
+        detail = auth_client.get(
+            f"/simulate/agent-definitions/{version.agent_definition_id}/"
+        ).json()
+        assert detail["source"] == "phone"
+
+        assert _check_of(auth_client, version) == (False, "v1 is pending")
+        _pass_check(version)
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {
+                "agent_type": "voice",
+                "provider": "vapi",
+                "contact_number": "+12345678901",
+            },
+            {
+                "agent_type": "voice",
+                "provider": "vapi",
+                "assistant_id": "asst-1",
+            },
+            {"agent_type": "text"},
+        ],
+        ids=["vapi-number", "vapi-without-key", "text"],
+    )
+    def test_an_agent_with_nothing_to_connect_keeps_its_first_version(
+        self, auth_client, payload
+    ):
+        version = _created_version(
+            auth_client.post(
+                CREATE_URL,
+                {
+                    "agent_name": f"Plain {uuid.uuid4().hex[:8]}",
+                    "commit_message": "Initial version",
+                    "inbound": True,
+                    "languages": ["en"],
+                    **payload,
+                },
+                format="json",
+            )
+        )
+
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).exists()
 
 
 # ============================================================================

@@ -192,7 +192,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(
       await within(screen.getByRole("dialog")).findByRole("alert"),
     ).toHaveTextContent(
-      "the idempotency key was already used for a different request",
+      "This build was already sent with different settings. Press Build environment again to send it as a new build.",
     );
     await waitFor(() => expect(buildButton()).toBeEnabled());
     fireEvent.click(buildButton());

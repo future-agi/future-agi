@@ -238,20 +238,24 @@ def _connected_build_runtime(
     version_id = metadata.get("agent_version_id") or getattr(
         definition.active_version or definition.latest_version, "id", None
     )
-    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_definition_id=definition.id, agent_version_id=version_id
     ).first()
-    if runtime is None or runtime.source_kind not in (
-        HarnessAgentVersionRuntime.SourceKind.GITHUB,
-        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
-    ):
-        return None
-    return runtime
 
 
 def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_reading_sandbox import version_source
+    from simulate.services.harness_agent_versions import apply_agent_version
 
+    if runtime.source_kind not in (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    ):
+        refs = (payload.get("agent") or {}).get("secret_refs") or {}
+        apply_agent_version(payload, runtime)
+        payload["agent"]["secret_refs"] = refs
+        return dict(payload.get("source") or {})
     return {**(payload.get("source") or {}), **version_source(runtime)}
 
 
