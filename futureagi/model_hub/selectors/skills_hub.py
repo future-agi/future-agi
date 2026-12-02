@@ -121,20 +121,22 @@ def _frontmatter_q(key: str, op: str, value: str) -> Q:
             )
         )
         if op.removeprefix("not_") == "equals":
-            matched = present.filter(fm=value)
+            matched = Exists(present.filter(fm=value))
         else:
-            matched = present.filter(fm__icontains=value)
+            matched = Exists(present.filter(fm__icontains=value))
     elif op in {"is_set", "is_not_set"}:
         # A present key whose YAML value is null still counts as set.
-        matched = latest.alias(fm=KeyTransform(last, parent)).filter(fm__isnull=False)
+        matched = Exists(
+            latest.alias(fm=KeyTransform(last, parent)).filter(fm__isnull=False)
+        )
     else:
         raise SkillsHubError(
             "invalid_selector", "Choose a valid frontmatter match.", status=400
         )
     if op.startswith("not_") or op == "is_not_set":
         # Skills without a published version never match a frontmatter filter.
-        return Q(latest_version_number__gt=0) & Q(~Exists(matched))
-    return Q(Exists(matched))
+        return Q(latest_version_number__gt=0) & Q(~matched)
+    return Q(matched)
 
 
 def _split_frontmatter_terms(search: str) -> tuple[str, list[tuple[str, str]]]:
