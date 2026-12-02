@@ -107850,7 +107850,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             pattern: "^[a-z0-9][a-z0-9._-]{0,39}$",
             minLength: 1,
           },
-          default: [],
           maxItems: 20,
         },
         acknowledge_warnings: {
