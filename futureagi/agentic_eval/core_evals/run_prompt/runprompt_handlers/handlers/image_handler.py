@@ -208,7 +208,13 @@ class ImageHandler(BaseModelHandler):
                 image_params["api_base"] = api_key["api_base"]
         elif api_key:
             image_params["api_key"] = api_key
-        check_litellm_payload_credentials(image_params, self.context.provider)
+        has_credential = api_key not in (None, "")
+        if has_credential and self.context.provider:
+            # A saved key always goes to its own provider.
+            image_params["custom_llm_provider"] = self.context.provider
+        check_litellm_payload_credentials(
+            image_params, self.context.provider, org_credential=has_credential
+        )
 
         # Get configuration from run_prompt_config
         config = self.context.run_prompt_config or {}

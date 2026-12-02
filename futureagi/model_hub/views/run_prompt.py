@@ -273,7 +273,17 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         provider = payload.get("provider") or getattr(instance, "provider", None)
 
         if not self._provider_uses_json_config(provider):
-            if "key" in payload:
+            # These providers take a plain key; a config_json sent with one is
+            # checked for refused settings, then never stored.
+            config_json = payload.get("config_json")
+            if isinstance(config_json, str):
+                try:
+                    config_json = json.loads(config_json)
+                except json.JSONDecodeError:
+                    config_json = None
+            if disallowed_credential_fields(config_json):
+                raise _DisallowedProviderKeyFields()
+            if "key" in payload or "config_json" in payload:
                 payload["config_json"] = None
             return payload
 

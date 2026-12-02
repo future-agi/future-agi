@@ -391,15 +391,21 @@ class PayloadBuilder:
                     payload["vertex_location"] = location
 
             else:
-                # Generic dict API key
-                payload["api_key"] = api_key
+                # Every other provider: only the saved key and API base.
+                payload.update(api_key_kwargs(api_key))
         else:
-            # Simple string API key
-            if provider != "openai":
+            # Simple string API key. The provider is always pinned so a model
+            # name such as "vertex_ai/..." cannot route the key elsewhere.
+            if provider:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
 
         # Last check on what LiteLLM receives, by the provider it will use.
         # LLMHandler hands a "custom" payload to CustomModelHandler (plain
         # HTTP) rather than LiteLLM.
-        check_litellm_payload_credentials(payload, provider, custom_goes_to_http=True)
+        check_litellm_payload_credentials(
+            payload,
+            provider,
+            custom_goes_to_http=True,
+            org_credential=api_key not in (None, ""),
+        )

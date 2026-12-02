@@ -69,13 +69,28 @@ class InvalidCustomModelKeyError(MissingProviderKeyError):
         ValueError.__init__(self, self.user_message)
 
 
+class InvalidProviderKeyError(MissingProviderKeyError):
+    """A provider key saved in settings has no usable credentials of its kind.
+
+    Raised before any provider call, so the run never falls back to keys from
+    the environment.
+    """
+
+    def __init__(self, provider, detail):
+        self.provider = provider
+        # ``detail`` is one of the fixed credential messages, so the combined
+        # text is safe to show to the user.
+        self.user_message = f"{detail} Please update this provider's key in settings."
+        ValueError.__init__(self, self.user_message)
+
+
 def provider_key_error_message(error):
     """User-facing text for a MissingProviderKeyError, from fixed templates.
 
     A custom model with unusable saved credentials asks for those to be
     updated; any other names the provider key to add in settings.
     """
-    if isinstance(error, InvalidCustomModelKeyError):
+    if isinstance(error, (InvalidCustomModelKeyError, InvalidProviderKeyError)):
         return error.user_message
     return missing_provider_key_message(error.provider)
 
@@ -259,7 +274,19 @@ class LiteLLMModelManager:
             return api_key_entry.actual_key
 
         if api_key_entry.actual_json:
-            return api_key_entry.actual_json
+            from model_hub.utils.custom_model_credentials import (
+                custom_model_credential_error,
+            )
+
+            # A JSON key must hold its provider's own credentials; otherwise
+            # the call would run on whatever the environment provides.
+            credentials = api_key_entry.actual_json
+            error = custom_model_credential_error(
+                api_key_entry.provider or provider, credentials
+            )
+            if error:
+                raise InvalidProviderKeyError(provider, error)
+            return credentials
 
         raise MissingProviderKeyError(provider)
 

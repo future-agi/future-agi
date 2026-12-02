@@ -41,8 +41,10 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
+    MODEL_PROVIDER_MISMATCH,
     custom_model_credential_error,
     disallowed_credential_fields,
+    model_name_provider_mismatch,
 )
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
@@ -107,6 +109,18 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
 def _restore_plain_key_config_for_save(ai_model):
     if ai_model.key_config:
         ai_model.key_config = ai_model.actual_json
+
+
+def _rename_credential_error(ai_model, new_model_name):
+    """The message when a custom model may not take ``new_model_name``.
+
+    A rename keeps the saved credentials, so they are checked again, and the
+    new name may not point to another provider than the model's own.
+    """
+    provider = str(ai_model.provider or "").strip().lower()
+    if provider != "custom" and model_name_provider_mismatch(new_model_name, provider):
+        return MODEL_PROVIDER_MISMATCH
+    return custom_model_credential_error(provider, ai_model.actual_json or {})
 
 
 def _custom_ai_model_queryset(request):
@@ -322,6 +336,10 @@ class CustomAIModelCreateView(APIView):
                 if config_json.get("api_base"):
                     api_key_params.update({"api_base": config_json["api_base"]})
 
+            if model_provider != "custom" and model_name_provider_mismatch(
+                model_name, model_provider
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             config_copy = config_json.copy()
             # Check both what is validated now and what later runs read back.
             for credentials in (api_key_params, config_copy):
@@ -429,6 +447,9 @@ class CustomAIModelDetailsView(APIView):
                     return self._gm.bad_request(
                         {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
                     )
+                rename_error = _rename_credential_error(ai_model, new_model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
             _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
@@ -655,6 +676,18 @@ class EditCustomModel(APIView):
             # provider. A cost-only edit of an older row leaves it untouched,
             # as the details update does.
             checks_model_id = bool(model_name or key or config_json)
+            if model_name and not (key or config_json):
+                # A rename alone keeps the saved credentials: check them and
+                # the new name's provider.
+                rename_error = _rename_credential_error(model, model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
+            elif model_name and str(
+                model.provider or ""
+            ).strip().lower() != "custom" and model_name_provider_mismatch(
+                model_name, model.provider
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             if not model_name:
                 model_name = model.user_model_id
             if (

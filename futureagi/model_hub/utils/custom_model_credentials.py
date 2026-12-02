@@ -44,6 +44,16 @@ DISALLOWED_CREDENTIAL_FIELDS = (
 CUSTOM_ENDPOINT_NOT_SUPPORTED = (
     "Custom endpoint models can only be called through their own endpoint."
 )
+BEDROCK_API_KEY_REQUIRED = (
+    "Bedrock API keys need a non-blank key and region, or use AWS access keys."
+)
+MODEL_PROVIDER_MISMATCH = (
+    "This model's name points to a different provider than its saved "
+    "credentials. Use a model name for the credentials' own provider."
+)
+VERTEX_AUDIO_NOT_SUPPORTED = (
+    "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
+)
 
 _AWS_PROVIDERS = ("bedrock", "sagemaker")
 _AWS_FIELDS = ("aws_access_key_id", "aws_secret_access_key", "aws_region_name")
@@ -104,6 +114,78 @@ def _has_aws_access_keys(config):
     return is_filled_secret(config.get("aws_access_key_id")) and is_filled_secret(
         config.get("aws_secret_access_key")
     )
+
+
+def _saved_api_key(config):
+    api_key = config.get("api_key")
+    return api_key if is_filled_secret(api_key) else config.get("key")
+
+
+def has_bedrock_api_key(config):
+    """True for a Bedrock API key with its region, both filled.
+
+    LiteLLM sends a Bedrock API key as a bearer token instead of signing
+    with AWS keys; without a region it falls back on the environment's.
+    """
+    return is_filled_secret(_saved_api_key(config)) and is_filled_secret(
+        config.get("aws_region_name")
+    )
+
+
+def normalize_saved_key_config(api_key):
+    """A saved ``{"key": ...}`` credential in the shape the builders read.
+
+    A lone key becomes the key string. Next to other fields (an API base or
+    a Bedrock region) the key is kept as ``api_key`` in the dict, so no field
+    is lost. The old custom-endpoint marker ``custom_provider`` is dropped.
+    """
+    if not isinstance(api_key, Mapping) or "key" not in api_key:
+        return api_key
+    config = {
+        name: value for name, value in api_key.items() if name != "custom_provider"
+    }
+    if set(config) == {"key"}:
+        return config["key"]
+    key = config.pop("key")
+    if not is_filled_secret(config.get("api_key")):
+        config["api_key"] = key
+    return config
+
+
+def _provider_family(provider):
+    provider = _normalized_provider(provider)
+    for family in ("azure", "vertex_ai", "bedrock", "sagemaker", "fireworks_ai"):
+        if provider.startswith(family):
+            return family
+    if provider == "text-completion-openai":
+        return "openai"
+    return provider
+
+
+def _known_litellm_providers():
+    try:
+        import litellm
+
+        return {str(getattr(p, "value", p)) for p in litellm.provider_list}
+    except Exception:  # LiteLLM missing or changed: fall back to the main ones.
+        return {"openai", "azure", "azure_ai", "vertex_ai", "bedrock", "sagemaker"}
+
+
+def model_name_provider_mismatch(model, provider):
+    """True when ``model`` names a LiteLLM provider other than ``provider``.
+
+    LiteLLM routes a ``<provider>/<model>`` name to that provider unless the
+    call pins another one, so a saved credential must not be sent under a
+    model name for a different provider.
+    """
+    if not isinstance(model, str) or "/" not in model:
+        return False
+    prefix = model.split("/", 1)[0].strip().lower()
+    if not prefix or not _normalized_provider(provider):
+        return False
+    if prefix not in _known_litellm_providers():
+        return False
+    return _provider_family(prefix) != _provider_family(provider)
 
 
 def _normalized_provider(provider):
@@ -261,11 +343,15 @@ def custom_model_credential_error(provider, config):
         return None if service_account_info(config) else VERTEX_CREDENTIALS_REQUIRED
 
     if provider in _AWS_PROVIDERS:
-        # Bedrock takes a saved API key as its bearer token, but only on its
-        # own: next to anything else it could leave LiteLLM on the
-        # environment's AWS credentials. SageMaker always signs with AWS keys.
-        if provider == "bedrock" and set(config) == {"key"}:
-            return None if is_filled_secret(config["key"]) else API_KEY_REQUIRED
+        # Bedrock takes a saved API key as its bearer token, with its region
+        # (exactly key or api_key, plus aws_region_name). SageMaker always
+        # signs with AWS keys.
+        if provider == "bedrock" and set(config) <= {
+            "key",
+            "api_key",
+            "aws_region_name",
+        }:
+            return None if has_bedrock_api_key(config) else BEDROCK_API_KEY_REQUIRED
         return None if has_aws_credentials(config) else AWS_CREDENTIALS_REQUIRED
 
     if "key" in config:
@@ -282,13 +368,36 @@ def custom_model_credential_error(provider, config):
     return None if is_filled_secret(config.get("api_key")) else API_KEY_REQUIRED
 
 
-def check_litellm_payload_credentials(payload, provider, *, custom_goes_to_http=False):
+def _payload_credential_error(payload, effective):
+    """The message when ``payload`` carries no credential for ``effective``."""
+    if effective.startswith("vertex_ai"):
+        if service_account_info(payload.get("vertex_credentials")):
+            return None
+        return VERTEX_CREDENTIALS_REQUIRED
+    if effective == "bedrock":
+        if has_bedrock_api_key(payload) or has_aws_credentials(payload):
+            return None
+        return AWS_CREDENTIALS_REQUIRED
+    if effective == "sagemaker":
+        return None if has_aws_credentials(payload) else AWS_CREDENTIALS_REQUIRED
+    if effective.startswith("azure") and not payload.get("api_base"):
+        return AZURE_CREDENTIALS_REQUIRED
+    return None if is_filled_secret(payload.get("api_key")) else API_KEY_REQUIRED
+
+
+def check_litellm_payload_credentials(
+    payload, provider, *, custom_goes_to_http=False, org_credential=False
+):
     """Refuse a LiteLLM payload that could run on the platform's credentials.
 
     ``provider`` is the provider the builder resolved; LiteLLM uses the
     payload's ``custom_llm_provider`` when set, so that wins.
     ``custom_goes_to_http`` is set only by the builders whose callers hand a
     ``custom`` payload to the plain-HTTP handler instead of LiteLLM.
+    ``org_credential`` is set when the payload was built from an
+    organization's saved credential (a custom model or a provider key). Such
+    a payload must then carry that provider's own credential: "no credential"
+    means the platform's managed call only when no saved credential was used.
     """
     effective = _normalized_provider(payload.get("custom_llm_provider") or provider)
 
@@ -301,6 +410,13 @@ def check_litellm_payload_credentials(payload, provider, *, custom_goes_to_http=
         if effective == "custom" and custom_goes_to_http:
             return
         raise CustomModelCredentialError(CUSTOM_ENDPOINT_NOT_SUPPORTED)
+
+    if org_credential:
+        if model_name_provider_mismatch(payload.get("model"), effective):
+            raise CustomModelCredentialError(MODEL_PROVIDER_MISMATCH)
+        error = _payload_credential_error(payload, effective)
+        if error:
+            raise CustomModelCredentialError(error)
 
     # Without service account credentials LiteLLM's Vertex AI client uses the
     # platform's Google identity, whatever API key is passed. A payload that
@@ -328,16 +444,21 @@ def audio_api_key(api_key, provider, model):
 
     A custom endpoint model is refused, and a saved credential dict must
     carry its own API key, which is passed as the string. Vertex AI speech
-    reads no API key from the call at all, so its value is passed unchanged.
+    and transcription never pass saved credentials to Google, so they would
+    run on the platform's identity: a saved Vertex AI credential is refused,
+    and only the platform's own call (no credential) goes through.
     """
     provider = _normalized_provider(provider)
     if _is_custom_http_provider(provider):
         raise CustomModelCredentialError(CUSTOM_ENDPOINT_NOT_SUPPORTED)
+    is_vertex = provider.startswith("vertex_ai") or str(model or "").lower().startswith(
+        "vertex_ai/"
+    )
+    if is_vertex:
+        if api_key not in (None, ""):
+            raise CustomModelCredentialError(VERTEX_AUDIO_NOT_SUPPORTED)
+        return api_key
     if isinstance(api_key, Mapping):
-        if provider.startswith("vertex_ai") or str(model or "").lower().startswith(
-            "vertex_ai/"
-        ):
-            return api_key
         return require_string_api_key(api_key)
     return api_key
 

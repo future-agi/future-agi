@@ -364,8 +364,9 @@ def get_evaluation_type(evaluation_type):
 
 
 def _validated_completion(provider, **kwargs):
-    # Last check on what LiteLLM receives before the validation call.
-    check_litellm_payload_credentials(kwargs, provider)
+    # Last check on what LiteLLM receives before the validation call, which
+    # always carries the credentials being saved.
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
     return litellm.completion(**kwargs)
 
 
@@ -398,6 +399,9 @@ def validate_model_working(model_name, api_key, provider):
                 key_kwargs["model"] = "openai/" + key_kwargs["model"]
             else:
                 key_kwargs["custom_llm_provider"] = provider
+            if provider == "bedrock":
+                # A Bedrock API key is used with its own saved region.
+                key_kwargs["aws_region_name"] = api_key.get("aws_region_name")
             response = _validated_completion(provider, **key_kwargs)
         else:
             if provider == "bedrock" or provider == "sagemaker":

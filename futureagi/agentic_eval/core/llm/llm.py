@@ -31,14 +31,17 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
+    MODEL_PROVIDER_MISMATCH,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
     check_litellm_payload_credentials,
     has_aws_credentials,
+    has_bedrock_api_key,
     is_filled_secret,
     log_dropped_credential_fields,
+    model_name_provider_mismatch,
     service_account_info,
     vertex_location,
 )
@@ -2286,8 +2289,10 @@ class LLM:
                     # AWS rows sign with their own keys; Bedrock also takes a
                     # saved {"key"} as its API key.
                     payload.update(aws_credential_kwargs(self.api_key, provider_str))
+                    # A Bedrock API key needs its region; otherwise LiteLLM
+                    # falls back on the environment's region and identity.
                     is_bedrock = provider_str == "bedrock"
-                    has_key = is_bedrock and is_filled_secret(payload.get("api_key"))
+                    has_key = is_bedrock and has_bedrock_api_key(payload)
                     if not (has_key or has_aws_credentials(payload)):
                         raise CustomModelCredentialError(AWS_CREDENTIALS_REQUIRED)
                 elif provider_str.startswith("azure"):
@@ -2329,7 +2334,9 @@ class LLM:
 
                 # Last check on what LiteLLM receives, by the provider it
                 # will use; a custom endpoint model never goes through here.
-                check_litellm_payload_credentials(payload, provider_str)
+                check_litellm_payload_credentials(
+                    payload, provider_str, org_credential=True
+                )
                 response = litellm.completion(
                     **payload,
                     num_retries=LITELLM_NUM_RETRIES,
@@ -2342,6 +2349,13 @@ class LLM:
                 check_litellm_payload_credentials(
                     {**payload, "api_key": self.api_key}, provider
                 )
+                # LiteLLM routes a "<provider>/<model>" name to that provider,
+                # so a saved key is never sent under another provider's name.
+                # Calls without a saved key (the platform's own) are left as is.
+                if is_filled_secret(self.api_key) and model_name_provider_mismatch(
+                    payload.get("model"), provider
+                ):
+                    raise CustomModelCredentialError(MODEL_PROVIDER_MISMATCH)
                 response = litellm.completion(
                     **payload,
                     api_key=self.api_key,

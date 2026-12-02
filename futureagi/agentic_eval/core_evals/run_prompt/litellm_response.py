@@ -26,6 +26,7 @@ from model_hub.utils.custom_model_credentials import (
     aws_credential_kwargs,
     check_litellm_payload_credentials,
     log_dropped_credential_fields,
+    normalize_saved_key_config,
     require_string_api_key,
     service_account_info,
     vertex_location,
@@ -539,7 +540,13 @@ class RunPrompt:
                 image_params["api_base"] = api_key["api_base"]
         else:
             image_params["api_key"] = api_key
-        check_litellm_payload_credentials(image_params, provider)
+        has_credential = api_key not in (None, "")
+        if has_credential and provider:
+            # A saved key always goes to its own provider.
+            image_params["custom_llm_provider"] = provider
+        check_litellm_payload_credentials(
+            image_params, provider, org_credential=has_credential
+        )
 
         # Get configuration from run_prompt_config
         config = self.run_prompt_config or {}
@@ -1901,16 +1908,26 @@ class RunPrompt:
                 location = vertex_location(api_key)
                 if location:
                     payload["vertex_location"] = location
-            else:
+            elif provider_for_payload == "custom":
+                # Posted over plain HTTP with the saved endpoint config.
                 payload["api_key"] = api_key
+            else:
+                payload.update(api_key_kwargs(api_key))
         else:
-            if provider != "openai":
+            # The provider is always pinned so a model name such as
+            # "vertex_ai/..." cannot route the key to another provider.
+            if provider:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
 
         # Last check on what LiteLLM receives, by the provider it will use.
         # A "custom" payload is posted over plain HTTP, not through LiteLLM.
-        check_litellm_payload_credentials(payload, provider, custom_goes_to_http=True)
+        check_litellm_payload_credentials(
+            payload,
+            provider,
+            custom_goes_to_http=True,
+            org_credential=api_key not in (None, ""),
+        )
         return payload
 
     def _litellm_response_old(
@@ -1948,14 +1965,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -2260,13 +2270,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -3210,13 +3214,7 @@ class RunPrompt:
             )
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context
@@ -3308,13 +3306,7 @@ class RunPrompt:
             )
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context
