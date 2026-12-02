@@ -3,6 +3,7 @@ card, now or at a later reconcile; an open card never outlives the values it nam
 and production, once moved by hand, stays where it was put."""
 
 import copy
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -1761,7 +1762,7 @@ def _completes(world):
 
 
 @pytest.mark.parametrize("change", ["add", "remove"])
-def test_saved_twice_on_a_busy_environment_it_is_offered_when_free(
+def test_saved_twice_on_a_busy_environment_it_is_offered_at_once(
     world, storage, inline, change
 ):  # noqa: F811
     code, newer = _saved_twice(world, storage, change)
@@ -1772,9 +1773,9 @@ def test_saved_twice_on_a_busy_environment_it_is_offered_when_free(
     with world.committed(execute=True):
         for call in later:
             call()
-    assert _cards_of(world, newer) == []
+    # Written where the move ended, not left to a reconcile that waits for it to be free.
+    assert _cards_of(world, newer) == [State.PENDING]
 
-    # Its own completion is what reconciles it: nothing here does.
     with world.committed(execute=True):
         _completes(world)
 
@@ -1957,7 +1958,7 @@ def test_a_newer_move_dropped_by_the_landings_check_is_offered(
 
 
 @pytest.mark.parametrize("settled", [False, True])
-def test_kept_by_hand_on_a_busy_environment_it_is_offered_when_free(world, settled):
+def test_kept_by_hand_on_a_busy_environment_it_is_offered_at_once(world, settled):
     kept, newer = _waits(world, settled=settled)
     with world.committed() as later:
         _by_hand(world, kept)
@@ -1967,10 +1968,58 @@ def test_kept_by_hand_on_a_busy_environment_it_is_offered_when_free(world, settl
     with world.committed(execute=True):
         for call in later:
             call()
-    assert _cards_of(world, newer) == []
+    assert _cards_of(world, newer) == [State.PENDING]
 
     with world.committed(execute=True):
         _completes(world)
+
+    assert world.default == kept
+    assert _cards_of(world, newer) == [State.PENDING]
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_kept_by_hand_a_no_stops_the_card_only_if_given_after_the_move_was_asked(
+    world, before
+):
+    kept, newer = _waits(world)
+    asked = datetime.fromisoformat(versions._requested_at(newer)[str(world.env.id)])
+    HarnessNudge.no_workspace_objects.create(
+        job=world.env,
+        organization=world.env.organization,
+        workspace=world.env.workspace,
+        target=HarnessNudge.Target.ENVIRONMENT,
+        state=State.ANSWERED_NO,
+        facts={},
+        trigger_agent_version_id=newer,
+        base_agent_version_id=kept,
+        base_environment_version_id=world.env.environment_version_id,
+        answered_at=asked + timedelta(minutes=-1 if before else 1),
+    )
+
+    with world.committed(execute=True):
+        _by_hand(world, kept)
+    world.reconcile()
+
+    assert world.default == kept
+    expected = [State.ANSWERED_NO, State.PENDING] if before else [State.ANSWERED_NO]
+    assert sorted(_cards_of(world, newer)) == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    "state", [HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED]
+)
+def test_kept_by_hand_on_an_environment_that_ended_badly_it_is_offered_at_once(
+    world, state
+):
+    # Nothing completes such an environment by itself, so a reconcile would never come.
+    kept, newer = _waits(world)
+    with world.committed() as later:
+        _by_hand(world, kept)
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(state=state)
+    with world.committed(execute=True):
+        for call in later:
+            call()
+    world.reconcile()
 
     assert world.default == kept
     assert _cards_of(world, newer) == [State.PENDING]

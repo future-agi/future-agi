@@ -12,6 +12,7 @@ import difflib
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
@@ -268,6 +269,57 @@ def _write_card(
         base_environment_version_id=locked.environment_version_id,
         base_suite_version_id=locked.suite_version_id,
     )
+
+
+def offer_quietly(environment_id: Any, version_id: Any) -> None:
+    """Where a quiet move to ``version_id`` ends without landing and nobody chose that,
+    its card is written at once, busy or not: a reconcile waits for the environment to
+    complete, and one that failed never does. A No given before the move was asked for
+    does not stop it. Other code than the base is left to the reconcile."""
+    from simulate.services.harness_agent_versions import (
+        _requested_at,
+        _side_row,
+        values_only,
+    )
+
+    with transaction.atomic():
+        locked = _head(environment_id, lock=True)
+        version = AgentVersion._base_manager.filter(id=version_id).first()
+        if (
+            locked is None
+            or version is None
+            or not nudges_enabled()
+            or locked.environment_version_id is None
+            or locked.agent_version_id == version.id
+            or _superseded(locked, version.id, False)
+        ):
+            return
+        asked = _requested_at(version.id).get(str(locked.id))
+        cards = HarnessNudge.no_workspace_objects.filter(
+            job=locked, target=Target.ENVIRONMENT, trigger_agent_version_id=version.id
+        ).exclude(state=State.REPLACED)
+        if asked:
+            cards = cards.exclude(
+                state=State.ANSWERED_NO, answered_at__lt=datetime.fromisoformat(asked)
+            )
+        base = _base_agent(locked, version, default_moved=False)
+        if cards.exists() or (
+            base is not None
+            and not values_only(_side_row(version.id), _side_row(base.id))
+        ):
+            return
+        facts = diff_facts(locked, base, version)
+        if facts_empty(facts):
+            return
+        upsert_nudge(
+            locked,
+            Target.ENVIRONMENT,
+            facts={**facts, "agent_default_moved": False},
+            trigger_agent_version_id=version.id,
+            base_agent_version_id=base.id if base is not None else None,
+            base_environment_version_id=locked.environment_version_id,
+            base_suite_version_id=locked.suite_version_id,
+        )
 
 
 def schedule_environment_moved(

@@ -798,13 +798,17 @@ def _record_dropped(locked: HostedHarnessJob, move: Any, agent_version_id: Any) 
     """Record that a move was dropped for one to ``agent_version_id``. Where that is the
     default kept, production's values are not made, so they are offered."""
     from simulate.services.harness_agent_versions import _record_activation
-    from simulate.services.harness_versioning.nudges import schedule_reconcile
+    from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
+        schedule_reconcile,
+    )
 
     kept = str(locked.agent_version_id) == str(agent_version_id)
     offered = kept and move.get("quiet")
     outcome = "not_requested" if offered else "superseded"
     _record_activation(move["agent_version_id"], {str(locked.id): outcome})
     if offered:
+        offer_quietly(locked.id, move["agent_version_id"])
         schedule_reconcile(locked.id)
 
 
@@ -1220,7 +1224,10 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
         production_of,
     )
     from simulate.services.harness_versioning import read as reads
-    from simulate.services.harness_versioning.nudges import schedule_reconcile
+    from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
+        schedule_reconcile,
+    )
 
     production = production_of(version.agent_definition_id)
     if production is None:
@@ -1229,6 +1236,7 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     outcome = reads._activation_outcome(report, environment.id)
     if outcome == "superseded" and production.id != version.id:
         _record_activation(production.id, {str(environment.id): "not_requested"})
+    offer_quietly(environment.id, production.id)
     schedule_reconcile(environment.id)
 
 
@@ -1337,6 +1345,7 @@ def complete_move(
         takes_values_back,
     )
     from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
         replace_offer,
         schedule_environment_nudge,
         schedule_reconcile,
@@ -1394,6 +1403,7 @@ def complete_move(
             result = _revalidate(locked, version, move)
             if result == "superseded" and move.get("quiet"):
                 # Nobody chose this: production's version is offered.
+                offer_quietly(locked.id, version.id)
                 schedule_reconcile(locked.id)
                 return "not_requested"
             return result

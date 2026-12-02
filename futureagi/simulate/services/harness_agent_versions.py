@@ -2352,6 +2352,7 @@ def _activate(
     quiet: Iterable[Any] = (),
 ) -> list[Any]:
     from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
         replace_offer,
         schedule_environment_nudge,
     )
@@ -2400,6 +2401,8 @@ def _activate(
         stayed = outcome in _OFFERED or outcome == "pinned"
         if stayed and str(environment_id) in quietly:
             replace_offer(environment_id, version)
+            if outcome in _OFFERED:
+                offer_quietly(environment_id, version.id)
         # Pinned meanwhile, it chose to stay: a values-only change offers it nothing
         # new.
         if stayed and not (outcome == "pinned" and str(environment_id) in quietly):
