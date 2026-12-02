@@ -543,6 +543,7 @@ import type {
   ExecutePromptSimulationResponseApi,
   ExecuteRequestApi,
   ExecuteRunTestApi,
+  ExecutionStatusOnlyApi,
   ExperimentAddEvalResponseApi,
   ExperimentAdditionalEvaluationsRequestApi,
   ExperimentComparisonDetailsResponseApi,
@@ -722,7 +723,6 @@ import type {
   HarnessEventBatchResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
-  HarnessIngressProxyRequestApi,
   HarnessIngressRequestApi,
   HarnessIngressResponseApi,
   HarnessJobActionApi,
@@ -90404,7 +90404,7 @@ export const getSimulateApiHarnessIngressCreateUrl = (
 export const simulateApiHarnessIngressCreate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressCreateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressCreateResponse> => {
   return apiMutator<simulateApiHarnessIngressCreateResponse>(
@@ -90412,8 +90412,8 @@ export const simulateApiHarnessIngressCreate = async (
     {
       ...options,
       method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressCreateBody),
     },
   );
 };
@@ -90461,7 +90461,7 @@ export const getSimulateApiHarnessIngressUpdateUrl = (
 export const simulateApiHarnessIngressUpdate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressUpdateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressUpdateResponse> => {
   return apiMutator<simulateApiHarnessIngressUpdateResponse>(
@@ -90469,8 +90469,8 @@ export const simulateApiHarnessIngressUpdate = async (
     {
       ...options,
       method: "PUT",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressUpdateBody),
     },
   );
 };
@@ -90518,7 +90518,7 @@ export const getSimulateApiHarnessIngressPartialUpdateUrl = (
 export const simulateApiHarnessIngressPartialUpdate = async (
   token: string,
   targetPath: string,
-  harnessIngressProxyRequestApi: HarnessIngressProxyRequestApi,
+  simulateApiHarnessIngressPartialUpdateBody: Blob,
   options?: RequestInit,
 ): Promise<simulateApiHarnessIngressPartialUpdateResponse> => {
   return apiMutator<simulateApiHarnessIngressPartialUpdateResponse>(
@@ -90526,8 +90526,8 @@ export const simulateApiHarnessIngressPartialUpdate = async (
     {
       ...options,
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(harnessIngressProxyRequestApi),
+      headers: { "Content-Type": "*/*", ...options?.headers },
+      body: JSON.stringify(simulateApiHarnessIngressPartialUpdateBody),
     },
   );
 };
@@ -96860,6 +96860,58 @@ export const simulateTestExecutionsRerunCallsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(callExecutionRerunApi),
+    },
+  );
+};
+
+export type simulateTestExecutionsStatusListResponse200 = {
+  data: ExecutionStatusOnlyApi;
+  status: 200;
+};
+
+export type simulateTestExecutionsStatusListResponse404 = {
+  data: ErrorResponseApi;
+  status: 404;
+};
+
+export type simulateTestExecutionsStatusListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateTestExecutionsStatusListResponseSuccess =
+  simulateTestExecutionsStatusListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateTestExecutionsStatusListResponseError = (
+  | simulateTestExecutionsStatusListResponse404
+  | simulateTestExecutionsStatusListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateTestExecutionsStatusListResponse =
+  | simulateTestExecutionsStatusListResponseSuccess
+  | simulateTestExecutionsStatusListResponseError;
+
+export const getSimulateTestExecutionsStatusListUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/test-executions/${testExecutionId}/status/`;
+};
+
+/**
+ * Read this execution's grading status without loading call results.
+ */
+export const simulateTestExecutionsStatusList = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateTestExecutionsStatusListResponse> => {
+  return apiMutator<simulateTestExecutionsStatusListResponse>(
+    getSimulateTestExecutionsStatusListUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

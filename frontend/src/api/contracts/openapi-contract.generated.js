@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1396,
+  endpointCount: 1397,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -25915,6 +25915,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "desc",
             },
           },
+          frontmatter_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+          frontmatter_op: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "equals",
+                "contains",
+                "is_set",
+                "not_equals",
+                "not_contains",
+                "is_not_set",
+              ],
+            },
+          },
+          frontmatter_value: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
         },
         responses: {
           200: {
@@ -43114,9 +43142,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       post: {
         operationId: "simulate_api_harness_ingress_create",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43136,9 +43167,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       put: {
         operationId: "simulate_api_harness_ingress_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43158,9 +43192,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       patch: {
         operationId: "simulate_api_harness_ingress_partial_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43206,9 +43243,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       post: {
         operationId: "simulate_api_harness_ingress_create",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43228,9 +43268,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       put: {
         operationId: "simulate_api_harness_ingress_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43250,9 +43293,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       patch: {
         operationId: "simulate_api_harness_ingress_partial_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -46165,6 +46211,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ErrorResponse",
           },
           503: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/test-executions/{test_execution_id}/status/": {
+      get: {
+        operationId: "simulate_test-executions_status_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExecutionStatusOnly",
+          },
+          404: {
             $ref: "#/definitions/ErrorResponse",
           },
           default: {
@@ -79519,6 +79585,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExecutionStatusOnly: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+    },
     ExperimentAddEvalResponse: {
       required: ["status", "result"],
       type: "object",
@@ -84828,15 +84905,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent version id",
           type: "string",
           format: "uuid",
-        },
-      },
-    },
-    HarnessIngressProxyRequest: {
-      type: "object",
-      properties: {
-        payload: {
-          title: "Payload",
-          type: "object",
         },
       },
     },
@@ -135805,6 +135873,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scenario id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         name: {
           title: "Name",
@@ -188869,7 +188938,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         better: {
           title: "Better",
+          description:
+            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
           type: "boolean",
+          "x-nullable": true,
         },
         change: {
           title: "Change",
