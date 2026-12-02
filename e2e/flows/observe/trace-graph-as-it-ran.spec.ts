@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { request as pwRequest } from '@playwright/test';
+import { request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
@@ -110,7 +110,7 @@ test(
     test.setTimeout(2 * 15_000 + 5 * UI_READY + 60_000);
     page.setDefaultTimeout(UI_READY);
     const checkBrowser = browserErrors(page, testInfo);
-    const req = await pwRequest.newContext();
+    const req = await request.newContext();
     try {
       // Minted per run; every UI and storage assertion anchors on these names.
       const prefix = `e2e-obs73-${testInfo.workerIndex}-${Date.now().toString(36)}`;
