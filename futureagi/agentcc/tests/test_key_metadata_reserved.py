@@ -74,6 +74,7 @@ class TestCreateKeyReservedMetadata:
             ("type", "internal"),
             ("org_id", OTHER_ORG_ID),
             ("allow_policy_override", "true"),
+            ("platform_speech_relay", "true"),
             ("key_x", "1"),
         ],
     )
@@ -345,6 +346,7 @@ class TestReservedKeyMetadataNames:
             "team",
             "role",
             "allow_policy_override",
+            "platform_speech_relay",
             "key_",
             "key_x",
             "key_type",
@@ -454,3 +456,93 @@ class TestPlaygroundKeyMetadata:
         metadata = client.create_key.call_args.kwargs["metadata"]
         assert metadata["allow_policy_override"] == "true"
         assert metadata["org_id"] == org_id
+
+
+@pytest.mark.integration
+class TestPlatformSpeechRelayMarker:
+    """The platform's speech marker: only the platform sets it, and it reaches
+    the gateway only from the stored row, as exactly "true"."""
+
+    @staticmethod
+    def _key(organization, workspace, metadata, gateway_key_id="gw-key-speech"):
+        return AgentccAPIKey.objects.create(
+            gateway_key_id=gateway_key_id,
+            key_prefix="pk-key-spe",
+            key_hash="c" * 64,
+            name="speech-key",
+            organization=organization,
+            workspace=workspace,
+            metadata=metadata,
+        )
+
+    def test_a_marked_key_is_synced_with_the_marker(self, organization, workspace):
+        key = self._key(
+            organization, workspace, {"platform_speech_relay": "true", "env": "prod"}
+        )
+
+        payload = auth_bridge.gateway_key_payload(key)
+
+        assert payload["metadata"] == {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "platform_speech_relay": "true",
+        }
+
+    @pytest.mark.parametrize("value", ["yes", "True", "1", True])
+    def test_any_other_marker_value_is_not_synced(self, organization, workspace, value):
+        key = self._key(organization, workspace, {"platform_speech_relay": value})
+
+        payload = auth_bridge.gateway_key_payload(key)
+
+        assert "platform_speech_relay" not in payload["metadata"]
+
+    def test_a_caller_cannot_add_the_marker_on_update(
+        self, auth_client, organization, workspace, gateway_client
+    ):
+        key = self._key(organization, workspace, {"env": "dev"})
+
+        response = auth_client.patch(
+            f"/agentcc/api-keys/{key.id}/",
+            {"metadata": {"platform_speech_relay": "true"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert RESERVED_KEY_METADATA_MESSAGE in response.json()["result"]
+        gateway_client.update_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.metadata == {"env": "dev"}
+
+    def test_a_caller_cannot_drop_or_change_the_marker_on_update(
+        self, auth_client, organization, workspace, gateway_client
+    ):
+        key = self._key(organization, workspace, {"platform_speech_relay": "true"})
+
+        response = auth_client.patch(
+            f"/agentcc/api-keys/{key.id}/",
+            {"metadata": {"env": "prod"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        expected = {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "platform_speech_relay": "true",
+        }
+        sent = gateway_client.update_key.call_args.kwargs["metadata"]
+        assert sent == expected
+        key.refresh_from_db()
+        assert key.metadata == expected
+
+    def test_provisioning_never_sets_the_marker(self, organization, gateway_client):
+        api_key, _ = auth_bridge.provision_key(
+            name="metadata-key",
+            organization=organization,
+            metadata={"platform_speech_relay": "true", "env": "prod"},
+        )
+
+        expected = {"env": "prod", "org_id": str(organization.id)}
+        assert gateway_client.create_key.call_args.kwargs["metadata"] == expected
+        api_key.refresh_from_db()
+        assert api_key.metadata == expected
