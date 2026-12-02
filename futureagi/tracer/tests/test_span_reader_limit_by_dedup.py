@@ -161,6 +161,43 @@ def test_sorting_key_matches_the_live_spans_table():
     )
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("trajectory_columns", [False, True])
+def test_capped_session_read_runs_against_the_live_spans_table(
+    settings, trajectory_columns
+):
+    """``list_by_session_bounded`` is parsed and run by the real ClickHouse:
+    ``limit=0`` makes it send both of its statements (the capped read and the
+    count), with the default column set and with the trajectory pointer
+    columns. An unknown session reads nothing."""
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TRAJECTORY_SPAN_COLUMNS,
+    )
+
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = trajectory_columns
+    with get_reader() as reader:
+        if trajectory_columns:
+            live = {
+                row[0]
+                for row in reader._client.query(
+                    "SELECT name FROM system.columns WHERE table = 'spans' "
+                    "AND database = currentDatabase()"
+                ).result_rows
+            }
+            missing = [c for c in TRAJECTORY_SPAN_COLUMNS if c not in live]
+            if missing:
+                pytest.skip(f"trajectory columns not applied: {', '.join(missing)}")
+        page = reader.list_by_session_bounded(
+            str(uuid.uuid4()),
+            limit=0,
+            io_max_chars=10,
+            project_id=str(uuid.uuid4()),
+        )
+    assert page.spans == []
+    assert page.total == 0
+
+
 # ── semantics against a real ReplacingMergeTree ────────────────────────────────
 
 

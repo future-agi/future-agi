@@ -236,8 +236,8 @@ from ee.evals.llm.agent_evaluator.prompts import (
     EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
     MISSING_CONTEXT_NOTE,
-    TRAVERSAL_BY_ROOT,
     render_span_io_section,
+    traversal_for_root,
 )
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -506,6 +506,15 @@ class AgentEvaluator:
     Evaluation engine that uses Falcon AI's AgentLoop for multi-turn,
     tool-augmented evaluation.
     """
+
+    # Data Injection handling. True: toggled contexts load next to the ones
+    # the prompt references, and a requested context that never arrived is
+    # logged, noted in the judge prompt and listed as ``context_warnings``.
+    # False (set by run_eval for eval tasks while
+    # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
+    # EvalRequest.agent_context_evidence): toggled contexts load only when the
+    # prompt references none, and absent ones are skipped silently.
+    context_evidence = True
 
     @staticmethod
     def detect_eval_media(
@@ -1122,7 +1131,7 @@ class AgentEvaluator:
                 if _data is None and _root == "row":
                     _data = kwargs.get("row_context")
                 if _data is None:
-                    if _root in _WARN_IF_MISSING_ROOTS:
+                    if self.context_evidence and _root in _WARN_IF_MISSING_ROOTS:
                         _missing_context_roots.append(_root)
                     continue
                 load_context_data(self._current_eval_id, _root, _data)
@@ -1193,22 +1202,28 @@ class AgentEvaluator:
                             )
 
                 # Action menu + per-root traversal recipes. Strings live in
-                # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
+                # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT
+                # (traversal_for_root drops the digest claim for a trace /
+                # session context without ``span_io``).
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
                 tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
-                        tool_scaffolding += TRAVERSAL_BY_ROOT[_root]
+                        tool_scaffolding += traversal_for_root(
+                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                        )
 
         # Explicit data_injection flags: if the user enabled toggles
         # (e.g., trace_context, session_context) but didn't write {{trace}}
         # in the template, still load the data and enable tools so the agent
         # can explore context alongside mapped variables. Flag → kwarg / root
         # maps live at module level (EXPLICIT_FLAG_TO_KWARG / EXPLICIT_FLAG_TO_ROOT).
-        # Runs alongside auto-context too: a prompt that references only
-        # `{{span.output}}` must still load a toggled-on session context.
-        # Roots the prompt references were handled by the auto-context branch.
-        if self.data_injection:
+        # With ``context_evidence`` it runs alongside auto-context too: a
+        # prompt that references only `{{span.output}}` must still load a
+        # toggled-on session context. Roots the prompt references were handled
+        # by the auto-context branch. Without it, only when the prompt
+        # references no context root (the earlier behaviour).
+        if self.data_injection and (self.context_evidence or not auto_roots):
             import json as _json_explicit
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
@@ -1231,7 +1246,7 @@ class AgentEvaluator:
                     if _data is None:
                         # Requested but never supplied: record it so the
                         # absence is logged and shown, never passed silently.
-                        if _root in _WARN_IF_MISSING_ROOTS:
+                        if self.context_evidence and _root in _WARN_IF_MISSING_ROOTS:
                             _missing_context_roots.append(_root)
                         continue
                     _load_ctx(self._current_eval_id, _root, _data)
@@ -1254,18 +1269,39 @@ class AgentEvaluator:
                     if _root in _explicit_root_names:
                         tool_scaffolding += CONTEXT_REF_BY_ROOT[_root]
 
-                tool_scaffolding += (
-                    f"\n## How to Use the `explore_trace` Tool\n"
-                    f'eval_id="{self._current_eval_id}". The tool reads the '
-                    f"context loaded above AND fetches full span content from the "
-                    f"database on demand. Trace and session contexts carry span "
-                    f"metadata plus a clipped span input/output digest (shown in "
-                    f"the user message); for anything clipped, omitted or not "
-                    f"shown (user messages, agent replies, tool I/O) you MUST "
-                    f"call `span_detail` on the relevant span_id. Paths given to "
-                    f"`get` are relative to the root, e.g. `spans[0]` or "
-                    f"`traces[0].spans[0]`.\n\n"
+                # The digest sentence only when a loaded trace/session context
+                # actually carries ``span_io`` (rendered in the user message
+                # below); otherwise the earlier metadata-only wording.
+                _has_span_io = any(
+                    isinstance(kwargs.get(_AUTO_CONTEXT_KWARGS[_r]), dict)
+                    and bool(kwargs[_AUTO_CONTEXT_KWARGS[_r]].get("span_io"))
+                    for _r in ("trace", "session")
+                    if _r in _loaded_context_roots
                 )
+                if _has_span_io:
+                    tool_scaffolding += (
+                        f"\n## How to Use the `explore_trace` Tool\n"
+                        f'eval_id="{self._current_eval_id}". The tool reads the '
+                        f"context loaded above AND fetches full span content from "
+                        f"the database on demand. Trace and session contexts carry "
+                        f"span metadata plus a clipped span input/output digest "
+                        f"(shown in the user message); for anything clipped, "
+                        f"omitted or not shown (user messages, agent replies, tool "
+                        f"I/O) you MUST call `span_detail` on the relevant span_id. "
+                        f"Paths given to `get` are relative to the root, e.g. "
+                        f"`spans[0]` or `traces[0].spans[0]`.\n\n"
+                    )
+                else:
+                    tool_scaffolding += (
+                        f"\n## How to Use the `explore_trace` Tool\n"
+                        f'eval_id="{self._current_eval_id}". The tool reads the '
+                        f"context loaded above AND fetches full span content from "
+                        f"the database on demand. The summaries below carry only "
+                        f"counts and metadata — for actual conversation content "
+                        f"(user messages, agent replies, tool I/O) you MUST call "
+                        f"`span_detail` on the relevant span_id. Metadata alone is "
+                        f"rarely sufficient to judge quality.\n\n"
+                    )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
                     _rd = kwargs.get(_kwarg, {})
@@ -1291,7 +1327,9 @@ class AgentEvaluator:
                     tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _explicit_root_names:
-                        tool_scaffolding += TRAVERSAL_BY_ROOT[_root]
+                        tool_scaffolding += traversal_for_root(
+                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                        )
 
         # Span input/output evidence goes into the judge-visible user message,
         # not only the internal scaffolding: deterministic and size-bounded at

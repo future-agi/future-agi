@@ -22,6 +22,7 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.span_reader import (
     _DATA_KEYS,
+    BoundedSpanList,
     CHSpanReader,
     _row_to_chspan,
 )
@@ -146,6 +147,9 @@ def preview(monkeypatch):
     reader._resolve_session_ids_to_canonical.return_value = {SESSION_ID: SESSION_ID}
     reader.session_trace_ids.return_value = [TRACE_ID]
     reader.list_by_session.return_value = spans
+    reader.list_by_session_bounded.return_value = BoundedSpanList(
+        spans=spans, total=len(spans)
+    )
     get_reader = Mock(return_value=reader)
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
 
@@ -382,6 +386,7 @@ def test_unverified_span_builds_no_context(preview, case):
     assert kwargs["session_context"] is None
     preview.resolve.assert_not_called()
     preview.reader.list_by_session.assert_not_called()
+    preview.reader.list_by_session_bounded.assert_not_called()
 
 
 def test_session_of_another_organization_is_not_built(preview):
@@ -391,6 +396,90 @@ def test_session_of_another_organization_is_not_built(preview):
     kwargs = preview.post(span_context=_span_row())
 
     assert kwargs["session_context"] is None
+    preview.reader.list_by_session.assert_not_called()
+    preview.reader.list_by_session_bounded.assert_not_called()
+
+
+BOTH_CONTEXTS = {"data_injection": {"trace_context": True, "session_context": True}}
+
+
+def test_span_id_of_another_organization_builds_no_context(preview):
+    """A span id that exists only in another organization's project: the
+    scoped read finds nothing, so neither trace nor session context is
+    derived, and no read leaves the caller's projects."""
+    preview.template.config = BOTH_CONTEXTS
+    # The read is pinned to the caller's projects, where this span is absent.
+    preview.reader.get.return_value = None
+
+    kwargs = preview.post(span_context=_span_row(project=OTHER_PROJECT_ID))
+
+    assert kwargs["trace_context"] is None
+    assert kwargs["session_context"] is None
+    preview.reader.get.assert_called_once_with(REPLY_SPAN_ID, project_ids=[PROJECT_ID])
+    preview.reader.newest_trace_project.assert_not_called()
+    preview.reader.list_by_trace.assert_not_called()
+    preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+    preview.reader.list_by_session_bounded.assert_not_called()
+    preview.resolve.assert_not_called()
+
+
+def test_span_read_back_from_another_organization_builds_no_context(preview):
+    """The post-read check: should the scoped read ever hand back a span
+    stored in a project outside the caller's organization, its trace,
+    session and project are not used."""
+    preview.template.config = BOTH_CONTEXTS
+    preview.reader.get.return_value = _span(
+        id=REPLY_SPAN_ID, project_id=OTHER_PROJECT_ID
+    )
+
+    kwargs = preview.post(span_context=_span_row())
+
+    assert kwargs["trace_context"] is None
+    assert kwargs["session_context"] is None
+    preview.reader.get.assert_called_once_with(REPLY_SPAN_ID, project_ids=[PROJECT_ID])
+    preview.reader.newest_trace_project.assert_not_called()
+    preview.reader.list_by_trace.assert_not_called()
+    preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+    preview.reader.list_by_session.assert_not_called()
+    preview.reader.list_by_session_bounded.assert_not_called()
+    preview.resolve.assert_not_called()
+
+
+def test_trace_id_of_another_organization_builds_no_context(preview):
+    """Traces mode with a trace id held only by another organization."""
+    foreign_trace_id = str(uuid4())
+    preview.template.config = BOTH_CONTEXTS
+    lookups = []
+
+    def newest_trace_project(trace_id, project_ids):
+        project_ids = [str(p) for p in project_ids]
+        lookups.append(project_ids)
+        # Present in the caller's projects only for the caller's own trace.
+        return PROJECT_ID if trace_id == TRACE_ID else None
+
+    preview.reader.newest_trace_project.side_effect = newest_trace_project
+
+    kwargs = preview.post(trace_id=foreign_trace_id)
+
+    assert kwargs["trace_context"] is None
+    assert kwargs["session_context"] is None
+    # Every lookup was confined to the caller's own projects.
+    assert lookups
+    assert all(ids == [PROJECT_ID] for ids in lookups)
+    preview.reader.list_by_trace.assert_not_called()
+    preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+    preview.reader.list_by_session_bounded.assert_not_called()
+    preview.resolve.assert_not_called()
+
+
+def test_derived_session_read_is_capped(preview):
+    preview.template.config = {"data_injection": {"session_context": True}}
+
+    kwargs = preview.post(span_context=_span_row())
+
+    assert kwargs["session_context"] is not None
+    preview.reader.list_by_session_bounded.assert_called_once()
+    assert preview.reader.list_by_session_bounded.call_args.kwargs["limit"] > 0
     preview.reader.list_by_session.assert_not_called()
 
 

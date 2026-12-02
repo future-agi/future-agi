@@ -1,7 +1,9 @@
+import functools
 import json
 import re
 import traceback
 import uuid
+from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
@@ -444,6 +446,19 @@ SPAN_IO_DIGEST_NOTE = (
 # Cap for the input/output carried inside ``span_context`` itself.
 SPAN_CONTEXT_IO_MAX_CHARS = 4_000
 
+# Session read behind a digest-carrying ``session_context``
+# (``CHSpanReader.list_by_session_bounded``). At most this many span rows are
+# read, tool spans first, then error spans, then other non-LLM spans, then LLM
+# spans, newest first in each group; the digest itself shows well under a
+# hundred of them, so 2,000 leaves the evidence untouched for any ordinary
+# session while bounding the read for a runaway one. When the cap bites, the
+# context and its digest both say "truncated: N of M spans", and the
+# session totals cover the N spans read.
+SESSION_CONTEXT_SPAN_READ_CAP = 2_000
+# Input/output cut in ClickHouse for that read. Larger than any clip the
+# digest applies (SPAN_IO_FIELD_MAX_CHARS), so the digest decides what shows.
+SESSION_CONTEXT_IO_READ_MAX_CHARS = 2_000
+
 
 def _span_io_text(value) -> str:
     """A span input/output as plain text: JSON strings stay as they are."""
@@ -457,10 +472,15 @@ def _span_io_text(value) -> str:
         return str(value)
 
 
-def _clip_span_io(text: str, limit: int) -> tuple[str, bool]:
+def _clip_span_io(
+    text: str, limit: int, *, maybe_longer: bool = False
+) -> tuple[str, bool]:
+    """``text`` cut to ``limit`` with a marker. ``maybe_longer``: the text was
+    already cut where it was read, so its length is only a lower bound."""
     if len(text) <= limit:
         return text, False
-    return f"{text[:limit]} [clipped, {len(text)} chars total]", True
+    total = f"at least {len(text)}" if maybe_longer else str(len(text))
+    return f"{text[:limit]} [clipped, {total} chars total]", True
 
 
 def _span_io_tier(span) -> int:
@@ -485,12 +505,19 @@ def _span_newest_first_key(span) -> tuple[bool, datetime]:
     return (not undated, start)
 
 
-def build_span_io_digest(spans) -> dict:
+def build_span_io_digest(
+    spans, *, source_clip_chars: int | None = None, read_note: str | None = None
+) -> dict:
     """Bounded, deterministic digest of span inputs/outputs for the eval judge.
 
     ``spans`` are span rows (ClickHouse ``CHSpan`` or span-shaped objects)
     already read for the context; no extra read happens here. See the
     module comment above SPAN_IO_DIGEST_MAX_CHARS for the size contract.
+
+    ``source_clip_chars``: the read already cut input/output to this many
+    characters, so a value that long reports its length as a lower bound.
+    ``read_note``: set when the read itself was capped ("truncated: N of M
+    spans ..."); carried as ``read_note`` and shown to the judge.
     """
     candidates = []
     for span in spans or ():
@@ -515,6 +542,9 @@ def build_span_io_digest(spans) -> dict:
         for tier in sorted(by_tier)
     ]
 
+    def _cut_at_source(text: str) -> bool:
+        return source_clip_chars is not None and len(text) >= source_clip_chars
+
     def _entry(span, raw_input, raw_output, limit):
         clipped_any = False
         entry = {
@@ -528,9 +558,13 @@ def build_span_io_digest(spans) -> dict:
         if status_message:
             entry["status_message"], c = _clip_span_io(status_message, limit)
             clipped_any = clipped_any or c
-        entry["input"], c = _clip_span_io(raw_input, limit)
+        entry["input"], c = _clip_span_io(
+            raw_input, limit, maybe_longer=_cut_at_source(raw_input)
+        )
         clipped_any = clipped_any or c
-        entry["output"], c = _clip_span_io(raw_output, limit)
+        entry["output"], c = _clip_span_io(
+            raw_output, limit, maybe_longer=_cut_at_source(raw_output)
+        )
         clipped_any = clipped_any or c
         if clipped_any:
             entry["clipped"] = True
@@ -573,7 +607,7 @@ def build_span_io_digest(spans) -> dict:
     # Present the kept spans in time order so the judge reads them as a story.
     kept.sort(key=lambda pair: _span_sort_time(pair[0]))
     entries = [entry for _span, entry in kept]
-    return {
+    digest = {
         "note": SPAN_IO_DIGEST_NOTE,
         "max_chars": SPAN_IO_DIGEST_MAX_CHARS,
         # No shown field is longer than this (plus the clip marker); lower
@@ -583,28 +617,42 @@ def build_span_io_digest(spans) -> dict:
         "spans_included": len(entries),
         "spans_omitted": len(omitted),
         "omitted_span_ids": omitted[:SPAN_IO_OMITTED_IDS_LIMIT],
-        "truncated": bool(omitted) or any(e.get("clipped") for e in entries),
+        "truncated": bool(read_note)
+        or bool(omitted)
+        or any(e.get("clipped") for e in entries),
         "entries": entries,
     }
+    if read_note:
+        digest["read_note"] = read_note
+    return digest
 
 
-def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
+def _session_read_note(read: int, total: int) -> str | None:
+    """The "truncated: N of M spans" note for a capped session read."""
+    if total <= read:
+        return None
+    return (
+        f"truncated: {read} of {total} spans read (cap "
+        f"{SESSION_CONTEXT_SPAN_READ_CAP}; tool spans first, then error spans, "
+        "then other non-LLM spans, then LLM spans, newest first). Session "
+        "totals, cost coverage and per-trace span lists cover the spans read "
+        "only; use explore_trace for the rest."
+    )
+
+
+def build_span_context(
+    span, *, anchor_span_id: str | None = None, include_io: bool = False
+) -> dict:
     """Build the ``span_context`` payload that AgentEvaluator receives.
 
     Identical shape across span / trace / session handlers so the agent
     sees a consistent dict regardless of which surface triggered the eval.
     ``cost`` is float-coerced because the ORM returns a Decimal — JSON
-    serialization would otherwise fail. ``input`` / ``output`` carry the
-    span's own content, clipped to SPAN_CONTEXT_IO_MAX_CHARS with an
-    explicit marker.
+    serialization would otherwise fail. With ``include_io`` (the context
+    digest is on), ``input`` / ``output`` carry the span's own content,
+    clipped to SPAN_CONTEXT_IO_MAX_CHARS with an explicit marker.
     """
-    span_input, _ = _clip_span_io(
-        _span_io_text(getattr(span, "input", None)), SPAN_CONTEXT_IO_MAX_CHARS
-    )
-    span_output, _ = _clip_span_io(
-        _span_io_text(getattr(span, "output", None)), SPAN_CONTEXT_IO_MAX_CHARS
-    )
-    return {
+    payload = {
         "id": str(getattr(span, "id", "") or ""),
         "name": getattr(span, "name", None),
         "observation_type": getattr(span, "observation_type", None),
@@ -614,12 +662,22 @@ def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
         "latency_ms": getattr(span, "latency_ms", None),
         "total_tokens": getattr(span, "total_tokens", None),
         "cost": (float(span.cost) if getattr(span, "cost", None) is not None else None),
-        "input": span_input or None,
-        "output": span_output or None,
     }
+    if include_io:
+        span_input, _ = _clip_span_io(
+            _span_io_text(getattr(span, "input", None)), SPAN_CONTEXT_IO_MAX_CHARS
+        )
+        span_output, _ = _clip_span_io(
+            _span_io_text(getattr(span, "output", None)), SPAN_CONTEXT_IO_MAX_CHARS
+        )
+        payload["input"] = span_input or None
+        payload["output"] = span_output or None
+    return payload
 
 
-def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
+def build_trace_context(
+    trace, *, anchor_span_id: str | None = None, digest: bool = False
+) -> dict:
     """Build the ``trace_context`` payload that AgentEvaluator receives.
 
     Includes span aggregates (count, error count, tokens, latency) AND an
@@ -632,6 +690,10 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
     span — null for trace-level evals. Aggregate query failures fall back
     to empty values rather than raising; the eval continues without the
     optional context fields.
+
+    ``digest`` adds ``span_io`` (see build_span_io_digest) and reads the
+    spans lean (no heavy JSON columns; nothing here uses them). Without it
+    the read and the payload are the ones from before the digest existed.
     """
     try:
         # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
@@ -655,9 +717,14 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
             _agg, _spans = {}, []
         else:
             with get_reader() as reader:
-                _ch_spans = reader.list_by_trace(
-                    str(trace_id), project_id=str(project_id)
-                )
+                if digest:
+                    _ch_spans = reader.list_by_trace(
+                        str(trace_id), project_id=str(project_id), include_heavy=False
+                    )
+                else:
+                    _ch_spans = reader.list_by_trace(
+                        str(trace_id), project_id=str(project_id)
+                    )
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
             repeated_ids = repeated_usage_summary_ids([vars(s) for s in _ch_spans])
@@ -709,10 +776,11 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
             }
             for s in _spans
         ],
+    }
+    if digest:
         # Clipped span inputs/outputs (tool spans first), bounded; see
         # build_span_io_digest.
-        "span_io": build_span_io_digest(_ch_spans),
-    }
+        payload["span_io"] = build_span_io_digest(_ch_spans)
     if anchor_span_id is not None:
         payload["span_id"] = anchor_span_id
     return payload
@@ -801,14 +869,26 @@ def _context_cost_coverage(subtotal: float, known: int, unknown: int) -> "CostCo
     }
 
 
-def build_session_context(session) -> dict | None:
+def build_session_context(
+    session, *, digest: bool = False, capped: bool | None = None
+) -> dict | None:
     """Build the ``session_context`` payload that AgentEvaluator receives.
 
     Same shape the playground produces (model_hub/views/separate_evals.py),
     so the agent gets a consistent payload regardless of which surface
     triggered the eval. Returns None on lookup/aggregation failure rather
     than raising — the eval continues without the optional context.
+
+    ``capped`` (default: same as ``digest``) reads the session's spans
+    through the capped, lean ``list_by_session_bounded``
+    (SESSION_CONTEXT_SPAN_READ_CAP rows, input/output cut at
+    SESSION_CONTEXT_IO_READ_MAX_CHARS). When the cap bites, the payload
+    carries ``span_read_truncated`` and the totals cover the spans read.
+    ``digest`` adds ``span_io`` (see build_span_io_digest). With neither,
+    the read and the payload are the ones from before the digest existed.
     """
+    if capped is None:
+        capped = digest
     if session is None:
         return None
     try:
@@ -866,8 +946,19 @@ def build_session_context(session) -> dict | None:
         # the input resolves to itself, so both reads see the same session. (A
         # straddler's NEW id would split here — empty span-agg vs full trace set —
         # but no entry point produces one.)
+        _read_note = None
         if session_id is None or project_id is None:
             _ch_spans = []
+        elif capped:
+            with get_reader() as reader:
+                _page = reader.list_by_session_bounded(
+                    str(session_id),
+                    limit=SESSION_CONTEXT_SPAN_READ_CAP,
+                    io_max_chars=SESSION_CONTEXT_IO_READ_MAX_CHARS,
+                    project_id=str(project_id),
+                )
+            _ch_spans = list(_page.spans)
+            _read_note = _session_read_note(len(_ch_spans), _page.total)
         else:
             with get_reader() as reader:
                 _ch_spans = reader.list_by_session(
@@ -1038,7 +1129,7 @@ def build_session_context(session) -> dict | None:
         end = sess_agg["end_time"]
         duration = (end - start).total_seconds() if start and end else None
 
-        return {
+        payload = {
             "id": str(session.id),
             "name": session.name,
             "project_id": (str(session.project_id) if session.project_id else None),
@@ -1075,11 +1166,25 @@ def build_session_context(session) -> dict | None:
             "end_time": str(end) if end else None,
             "duration_seconds": duration,
             "traces": trace_summaries,
+        }
+        if _read_note:
+            payload["span_read_truncated"] = _read_note
+            payload["cost_note"] = (
+                "Partial read: totals cover only the spans read. "
+                + payload["cost_note"]
+            )
+        if digest:
             # Clipped span inputs/outputs across every trace of the session
             # (not only the inline-listed ones), tool spans first, bounded;
             # see build_span_io_digest.
-            "span_io": build_span_io_digest(_ch_spans),
-        }
+            payload["span_io"] = build_span_io_digest(
+                _ch_spans,
+                source_clip_chars=(
+                    SESSION_CONTEXT_IO_READ_MAX_CHARS if capped else None
+                ),
+                read_note=_read_note,
+            )
+        return payload
     except Exception as e:
         logger.warning(
             "build_session_context_failed",
@@ -1197,6 +1302,311 @@ def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
             error_type=type(e).__name__,
         )
         return None
+
+
+# ── Data Injection contexts for eval tasks ───────────────────────────────────
+#
+# Two settings switch the span input/output digest (and the capped session
+# read behind it) per surface: AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND (Test
+# Evaluation, default on) and AGENT_EVAL_CONTEXT_DIGEST_TASKS (eval tasks,
+# default off). With the task setting off, the eval-task context builders
+# below run the code that predates the digest, unchanged: binding
+# ``run_config.data_injection`` flags only, ids-only span-level
+# ``trace_context``, session through the Postgres ``Trace.session`` FK, no
+# ``span_io`` and no extra reads.
+
+
+def playground_context_digest_enabled() -> bool:
+    """AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND, read at call time."""
+    from django.conf import settings
+
+    return bool(getattr(settings, "AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", True))
+
+
+def task_context_digest_enabled() -> bool:
+    """AGENT_EVAL_CONTEXT_DIGEST_TASKS, read at call time."""
+    from django.conf import settings
+
+    return bool(getattr(settings, "AGENT_EVAL_CONTEXT_DIGEST_TASKS", False))
+
+
+# Contexts built in one eval run, keyed by (kind, id, project_id, org_id) with
+# kind "trace" (trace-level build from the trace row), "span_trace" (span-level
+# build, no trace row), "session" or "trace_session" (the session lookup for a
+# trace). None outside a run: every build reads. A run opens it with
+# ``eval_context_cache()`` and it is dropped when the run ends; nothing is
+# shared between runs, and the entry count is bounded. A run is one Temporal
+# activity (one eval-task entry, or every eval tag of one span), so separate
+# spans of a session dispatched as separate entries each read it once.
+_eval_context_cache: ContextVar[dict | None] = ContextVar(
+    "eval_context_cache", default=None
+)
+EVAL_CONTEXT_CACHE_MAX_ENTRIES = 64
+
+
+@contextmanager
+def eval_context_cache():
+    """Scope one eval run's context cache. Re-entrant: a nested scope uses
+    the outer run's cache, so the outermost entry point owns its lifetime."""
+    if _eval_context_cache.get() is not None:
+        yield
+        return
+    token = _eval_context_cache.set({})
+    try:
+        yield
+    finally:
+        _eval_context_cache.reset(token)
+
+
+def _with_eval_context_cache(func):
+    """Run ``func`` inside an ``eval_context_cache()`` scope."""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with eval_context_cache():
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+def _cached_context(kind, key_id, project_id, org_id, build, *, copy=True):
+    """``build()``, or this run's earlier result for the same key.
+
+    Built payloads are stored and handed out as copies (callers add keys such
+    as the anchor ``span_id``). A None result (nothing found, or a failed
+    build) is not stored, so the next caller tries again.
+    """
+    cache = _eval_context_cache.get()
+    if cache is None or not key_id or not project_id:
+        return build()
+    key = (kind, str(key_id), str(project_id), str(org_id) if org_id else "")
+    if key in cache:
+        return deepcopy(cache[key]) if copy else cache[key]
+    value = build()
+    if value is not None and len(cache) < EVAL_CONTEXT_CACHE_MAX_ENTRIES:
+        cache[key] = deepcopy(value) if copy else value
+    return value
+
+
+def _org_id_of(obj):
+    """The organization id of ``obj.project``, or None when not loadable."""
+    try:
+        return getattr(getattr(obj, "project", None), "organization_id", None)
+    except Exception:
+        return None
+
+
+def _binding_context_flags(binding_config) -> dict:
+    """The binding's ``run_config.data_injection`` flags, the only flag
+    source eval tasks read before the digest existed."""
+    return _di_normalize(
+        (binding_config or {}).get("run_config", {}).get("data_injection", {})
+    )
+
+
+def _span_session_vehicle(observation_span, trace_id, project_id):
+    try:
+        span_trace = getattr(observation_span, "trace", None)
+    except Exception:
+        span_trace = None
+    return eval_session_for_trace(
+        trace_id, project_id, fk_session=_session_fk(span_trace)
+    )
+
+
+def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
+    """Data Injection context kwargs for a span-level eval."""
+    contexts: dict = {}
+    if not task_context_digest_enabled():
+        _di = _binding_context_flags(binding_config)
+        if _di["span_context"]:
+            contexts["span_context"] = build_span_context(observation_span)
+        if _di["trace_context"]:
+            # Span-handler trace_context stays minimal — the agent already has
+            # span_context for the originating span; trace-level aggregates are
+            # only built when the eval is at trace/session level.
+            contexts["trace_context"] = {
+                "id": str(observation_span.trace_id),
+                "span_id": str(observation_span.id),
+            }
+        if _di["session_context"]:
+            # Trace.session is nullable (orphan traces aren't bound to a
+            # session) — when missing, skip the kwarg entirely so the agent
+            # sees no session_context at all rather than partial / null data.
+            _session = getattr(
+                getattr(observation_span, "trace", None), "session", None
+            )
+            _session_ctx = build_session_context(_session) if _session else None
+            if _session_ctx is not None:
+                contexts["session_context"] = _session_ctx
+        return contexts
+
+    # Same flag source as the evaluator: binding, else template, plus roots
+    # the prompt references; see eval_context_flags.
+    _di = eval_context_flags(eval_template, binding_config)
+    project_id = getattr(observation_span, "project_id", None)
+    _span_trace_id = getattr(observation_span, "trace_id", None)
+    trace_id = str(_span_trace_id) if _span_trace_id else None
+    org_id = (
+        _org_id_of(observation_span)
+        if _di["trace_context"] or _di["session_context"]
+        else None
+    )
+    if _di["span_context"]:
+        contexts["span_context"] = build_span_context(
+            observation_span, include_io=True
+        )
+    if _di["trace_context"]:
+        # The originating span's trace, read from ClickHouse in the span's
+        # project: span list plus the clipped span input/output digest, with
+        # the span pinned as ``span_id``.
+        # Own cache kind: this build has no trace row (name and created_at
+        # are None), so it must not be served to a trace-level eval.
+        trace_ctx = _cached_context(
+            "span_trace",
+            trace_id,
+            project_id,
+            org_id,
+            lambda: build_trace_context(
+                _TraceRef(id=trace_id, project_id=project_id), digest=True
+            ),
+        )
+        trace_ctx["span_id"] = str(observation_span.id)
+        contexts["trace_context"] = trace_ctx
+    if _di["session_context"]:
+        # Sessions are resolved from ClickHouse when the Postgres
+        # ``Trace.session`` FK is absent (always, post-flip; collector traces
+        # have no Postgres row). A trace with no session skips the kwarg so
+        # the agent sees no session_context rather than partial data.
+        _session = _cached_context(
+            "trace_session",
+            trace_id,
+            project_id,
+            org_id,
+            lambda: _span_session_vehicle(observation_span, trace_id, project_id),
+            copy=False,
+        )
+        _session_ctx = (
+            _cached_context(
+                "session",
+                getattr(_session, "id", None),
+                getattr(_session, "project_id", None),
+                org_id,
+                lambda: build_session_context(_session, digest=True),
+            )
+            if _session
+            else None
+        )
+        if _session_ctx is not None:
+            contexts["session_context"] = _session_ctx
+    return contexts
+
+
+def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> dict:
+    """Data Injection context kwargs for a trace-level eval.
+
+    At trace level, the entity being evaluated is the Trace itself (anchored
+    on a span):
+      trace_context   → trace identity, span list and aggregates. Agents
+                        drill into spans via the explore_trace tool.
+      session_context → the trace's session, when it has one.
+      span_context    → the anchor_span data, same shape as the span-level
+                        handler.
+    """
+    contexts: dict = {}
+    if not task_context_digest_enabled():
+        _di = _binding_context_flags(binding_config)
+        if _di["trace_context"]:
+            contexts["trace_context"] = build_trace_context(trace)
+        if _di["session_context"]:
+            _session = getattr(trace, "session", None)
+            _session_ctx = build_session_context(_session) if _session else None
+            if _session_ctx is not None:
+                contexts["session_context"] = _session_ctx
+        if _di["span_context"]:
+            contexts["span_context"] = build_span_context(anchor_span)
+        return contexts
+
+    _di = eval_context_flags(eval_template, binding_config)
+    _trace_id = getattr(trace, "id", None)
+    trace_id = str(_trace_id) if _trace_id else None
+    project_id = getattr(trace, "project_id", None)
+    org_id = (
+        _org_id_of(trace) if _di["trace_context"] or _di["session_context"] else None
+    )
+    if _di["trace_context"]:
+        contexts["trace_context"] = _cached_context(
+            "trace",
+            trace_id,
+            project_id,
+            org_id,
+            lambda: build_trace_context(trace, digest=True),
+        )
+    if _di["session_context"]:
+        # ClickHouse-resolved when the Postgres ``Trace.session`` FK is absent
+        # (always, post-flip); see eval_session_for_trace.
+        _session = _cached_context(
+            "trace_session",
+            trace_id,
+            project_id,
+            org_id,
+            lambda: eval_session_for_trace(
+                trace_id, project_id, fk_session=_session_fk(trace)
+            ),
+            copy=False,
+        )
+        _session_ctx = (
+            _cached_context(
+                "session",
+                getattr(_session, "id", None),
+                getattr(_session, "project_id", None),
+                org_id,
+                lambda: build_session_context(_session, digest=True),
+            )
+            if _session
+            else None
+        )
+        if _session_ctx is not None:
+            contexts["session_context"] = _session_ctx
+    if _di["span_context"]:
+        contexts["span_context"] = build_span_context(anchor_span, include_io=True)
+    return contexts
+
+
+def session_eval_contexts(trace_session, eval_template, binding_config) -> dict:
+    """Data Injection context kwargs for a session-level eval.
+
+    At session level, the entity being evaluated is the TraceSession, so:
+      session_context → full session aggregate (traces, span/error counts,
+                        tokens, cost, time range — via build_session_context)
+      trace_context   → not applicable at session-level (no single focal
+                        trace; the session has many). Omitted to avoid
+                        committing to an ambiguous "first trace" semantic.
+                        Agents can drill into individual traces via the
+                        session_context.traces[] summaries + explore_trace.
+      span_context    → not applicable at session-level.
+    """
+    contexts: dict = {}
+    if not task_context_digest_enabled():
+        _di = _binding_context_flags(binding_config)
+        if _di["session_context"]:
+            _session_ctx = build_session_context(trace_session)
+            if _session_ctx is not None:
+                contexts["session_context"] = _session_ctx
+        return contexts
+
+    _di = eval_context_flags(eval_template, binding_config)
+    if _di["session_context"]:
+        _session_ctx = _cached_context(
+            "session",
+            getattr(trace_session, "id", None),
+            getattr(trace_session, "project_id", None),
+            _org_id_of(trace_session),
+            lambda: build_session_context(trace_session, digest=True),
+        )
+        if _session_ctx is not None:
+            contexts["session_context"] = _session_ctx
+    return contexts
 
 
 class EvalSkippedMissingAttribute(ValueError):
@@ -1961,6 +2371,7 @@ def _execute_composite_on_session(
     return logger_kwargs
 
 
+@_with_eval_context_cache
 def _execute_evaluation(
     observation_span_id,
     custom_eval_config_id,
@@ -2110,43 +2521,12 @@ def _execute_evaluation(
             raise ValueError("API call not allowed : ", api_call_log_row.status)
 
     # --- Build context for data_injection support ---
+    # See span_eval_contexts; AGENT_EVAL_CONTEXT_DIGEST_TASKS decides between
+    # the original contexts and the digest-carrying ones.
     _eval_inputs = dict(gt_params)
-    # Same flag source as the evaluator: binding, else template, plus roots
-    # the prompt references; see eval_context_flags.
-    _di = eval_context_flags(eval_model, custom_eval_config.config)
-    if _di["span_context"]:
-        _eval_inputs["span_context"] = build_span_context(observation_span)
-    if _di["trace_context"]:
-        # The originating span's trace, read from ClickHouse in the span's
-        # project: span list plus the clipped span input/output digest, with
-        # the span pinned as ``span_id``. The ids-only payload this replaces
-        # gave the agent nothing to judge sibling tool spans by.
-        _span_trace_id = getattr(observation_span, "trace_id", None)
-        _eval_inputs["trace_context"] = build_trace_context(
-            _TraceRef(
-                id=str(_span_trace_id) if _span_trace_id else None,
-                project_id=getattr(observation_span, "project_id", None),
-            ),
-            anchor_span_id=str(observation_span.id),
-        )
-    if _di["session_context"]:
-        # Sessions are resolved from ClickHouse when the Postgres
-        # ``Trace.session`` FK is absent (always, post-flip; collector traces
-        # have no Postgres row). A trace with no session skips the kwarg so
-        # the agent sees no session_context rather than partial data.
-        _span_trace = None
-        try:
-            _span_trace = getattr(observation_span, "trace", None)
-        except Exception:
-            _span_trace = None
-        _session = eval_session_for_trace(
-            getattr(observation_span, "trace_id", None),
-            getattr(observation_span, "project_id", None),
-            fk_session=_session_fk(_span_trace),
-        )
-        _session_ctx = build_session_context(_session) if _session else None
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
+    _eval_inputs.update(
+        span_eval_contexts(observation_span, eval_model, custom_eval_config.config)
+    )
 
     # --- Run eval via unified engine ---
     try:
@@ -2163,6 +2543,7 @@ def _execute_evaluation(
                 runtime_config=custom_eval_config.config,
                 organization_id=org_id,
                 workspace_id=ws_id,
+                agent_context_evidence=task_context_digest_enabled(),
             )
         )
 
@@ -2808,6 +3189,8 @@ def evaluate_observation_span_observe(
 # on the primary and dispatches it at once, so the span, its eval configs and
 # the rows this run writes may not be on the replica yet.
 @primary_required
+# One context cache for every eval tag of this span, see eval_context_cache.
+@_with_eval_context_cache
 def eval_observation_span_runner(observation_span_id, eval_tags):
     observation_span = None
     try:
@@ -4246,6 +4629,7 @@ def _process_session_mapping(
 # ── Eval execution: trace ──
 
 
+@_with_eval_context_cache
 def _execute_evaluation_for_trace(
     *,
     trace: Trace,
@@ -4365,32 +4749,14 @@ def _execute_evaluation_for_trace(
         logger.warning("Failed to set workspace context for trace eval: %s", _ctx_err)
 
     # --- Build context for data_injection support (trace-scoped) ---
-    # Mirrors the span-level _execute_evaluation block. At trace level, the
-    # entity being evaluated is the Trace itself (anchored on a span):
-    #   trace_context   → trace identity + name. Agents drill into spans
-    #                     via the explore_trace tool using these IDs.
-    #   session_context → walk trace.session (nullable for orphan traces);
-    #                     build full session aggregate when present.
-    #   span_context    → the anchor_span data, same shape as the span-level
-    #                     handler. Useful when the eval is conceptually
-    #                     trace-scoped but the anchor span has rich detail.
+    # Mirrors the span-level _execute_evaluation block; see
+    # trace_eval_contexts.
     _eval_inputs = dict(gt_params)
-    _di = eval_context_flags(eval_template, custom_eval_config.config)
-    if _di["trace_context"]:
-        _eval_inputs["trace_context"] = build_trace_context(trace)
-    if _di["session_context"]:
-        # ClickHouse-resolved when the Postgres ``Trace.session`` FK is absent
-        # (always, post-flip); see eval_session_for_trace.
-        _session = eval_session_for_trace(
-            getattr(trace, "id", None),
-            getattr(trace, "project_id", None),
-            fk_session=_session_fk(trace),
+    _eval_inputs.update(
+        trace_eval_contexts(
+            trace, anchor_span, eval_template, custom_eval_config.config
         )
-        _session_ctx = build_session_context(_session) if _session else None
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
-    if _di["span_context"]:
-        _eval_inputs["span_context"] = build_span_context(anchor_span)
+    )
 
     try:
         result = run_eval(
@@ -4406,6 +4772,7 @@ def _execute_evaluation_for_trace(
                 runtime_config=custom_eval_config.config,
                 organization_id=org_id,
                 workspace_id=ws_id,
+                agent_context_evidence=task_context_digest_enabled(),
             )
         )
 
@@ -4514,6 +4881,7 @@ def _execute_evaluation_for_trace(
     _persist_eval_logger(logger_kwargs)
 
 
+@_with_eval_context_cache
 def _execute_evaluation_for_session(
     *,
     trace_session: TraceSession,
@@ -4629,22 +4997,12 @@ def _execute_evaluation_for_session(
         logger.warning("Failed to set workspace context for session eval: %s", _ctx_err)
 
     # --- Build context for data_injection support (session-scoped) ---
-    # Mirrors the span-level _execute_evaluation block. At session level, the
-    # entity being evaluated is the TraceSession, so:
-    #   session_context → full session aggregate (traces, span/error counts,
-    #                     tokens, cost, time range — via build_session_context)
-    #   trace_context   → not applicable at session-level (no single focal
-    #                     trace; the session has many). We omit to avoid
-    #                     committing to an ambiguous "first trace" semantic.
-    #                     Agents can drill into individual traces via the
-    #                     session_context.traces[] summaries + explore_trace.
-    #   span_context    → not applicable at session-level.
+    # Mirrors the span-level _execute_evaluation block; see
+    # session_eval_contexts.
     _eval_inputs = dict(gt_params)
-    _di = eval_context_flags(eval_template, custom_eval_config.config)
-    if _di["session_context"]:
-        _session_ctx = build_session_context(trace_session)
-        if _session_ctx is not None:
-            _eval_inputs["session_context"] = _session_ctx
+    _eval_inputs.update(
+        session_eval_contexts(trace_session, eval_template, custom_eval_config.config)
+    )
 
     try:
         result = run_eval(
@@ -4660,6 +5018,7 @@ def _execute_evaluation_for_session(
                 runtime_config=custom_eval_config.config,
                 organization_id=org_id,
                 workspace_id=ws_id,
+                agent_context_evidence=task_context_digest_enabled(),
             )
         )
 

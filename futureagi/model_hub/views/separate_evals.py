@@ -7092,8 +7092,13 @@ def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
     """The playground ``trace_context`` for a trace in ``org``, else None.
 
     ``project_id`` pins the read to one already-verified project of ``org``.
+    With AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on (the default) it also
+    carries ``span_io``, the clipped span input/output digest.
     """
-    from tracer.utils.eval import build_span_io_digest
+    from tracer.utils.eval import (
+        build_span_io_digest,
+        playground_context_digest_enabled,
+    )
 
     _t, _ch_spans = _playground_trace_and_spans(trace_id, org, project_id=project_id)
     if not _t:
@@ -7128,7 +7133,7 @@ def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
         for s in _ch_spans[:200]
     ]
 
-    return {
+    payload = {
         "id": str(_t.id),
         "project_id": (str(_t.project_id) if _t.project_id else None),
         "name": _t.name,
@@ -7147,10 +7152,12 @@ def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
         "start_time": (str(_agg_start) if _agg_start else None),
         "end_time": (str(_agg_end) if _agg_end else None),
         "spans": _span_summaries,
+    }
+    if playground_context_digest_enabled():
         # Clipped span inputs/outputs (tool spans first), bounded; the span
         # summaries above carry metadata only.
-        "span_io": build_span_io_digest(_ch_spans),
-    }
+        payload["span_io"] = build_span_io_digest(_ch_spans)
+    return payload
 
 
 def _playground_session_context(session_id, org, project_id=None) -> dict | None:
@@ -7168,6 +7175,10 @@ def _playground_session_context(session_id, org, project_id=None) -> dict | None
 
     ``project_id``, when the caller already verified the row's project,
     narrows the session read to that project; the org check still applies.
+
+    The session's spans are always read capped (see
+    ``build_session_context``); with AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on
+    (the default) the context also carries the ``span_io`` digest.
     """
     from tracer.models.project import Project
     from tracer.models.trace_session import TraceSession
@@ -7175,7 +7186,10 @@ def _playground_session_context(session_id, org, project_id=None) -> dict | None
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
         resolve_session_fields,
     )
-    from tracer.utils.eval import build_session_context
+    from tracer.utils.eval import (
+        build_session_context,
+        playground_context_digest_enabled,
+    )
 
     if project_id:
         _ss_fields = resolve_session_fields(
@@ -7203,7 +7217,10 @@ def _playground_session_context(session_id, org, project_id=None) -> dict | None
             name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
             bookmarked=bool(_ss_fields["bookmarked"]),
             created_at=_ss_fields["first_seen"],
-        )
+        ),
+        digest=playground_context_digest_enabled(),
+        # Test Evaluation always reads the session capped, digest or not.
+        capped=True,
     )
 
 

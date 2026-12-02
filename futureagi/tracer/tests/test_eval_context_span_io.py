@@ -18,7 +18,7 @@ import pytest
 
 import model_hub.tasks  # noqa: F401 -- break the existing eval/task import cycle
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.span_reader import BoundedSpanList, CHSpanReader
 from tracer.tests.test_eval_native_cost_coverage import START, _span
 from tracer.utils.eval import (
     SPAN_CONTEXT_IO_MAX_CHARS,
@@ -129,7 +129,9 @@ def _reader(monkeypatch):
 def _session_context(monkeypatch, spans):
     reader = _reader(monkeypatch)
     reader.session_trace_ids.return_value = sorted({s.trace_id for s in spans})
-    reader.list_by_session.return_value = spans
+    reader.list_by_session_bounded.return_value = BoundedSpanList(
+        spans=list(spans), total=len(spans)
+    )
     monkeypatch.setattr(Trace.objects, "filter", lambda **_kwargs: _NoPgTraces())
     context = build_session_context(
         SimpleNamespace(
@@ -138,9 +140,11 @@ def _session_context(monkeypatch, spans):
             name="synthetic",
             bookmarked=False,
             created_at=START,
-        )
+        ),
+        digest=True,
     )
     assert context is not None
+    reader.list_by_session.assert_not_called()
     return context
 
 
@@ -273,12 +277,31 @@ def test_trace_context_carries_the_contradicting_tool_output(monkeypatch):
     context = build_trace_context(
         SimpleNamespace(id=LATEST_TRACE, project_id="project-1"),
         anchor_span_id="compose-2",
+        digest=True,
     )
 
     assert _entry(context["span_io"], "state-2")["output"] == CONTRADICTING
     assert [s["id"] for s in context["spans"]] == [s.id for s in latest]
     assert context["span_id"] == "compose-2"
-    # The digest reuses the one scoped read; no extra ClickHouse call.
+    # The digest reuses the one scoped read (lean); no extra ClickHouse call.
+    reader.list_by_trace.assert_called_once_with(
+        LATEST_TRACE, project_id="project-1", include_heavy=False
+    )
+
+
+def test_trace_context_without_digest_keeps_the_original_read_and_shape(
+    monkeypatch,
+):
+    reader = _reader(monkeypatch)
+    reader.list_by_trace.return_value = [
+        s for s in _session_spans() if s.trace_id == LATEST_TRACE
+    ]
+
+    context = build_trace_context(
+        SimpleNamespace(id=LATEST_TRACE, project_id="project-1")
+    )
+
+    assert "span_io" not in context
     reader.list_by_trace.assert_called_once_with(LATEST_TRACE, project_id="project-1")
 
 
@@ -302,15 +325,81 @@ def test_error_span_without_content_is_listed():
     assert _entry(digest, "failed-2")["status_message"] == "upstream unavailable"
 
 
+def _bulk_spans(kind, count, chars, *, status="OK", status_message=None):
+    return [
+        SimpleNamespace(
+            id=f"{kind}-{n}",
+            trace_id="trace-1",
+            name=kind,
+            observation_type=kind,
+            status=status,
+            status_message=status_message,
+            start_time=START + timedelta(seconds=n),
+            input="i" * chars,
+            output="o" * chars,
+        )
+        for n in range(count)
+    ]
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        pytest.param(_bulk_spans("tool", 200, 5_000), id="tool-spans-alone"),
+        pytest.param(
+            _bulk_spans("tool", 30, 900) + _bulk_spans("llm", 300, 4_000),
+            id="tools-and-chatter",
+        ),
+        pytest.param(
+            _bulk_spans("chain", 100, 10, status="ERROR", status_message="e" * 9_000),
+            id="long-status-messages",
+        ),
+    ],
+)
+def test_digest_entries_stay_within_the_12k_cap(spans):
+    assert SPAN_IO_DIGEST_MAX_CHARS == 12_000
+    digest = build_span_io_digest(spans)
+    assert digest["entries"]
+    assert _entries_size(digest) <= SPAN_IO_DIGEST_MAX_CHARS
+    assert digest["spans_omitted"] > 0
+    assert digest["truncated"] is True
+
+
+def test_value_cut_at_the_read_reports_a_lower_bound():
+    span = SimpleNamespace(
+        id="tool-1",
+        trace_id="trace-1",
+        name="lookup",
+        observation_type="tool",
+        status="OK",
+        start_time=START,
+        input="short",
+        output="z" * 2_000,
+    )
+    digest = build_span_io_digest([span], source_clip_chars=2_000)
+    entry = _entry(digest, "tool-1")
+    assert "[clipped, at least 2000 chars total]" in entry["output"]
+    assert entry["input"] == "short"
+    # Without the read-side cut the length is exact.
+    exact = _entry(build_span_io_digest([span]), "tool-1")
+    assert "[clipped, 2000 chars total]" in exact["output"]
+
+
 def test_span_context_carries_clipped_input_and_output():
     long_output = "y" * (SPAN_CONTEXT_IO_MAX_CHARS + 10)
     context = build_span_context(
-        SimpleNamespace(id="span-1", input={"q": "status?"}, output=long_output)
+        SimpleNamespace(id="span-1", input={"q": "status?"}, output=long_output),
+        include_io=True,
     )
     assert context["input"] == json.dumps({"q": "status?"})
     assert context["output"].startswith("y" * SPAN_CONTEXT_IO_MAX_CHARS)
     assert "[clipped," in context["output"]
-    assert build_span_context(SimpleNamespace(cost=None))["input"] is None
+    assert (
+        build_span_context(SimpleNamespace(cost=None), include_io=True)["input"]
+        is None
+    )
+    # Without the digest the span context has no input/output keys at all.
+    assert "input" not in build_span_context(SimpleNamespace(id="span-1"))
 
 
 # ── Session for span- and trace-level evals without the Postgres FK ─────────
