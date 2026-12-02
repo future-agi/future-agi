@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
 from django.db import transaction
 
 from simulate.models import HarnessSourceReview, HostedHarnessJob
+from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
@@ -15,6 +18,7 @@ logger = structlog.get_logger(__name__)
 SELECTION_KEY = "build_source_selection"
 REVIEW_ID_KEY = "source_review_id"
 FIRST_IDEMPOTENCY_KEY = "build-selection"
+RETRY_IDEMPOTENCY_KEY = "build-retry"
 
 
 def _selection(job: HostedHarnessJob) -> dict[str, Any] | None:
@@ -26,20 +30,43 @@ def _kb_entries(selection: dict[str, Any]) -> list[dict[str, Any]]:
     return [one for one in selection.get("knowledge_base") or [] if one.get("kb_id")]
 
 
+def _file_names(
+    job: HostedHarnessJob, document_ids: list[str], entries: list[dict[str, Any]]
+) -> dict[tuple[str, ...], str]:
+    origins = [("document", one) for one in document_ids] + [
+        ("kb", str(entry["kb_id"]), str(file_id))
+        for entry in entries
+        for file_id in entry.get("file_ids") or []
+    ]
+    found = [
+        {
+            "origin": (
+                {"document_id": origin[1]}
+                if origin[0] == "document"
+                else {"kb_id": origin[1], "file_id": origin[2]}
+            )
+        }
+        for origin in origins
+    ]
+    resolve_legacy_filenames(
+        [SimpleNamespace(preview={"sources": found})],
+        {"organization_id": job.organization_id, "workspace_id": job.workspace_id},
+    )
+    return {
+        origin: source["filename"]
+        for origin, source in zip(origins, found, strict=True)
+        if source.get("filename")
+    }
+
+
 def source_items(job: HostedHarnessJob) -> list[dict[str, str]]:
     """Each file and Knowledge Base item the build was asked to read, named."""
-    from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
-    from simulate.models import HarnessDesignDocument
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
 
     selection = _selection(job)
     if selection is None:
         return []
     document_ids = [str(one) for one in selection.get("document_ids") or []]
-    documents = dict(
-        HarnessDesignDocument.no_workspace_objects.filter(
-            organization_id=job.organization_id, id__in=document_ids
-        ).values_list("id", "name")
-    )
     entries = _kb_entries(selection)
     collections = dict(
         KnowledgeBaseFile.no_workspace_objects.filter(
@@ -47,17 +74,13 @@ def source_items(job: HostedHarnessJob) -> list[dict[str, str]]:
             id__in=[str(one["kb_id"]) for one in entries],
         ).values_list("id", "name")
     )
-    file_ids = [str(one) for entry in entries for one in entry.get("file_ids") or []]
-    files = dict(
-        Files.no_workspace_objects.filter(id__in=file_ids).values_list("id", "name")
-    )
-    named = {str(key): value for key, value in {**documents, **files}.items()}
+    named = _file_names(job, document_ids, entries)
     kbs = {str(key): value for key, value in collections.items()}
     items = [
         {
             "key": f"document:{one}",
             "kind": "document",
-            "name": named.get(one) or "A file that was removed",
+            "name": named.get(("document", one)) or "A file that was removed",
         }
         for one in document_ids
     ]
@@ -73,7 +96,7 @@ def source_items(job: HostedHarnessJob) -> list[dict[str, str]]:
             {
                 "key": f"kb:{kb_id}:{file_id}",
                 "kind": "knowledge_base_file",
-                "name": named.get(str(file_id)) or f"A file in {kb_name}",
+                "name": named.get(("kb", kb_id, file_id)) or f"A file in {kb_name}",
             }
             for file_id in (str(one) for one in entry["file_ids"])
         )
@@ -162,18 +185,16 @@ def _create(request: Any, job: HostedHarnessJob, idempotency_key: str | None) ->
 
 def retry_sources(request: Any, job: HostedHarnessJob) -> str:
     """Read the sources again after a read that left nothing to review."""
+    from simulate.services.harness_source_reviews import require_source_scope
+
+    require_source_scope(request, write=True)
     with transaction.atomic():
         locked = _locked_waiting(job)
         row = _current_review(locked)
-        if (
-            row is None
-            or row.state != HarnessSourceReview.State.NEEDS_REPAIR
-            or row.staged_digest
-            or row.draft_digest
-        ):
+        if row is None:
             raise HostedHarnessError(
-                "design_sources_not_failed",
-                "These sources were read; nothing to try again",
+                "design_sources_none",
+                "This build has no sources left to read; it is built from the agent alone",
                 status_code=409,
             )
         review_id = _create(request, locked, row.idempotency_key)
@@ -191,8 +212,12 @@ def _next_key(selection: dict[str, Any]) -> str:
 def remove_source(request: Any, job: HostedHarnessJob, key: str) -> str | None:
     """Drop one item from the build's sources and read what is left; with none left the
     build is reviewed from the agent alone."""
-    from simulate.services.harness_source_reviews import close_owner_review
+    from simulate.services.harness_source_reviews import (
+        close_owner_review,
+        require_source_scope,
+    )
 
+    require_source_scope(request, write=True)
     with transaction.atomic():
         locked = _locked_waiting(job)
         selection = _selection(locked) or {}
@@ -223,3 +248,12 @@ def remove_source(request: Any, job: HostedHarnessJob, key: str) -> str | None:
         sources_left=review_id is not None,
     )
     return review_id
+
+
+def read_sources_again(request: Any, job: HostedHarnessJob) -> str | None:
+    from simulate.services.harness_source_reviews import close_owner_review
+
+    if _selection(job) is None:
+        return None
+    close_owner_review(job)
+    return _create(request, job, f"{RETRY_IDEMPOTENCY_KEY}:{uuid.uuid4().hex}")

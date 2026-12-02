@@ -18,6 +18,7 @@ from simulate.services.harness_design_review import (
     reopen_reading,
     stored_review,
 )
+from simulate.services.harness_reviewed_builds import sourced
 from simulate.services.hosted_harness import HostedHarnessError
 
 if TYPE_CHECKING:
@@ -32,7 +33,12 @@ def retryable(job: HostedHarnessJob) -> bool:
     """A failed environment build, not one of its runs, unless reading its agent
     failed in a way trying again won't fix; or a build the user stopped after its
     design was approved, or that had no design to approve."""
-    return job.environment_id is None and _stopped(job) and not _read_for_good(job)
+    return (
+        job.environment_id is None
+        and _stopped(job)
+        and not _read_for_good(job)
+        and not _sources_unaccepted(job)
+    )
 
 
 def _stopped(job: HostedHarnessJob) -> bool:
@@ -57,6 +63,43 @@ def _reading_failed(job: HostedHarnessJob) -> bool:
 
 def _read_for_good(job: HostedHarnessJob) -> bool:
     return _reading_failed(job) and (job.failure or {}).get("retryable") is False
+
+
+def _sources_unaccepted(job: HostedHarnessJob) -> bool:
+    metadata = (job.payload or {}).get("metadata") or {}
+    return (
+        sourced(job)
+        and not metadata.get("build_source_pin")
+        and not _reading_failed(job)
+    )
+
+
+def _read_sources_again(request: Any, job: HostedHarnessJob) -> None:
+    from rest_framework.exceptions import PermissionDenied
+
+    from simulate.services.harness_design_review_sources import read_sources_again
+
+    if request is None:
+        raise _sources_unreadable("no_request")
+    try:
+        read_sources_again(request, job)
+    except HostedHarnessError as exc:
+        if exc.retryable:
+            raise
+        raise _sources_unreadable(exc.code) from exc
+    except PermissionDenied as exc:
+        raise _sources_unreadable("source_access_denied") from exc
+    job.refresh_from_db()
+
+
+def _sources_unreadable(cause: str) -> HostedHarnessError:
+    return HostedHarnessError(
+        "build_retry_sources_unreadable",
+        "This build's files or Knowledge Base can't be read again; "
+        "build again and choose its sources",
+        status_code=409,
+        details={"cause": cause},
+    )
 
 
 def resume_point(job: HostedHarnessJob) -> ResumePoint:
@@ -104,7 +147,7 @@ def _read_again(
 
 
 def retry_failed_build(
-    job: HostedHarnessJob, *, user: User, base_url: str
+    job: HostedHarnessJob, *, user: User, base_url: str, request: Any = None
 ) -> tuple[HostedHarnessJob, ResumePoint]:
     """Queue a failed build again and start its workflow. A build whose agent could
     not be read reads it again, and waits for its design to be approved. Refused
@@ -146,10 +189,18 @@ def retry_failed_build(
                 "change the agent and build again",
                 status_code=409,
             )
+        if _sources_unaccepted(locked):
+            raise HostedHarnessError(
+                "build_retry_sources_unaccepted",
+                "This build's sources were never accepted; build again and "
+                "review them with the design",
+                status_code=409,
+            )
         reread = _reading_failed(locked)
         point: ResumePoint = "start" if reread else resume_point(locked)
         if reread:
             reopen_reading(locked)
+            _read_sources_again(request, locked)
         else:
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"

@@ -1735,7 +1735,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         job, resume_from = retry_failed_build(
-            job, user=request.user, base_url=_public_base_url(request)
+            job,
+            user=request.user,
+            base_url=_public_base_url(request),
+            request=request,
         )
         return Response(
             {
