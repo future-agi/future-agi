@@ -490,19 +490,24 @@ def _as_message(item) -> tuple[str, object] | None:
 
 
 def _parts_content(parts) -> str | None:
-    """The text of a message's ``parts`` joined with a space: a part's string
+    """The text of a message's ``parts`` joined with a space: a part's
     ``content`` when its ``type`` is ``text`` (OpenTelemetry GenAI), else its
-    string ``text`` (Gemini). None when no part yields text."""
+    ``text`` (Gemini). A value that ingest parsed into an object or a number
+    reads as its JSON, as a message's ``content`` does. None when no part
+    yields text."""
     if not isinstance(parts, list):
         return None
     found = []
     for part in parts:
         if not isinstance(part, dict):
             continue
-        if part.get("type") == "text" and isinstance(part.get("content"), str):
-            found.append(part["content"])
-        elif isinstance(part.get("text"), str):
-            found.append(part["text"])
+        if part.get("type") == "text" and part.get("content") is not None:
+            value = part["content"]
+        elif part.get("text") is not None:
+            value = part["text"]
+        else:
+            continue
+        found.append(value if isinstance(value, str) else json.dumps(value))
     return " ".join(found) if found else None
 
 

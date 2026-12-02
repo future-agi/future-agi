@@ -624,6 +624,16 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         ([{"role": "model", "parts": [{"text": "Hi"}, {"text": "there"}]}], "Hi there"),
         (
             [
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "text", "content": {"refund_days": 14}}],
+                }
+            ],
+            '{"refund_days": 14}',
+        ),
+        ([{"role": "model", "parts": [{"text": 42}]}], "42"),
+        (
+            [
                 {"role": "user", "content": "hi"},
                 {
                     "role": "assistant",
@@ -664,6 +674,8 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         "langchain-chat-message-role",
         "otel-parts",
         "gemini-parts",
+        "otel-parts-object-content",
+        "gemini-parts-number",
         "tool-call-parts-only",
         "messages-object-falls-through-to-output",
         "messages-object-falls-through-to-answer",

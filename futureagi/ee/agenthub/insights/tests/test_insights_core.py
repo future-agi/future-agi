@@ -761,6 +761,16 @@ class TestUnitText:
             ([{"role": "model", "parts": [{"text": "Hi"}]}], "Hi"),
             (
                 [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": {"refund_days": 14}}],
+                    }
+                ],
+                '{"refund_days": 14}',
+            ),
+            ([{"role": "model", "parts": [{"text": 42}]}], "42"),
+            (
+                [
                     {"role": "user", "content": "Refund policy?"},
                     {
                         "role": "assistant",
@@ -798,6 +808,8 @@ class TestUnitText:
         ids=[
             "otel-parts",
             "gemini-parts",
+            "otel-parts-object-content",
+            "gemini-parts-number",
             "user-question-never-the-reply",
             "tool-calls-only",
             "messages-then-output",
