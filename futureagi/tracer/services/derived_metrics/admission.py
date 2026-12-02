@@ -858,7 +858,7 @@ def publication_workspace_id(project) -> UUID:
     pass as a scope mismatch. No single active default workspace fails closed.
     """
     if project.workspace_id is not None:
-        return project.workspace_id
+        return UUID(str(project.workspace_id))
     from accounts.models.workspace import Workspace
 
     defaults = list(
@@ -873,7 +873,7 @@ def publication_workspace_id(project) -> UUID:
         raise MetricStateConflict(
             "a workspace-less project needs one active default workspace"
         )
-    return defaults[0]
+    return UUID(str(defaults[0]))
 
 
 def run_project_pass(lease: ProjectLease, purpose: str) -> None:

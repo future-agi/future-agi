@@ -5,6 +5,8 @@ default workspace. The scheduled pass must scope its writer the same way, or
 the writer refuses every pass as a scope mismatch and nothing ever publishes.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from django.utils import timezone
 
@@ -73,7 +75,10 @@ def test_the_scheduled_pass_scopes_a_legacy_project_to_the_default_workspace(
         seen.append((kwargs["org_id"], kwargs["workspace_id"]))
         raise Stop
 
-    monkeypatch.setattr(clickhouse_driver, "Client", lambda **kwargs: object())
+    client = SimpleNamespace(
+        execute=lambda *args, **kwargs: [], disconnect=lambda: None
+    )
+    monkeypatch.setattr(clickhouse_driver, "Client", lambda **kwargs: client)
     monkeypatch.setattr(admission, "ensure_installed", lambda execute: None)
     monkeypatch.setattr(admission, "import_string", lambda path: lambda org: 0)
     monkeypatch.setattr(
